@@ -150,7 +150,9 @@ impl InputLine {
 
 /// A history list, oldest entry first.
 ///
-/// Persistence format: plain UTF-8 text, one entry per line. Entries with
+/// Persistence format: plain UTF-8 text, one entry per line (v0.1.0 does
+/// not call [`History::load`] / [`History::save`]: histories live for the
+/// session only). Entries with
 /// line breaks are rejected by [`History::push`].
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct History {

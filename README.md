@@ -76,7 +76,12 @@ ZEDTEK verbunden noch von ihr unterstützt oder autorisiert.
 - Archive: Mitglieder aus der Liste ansehen und die Baumansicht fehlen.
 - Die Maus wird nicht unterstützt. Windows-spezifische Funktionen
   (Laufwerke, ZAAP, Drucken usw.) sind nicht vorgesehen.
-- Zieleingaben, die kein gültiges UTF-8 sind, werden im Verlauf nur als Text
-  gespeichert und verlieren nach einem Neustart ihre exakten Bytes.
+- Die Eingabe-Verläufe (Filter, Treespec, Ziele, Umbenennen, Suche im
+  Viewer) gelten nur für die laufende Sitzung: v0.1.0 speichert sie nicht,
+  nach einem Neustart sind sie leer (bekannte Lücke;
+  `~/.config/tzreewin/` wird noch nicht benutzt).
+- Alt-F5 (Entpacken) fängt GNOME/Mutter ab (Fenster wird
+  verkleinert), die Taste kommt dort nie im Programm an; Alt-Shift-F5 tut
+  dasselbe und funktioniert überall.
 - Der Viewer nutzt Memory-Mapping mit einem process-weiten SIGBUS-Handler
   (unsafe); eine pread-basierte Alternative ist zurückgestellt.

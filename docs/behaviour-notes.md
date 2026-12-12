@@ -57,9 +57,13 @@ the original are used or included.
   member boundary are not detected.
 - Mouse is not supported. Windows-specific functions (drives, ZAAP,
   shortcuts, printing and similar) are out of scope.
-- A destination-history entry that is not valid UTF-8 is saved as text only
-  and loses its exact bytes after a restart (within a session the exact path
-  is kept).
+- Input histories (filter, Treespec, destinations, rename, viewer search)
+  live for the session only: v0.1.0 does not save them, so they are empty
+  after a restart (known gap; `~/.config/tzreewin/` is not used yet). Within
+  a session a non-UTF-8 destination keeps its exact path.
+- Alt-F5 (extract) is taken by GNOME/Mutter (it un-maximizes the window)
+  and never reaches the program there; Alt-Shift-F5 does the same and works
+  everywhere.
 - Performance notes: relogging is incremental, but sorting still costs about
   190 ms per 200,000 files on a rebuild; per-key work in the Directory Window
   grows with the number of directories.
