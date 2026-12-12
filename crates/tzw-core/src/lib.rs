@@ -2,6 +2,8 @@
 
 //! TZreeWin core logic (no GUI dependencies).
 
+pub mod tree;
+
 /// Returns the crate version.
 pub fn version() -> &'static str {
     env!("CARGO_PKG_VERSION")

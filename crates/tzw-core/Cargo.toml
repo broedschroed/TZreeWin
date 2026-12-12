@@ -3,3 +3,6 @@ name = "tzw-core"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+
+[dev-dependencies]
+tempfile = "3"

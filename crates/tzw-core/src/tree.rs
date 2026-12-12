@@ -1,0 +1,256 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+//! The logged directory tree: an arena of directories with their files.
+
+use std::ffi::{OsStr, OsString};
+use std::fs;
+use std::io;
+use std::os::unix::fs::MetadataExt;
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
+use std::time::SystemTime;
+
+/// Index of a directory inside a [`Tree`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct DirId(pub u32);
+
+/// A logged file. Names are raw `OsString`s (not necessarily UTF-8).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FileEntry {
+    pub name: OsString,
+    pub size: u64,
+    pub mtime: SystemTime,
+    pub mode: u32,
+    pub tagged: bool,
+}
+
+#[derive(Debug)]
+struct Dir {
+    name: OsString,
+    parent: Option<DirId>,
+    children: Vec<DirId>,
+    files: Vec<FileEntry>,
+}
+
+/// Arena-based directory tree. Directories are never removed, only added.
+#[derive(Debug)]
+pub struct Tree {
+    root_path: PathBuf,
+    dirs: Vec<Dir>,
+    errors: Vec<(PathBuf, io::Error)>,
+}
+
+impl Tree {
+    /// Creates a tree containing only the (not yet logged) root directory.
+    pub fn new(root: PathBuf) -> Tree {
+        let name = root
+            .file_name()
+            .map(OsStr::to_owned)
+            .unwrap_or_else(|| root.as_os_str().to_owned());
+        Tree {
+            root_path: root,
+            dirs: vec![Dir {
+                name,
+                parent: None,
+                children: Vec::new(),
+                files: Vec::new(),
+            }],
+            errors: Vec::new(),
+        }
+    }
+
+    pub fn root(&self) -> DirId {
+        DirId(0)
+    }
+
+    pub fn dir_name(&self, d: DirId) -> &OsStr {
+        &self.dirs[d.0 as usize].name
+    }
+
+    pub fn parent(&self, d: DirId) -> Option<DirId> {
+        self.dirs[d.0 as usize].parent
+    }
+
+    /// Child directories, sorted alphabetically by name.
+    pub fn children(&self, d: DirId) -> &[DirId] {
+        &self.dirs[d.0 as usize].children
+    }
+
+    /// Files of a directory, sorted alphabetically by name.
+    pub fn files(&self, d: DirId) -> &[FileEntry] {
+        &self.dirs[d.0 as usize].files
+    }
+
+    pub fn files_mut(&mut self, d: DirId) -> &mut Vec<FileEntry> {
+        &mut self.dirs[d.0 as usize].files
+    }
+
+    /// Full filesystem path of a directory.
+    pub fn path(&self, d: DirId) -> PathBuf {
+        let mut parts = Vec::new();
+        let mut cur = d;
+        while let Some(p) = self.parent(cur) {
+            parts.push(self.dir_name(cur));
+            cur = p;
+        }
+        let mut path = self.root_path.clone();
+        path.extend(parts.into_iter().rev());
+        path
+    }
+
+    /// Unreadable directories/entries encountered while logging.
+    pub fn errors(&self) -> &[(PathBuf, io::Error)] {
+        &self.errors
+    }
+
+    fn add_dir(&mut self, name: OsString, parent: DirId) -> DirId {
+        let id = DirId(self.dirs.len() as u32);
+        self.dirs.push(Dir {
+            name,
+            parent: Some(parent),
+            children: Vec::new(),
+            files: Vec::new(),
+        });
+        id
+    }
+}
+
+/// Shared flag to abort a running [`log_dir`].
+#[derive(Debug, Clone, Default)]
+pub struct CancelToken(Arc<AtomicBool>);
+
+impl CancelToken {
+    pub fn cancel(&self) {
+        self.0.store(true, Ordering::Relaxed);
+    }
+
+    pub fn is_cancelled(&self) -> bool {
+        self.0.load(Ordering::Relaxed)
+    }
+}
+
+/// Options for [`log_dir`].
+#[derive(Debug, Clone, Default)]
+pub struct LogOptions {
+    /// Descend into symlinks that point to directories (default: false).
+    pub follow_symlinks: bool,
+}
+
+/// Logs `dir`, replacing its file list (relogging never appends).
+///
+/// Symlinks are never logged as directories unless `follow_symlinks` is set
+/// (and then only if they do not point back to an ancestor). Otherwise a
+/// symlink, whatever it points to, is listed in `files` using the link's own
+/// metadata (`symlink_metadata`). Unreadable directories or entries are
+/// recorded in [`Tree::errors`] and do not abort logging. If `cancel` is set
+/// the function returns `Ok(())` early with whatever was logged so far.
+/// `progress` receives the number of files logged so far.
+pub fn log_dir(
+    tree: &mut Tree,
+    dir: DirId,
+    recursive: bool,
+    opts: &LogOptions,
+    cancel: &CancelToken,
+    progress: &mut dyn FnMut(u64),
+) -> io::Result<()> {
+    let mut count = 0;
+    log_rec(tree, dir, recursive, opts, cancel, progress, &mut count);
+    Ok(())
+}
+
+fn log_rec(
+    tree: &mut Tree,
+    dir: DirId,
+    recursive: bool,
+    opts: &LogOptions,
+    cancel: &CancelToken,
+    progress: &mut dyn FnMut(u64),
+    count: &mut u64,
+) {
+    if cancel.is_cancelled() {
+        return;
+    }
+    let path = tree.path(dir);
+    let mut files = Vec::new();
+    let mut subdirs: Vec<OsString> = Vec::new();
+    match fs::read_dir(&path) {
+        Err(e) => tree.errors.push((path.clone(), e)),
+        Ok(rd) => {
+            for entry in rd {
+                let entry = match entry {
+                    Ok(e) => e,
+                    Err(e) => {
+                        tree.errors.push((path.clone(), e));
+                        continue;
+                    }
+                };
+                let epath = entry.path();
+                let meta = match fs::symlink_metadata(&epath) {
+                    Ok(m) => m,
+                    Err(e) => {
+                        tree.errors.push((epath, e));
+                        continue;
+                    }
+                };
+                let is_dir = if meta.is_dir() {
+                    true
+                } else if meta.file_type().is_symlink() && opts.follow_symlinks {
+                    fs::metadata(&epath).is_ok_and(|m| m.is_dir())
+                        && !points_to_ancestor(&epath, &path)
+                } else {
+                    false
+                };
+                if is_dir {
+                    subdirs.push(entry.file_name());
+                } else {
+                    files.push(FileEntry {
+                        name: entry.file_name(),
+                        size: meta.len(),
+                        mtime: meta.modified().unwrap_or(SystemTime::UNIX_EPOCH),
+                        mode: meta.mode(),
+                        tagged: false,
+                    });
+                    *count += 1;
+                    progress(*count);
+                }
+            }
+        }
+    }
+    files.sort_by(|a, b| a.name.cmp(&b.name));
+    subdirs.sort();
+    tree.dirs[dir.0 as usize].files = files;
+
+    // Reuse ids of already known children so relogging keeps their subtrees.
+    let old = std::mem::take(&mut tree.dirs[dir.0 as usize].children);
+    let mut children = Vec::with_capacity(subdirs.len());
+    for name in subdirs {
+        let id = old
+            .iter()
+            .copied()
+            .find(|c| tree.dir_name(*c) == name)
+            .unwrap_or_else(|| tree.add_dir(name, dir));
+        children.push(id);
+    }
+    tree.dirs[dir.0 as usize].children = children.clone();
+
+    if recursive {
+        for c in children {
+            if cancel.is_cancelled() {
+                return;
+            }
+            log_rec(tree, c, true, opts, cancel, progress, count);
+        }
+    }
+}
+
+/// True if the symlink `link` resolves to `dir` or one of its ancestors.
+fn points_to_ancestor(link: &std::path::Path, dir: &std::path::Path) -> bool {
+    let Ok(target) = fs::canonicalize(link) else {
+        return true;
+    };
+    match fs::canonicalize(dir) {
+        Ok(real) => real.starts_with(&target),
+        Err(_) => true,
+    }
+}
