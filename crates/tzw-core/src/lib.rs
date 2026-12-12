@@ -5,6 +5,7 @@
 pub mod filter;
 pub mod tags;
 pub mod tree;
+pub mod view;
 
 /// Returns the crate version.
 pub fn version() -> &'static str {
