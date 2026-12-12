@@ -102,6 +102,26 @@ pub fn page_rows_for(app: &App, cols: usize, rows: usize) -> usize {
     }
 }
 
+/// Full path of the highlighted directory or file (path line, window
+/// title).
+pub fn current_path(app: &App) -> String {
+    let tree = app.tree();
+    // Avoids App::cursor in the directory window, which builds the whole
+    // directory row list.
+    let file = match app.window() {
+        Window::File(_) => app.cursor().file,
+        _ => None,
+    };
+    let path = match file {
+        Some(r) => match tree.files(r.dir).get(r.idx) {
+            Some(e) => tree.path(r.dir).join(&e.name),
+            None => tree.path(r.dir),
+        },
+        None => tree.path(app.pane().dir),
+    };
+    display_name(path.as_os_str())
+}
+
 fn too_small(g: &mut Grid, pal: &Palette) {
     if g.rows == 0 {
         return;
@@ -233,17 +253,8 @@ impl Renderer<'_> {
             .put_str(1, 2, path_w, &keep_end(&path, path_w), self.pal.normal);
     }
 
-    /// Full path of the highlighted directory or file.
     fn current_path(&self) -> String {
-        let tree = self.app.tree();
-        let path = match self.current_file() {
-            Some(r) => match tree.files(r.dir).get(r.idx) {
-                Some(e) => tree.path(r.dir).join(&e.name),
-                None => tree.path(r.dir),
-            },
-            None => tree.path(self.app.pane().dir),
-        };
-        display_name(path.as_os_str())
+        current_path(self.app)
     }
 
     fn frame(&mut self) {
