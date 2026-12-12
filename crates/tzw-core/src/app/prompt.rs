@@ -34,6 +34,42 @@ pub enum PromptKind {
     Sort { ascending: bool },
     /// Q: Y or Q confirms.
     QuitConfirm,
+    /// Copy/Move "To:" destination input (3.1.1 to 3.1.3).
+    OpDest,
+    /// "Directory does not exist.  Make new path?" Y / N.
+    MakePath,
+    /// Alt-Copy/Move "Source: Paths are (full/current/relative)" (3.1.3)
+    /// with the choice shown.
+    SourcePaths { mode: PathMode },
+    /// Ctrl/Alt-Copy/Move "Automatically replace existing files?" (3.1.2).
+    ReplaceMenu,
+    /// Single-file Copy/Move "File exists, replace?" Y / N (3.1.1).
+    FileExists,
+    /// Single-file Copy into the file itself: "Rename Seq" or Esc (3.1.1).
+    IntoItself,
+    /// Delete / Ctrl-Delete confirmation, Y / N.
+    DeleteConfirm,
+    /// Rename / Ctrl-Rename input: rename mask or `"old"new"O` (3.3).
+    Rename,
+}
+
+/// Alt-Copy/Move source path mode (manual 3.1.3).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PathMode {
+    Full,
+    Current,
+    Relative,
+}
+
+impl PathMode {
+    /// The next mode for the P key (full, current, relative, full, ...).
+    pub fn next(self) -> PathMode {
+        match self {
+            PathMode::Full => PathMode::Current,
+            PathMode::Current => PathMode::Relative,
+            PathMode::Relative => PathMode::Full,
+        }
+    }
 }
 
 /// An open prompt or menu. Menus have an unused, empty `line`.
@@ -41,20 +77,49 @@ pub enum PromptKind {
 pub struct Prompt {
     pub kind: PromptKind,
     pub line: InputLine,
+    /// Prompt-specific text (the file name, the number of tagged files, the
+    /// existing target); part of [`Prompt::label`] for the file operation
+    /// prompts, empty otherwise.
+    pub info: String,
 }
 
 impl Prompt {
-    /// Short label for the prompt line.
-    pub fn label(&self) -> &'static str {
+    /// Label for the prompt line.
+    pub fn label(&self) -> String {
         match self.kind {
-            PromptKind::Filter => "Filter:",
-            PromptKind::Treespec { .. } => "Treespec:",
-            PromptKind::SpellSearch => "Spell search:",
-            PromptKind::Invert { .. } => "Invert: Tags  Filespec",
-            PromptKind::TagMenu { tag: true } => "Tag: Up  Down",
-            PromptKind::TagMenu { tag: false } => "Untag: Up  Down",
-            PromptKind::Sort { .. } => "Sort: Name  Ext  Date  Size  Path  Order",
-            PromptKind::QuitConfirm => "Quit TZreeWin? (Y/N)",
+            PromptKind::Filter => "Filter:".into(),
+            PromptKind::Treespec { .. } => "Treespec:".into(),
+            PromptKind::SpellSearch => "Spell search:".into(),
+            PromptKind::Invert { .. } => "Invert: Tags  Filespec".into(),
+            PromptKind::TagMenu { tag: true } => "Tag: Up  Down".into(),
+            PromptKind::TagMenu { tag: false } => "Untag: Up  Down".into(),
+            PromptKind::Sort { .. } => "Sort: Name  Ext  Date  Size  Path  Order".into(),
+            PromptKind::QuitConfirm => "Quit TZreeWin? (Y/N)".into(),
+            PromptKind::OpDest | PromptKind::Rename | PromptKind::DeleteConfirm => {
+                self.info.clone()
+            }
+            PromptKind::MakePath => {
+                format!(
+                    "Directory does not exist: {}  Make new path? (Y/N)",
+                    self.info
+                )
+            }
+            PromptKind::SourcePaths { mode } => {
+                let m = match mode {
+                    PathMode::Full => "FULL / current / relative",
+                    PathMode::Current => "full / CURRENT / relative",
+                    PathMode::Relative => "full / current / RELATIVE",
+                };
+                format!("Source: Paths are ({m})")
+            }
+            PromptKind::ReplaceMenu => {
+                "Automatically replace existing files?  Yes  No  Diff  Older  neVer  Rename seq"
+                    .into()
+            }
+            PromptKind::FileExists => format!("File exists: {}  Replace? (Y/N)", self.info),
+            PromptKind::IntoItself => {
+                format!("Cannot copy {} into itself.  Rename seq  Esc", self.info)
+            }
         }
     }
 
@@ -62,7 +127,11 @@ impl Prompt {
     pub fn is_text(&self) -> bool {
         matches!(
             self.kind,
-            PromptKind::Filter | PromptKind::Treespec { .. } | PromptKind::SpellSearch
+            PromptKind::Filter
+                | PromptKind::Treespec { .. }
+                | PromptKind::SpellSearch
+                | PromptKind::OpDest
+                | PromptKind::Rename
         )
     }
 }
@@ -76,7 +145,7 @@ pub(super) fn plain_char(k: Key) -> Option<char> {
 }
 
 /// Lower-case menu letter of a key.
-fn menu_char(k: Key) -> Option<char> {
+pub(super) fn menu_char(k: Key) -> Option<char> {
     plain_char(k).and_then(|c| c.to_lowercase().next())
 }
 
@@ -152,9 +221,14 @@ fn spell_match(pattern: &str, name: &str) -> bool {
 
 impl App {
     pub(super) fn open(&mut self, kind: PromptKind, text: &str) {
+        self.open_info(kind, text, String::new());
+    }
+
+    /// Opens a prompt with [`Prompt::info`].
+    pub(super) fn open_info(&mut self, kind: PromptKind, text: &str, info: String) {
         let mut line = InputLine::default();
         line.set(text);
-        self.pane.prompt = Some(Prompt { kind, line });
+        self.pane.prompt = Some(Prompt { kind, line, info });
     }
 
     pub(super) fn close_prompt(&mut self) {
@@ -198,6 +272,14 @@ impl App {
                     _ => redraw(),
                 }
             }
+            PromptKind::OpDest => self.dest_key(k),
+            PromptKind::MakePath => self.make_path_key(k),
+            PromptKind::SourcePaths { mode } => self.source_paths_key(k, mode),
+            PromptKind::ReplaceMenu => self.replace_key(k),
+            PromptKind::FileExists => self.file_exists_key(k),
+            PromptKind::IntoItself => self.itself_key(k),
+            PromptKind::DeleteConfirm => self.delete_key(k),
+            PromptKind::Rename => self.rename_key(k),
         }
     }
 

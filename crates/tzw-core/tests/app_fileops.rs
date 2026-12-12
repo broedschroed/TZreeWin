@@ -1,0 +1,884 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+//! Copy, Move, Delete and Rename driven through the App's keys (manual 2.5,
+//! 2.6, 2.7, 3.1.1 to 3.1.3, 3.3): prompts, the resulting
+//! `Effect::StartOp` requests, and `App::finish_job`.
+
+use std::fs;
+use std::path::{Path, PathBuf};
+
+use tzw_core::app::{run_request, App, Effect, OpRequest, PromptKind, RenameSpec};
+use tzw_core::keys::{Key, KeyCode, Mods};
+use tzw_core::ops::{Conflict, DestLayout, OpKind, OpPlan};
+use tzw_core::tree::{log_dir, CancelToken, DirId, LogOptions, Tree};
+use tzw_core::view::FileRef;
+
+// ---------------------------------------------------------------------------
+// Helpers
+// ---------------------------------------------------------------------------
+
+/// `C-x` Ctrl, `A-x` Alt, `S-x` Shift, named keys or a single character.
+fn key(tok: &str) -> Key {
+    let mut mods = Mods::default();
+    let mut rest = tok;
+    loop {
+        if rest.len() > 2 && rest.starts_with("C-") {
+            mods.ctrl = true;
+        } else if rest.len() > 2 && rest.starts_with("A-") {
+            mods.alt = true;
+        } else if rest.len() > 2 && rest.starts_with("S-") {
+            mods.shift = true;
+        } else {
+            break;
+        }
+        rest = &rest[2..];
+    }
+    let code = match rest {
+        "Up" => KeyCode::Up,
+        "Down" => KeyCode::Down,
+        "End" => KeyCode::End,
+        "Enter" => KeyCode::Enter,
+        "Esc" => KeyCode::Esc,
+        "Tab" => KeyCode::Tab,
+        "Backspace" => KeyCode::Backspace,
+        "Delete" => KeyCode::Delete,
+        "F3" => KeyCode::F(3),
+        c if c.chars().count() == 1 => KeyCode::Char(c.chars().next().unwrap()),
+        other => panic!("unknown key token {other:?}"),
+    };
+    Key { code, mods }
+}
+
+fn press(app: &mut App, seq: &str) -> Vec<Effect> {
+    seq.split_whitespace()
+        .flat_map(|t| app.handle_key(key(t)))
+        .collect()
+}
+
+/// Replaces the open input line with `text` (Ctrl-Backspace, then types).
+fn set_line(app: &mut App, text: &str) -> Vec<Effect> {
+    let mut fx = app.handle_key(key("C-Backspace"));
+    for c in text.chars() {
+        fx.extend(app.handle_key(Key::char(c)));
+    }
+    fx
+}
+
+fn logged(root: &Path) -> Tree {
+    let mut tree = Tree::new(root.to_path_buf());
+    let r = tree.root();
+    log_dir(
+        &mut tree,
+        r,
+        true,
+        &LogOptions::default(),
+        &CancelToken::default(),
+        &mut |_| {},
+    )
+    .unwrap();
+    tree
+}
+
+/// root: a.txt b.txt c.bin, root/x: d.txt, root/dst: (empty)
+/// Directory rows: root, dst, x. The App starts in the Normal File Window
+/// of the root with `a.txt` highlighted.
+fn sample() -> (tempfile::TempDir, App) {
+    let t = tempfile::tempdir().unwrap();
+    let p = t.path();
+    fs::create_dir_all(p.join("x")).unwrap();
+    fs::create_dir_all(p.join("dst")).unwrap();
+    for n in ["a.txt", "b.txt", "c.bin", "x/d.txt"] {
+        fs::write(p.join(n), n).unwrap();
+    }
+    let mut app = App::new(logged(p));
+    press(&mut app, "Enter");
+    (t, app)
+}
+
+fn root_path(app: &App) -> PathBuf {
+    app.tree().path(app.tree().root())
+}
+
+/// File reference of `name` in the root directory.
+fn fref(app: &App, name: &str) -> FileRef {
+    let root = app.tree().root();
+    let idx = app
+        .tree()
+        .files(root)
+        .iter()
+        .position(|f| f.name == name)
+        .unwrap_or_else(|| panic!("{name} not in the root"));
+    FileRef { dir: root, idx }
+}
+
+fn dir_id(app: &App, name: &str) -> DirId {
+    let root = app.tree().root();
+    *app.tree()
+        .children(root)
+        .iter()
+        .find(|d| app.tree().dir_name(**d) == name)
+        .unwrap()
+}
+
+fn start_op(fx: &[Effect]) -> Option<&OpRequest> {
+    fx.iter().find_map(|e| match e {
+        Effect::StartOp(r) => Some(r),
+        _ => None,
+    })
+}
+
+fn no_start_op(fx: &[Effect]) {
+    assert!(start_op(fx).is_none(), "unexpected StartOp in {fx:?}");
+}
+
+fn prompt_kind(app: &App) -> Option<PromptKind> {
+    app.prompt().map(|p| p.kind)
+}
+
+fn line(app: &App) -> String {
+    app.input().expect("text prompt open").1.text.clone()
+}
+
+fn label(app: &App) -> String {
+    app.prompt().expect("prompt open").label()
+}
+
+fn tagged(app: &App) -> Vec<String> {
+    let root = app.tree().root();
+    app.tree()
+        .files(root)
+        .iter()
+        .filter(|f| f.tagged)
+        .map(|f| f.name.to_string_lossy().into_owned())
+        .collect()
+}
+
+fn names_in(dir: &Path) -> Vec<String> {
+    let mut v: Vec<String> = fs::read_dir(dir)
+        .unwrap()
+        .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+        .collect();
+    v.sort();
+    v
+}
+
+fn plan(
+    kind: OpKind,
+    items: Vec<FileRef>,
+    dest: PathBuf,
+    layout: DestLayout,
+    c: Conflict,
+) -> OpRequest {
+    OpRequest::Files(OpPlan {
+        kind,
+        items,
+        dest,
+        layout,
+        conflict: c,
+    })
+}
+
+// ---------------------------------------------------------------------------
+// Copy / Move, single file (3.1.1)
+// ---------------------------------------------------------------------------
+
+#[test]
+fn copy_opens_the_destination_prompt_with_the_current_directory() {
+    let (_t, mut app) = sample();
+    let fx = press(&mut app, "c");
+    no_start_op(&fx);
+    assert_eq!(prompt_kind(&app), Some(PromptKind::OpDest));
+    assert_eq!(line(&app), root_path(&app).display().to_string());
+    assert!(label(&app).contains("a.txt"), "{}", label(&app));
+    assert!(label(&app).starts_with("Copy"), "{}", label(&app));
+}
+
+#[test]
+fn esc_at_the_destination_prompt_cancels_without_effect() {
+    let (t, mut app) = sample();
+    press(&mut app, "t Up");
+    let fx = press(&mut app, "c");
+    no_start_op(&fx);
+    let fx = press(&mut app, "Esc");
+    no_start_op(&fx);
+    assert!(app.prompt().is_none());
+    assert_eq!(tagged(&app), vec!["a.txt"]);
+    assert_eq!(names_in(&t.path().join("dst")), Vec::<String>::new());
+    // The next key works normally again (Esc closed only the prompt).
+    assert!(matches!(app.window(), tzw_core::keys::Window::File(_)));
+}
+
+#[test]
+fn copy_to_an_existing_directory_starts_the_operation() {
+    let (t, mut app) = sample();
+    let dst = t.path().join("dst");
+    press(&mut app, "c");
+    set_line(&mut app, &dst.display().to_string());
+    let fx = press(&mut app, "Enter");
+    let a = fref(&app, "a.txt");
+    assert_eq!(
+        start_op(&fx),
+        Some(&plan(
+            OpKind::Copy,
+            vec![a],
+            dst.clone(),
+            DestLayout::Flat,
+            Conflict::Ask
+        ))
+    );
+    assert!(app.prompt().is_none());
+    // Nothing happened on disk: the session runs the request.
+    assert_eq!(names_in(&dst), Vec::<String>::new());
+}
+
+#[test]
+fn relative_destination_is_resolved_against_the_current_directory() {
+    let (t, mut app) = sample();
+    press(&mut app, "Down m");
+    assert!(label(&app).starts_with("Move"), "{}", label(&app));
+    set_line(&mut app, "dst");
+    let fx = press(&mut app, "Enter");
+    let b = fref(&app, "b.txt");
+    assert_eq!(
+        start_op(&fx),
+        Some(&plan(
+            OpKind::Move,
+            vec![b],
+            t.path().join("dst"),
+            DestLayout::Flat,
+            Conflict::Ask
+        ))
+    );
+}
+
+#[test]
+fn missing_destination_asks_to_make_the_new_path() {
+    let (t, mut app) = sample();
+    let new = t.path().join("new/deep");
+    press(&mut app, "c");
+    set_line(&mut app, &new.display().to_string());
+    let fx = press(&mut app, "Enter");
+    no_start_op(&fx);
+    assert_eq!(prompt_kind(&app), Some(PromptKind::MakePath));
+    // N cancels the whole command.
+    let fx = press(&mut app, "n");
+    no_start_op(&fx);
+    assert!(app.prompt().is_none());
+    // Y goes on.
+    press(&mut app, "c");
+    set_line(&mut app, &new.display().to_string());
+    press(&mut app, "Enter");
+    let fx = press(&mut app, "y");
+    let a = fref(&app, "a.txt");
+    assert_eq!(
+        start_op(&fx),
+        Some(&plan(
+            OpKind::Copy,
+            vec![a],
+            new.clone(),
+            DestLayout::Flat,
+            Conflict::Ask
+        ))
+    );
+    assert!(
+        !new.exists(),
+        "the path is created by the operation, not the prompt"
+    );
+}
+
+#[test]
+fn existing_target_file_asks_to_replace() {
+    let (t, mut app) = sample();
+    let dst = t.path().join("dst");
+    fs::write(dst.join("a.txt"), "old").unwrap();
+    press(&mut app, "c");
+    set_line(&mut app, &dst.display().to_string());
+    let fx = press(&mut app, "Enter");
+    no_start_op(&fx);
+    assert_eq!(prompt_kind(&app), Some(PromptKind::FileExists));
+    let fx = press(&mut app, "n");
+    no_start_op(&fx);
+    assert!(app.prompt().is_none());
+    press(&mut app, "c");
+    set_line(&mut app, &dst.display().to_string());
+    press(&mut app, "Enter");
+    let fx = press(&mut app, "y");
+    let a = fref(&app, "a.txt");
+    assert_eq!(
+        start_op(&fx),
+        Some(&plan(
+            OpKind::Copy,
+            vec![a],
+            dst,
+            DestLayout::Flat,
+            Conflict::Overwrite
+        ))
+    );
+}
+
+#[test]
+fn copy_into_itself_offers_rename_seq_and_move_refuses() {
+    let (t, mut app) = sample();
+    let root = t.path().to_path_buf();
+    press(&mut app, "c");
+    let fx = press(&mut app, "Enter"); // default: the current directory
+    no_start_op(&fx);
+    assert_eq!(prompt_kind(&app), Some(PromptKind::IntoItself));
+    let fx = press(&mut app, "r");
+    let a = fref(&app, "a.txt");
+    assert_eq!(
+        start_op(&fx),
+        Some(&plan(
+            OpKind::Copy,
+            vec![a],
+            root.clone(),
+            DestLayout::Flat,
+            Conflict::Rename
+        ))
+    );
+
+    press(&mut app, "m");
+    let fx = press(&mut app, "Enter");
+    no_start_op(&fx);
+    assert!(app.prompt().is_none());
+    assert!(
+        app.message().unwrap_or("").contains("into itself"),
+        "{:?}",
+        app.message()
+    );
+}
+
+#[test]
+fn destination_history_and_previous_destination_default() {
+    let (t, mut app) = sample();
+    let dst = t.path().join("dst");
+    press(&mut app, "c");
+    set_line(&mut app, &dst.display().to_string());
+    press(&mut app, "Enter");
+    // The next Copy defaults to the previous destination (2.1.2).
+    press(&mut app, "c");
+    assert_eq!(line(&app), dst.display().to_string());
+    // Tab: the current directory.
+    press(&mut app, "Tab");
+    assert_eq!(line(&app), root_path(&app).display().to_string());
+    // F3: the most recent history entry.
+    press(&mut app, "F3");
+    assert_eq!(line(&app), dst.display().to_string());
+    press(&mut app, "Esc");
+}
+
+// ---------------------------------------------------------------------------
+// Ctrl-Copy/Move (3.1.2)
+// ---------------------------------------------------------------------------
+
+#[test]
+fn ctrl_copy_takes_all_tagged_files_matching_the_filter() {
+    let (t, mut app) = sample();
+    let dst = t.path().join("dst");
+    // Tag everything, then narrow the filter: c.bin stays tagged but does
+    // not match.
+    press(&mut app, "C-t f");
+    for c in "*.txt".chars() {
+        app.handle_key(Key::char(c));
+    }
+    press(&mut app, "Enter");
+    let fx = press(&mut app, "C-c");
+    no_start_op(&fx);
+    assert_eq!(prompt_kind(&app), Some(PromptKind::OpDest));
+    set_line(&mut app, &dst.display().to_string());
+    let fx = press(&mut app, "Enter");
+    no_start_op(&fx);
+    assert_eq!(prompt_kind(&app), Some(PromptKind::ReplaceMenu));
+    let fx = press(&mut app, "v");
+    let items = vec![fref(&app, "a.txt"), fref(&app, "b.txt")];
+    assert_eq!(
+        start_op(&fx),
+        Some(&plan(
+            OpKind::Copy,
+            items,
+            dst,
+            DestLayout::Flat,
+            Conflict::Skip
+        ))
+    );
+}
+
+#[test]
+fn replace_menu_choices() {
+    let cases = [
+        ("Enter", Conflict::Ask),
+        ("n", Conflict::Ask),
+        ("y", Conflict::Overwrite),
+        ("d", Conflict::Diff),
+        ("o", Conflict::Newer),
+        ("v", Conflict::Skip),
+        ("r", Conflict::Rename),
+    ];
+    for (k, want) in cases {
+        let (t, mut app) = sample();
+        let dst = t.path().join("dst");
+        press(&mut app, "t");
+        press(&mut app, "C-m");
+        set_line(&mut app, &dst.display().to_string());
+        press(&mut app, "Enter");
+        let fx = press(&mut app, k);
+        let a = fref(&app, "a.txt");
+        assert_eq!(
+            start_op(&fx),
+            Some(&plan(OpKind::Move, vec![a], dst, DestLayout::Flat, want)),
+            "key {k}"
+        );
+    }
+    // Esc cancels the whole command; other keys beep.
+    let (t, mut app) = sample();
+    press(&mut app, "t C-c");
+    set_line(&mut app, &t.path().join("dst").display().to_string());
+    press(&mut app, "Enter");
+    assert_eq!(press(&mut app, "z"), vec![Effect::Beep]);
+    let fx = press(&mut app, "Esc");
+    no_start_op(&fx);
+    assert!(app.prompt().is_none());
+    assert_eq!(tagged(&app), vec!["a.txt"]);
+}
+
+#[test]
+fn ctrl_commands_without_tagged_files_beep() {
+    let (_t, mut app) = sample();
+    for k in ["C-c", "C-m", "A-c", "A-m", "C-d", "C-Delete", "C-r"] {
+        let fx = press(&mut app, k);
+        assert_eq!(fx, vec![Effect::Beep], "{k}");
+        assert!(app.prompt().is_none(), "{k}");
+        assert!(
+            app.message().unwrap_or("").contains("No tagged files"),
+            "{k}"
+        );
+    }
+}
+
+#[test]
+fn file_commands_are_not_bound_in_the_directory_window() {
+    let (_t, mut app) = sample();
+    press(&mut app, "Esc");
+    for k in ["c", "m", "d", "r", "C-c", "Delete"] {
+        let fx = press(&mut app, k);
+        no_start_op(&fx);
+        assert!(app.prompt().is_none(), "{k}");
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Alt-Copy/Move (3.1.3)
+// ---------------------------------------------------------------------------
+
+#[test]
+fn alt_copy_asks_for_the_source_path_mode() {
+    type Layout = fn(DirId) -> DestLayout;
+    let cases: [(&str, Layout); 5] = [
+        ("Enter", |_| DestLayout::KeepFull),
+        ("f", |_| DestLayout::KeepFull),
+        ("c", DestLayout::KeepCurrent),
+        ("r", DestLayout::KeepRelative),
+        ("p Enter", DestLayout::KeepCurrent),
+    ];
+    for (keys, want) in cases {
+        let (_t, mut app) = sample();
+        let out = tempfile::tempdir().unwrap();
+        press(&mut app, "t");
+        press(&mut app, "A-c");
+        set_line(&mut app, &out.path().display().to_string());
+        let fx = press(&mut app, "Enter");
+        no_start_op(&fx);
+        assert_eq!(
+            prompt_kind(&app).map(|k| matches!(k, PromptKind::SourcePaths { .. })),
+            Some(true)
+        );
+        press(&mut app, keys);
+        assert_eq!(prompt_kind(&app), Some(PromptKind::ReplaceMenu), "{keys}");
+        let fx = press(&mut app, "Enter");
+        let root = app.tree().root();
+        let a = fref(&app, "a.txt");
+        assert_eq!(
+            start_op(&fx),
+            Some(&plan(
+                OpKind::Copy,
+                vec![a],
+                out.path().to_path_buf(),
+                want(root),
+                Conflict::Ask
+            )),
+            "{keys}"
+        );
+    }
+}
+
+#[test]
+fn source_path_choice_p_cycles_full_current_relative() {
+    let (_t, mut app) = sample();
+    let out = tempfile::tempdir().unwrap();
+    press(&mut app, "t A-m");
+    set_line(&mut app, &out.path().display().to_string());
+    press(&mut app, "Enter");
+    assert!(label(&app).contains("FULL"), "{}", label(&app));
+    press(&mut app, "p");
+    assert!(label(&app).contains("CURRENT"), "{}", label(&app));
+    press(&mut app, "p");
+    assert!(label(&app).contains("RELATIVE"), "{}", label(&app));
+    press(&mut app, "p");
+    assert!(label(&app).contains("FULL"), "{}", label(&app));
+    press(&mut app, "Esc");
+    assert!(app.prompt().is_none());
+}
+
+#[test]
+fn alt_copy_from_showall_always_keeps_full_paths() {
+    let (_t, mut app) = sample();
+    let out = tempfile::tempdir().unwrap();
+    press(&mut app, "Esc s");
+    // Showall lists a.txt b.txt c.bin d.txt (sorted by name); tag d.txt.
+    press(&mut app, "End t");
+    press(&mut app, "A-c");
+    set_line(&mut app, &out.path().display().to_string());
+    press(&mut app, "Enter");
+    assert_eq!(prompt_kind(&app), Some(PromptKind::ReplaceMenu));
+    let fx = press(&mut app, "Enter");
+    let x = dir_id(&app, "x");
+    assert_eq!(
+        start_op(&fx),
+        Some(&plan(
+            OpKind::Copy,
+            vec![FileRef { dir: x, idx: 0 }],
+            out.path().to_path_buf(),
+            DestLayout::KeepFull,
+            Conflict::Ask
+        ))
+    );
+}
+
+// ---------------------------------------------------------------------------
+// Validation errors
+// ---------------------------------------------------------------------------
+
+#[test]
+fn destination_that_is_a_file_gives_a_message_and_keeps_the_tags() {
+    let (t, mut app) = sample();
+    press(&mut app, "t C-c");
+    set_line(&mut app, &t.path().join("b.txt").display().to_string());
+    let fx = press(&mut app, "Enter");
+    no_start_op(&fx);
+    assert!(app.prompt().is_none());
+    assert!(
+        app.message().unwrap_or("").contains("not a directory"),
+        "{:?}",
+        app.message()
+    );
+    assert_eq!(tagged(&app), vec!["a.txt"]);
+}
+
+#[test]
+fn structure_copy_into_the_source_branch_gives_a_message() {
+    let (t, mut app) = sample();
+    press(&mut app, "t A-c");
+    set_line(&mut app, &t.path().join("dst").display().to_string());
+    press(&mut app, "Enter");
+    // Checked right after the path mode, before the replace menu.
+    let fx = press(&mut app, "r");
+    no_start_op(&fx);
+    assert!(app.prompt().is_none());
+    assert!(
+        app.message().unwrap_or("").contains("inside the source"),
+        "{:?}",
+        app.message()
+    );
+    assert_eq!(tagged(&app), vec!["a.txt"]);
+}
+
+// ---------------------------------------------------------------------------
+// Delete
+// ---------------------------------------------------------------------------
+
+#[test]
+fn delete_needs_a_confirmation() {
+    let (t, mut app) = sample();
+    for k in ["d", "Delete"] {
+        let fx = press(&mut app, k);
+        no_start_op(&fx);
+        assert_eq!(prompt_kind(&app), Some(PromptKind::DeleteConfirm), "{k}");
+        assert!(label(&app).contains("a.txt"), "{}", label(&app));
+        let fx = press(&mut app, "n");
+        no_start_op(&fx);
+        assert!(app.prompt().is_none());
+        press(&mut app, k);
+        let fx = press(&mut app, "Esc");
+        no_start_op(&fx);
+        assert!(app.prompt().is_none());
+    }
+    assert!(t.path().join("a.txt").exists());
+    press(&mut app, "d");
+    let fx = press(&mut app, "y");
+    let a = fref(&app, "a.txt");
+    assert_eq!(
+        start_op(&fx),
+        Some(&plan(
+            OpKind::Delete,
+            vec![a],
+            PathBuf::new(),
+            DestLayout::Flat,
+            Conflict::Ask
+        ))
+    );
+    assert!(
+        t.path().join("a.txt").exists(),
+        "deleted only by the session"
+    );
+}
+
+#[test]
+fn ctrl_delete_confirms_the_number_of_tagged_files() {
+    let (_t, mut app) = sample();
+    press(&mut app, "t t");
+    for k in ["C-d", "C-Delete"] {
+        press(&mut app, k);
+        assert_eq!(prompt_kind(&app), Some(PromptKind::DeleteConfirm));
+        assert!(label(&app).contains('2'), "{}", label(&app));
+        // Other keys beep and keep the confirmation open.
+        assert_eq!(press(&mut app, "x"), vec![Effect::Beep]);
+        assert_eq!(prompt_kind(&app), Some(PromptKind::DeleteConfirm));
+        let fx = press(&mut app, "y");
+        let items = vec![fref(&app, "a.txt"), fref(&app, "b.txt")];
+        assert_eq!(
+            start_op(&fx),
+            Some(&plan(
+                OpKind::Delete,
+                items,
+                PathBuf::new(),
+                DestLayout::Flat,
+                Conflict::Ask
+            ))
+        );
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Rename (3.3)
+// ---------------------------------------------------------------------------
+
+#[test]
+fn rename_prompt_is_prefilled_and_produces_a_mask_request() {
+    let (_t, mut app) = sample();
+    press(&mut app, "r");
+    assert_eq!(prompt_kind(&app), Some(PromptKind::Rename));
+    assert_eq!(line(&app), "a.txt");
+    set_line(&mut app, "z.txt");
+    let fx = press(&mut app, "Enter");
+    let a = fref(&app, "a.txt");
+    assert_eq!(
+        start_op(&fx),
+        Some(&OpRequest::Rename {
+            items: vec![a],
+            spec: RenameSpec::Mask("z.txt".into())
+        })
+    );
+}
+
+#[test]
+fn rename_with_unchanged_name_does_nothing() {
+    let (_t, mut app) = sample();
+    press(&mut app, "r");
+    let fx = press(&mut app, "Enter");
+    no_start_op(&fx);
+    assert!(app.prompt().is_none());
+}
+
+#[test]
+fn ctrl_rename_find_and_replace() {
+    let (_t, mut app) = sample();
+    press(&mut app, "t t C-r");
+    assert_eq!(prompt_kind(&app), Some(PromptKind::Rename));
+    assert_eq!(line(&app), "");
+    set_line(&mut app, "\"txt\"md\"EU");
+    let fx = press(&mut app, "Enter");
+    let items = vec![fref(&app, "a.txt"), fref(&app, "b.txt")];
+    assert_eq!(
+        start_op(&fx),
+        Some(&OpRequest::Rename {
+            items,
+            spec: RenameSpec::FindReplace {
+                find: "txt".into(),
+                replace: "md".into(),
+                ops: "EU".into()
+            }
+        })
+    );
+}
+
+#[test]
+fn invalid_rename_input_keeps_the_prompt_open() {
+    let (_t, mut app) = sample();
+    press(&mut app, "t C-r");
+    for bad in ["**.txt", "\"a\"b", "a:1:", ""] {
+        set_line(&mut app, bad);
+        let fx = press(&mut app, "Enter");
+        no_start_op(&fx);
+        assert!(fx.contains(&Effect::Beep), "{bad}: {fx:?}");
+        assert_eq!(prompt_kind(&app), Some(PromptKind::Rename), "{bad}");
+    }
+    press(&mut app, "Esc");
+    assert!(app.prompt().is_none());
+}
+
+#[test]
+fn rename_spec_parsing_and_applying() {
+    use std::ffi::OsStr;
+    assert_eq!(
+        RenameSpec::parse("*.bak"),
+        Ok(RenameSpec::Mask("*.bak".into()))
+    );
+    assert_eq!(
+        RenameSpec::parse("\"a\"\""),
+        Ok(RenameSpec::FindReplace {
+            find: "a".into(),
+            replace: String::new(),
+            ops: String::new()
+        })
+    );
+    assert!(RenameSpec::parse("\"a\"b\"c\"").is_err());
+    assert!(RenameSpec::parse("*1*.*").is_err());
+    assert!(
+        RenameSpec::parse("\"a\"b\"Q").is_err(),
+        "unknown operation code"
+    );
+    let m = RenameSpec::Mask("*.bak".into());
+    assert_eq!(m.apply(OsStr::new("x.txt")), "x.bak");
+    let fr = RenameSpec::parse("\"\"\"U").unwrap();
+    assert_eq!(fr.apply(OsStr::new("abc.txt")), "ABC.txt");
+}
+
+// ---------------------------------------------------------------------------
+// Running a request and finishing the job
+// ---------------------------------------------------------------------------
+
+/// Runs what the key sequence produced like the session does.
+fn run_job(app: &mut App, req: &OpRequest) {
+    let mut tree = app.take_tree_for_job(req);
+    assert!(app.is_busy());
+    let report = run_request(&mut tree, req, &CancelToken::default(), &mut |_| {});
+    app.finish_job(tree, &report, false);
+    assert!(!app.is_busy());
+}
+
+#[test]
+fn finish_job_keeps_conflicts_tagged_and_reports() {
+    let (t, mut app) = sample();
+    let dst = t.path().join("dst");
+    fs::write(dst.join("a.txt"), "old").unwrap();
+    press(&mut app, "t t C-c");
+    set_line(&mut app, &dst.display().to_string());
+    press(&mut app, "Enter");
+    let fx = press(&mut app, "n");
+    let req = start_op(&fx).unwrap().clone();
+    run_job(&mut app, &req);
+    assert_eq!(fs::read_to_string(dst.join("a.txt")).unwrap(), "old");
+    assert_eq!(fs::read_to_string(dst.join("b.txt")).unwrap(), "b.txt");
+    assert_eq!(tagged(&app), vec!["a.txt"], "the conflict stays tagged");
+    let msg = app.message().unwrap_or("").to_string();
+    assert!(msg.starts_with("1 copied, 1 conflict"), "{msg}");
+}
+
+#[test]
+fn finish_job_after_move_refreshes_the_list_and_keeps_a_sensible_highlight() {
+    let (t, mut app) = sample();
+    let dst = t.path().join("dst");
+    // Highlight b.txt and move it.
+    press(&mut app, "Down m");
+    set_line(&mut app, &dst.display().to_string());
+    let fx = press(&mut app, "Enter");
+    let req = start_op(&fx).unwrap().clone();
+    run_job(&mut app, &req);
+    assert!(dst.join("b.txt").exists());
+    let names: Vec<String> = app
+        .visible_files()
+        .iter()
+        .map(|r| {
+            app.tree().files(r.dir)[r.idx]
+                .name
+                .to_string_lossy()
+                .into_owned()
+        })
+        .collect();
+    assert_eq!(names, vec!["a.txt", "c.bin"]);
+    // The highlight moves to the file after the moved one.
+    let cur = app.cursor().file.unwrap();
+    assert_eq!(app.tree().files(cur.dir)[cur.idx].name, "c.bin");
+    assert_eq!(app.message(), Some("1 moved"));
+}
+
+#[test]
+fn finish_job_after_delete_and_failure_message() {
+    let (t, mut app) = sample();
+    press(&mut app, "t t C-d");
+    let fx = press(&mut app, "y");
+    let req = start_op(&fx).unwrap().clone();
+    // b.txt vanishes behind the App's back: that file fails.
+    fs::remove_file(t.path().join("b.txt")).unwrap();
+    run_job(&mut app, &req);
+    assert!(!t.path().join("a.txt").exists());
+    assert_eq!(tagged(&app), vec!["b.txt"], "the failed file stays tagged");
+    let msg = app.message().unwrap_or("").to_string();
+    assert!(msg.starts_with("1 deleted, 1 failed"), "{msg}");
+    assert!(msg.contains("b.txt"), "{msg}");
+}
+
+#[test]
+fn finish_job_after_rename_highlights_the_renamed_file() {
+    let (t, mut app) = sample();
+    press(&mut app, "r");
+    set_line(&mut app, "zz.txt");
+    let fx = press(&mut app, "Enter");
+    let req = start_op(&fx).unwrap().clone();
+    run_job(&mut app, &req);
+    assert!(t.path().join("zz.txt").exists());
+    let cur = app.cursor().file.unwrap();
+    assert_eq!(app.tree().files(cur.dir)[cur.idx].name, "zz.txt");
+    assert_eq!(app.message(), Some("1 renamed"));
+}
+
+#[test]
+fn cancelled_job_message_and_tags() {
+    let (_t, mut app) = sample();
+    press(&mut app, "t t C-d");
+    let fx = press(&mut app, "y");
+    let req = start_op(&fx).unwrap().clone();
+    let mut tree = app.take_tree_for_job(&req);
+    let cancel = CancelToken::default();
+    cancel.cancel();
+    let report = run_request(&mut tree, &req, &cancel, &mut |_| {});
+    app.finish_job(tree, &report, true);
+    assert_eq!(tagged(&app), vec!["a.txt", "b.txt"]);
+    let msg = app.message().unwrap_or("").to_string();
+    assert!(msg.starts_with("Aborted: 0 deleted"), "{msg}");
+}
+
+#[test]
+fn busy_app_only_accepts_quit() {
+    let (_t, mut app) = sample();
+    press(&mut app, "d");
+    let fx = press(&mut app, "y");
+    let req = start_op(&fx).unwrap().clone();
+    let tree = app.take_tree_for_job(&req);
+    // The placeholder must be safe for every getter the renderer uses.
+    let _ = app.stats();
+    let _ = app.scope_stats();
+    app.set_page_rows(10);
+    for k in ["Down", "t", "c", "Enter", "Esc", "f"] {
+        assert_eq!(press(&mut app, k), vec![Effect::Beep], "{k}");
+        assert!(app.prompt().is_none(), "{k}");
+        assert!(app.message().unwrap_or("").contains("in progress"), "{k}");
+    }
+    press(&mut app, "q");
+    assert_eq!(prompt_kind(&app), Some(PromptKind::QuitConfirm));
+    assert_eq!(press(&mut app, "n"), vec![Effect::Redraw]);
+    assert!(app.is_busy());
+    let report = tzw_core::ops::OpReport::default();
+    app.finish_job(tree, &report, false);
+    assert_eq!(app.visible_files().len(), 3);
+}

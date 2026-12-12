@@ -585,3 +585,20 @@ fn failed_unlink_after_link_keeps_the_only_link() {
     assert_eq!(rep.failed.len(), 1);
     assert_eq!(fs::read_to_string(t.path().join("A")).unwrap(), "A");
 }
+
+#[test]
+fn valid_ops_accepts_exactly_what_find_replace_ops_accepts() {
+    use tzw_core::rename::valid_ops;
+    for ok in ["", "N", "eu", "X C 3", "-2S", "BW", "i"] {
+        let ok = ok.replace(' ', "");
+        assert!(valid_ops(&ok), "{ok}");
+    }
+    for bad in ["Q", "NE", "IC", "LU", "-", "12", "--1"] {
+        assert!(!valid_ops(bad), "{bad}");
+        // Invalid codes leave the name unchanged in find_replace_ops.
+        assert_eq!(
+            tzw_core::rename::find_replace_ops(OsStr::new("abc"), "a", "x", bad),
+            "abc"
+        );
+    }
+}

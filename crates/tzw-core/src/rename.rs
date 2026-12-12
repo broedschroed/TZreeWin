@@ -429,6 +429,13 @@ pub fn find_replace(name: &OsStr, find: &str, repl: &str) -> OsString {
     find_replace_ops(name, find, repl, "")
 }
 
+/// True if `ops` is a valid set of find-and-replace operation codes for
+/// [`find_replace_ops`] (manual 3.3.2), so a caller can reject bad input
+/// instead of silently leaving names unchanged.
+pub fn valid_ops(ops: &str) -> bool {
+    parse_ops(ops).is_some()
+}
+
 /// Find-and-replace with operation codes (manual 3.3.2). Invalid codes
 /// (unknown letters, two name operators, ...) leave the name unchanged.
 pub fn find_replace_ops(name: &OsStr, find: &str, repl: &str, ops: &str) -> OsString {

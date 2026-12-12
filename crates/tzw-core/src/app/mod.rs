@@ -9,8 +9,10 @@
 //!
 //! Submodules: `nav` (highlight movement, spell search jumps), `tagging`
 //! (tags, Tags-Only), `prompt` (filter, spell search prompt and the one-key
-//! menus), `treespec` (Treespec navigation).
+//! menus), `treespec` (Treespec navigation), `fileops` (Copy, Move, Delete,
+//! Rename prompts, [`OpRequest`] and the busy state while one runs).
 
+mod fileops;
 mod nav;
 mod prompt;
 mod tagging;
@@ -23,15 +25,12 @@ use std::time::SystemTime;
 use crate::filter::{Date, Filter};
 use crate::input::{History, InputLine};
 use crate::keys::{Command, Key, KeyMap, Window};
+use crate::ops::OpKind;
 use crate::tree::{DirId, Tree};
 use crate::view::{collect_files, stats, stats_for, FileRef, Sort, SortKey, Stats, WindowKind};
 
-pub use prompt::{Prompt, PromptKind};
-
-/// Placeholder for a file operation request. Filled in by Task 8 (copy,
-/// move, delete); no key produces it yet.
-#[derive(Debug, Clone, PartialEq, Eq, Default)]
-pub struct OpRequest {}
+pub use fileops::{op_summary, run_request, OpRequest, RenameSpec};
+pub use prompt::{PathMode, Prompt, PromptKind};
 
 /// What the caller (GUI) has to do after a key.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -44,7 +43,8 @@ pub enum Effect {
     Beep,
     /// Log this directory and its whole branch (in the background).
     StartLog(DirId),
-    /// Run a file operation (Task 8).
+    /// Run a file operation (Copy, Move, Delete, Rename), see
+    /// [`run_request`], [`App::take_tree_for_job`] and [`App::finish_job`].
     StartOp(OpRequest),
     /// Open the viewer on this file (Task 12).
     OpenViewer(PathBuf),
@@ -93,6 +93,10 @@ pub struct Histories {
     pub filter: History,
     pub treespec: History,
     pub spell: History,
+    /// Copy/Move destinations.
+    pub dest: History,
+    /// Rename masks and find-and-replace strings.
+    pub rename: History,
 }
 
 /// Default number of visible rows until the GUI reports the real size.
@@ -121,6 +125,10 @@ pub struct App {
     /// Number of list rebuilds so far (test hook, see
     /// [`App::list_rebuilds`]).
     list_rebuilds: u64,
+    /// File operation command between its key and its request.
+    op_draft: Option<fileops::OpDraft>,
+    /// Set while the tree is out on a job (busy state).
+    job: Option<fileops::JobState>,
 }
 
 /// Everything [`Pane::files`] depends on. The tag generation only matters
@@ -174,6 +182,8 @@ impl App {
             stats_cache: RefCell::new(None),
             list_key: None,
             list_rebuilds: 0,
+            op_draft: None,
+            job: None,
         };
         app.refresh();
         app
@@ -232,6 +242,9 @@ impl App {
     /// Totals of [`App::visible_files`]. Entries made stale by a relog
     /// before the next [`App::refresh`] are skipped.
     pub fn stats(&self) -> Stats {
+        if self.is_busy() {
+            return Stats::default();
+        }
         let valid: Vec<FileRef> = self
             .pane
             .files
@@ -249,6 +262,9 @@ impl App {
     /// [`Tree::generation`]), the window kind, the directory or the filter
     /// changes, so repaints and scrolling cost nothing.
     pub fn scope_stats(&self) -> (Stats, Stats) {
+        if self.is_busy() {
+            return (Stats::default(), Stats::default());
+        }
         let kind = match self.pane.window {
             Window::File(k) => k,
             _ => WindowKind::Showall,
@@ -281,7 +297,7 @@ impl App {
     }
 
     /// Open text prompt: its label and input line.
-    pub fn input(&self) -> Option<(&'static str, &InputLine)> {
+    pub fn input(&self) -> Option<(String, &InputLine)> {
         self.pane
             .prompt
             .as_ref()
@@ -360,7 +376,9 @@ impl App {
     /// Number of visible rows of the active list (for paging and scrolling).
     pub fn set_page_rows(&mut self, rows: usize) {
         self.page_rows = rows.max(1);
-        self.ensure_visible();
+        if !self.is_busy() {
+            self.ensure_visible();
+        }
     }
 
     /// Brings the file list up to date (e.g. after the tree changed),
@@ -373,6 +391,9 @@ impl App {
     /// Otherwise this only clamps the highlight and the scroll offset, so it
     /// is cheap to call after every key.
     pub fn refresh(&mut self) {
+        if self.is_busy() {
+            return; // the tree is a placeholder
+        }
         let (kind, tags_only) = match self.pane.window {
             Window::File(k) => (k, self.pane.tags_only),
             _ => (WindowKind::Normal, false),
@@ -443,6 +464,9 @@ impl App {
 
     pub fn handle_key(&mut self, k: Key) -> Vec<Effect> {
         self.message = None;
+        if self.is_busy() {
+            return self.busy_key(k);
+        }
         if self.pane.prompt.is_some() {
             return self.prompt_key(k);
         }
@@ -494,6 +518,10 @@ impl App {
             Command::PreviousTreespec => self.previous_treespec(),
             Command::SpellSearch => self.open_spell(),
             Command::SpellJump(c) => self.spell_jump(c),
+            Command::Copy(scope) => self.copy_move(OpKind::Copy, scope),
+            Command::Move(scope) => self.copy_move(OpKind::Move, scope),
+            Command::Delete(tagged) => self.delete_cmd(tagged),
+            Command::Rename(tagged) => self.rename_cmd(tagged),
         }
     }
 

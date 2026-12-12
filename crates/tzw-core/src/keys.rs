@@ -200,6 +200,25 @@ pub enum Command {
     SpellSearch,
     /// Shift-letter or digit: jump to the next entry starting with it.
     SpellJump(char),
+    /// C / Ctrl-C / Alt-C in a file window (manual 3.1).
+    Copy(OpScope),
+    /// M / Ctrl-M / Alt-M in a file window (manual 3.1).
+    Move(OpScope),
+    /// D, Del / Ctrl-D, Ctrl-Del in a file window. `true` = tagged files.
+    Delete(bool),
+    /// R / Ctrl-R in a file window (manual 3.3). `true` = tagged files.
+    Rename(bool),
+}
+
+/// Which files a Copy or Move command works on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OpScope {
+    /// The highlighted file (plain key, manual 3.1.1).
+    One,
+    /// The tagged files into one directory (Ctrl, manual 3.1.2).
+    Tagged,
+    /// The tagged files keeping their directory structure (Alt, 3.1.3).
+    TaggedPaths,
 }
 
 /// Where a binding applies.
@@ -312,6 +331,18 @@ pub static BINDINGS: &[Binding] = &[
     b(Fw, Char('u'), A, Cmd::UntagMenu),
     b(Both, Char('s'), A, Cmd::SortMenu),
     b(Fw, Char('v'), NO, Cmd::View),
+    b(Fw, Char('c'), NO, Cmd::Copy(OpScope::One)),
+    b(Fw, Char('c'), C, Cmd::Copy(OpScope::Tagged)),
+    b(Fw, Char('c'), A, Cmd::Copy(OpScope::TaggedPaths)),
+    b(Fw, Char('m'), NO, Cmd::Move(OpScope::One)),
+    b(Fw, Char('m'), C, Cmd::Move(OpScope::Tagged)),
+    b(Fw, Char('m'), A, Cmd::Move(OpScope::TaggedPaths)),
+    b(Fw, Char('d'), NO, Cmd::Delete(false)),
+    b(Fw, Delete, NO, Cmd::Delete(false)),
+    b(Fw, Char('d'), C, Cmd::Delete(true)),
+    b(Fw, Delete, C, Cmd::Delete(true)),
+    b(Fw, Char('r'), NO, Cmd::Rename(false)),
+    b(Fw, Char('r'), C, Cmd::Rename(true)),
 ];
 
 /// Key table lookup.

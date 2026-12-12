@@ -68,13 +68,13 @@ impl Renderer<'_> {
         let r1 = self.lay.rows - 2;
         let r2 = self.lay.rows - 1;
         if let Some((label, line)) = self.app.input() {
-            self.input_line(r1, label, line);
+            self.input_line(r1, &label, line);
             self.text(r2, "Enter accept   Esc cancel   Up/Down history");
             return;
         }
         if let Some(p) = self.app.prompt() {
             let w = self.lay.cols;
-            self.g.put_str(r1, 0, w, p.label(), self.pal.title);
+            self.g.put_str(r1, 0, w, &p.label(), self.pal.title);
             let hint = match p.kind {
                 PromptKind::QuitConfirm => "Y or Q quits, any other key cancels",
                 _ => "Press the highlighted letter   Esc cancel",

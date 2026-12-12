@@ -1,0 +1,829 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+//! Copy, Move, Delete and Rename from the File Windows (manual 2.5 to 2.7,
+//! 3.1.1 to 3.1.3, 3.3): the prompt sequences, the [`OpRequest`] they end
+//! with, and the busy state while the front end runs the request on a
+//! worker thread ([`App::take_tree_for_job`], [`App::finish_job`]).
+//!
+//! Nothing here changes the disk. The prompts only read it (does the
+//! destination exist, is there a file of the same name); the request is
+//! executed by the caller with [`run_request`].
+//!
+//! Prompt sequences (Esc cancels at every step without side effects):
+//! - C / M (one file): `To:` - [Make new path?] - [File exists, replace? /
+//!   Cannot copy into itself: Rename seq] - request.
+//! - Ctrl-C / Ctrl-M: `To:` - [Make new path?] - Automatically replace
+//!   existing files? - request (layout [`DestLayout::Flat`]).
+//! - Alt-C / Alt-M: `To:` - [Make new path?] - [Source: Paths are
+//!   full/current/relative] - Automatically replace? - request.
+//! - D, Del / Ctrl-D, Ctrl-Del: confirmation Y/N - request.
+//! - R / Ctrl-R: rename mask or `"old"new"O` - request.
+//!
+//! The plan is checked with [`ops::validate`] after the destination and
+//! after the path mode; an error closes the prompt with a message and
+//! keeps the tags.
+
+use std::ffi::{OsStr, OsString};
+use std::fs;
+use std::os::unix::fs::MetadataExt;
+use std::path::PathBuf;
+
+use super::prompt::{history_key, is, menu_char, PathMode};
+use super::{beep, redraw, App, Effect, PromptKind};
+use crate::keys::{Key, KeyCode, OpScope, Window};
+use crate::ops::{self, Conflict, DestLayout, OpKind, OpPlan, OpProgress, OpReport};
+use crate::rename::{find_replace_ops, rename_tagged, try_apply_mask, valid_ops};
+use crate::tree::{CancelToken, DirId, Tree};
+use crate::view::{FileRef, WindowKind};
+
+/// How Rename computes the new names (manual 3.3.1, 3.3.2).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum RenameSpec {
+    /// A rename mask; a plain name is a mask without wildcards.
+    Mask(String),
+    /// `"find"replace"ops`.
+    FindReplace {
+        find: String,
+        replace: String,
+        ops: String,
+    },
+}
+
+impl RenameSpec {
+    /// Parses the rename input line: `"old"new"O` (exactly three double
+    /// quotes, the first one leading) is find-and-replace, anything else a
+    /// rename mask. Errors are messages for the user.
+    pub fn parse(text: &str) -> Result<RenameSpec, String> {
+        if text.is_empty() {
+            return Err("Empty name".into());
+        }
+        if let Some(rest) = text.strip_prefix('"') {
+            let parts: Vec<&str> = rest.split('"').collect();
+            if parts.len() != 3 {
+                return Err("Invalid find-and-replace string".into());
+            }
+            if !valid_ops(parts[2]) {
+                return Err("Invalid find-and-replace operation codes".into());
+            }
+            return Ok(RenameSpec::FindReplace {
+                find: parts[0].into(),
+                replace: parts[1].into(),
+                ops: parts[2].into(),
+            });
+        }
+        match try_apply_mask(OsStr::new("x.y"), text) {
+            Ok(_) => Ok(RenameSpec::Mask(text.into())),
+            Err(_) => Err("Invalid mask".into()),
+        }
+    }
+
+    /// The new name for `name`.
+    pub fn apply(&self, name: &OsStr) -> OsString {
+        match self {
+            RenameSpec::Mask(m) => try_apply_mask(name, m).unwrap_or_else(|_| name.to_owned()),
+            RenameSpec::FindReplace { find, replace, ops } => {
+                find_replace_ops(name, find, replace, ops)
+            }
+        }
+    }
+}
+
+/// A file operation for the front end to run (see [`run_request`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum OpRequest {
+    /// Copy, Move or Delete; validated against the tree it was made from.
+    Files(OpPlan),
+    /// Rename `items` in their directories.
+    Rename {
+        items: Vec<FileRef>,
+        spec: RenameSpec,
+    },
+}
+
+impl OpRequest {
+    /// Past tense for the result message ("copied").
+    pub fn verb(&self) -> &'static str {
+        match self {
+            OpRequest::Files(p) => match p.kind {
+                OpKind::Copy => "copied",
+                OpKind::Move => "moved",
+                OpKind::Delete => "deleted",
+            },
+            OpRequest::Rename { .. } => "renamed",
+        }
+    }
+
+    /// Present participle for the progress message ("Copying").
+    pub fn activity(&self) -> &'static str {
+        match self {
+            OpRequest::Files(p) => match p.kind {
+                OpKind::Copy => "Copying",
+                OpKind::Move => "Moving",
+                OpKind::Delete => "Deleting",
+            },
+            OpRequest::Rename { .. } => "Renaming",
+        }
+    }
+
+    /// Number of files in the request.
+    pub fn len(&self) -> usize {
+        match self {
+            OpRequest::Files(p) => p.items.len(),
+            OpRequest::Rename { items, .. } => items.len(),
+        }
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+}
+
+/// Executes a request on `tree` (with [`ops::run`] or [`rename_tagged`]).
+/// `progress` is called after each file of a Copy, Move or Delete; Rename
+/// reports no progress.
+pub fn run_request(
+    tree: &mut Tree,
+    req: &OpRequest,
+    cancel: &CancelToken,
+    progress: &mut dyn FnMut(OpProgress),
+) -> OpReport {
+    match req {
+        OpRequest::Files(plan) => ops::run(tree, plan, cancel, progress),
+        OpRequest::Rename { items, spec } => rename_tagged(tree, items, |n| spec.apply(n), cancel),
+    }
+}
+
+/// The result line: `3 copied, 1 skipped, 2 failed, 1 conflict`, prefixed
+/// with `Aborted: ` if cancelled, followed by the first error (or the first
+/// existing target if there was no error).
+pub fn op_summary(verb: &str, report: &OpReport, cancelled: bool) -> String {
+    let mut s = String::new();
+    if cancelled {
+        s.push_str("Aborted: ");
+    }
+    s.push_str(&format!("{} {verb}", report.done));
+    if report.skipped > 0 {
+        s.push_str(&format!(", {} skipped", report.skipped));
+    }
+    if !report.failed.is_empty() {
+        s.push_str(&format!(", {} failed", report.failed.len()));
+    }
+    let c = report.conflicts.len();
+    if c > 0 {
+        s.push_str(&format!(", {c} conflict{}", if c == 1 { "" } else { "s" }));
+    }
+    if let Some((p, e)) = report.failed.first() {
+        s.push_str(&format!(" - {}: {e}", p.display()));
+    } else if let Some((_, dest)) = report.conflicts.first() {
+        s.push_str(&format!(" - exists: {}", dest.display()));
+    }
+    s
+}
+
+/// A Copy/Move/Delete/Rename command between its first key and the
+/// request.
+#[derive(Debug, Clone)]
+pub(super) struct OpDraft {
+    kind: Option<OpKind>,
+    scope: OpScope,
+    items: Vec<FileRef>,
+    dest: PathBuf,
+    layout: DestLayout,
+    /// Destination prompt: Tab candidates and the current position.
+    tabs: Vec<String>,
+    tab: Option<usize>,
+    /// Label of the prompt (Rename shows errors in front of it).
+    label: String,
+}
+
+/// State of the App while a request runs on a worker.
+#[derive(Debug)]
+pub(super) struct JobState {
+    verb: &'static str,
+    /// Names the highlighted file may have afterwards, in order.
+    highlight: Vec<(DirId, OsString)>,
+    row: usize,
+    status: String,
+}
+
+fn is_char(k: Key, c: char) -> bool {
+    menu_char(k) == Some(c)
+}
+
+impl App {
+    // -- busy state -----------------------------------------------------------
+
+    /// True while the tree is out on a job ([`App::take_tree_for_job`]).
+    pub fn is_busy(&self) -> bool {
+        self.job.is_some()
+    }
+
+    /// Progress text of the running job, if any.
+    pub fn busy_status(&self) -> Option<&str> {
+        self.job.as_ref().map(|j| j.status.as_str())
+    }
+
+    /// Sets the progress text of the running job.
+    pub fn set_busy_status(&mut self, status: impl Into<String>) {
+        if let Some(j) = self.job.as_mut() {
+            j.status = status.into();
+        }
+    }
+
+    /// Moves the tree out of the App for a worker running `req`. The App
+    /// keeps an empty placeholder tree with the same root and is busy until
+    /// [`App::finish_job`]: keys other than Quit are refused, lists are not
+    /// refreshed and the statistics are empty, so nothing reads the
+    /// placeholder as if it were the real tree. Renderers must check
+    /// [`App::is_busy`] and draw a busy screen instead of the windows.
+    pub fn take_tree_for_job(&mut self, req: &OpRequest) -> Tree {
+        let mut highlight = Vec::new();
+        if let Some(r) = self.current_file() {
+            let name = self.tree.files(r.dir)[r.idx].name.clone();
+            if let OpRequest::Rename { items, spec } = req {
+                if items.contains(&r) {
+                    highlight.push((r.dir, spec.apply(&name)));
+                }
+            }
+            highlight.push((r.dir, name));
+        }
+        self.pane.prompt = None;
+        self.op_draft = None;
+        self.job = Some(JobState {
+            verb: req.verb(),
+            highlight,
+            row: self.pane.file_row,
+            status: format!("{} {} files ... (Esc aborts)", req.activity(), req.len()),
+        });
+        let placeholder = Tree::new(self.tree.path(self.tree.root()));
+        std::mem::replace(&mut self.tree, placeholder)
+    }
+
+    /// Puts the tree back after a job, refreshes the lists and shows the
+    /// result ([`op_summary`]). The highlight stays on the same file (its
+    /// new name after a Rename) or, if it is gone, on the same row. Tags
+    /// are as the operation left them: failed, skipped, conflicting and
+    /// unprocessed files stay tagged.
+    pub fn finish_job(&mut self, tree: Tree, report: &OpReport, cancelled: bool) {
+        let job = self.job.take();
+        self.tree = tree;
+        self.list_key = None;
+        *self.stats_cache.borrow_mut() = None;
+        let mut d = self.pane.dir;
+        while !self.tree.is_attached(d) {
+            d = self.tree.parent(d).unwrap_or(self.tree.root());
+        }
+        self.pane.dir = d;
+        self.refresh();
+        let Some(job) = job else {
+            return;
+        };
+        let found = job.highlight.iter().find_map(|(dir, name)| {
+            self.pane.files.iter().position(|r| {
+                r.dir == *dir
+                    && self
+                        .tree
+                        .files(r.dir)
+                        .get(r.idx)
+                        .is_some_and(|f| f.name == *name)
+            })
+        });
+        let len = self.pane.files.len();
+        self.pane.file_row = found.unwrap_or_else(|| job.row.min(len.saturating_sub(1)));
+        self.ensure_visible();
+        self.set_message(op_summary(job.verb, report, cancelled));
+    }
+
+    /// Keys while busy: Quit (with its confirmation) only.
+    pub(super) fn busy_key(&mut self, k: Key) -> Vec<Effect> {
+        if self.pane.prompt.is_some() {
+            return self.prompt_key(k);
+        }
+        if self.keymap.lookup(&self.pane.window, k) == Some(crate::keys::Command::Quit) {
+            return self.open_menu(PromptKind::QuitConfirm);
+        }
+        self.set_message("File operation in progress (Esc aborts)");
+        beep()
+    }
+
+    // -- starting a command ---------------------------------------------------
+
+    /// The files of a command: the highlighted file, or the tagged files
+    /// listed in the window (i.e. matching the filter). `None` (with a
+    /// message for the tagged case) if there are none.
+    fn op_items(&mut self, tagged: bool) -> Option<Vec<FileRef>> {
+        if !tagged {
+            return self.current_file().map(|r| vec![r]);
+        }
+        let items: Vec<FileRef> = self
+            .pane
+            .files
+            .iter()
+            .filter(|r| self.tree.files(r.dir).get(r.idx).is_some_and(|f| f.tagged))
+            .copied()
+            .collect();
+        if items.is_empty() {
+            self.set_message("No tagged files");
+            return None;
+        }
+        Some(items)
+    }
+
+    fn file_name(&self, r: FileRef) -> String {
+        self.tree.files(r.dir)[r.idx]
+            .name
+            .to_string_lossy()
+            .into_owned()
+    }
+
+    fn file_path(&self, r: FileRef) -> PathBuf {
+        self.tree
+            .path(r.dir)
+            .join(&self.tree.files(r.dir)[r.idx].name)
+    }
+
+    fn dir_text(&self, d: DirId) -> String {
+        self.tree.path(d).display().to_string()
+    }
+
+    fn what(&self, items: &[FileRef], scope: OpScope) -> String {
+        match scope {
+            OpScope::One => self.file_name(items[0]),
+            OpScope::Tagged => plural(items.len(), "tagged file"),
+            OpScope::TaggedPaths => format!("{} with paths", plural(items.len(), "tagged file")),
+        }
+    }
+
+    /// C / M and their Ctrl and Alt forms: opens the `To:` prompt.
+    pub(super) fn copy_move(&mut self, kind: OpKind, scope: OpScope) -> Vec<Effect> {
+        let Some(items) = self.op_items(scope != OpScope::One) else {
+            return beep();
+        };
+        let current = self.dir_text(self.pane.dir);
+        let previous = self.histories.dest.recent().map(str::to_owned);
+        // Manual 2.1.2: the previous destination, else (ruling) the current
+        // directory instead of a blank line.
+        let default = previous.clone().unwrap_or_else(|| current.clone());
+        // Tab cycle (2.1.2): current directory, previous target, directory
+        // of the current file, back to the default.
+        let mut tabs = vec![current];
+        for t in [
+            previous,
+            self.current_file().map(|r| self.dir_text(r.dir)),
+            Some(default.clone()),
+        ]
+        .into_iter()
+        .flatten()
+        {
+            if !tabs.contains(&t) {
+                tabs.push(t);
+            }
+        }
+        let verb = if kind == OpKind::Copy { "Copy" } else { "Move" };
+        let label = format!("{verb} {} to:", self.what(&items, scope));
+        self.histories.dest.end_browse();
+        self.op_draft = Some(OpDraft {
+            kind: Some(kind),
+            scope,
+            items,
+            dest: PathBuf::new(),
+            layout: DestLayout::Flat,
+            tabs,
+            tab: None,
+            label: label.clone(),
+        });
+        self.open_info(PromptKind::OpDest, &default, label);
+        redraw()
+    }
+
+    /// D, Del / Ctrl-D, Ctrl-Del: opens the confirmation.
+    pub(super) fn delete_cmd(&mut self, tagged: bool) -> Vec<Effect> {
+        let Some(items) = self.op_items(tagged) else {
+            return beep();
+        };
+        let label = if tagged {
+            let bytes: u64 = items
+                .iter()
+                .map(|r| self.tree.files(r.dir)[r.idx].size)
+                .sum();
+            format!(
+                "Delete {} ({bytes} bytes)?  This cannot be undone. (Y/N)",
+                plural(items.len(), "tagged file")
+            )
+        } else {
+            format!(
+                "Delete {}?  This cannot be undone. (Y/N)",
+                self.file_path(items[0]).display()
+            )
+        };
+        self.op_draft = Some(OpDraft {
+            kind: Some(OpKind::Delete),
+            scope: if tagged {
+                OpScope::Tagged
+            } else {
+                OpScope::One
+            },
+            items,
+            dest: PathBuf::new(),
+            layout: DestLayout::Flat,
+            tabs: Vec::new(),
+            tab: None,
+            label: label.clone(),
+        });
+        self.open_info(PromptKind::DeleteConfirm, "", label);
+        redraw()
+    }
+
+    /// R / Ctrl-R: opens the rename input, prefilled with the name of the
+    /// file for a single Rename.
+    pub(super) fn rename_cmd(&mut self, tagged: bool) -> Vec<Effect> {
+        let Some(items) = self.op_items(tagged) else {
+            return beep();
+        };
+        let (label, text) = if tagged {
+            (
+                format!("Rename {} as:", plural(items.len(), "tagged file")),
+                String::new(),
+            )
+        } else {
+            let name = self.file_name(items[0]);
+            (format!("Rename {name} as:"), name)
+        };
+        self.histories.rename.end_browse();
+        self.op_draft = Some(OpDraft {
+            kind: None,
+            scope: if tagged {
+                OpScope::Tagged
+            } else {
+                OpScope::One
+            },
+            items,
+            dest: PathBuf::new(),
+            layout: DestLayout::Flat,
+            tabs: Vec::new(),
+            tab: None,
+            label: label.clone(),
+        });
+        self.open_info(PromptKind::Rename, &text, label);
+        redraw()
+    }
+
+    // -- prompt steps -----------------------------------------------------------
+
+    fn cancel_op(&mut self) -> Vec<Effect> {
+        self.close_prompt();
+        self.op_draft = None;
+        redraw()
+    }
+
+    /// Ends the command with an error message; nothing was changed.
+    fn fail_op(&mut self, msg: String) -> Vec<Effect> {
+        self.close_prompt();
+        self.op_draft = None;
+        self.set_message(msg);
+        beep()
+    }
+
+    fn draft_plan(&self, conflict: Conflict) -> Option<OpPlan> {
+        let d = self.op_draft.as_ref()?;
+        Some(OpPlan {
+            kind: d.kind?,
+            items: d.items.clone(),
+            dest: d.dest.clone(),
+            layout: d.layout,
+            conflict,
+        })
+    }
+
+    /// Validates the draft; on error ends the command with a message.
+    fn check_draft(&mut self) -> Result<(), Vec<Effect>> {
+        let Some(plan) = self.draft_plan(Conflict::Ask) else {
+            return Err(self.cancel_op());
+        };
+        match ops::validate(&self.tree, &plan) {
+            Ok(()) => Ok(()),
+            Err(e) => {
+                let verb = match plan.kind {
+                    OpKind::Copy => "copy",
+                    OpKind::Move => "move",
+                    OpKind::Delete => "delete",
+                };
+                Err(self.fail_op(format!("Cannot {verb}: {e}")))
+            }
+        }
+    }
+
+    /// Final step: the request.
+    fn finish_op(&mut self, conflict: Conflict) -> Vec<Effect> {
+        if let Err(fx) = self.check_draft() {
+            return fx;
+        }
+        let Some(plan) = self.draft_plan(conflict) else {
+            return self.cancel_op();
+        };
+        self.close_prompt();
+        self.op_draft = None;
+        vec![Effect::StartOp(OpRequest::Files(plan))]
+    }
+
+    /// Absolute destination for the typed text: `~` is the home directory,
+    /// relative paths are relative to the current directory.
+    fn resolve_dest(&self, text: &str) -> PathBuf {
+        let home = std::env::var_os("HOME").map(PathBuf::from);
+        let p = match (text, home) {
+            ("~", Some(h)) => h,
+            (t, Some(h)) if t.starts_with("~/") => h.join(&t[2..]),
+            (t, _) => PathBuf::from(t),
+        };
+        if p.is_absolute() {
+            p
+        } else {
+            self.tree.path(self.pane.dir).join(p)
+        }
+    }
+
+    pub(super) fn dest_key(&mut self, k: Key) -> Vec<Effect> {
+        if is(k, KeyCode::Esc) {
+            return self.cancel_op();
+        }
+        if is(k, KeyCode::Enter) {
+            let text = self.line_text();
+            if text.trim().is_empty() {
+                return beep();
+            }
+            self.histories.dest.push(&text);
+            let dest = self.resolve_dest(&text);
+            if let Some(d) = self.op_draft.as_mut() {
+                d.dest = dest.clone();
+            }
+            if let Err(fx) = self.check_draft() {
+                return fx;
+            }
+            if fs::symlink_metadata(&dest).is_err() {
+                let info = dest.display().to_string();
+                self.open_info(PromptKind::MakePath, "", info);
+                return redraw();
+            }
+            return self.after_dest(true);
+        }
+        let tab = match k.code {
+            KeyCode::Tab if !k.mods.ctrl && !k.mods.alt => Some(!k.mods.shift),
+            _ => None,
+        };
+        if let Some(forward) = tab {
+            let Some(d) = self.op_draft.as_mut() else {
+                return beep();
+            };
+            let n = d.tabs.len();
+            if n == 0 {
+                return beep();
+            }
+            let i = match (d.tab, forward) {
+                (None, true) => 0,
+                (None, false) => n - 1,
+                (Some(i), true) => (i + 1) % n,
+                (Some(i), false) => (i + n - 1) % n,
+            };
+            d.tab = Some(i);
+            let t = d.tabs[i].clone();
+            self.set_line(&t);
+            return redraw();
+        }
+        if let Some(entry) = history_key(&mut self.histories.dest, k) {
+            if let Some(e) = entry {
+                self.set_line(&e);
+            }
+            return redraw();
+        }
+        if self.edit(k) {
+            redraw()
+        } else {
+            Vec::new()
+        }
+    }
+
+    /// After `To:` (and Make new path?). `existed`: the destination
+    /// directory existed before.
+    fn after_dest(&mut self, existed: bool) -> Vec<Effect> {
+        let Some(d) = self.op_draft.as_ref() else {
+            return self.cancel_op();
+        };
+        match d.scope {
+            OpScope::One => self.single_target_check(existed),
+            OpScope::Tagged => {
+                self.open(PromptKind::ReplaceMenu, "");
+                redraw()
+            }
+            OpScope::TaggedPaths => {
+                // Manual 3.1.3: full paths from Showall/Global or the root.
+                let full_only = matches!(
+                    self.pane.window,
+                    Window::File(WindowKind::Showall | WindowKind::Global)
+                ) || self.tree.path(self.pane.dir).parent().is_none();
+                if full_only {
+                    if let Some(d) = self.op_draft.as_mut() {
+                        d.layout = DestLayout::KeepFull;
+                    }
+                    if let Err(fx) = self.check_draft() {
+                        return fx;
+                    }
+                    self.open(PromptKind::ReplaceMenu, "");
+                } else {
+                    self.open(
+                        PromptKind::SourcePaths {
+                            mode: PathMode::Full,
+                        },
+                        "",
+                    );
+                }
+                redraw()
+            }
+        }
+    }
+
+    /// Single-file Copy/Move: an existing file of the same name in the
+    /// destination asks to replace it (3.1.1); the file itself offers Rename
+    /// Seq for Copy and is refused for Move.
+    fn single_target_check(&mut self, existed: bool) -> Vec<Effect> {
+        let Some(d) = self.op_draft.as_ref() else {
+            return self.cancel_op();
+        };
+        let (kind, r) = (d.kind, d.items[0]);
+        let src = self.file_path(r);
+        let target = d.dest.join(&self.tree.files(r.dir)[r.idx].name);
+        let target_meta = if existed {
+            fs::symlink_metadata(&target).ok()
+        } else {
+            None
+        };
+        let Some(tm) = target_meta else {
+            return self.finish_op(Conflict::Ask);
+        };
+        let same =
+            fs::symlink_metadata(&src).is_ok_and(|sm| sm.dev() == tm.dev() && sm.ino() == tm.ino());
+        let name = self.file_name(r);
+        if same {
+            if kind == Some(OpKind::Copy) {
+                self.open_info(PromptKind::IntoItself, "", name);
+                return redraw();
+            }
+            return self.fail_op(format!("Cannot move {name} into itself"));
+        }
+        let info = target.display().to_string();
+        self.open_info(PromptKind::FileExists, "", info);
+        redraw()
+    }
+
+    pub(super) fn make_path_key(&mut self, k: Key) -> Vec<Effect> {
+        if is(k, KeyCode::Esc) || is_char(k, 'n') {
+            return self.cancel_op();
+        }
+        if is_char(k, 'y') {
+            return self.after_dest(false);
+        }
+        beep()
+    }
+
+    pub(super) fn source_paths_key(&mut self, k: Key, mode: PathMode) -> Vec<Effect> {
+        if is(k, KeyCode::Esc) {
+            return self.cancel_op();
+        }
+        let chosen = if is(k, KeyCode::Enter) {
+            mode
+        } else {
+            match menu_char(k) {
+                Some('p') => {
+                    if let Some(p) = self.pane.prompt.as_mut() {
+                        p.kind = PromptKind::SourcePaths { mode: mode.next() };
+                    }
+                    return redraw();
+                }
+                Some('f') => PathMode::Full,
+                Some('c') => PathMode::Current,
+                Some('r') => PathMode::Relative,
+                _ => return beep(),
+            }
+        };
+        let base = self.pane.dir;
+        if let Some(d) = self.op_draft.as_mut() {
+            d.layout = match chosen {
+                PathMode::Full => DestLayout::KeepFull,
+                PathMode::Current => DestLayout::KeepCurrent(base),
+                PathMode::Relative => DestLayout::KeepRelative(base),
+            };
+        }
+        if let Err(fx) = self.check_draft() {
+            return fx;
+        }
+        self.open(PromptKind::ReplaceMenu, "");
+        redraw()
+    }
+
+    pub(super) fn replace_key(&mut self, k: Key) -> Vec<Effect> {
+        if is(k, KeyCode::Esc) {
+            return self.cancel_op();
+        }
+        let conflict = if is(k, KeyCode::Enter) {
+            Conflict::Ask
+        } else {
+            match menu_char(k) {
+                Some('n') => Conflict::Ask,
+                Some('y') => Conflict::Overwrite,
+                Some('d') => Conflict::Diff,
+                Some('o') => Conflict::Newer,
+                Some('v') => Conflict::Skip,
+                Some('r') => Conflict::Rename,
+                _ => return beep(),
+            }
+        };
+        self.finish_op(conflict)
+    }
+
+    pub(super) fn file_exists_key(&mut self, k: Key) -> Vec<Effect> {
+        if is(k, KeyCode::Esc) || is_char(k, 'n') {
+            return self.cancel_op();
+        }
+        if is_char(k, 'y') {
+            return self.finish_op(Conflict::Overwrite);
+        }
+        beep()
+    }
+
+    pub(super) fn itself_key(&mut self, k: Key) -> Vec<Effect> {
+        if is(k, KeyCode::Esc) || is_char(k, 'n') {
+            return self.cancel_op();
+        }
+        if is_char(k, 'r') {
+            return self.finish_op(Conflict::Rename);
+        }
+        beep()
+    }
+
+    pub(super) fn delete_key(&mut self, k: Key) -> Vec<Effect> {
+        if is(k, KeyCode::Esc) || is_char(k, 'n') {
+            return self.cancel_op();
+        }
+        if is_char(k, 'y') {
+            return self.finish_op(Conflict::Ask);
+        }
+        beep()
+    }
+
+    pub(super) fn rename_key(&mut self, k: Key) -> Vec<Effect> {
+        if is(k, KeyCode::Esc) {
+            return self.cancel_op();
+        }
+        if is(k, KeyCode::Enter) {
+            let text = self.line_text();
+            let spec = match RenameSpec::parse(&text) {
+                Ok(s) => s,
+                Err(e) => {
+                    let label = self
+                        .op_draft
+                        .as_ref()
+                        .map(|d| d.label.clone())
+                        .unwrap_or_default();
+                    if let Some(p) = self.pane.prompt.as_mut() {
+                        p.info = format!("Error: {e}.  {label}");
+                    }
+                    return beep();
+                }
+            };
+            self.histories.rename.push(&text);
+            let Some(d) = self.op_draft.take() else {
+                return self.cancel_op();
+            };
+            self.close_prompt();
+            if d.scope == OpScope::One {
+                let r = d.items[0];
+                let name = &self.tree.files(r.dir)[r.idx].name;
+                if spec.apply(name) == *name {
+                    return redraw();
+                }
+            }
+            return vec![Effect::StartOp(OpRequest::Rename {
+                items: d.items,
+                spec,
+            })];
+        }
+        if let Some(entry) = history_key(&mut self.histories.rename, k) {
+            if let Some(e) = entry {
+                self.set_line(&e);
+            }
+            return redraw();
+        }
+        if self.edit(k) {
+            redraw()
+        } else {
+            Vec::new()
+        }
+    }
+}
+
+fn plural(n: usize, what: &str) -> String {
+    if n == 1 {
+        format!("1 {what}")
+    } else {
+        format!("{n} {what}s")
+    }
+}
