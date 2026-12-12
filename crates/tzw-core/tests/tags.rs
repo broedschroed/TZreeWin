@@ -125,3 +125,35 @@ fn tags_only_decision_rules() {
     assert_eq!(d(5, 5, true), Exit);
     assert_eq!(d(5, 0, true), Exit);
 }
+
+#[test]
+fn set_tag_ignores_out_of_range_index() {
+    let (_t, mut tree) = sample();
+    let r = tree.root();
+    let len = tree.files(r).len();
+    tree.set_tag(r, len, true);
+    tree.set_tag(r, usize::MAX, true);
+    assert_eq!(tags(&tree, r), vec![false, false, false]);
+}
+
+#[test]
+fn tag_above_below_ignores_out_of_range_index() {
+    let (_t, mut tree) = sample();
+    let r = tree.root();
+    let len = tree.files(r).len();
+    for idx in [len, len + 5, usize::MAX] {
+        for up in [true, false] {
+            assert_eq!(tree.tag_above_below(r, idx, up, true), 0);
+        }
+    }
+    assert_eq!(tags(&tree, r), vec![false, false, false]);
+}
+
+#[test]
+fn tag_above_below_on_empty_dir() {
+    let t = tempfile::tempdir().unwrap();
+    let mut tree = Tree::new(t.path().to_path_buf());
+    let r = tree.root();
+    assert_eq!(tree.tag_above_below(r, 0, false, true), 0);
+    assert_eq!(tree.tag_above_below(r, 0, true, true), 0);
+}

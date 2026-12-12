@@ -24,9 +24,12 @@ pub enum TagsOnly {
 }
 
 impl Tree {
-    /// Sets or clears the tag of file `idx` (index into `files(dir)`).
+    /// Sets or clears the tag of file `idx` (index into `files(dir)`). An
+    /// out-of-range (stale) index is ignored.
     pub fn set_tag(&mut self, dir: DirId, idx: usize, tagged: bool) {
-        self.files_mut(dir)[idx].tagged = tagged;
+        if let Some(e) = self.files_mut(dir).get_mut(idx) {
+            e.tagged = tagged;
+        }
     }
 
     /// Tags/untags all files of `dir` matching `f`; returns how many entries
@@ -51,14 +54,13 @@ impl Tree {
 
     /// Alt-Tag/Untag Up/Down: sets the tag of file `idx` and everything above
     /// (`up`) or below it, in the current order of `files(dir)` (sorting is
-    /// not this module's concern). Returns the number of changed entries.
+    /// not this module's concern). An out-of-range `idx` changes nothing. Returns the number of changed entries.
     pub fn tag_above_below(&mut self, dir: DirId, idx: usize, up: bool, tagged: bool) -> usize {
         let files = self.files_mut(dir);
-        let range = if up {
-            0..(idx + 1).min(files.len())
-        } else {
-            idx.min(files.len())..files.len()
-        };
+        if idx >= files.len() {
+            return 0; // stale index: nothing to do
+        }
+        let range = if up { 0..idx + 1 } else { idx..files.len() };
         let mut n = 0;
         for e in &mut files[range] {
             if e.tagged != tagged {
