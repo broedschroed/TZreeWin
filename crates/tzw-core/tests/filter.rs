@@ -515,3 +515,47 @@ fn inverted_applies_to_whole_filter() {
     let e = entry_full("a.txt".into(), 500, d(2006, 1, 1));
     assert!(fl.matches(&e));
 }
+
+// --- Final review F1: matching time is polynomial in the number of `*` ---
+
+#[test]
+fn many_stars_match_in_bounded_time() {
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let mut results = Vec::new();
+        for k in [8usize, 12, 20] {
+            let spec = "*a".repeat(k) + "*b.*";
+            let f = Filter::parse(&spec, TODAY).unwrap();
+            let name = "a".repeat(60) + ".txt";
+            let hit = Filter::parse(&("*a".repeat(k) + "*.txt"), TODAY).unwrap();
+            let e = entry_full(OsString::from(name), 1, TODAY);
+            results.push((f.matches(&e), hit.matches(&e)));
+        }
+        let _ = tx.send(results);
+    });
+    let results = rx
+        .recv_timeout(Duration::from_secs(2))
+        .expect("wildcard matching is exponential");
+    assert_eq!(results, vec![(false, true); 3]);
+}
+
+#[test]
+fn wildcard_semantics_with_optional_characters_and_classes() {
+    let m = |spec: &str, name: &str| {
+        Filter::parse(spec, TODAY)
+            .unwrap()
+            .matches(&entry_full(OsString::from(name), 1, TODAY))
+    };
+    // Trailing `?` are optional, a `?`-only section keeps one mandatory.
+    assert!(m("ab??.*", "ab.x"));
+    assert!(m("ab??.*", "abcd.x"));
+    assert!(!m("ab??.*", "abcde.x"));
+    assert!(m("?.*", "a.x"));
+    assert!(!m("?.*", ".x") && !m("?.*", "ab.x"));
+    // Stars around classes and literals, backtracking needed.
+    assert!(m("*[0-9]*x*.*", "ab1cx9x.t"));
+    assert!(!m("*[0-9]*x*.*", "abcx.t"));
+    assert!(m("*ab*ab.*", "xabyabab.c"));
+    assert!(!m("*ab*ab.*", "xaby.c"));
+    assert!(m("a*b?.*", "a__b.c") && m("a*b?.*", "a__bz.c"));
+}

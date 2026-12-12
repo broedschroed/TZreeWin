@@ -390,22 +390,53 @@ impl NameSpec {
     }
 }
 
+/// True if the pattern `p` matches all of `s`.
+///
+/// A simulation of the pattern as a nondeterministic automaton: `reach[j]`
+/// says that the first `j` tokens can match the characters read so far.
+/// O(|p| * |s|) time whatever the number of `*` (a backtracking matcher is
+/// exponential in it). `*` matches any run, `?` exactly one character, an
+/// optional `?` (see `finish_section`) zero or one, `Dot` never matches.
 fn match_toks(p: &[Tok], s: &[char]) -> bool {
-    let Some((first, rest)) = p.split_first() else {
-        return s.is_empty();
-    };
-    match first {
-        Tok::Star => (0..=s.len()).any(|k| match_toks(rest, &s[k..])),
-        Tok::One => !s.is_empty() && match_toks(rest, &s[1..]),
-        Tok::OptOne => match_toks(rest, s) || (!s.is_empty() && match_toks(rest, &s[1..])),
-        Tok::Lit(c) => s.first() == Some(c) && match_toks(rest, &s[1..]),
-        Tok::Class(r) => {
-            s.first()
-                .is_some_and(|c| r.iter().any(|&(a, b)| a <= *c && *c <= b))
-                && match_toks(rest, &s[1..])
+    let n = p.len();
+    // Adds what is reachable without reading a character: `*` and an
+    // optional `?` may match nothing. Increasing `j` propagates chains.
+    let close = |reach: &mut [bool]| {
+        for j in 0..n {
+            if reach[j] && matches!(p[j], Tok::Star | Tok::OptOne) {
+                reach[j + 1] = true;
+            }
         }
-        Tok::Dot => false,
+    };
+    let mut reach = vec![false; n + 1];
+    reach[0] = true;
+    close(&mut reach);
+    let mut next = vec![false; n + 1];
+    for c in s {
+        next.iter_mut().for_each(|x| *x = false);
+        let mut any = false;
+        for j in 0..n {
+            if !reach[j] {
+                continue;
+            }
+            let (stay, advance) = match &p[j] {
+                Tok::Star => (true, false),
+                Tok::One | Tok::OptOne => (false, true),
+                Tok::Lit(l) => (false, l == c),
+                Tok::Class(r) => (false, r.iter().any(|&(a, b)| a <= *c && *c <= b)),
+                Tok::Dot => (false, false),
+            };
+            next[j] |= stay;
+            next[j + 1] |= advance;
+            any |= stay || advance;
+        }
+        if !any {
+            return false;
+        }
+        close(&mut next);
+        std::mem::swap(&mut reach, &mut next);
     }
+    reach[n]
 }
 
 /// Splits a file name at its last period; a leading period never splits.
