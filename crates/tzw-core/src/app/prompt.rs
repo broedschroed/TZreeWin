@@ -362,6 +362,7 @@ impl App {
         };
         self.close_prompt();
         self.pane.sort = Sort { key, ascending };
+        self.share_sort();
         self.refresh();
         redraw()
     }

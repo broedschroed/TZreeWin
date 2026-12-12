@@ -37,8 +37,9 @@ this document and that table must stay in sync.
 | `\|` | Prompted spell search (`*` wildcard; `"` or PgDn next, PgUp previous, Ctrl-Home/End first/last, Enter or Esc ends) | 6 |
 | `\` or `;` | Treespec (see below) | 6 |
 | Ctrl-`\` or Ctrl-`;` | Toggle between the two most recent Treespecs | 6 |
-| F8 | Split / unsplit | 13 |
-| Tab | Switch split sides (split mode only; see Directory Window) | 13 |
+| F8 | Split / unsplit (1.8). Splitting puts a copy of the current state (window, directory, filter, highlight, tags) on the right; the highlight stays on the left. Unsplitting keeps the active side full width; tags unique to the other side are lost. Refused while a file operation runs | 13 |
+| Tab (Split Screen) | Move the highlight to the opposite side; that side is brought up to date (the side left behind is frozen, with a highlighted `►` or tag marking its current entry). Each side has its own directory, window, filter, Tags-Only state, highlight and tags; the sort order is common to both (original default 'Same'). Prompts and menus are modal: Tab goes to them | 13 |
+| Shift-F8 (statistics panels None/Current/Both in a Split Screen, 102/122 columns), the Alt-Sort F8 'Same/Diff' setting, the Alt-F10 "Swap Tab & Ctrl-Tab" option, Ctrl-F6 Merge tags | Split Screen extras | later |
 | V | View file (File Window: highlighted file, emits `OpenViewer`; the internal viewer, see below). Directory Window V (view an entered file name) | 12 / later |
 | R | Rename: File Windows see below (11b); Directory Window (rename directory) | 11b / later |
 | Ctrl-PgUp / Ctrl-PgDn, Ctrl-Up / Ctrl-Down | Scroll keeping the highlight | later |
@@ -66,8 +67,8 @@ this document and that table must stay in sync.
 | Left | Parent directory, but stops at the first level under the root | 6 |
 | Backspace | Parent directory, can reach the root | 6 |
 | Right | Next directory down, within the current first-level branch | 6 |
-| Tab / Shift-Tab | Next / previous directory at the same level (Tab outside split mode) | 6 |
-| Ctrl-Tab / Ctrl-Shift-Tab | Same as Tab / Shift-Tab | 6 |
+| Tab / Shift-Tab | Next / previous directory at the same level (Tab only outside split mode; in a Split Screen Tab switches sides, Shift-Tab is unchanged) | 6 / 13 |
+| Ctrl-Tab / Ctrl-Shift-Tab | Same as Tab / Shift-Tab, also in a Split Screen | 6 |
 | Ctrl-Home / Ctrl-End | First / last directory at the same level | 6 |
 | T / U | Tag / untag matching files of the current directory, then next directory | 6 |
 | Ctrl-T / Ctrl-U | Tag / untag all matching files of the whole tree ("disk") | 6 |
@@ -105,13 +106,13 @@ this document and that table must stay in sync.
 | Alt-C / Alt-M | Same keeping the directory structure (3.1.3): after `To:` "Source: Paths are full/current/relative" (F, C, R choose, P cycles, Enter accepts, default Full); always Full from Showall/Global or at `/` | 11b |
 | D, Del / Ctrl-D, Ctrl-Del | Delete the highlighted / the tagged files after a confirmation (Y deletes, N or Esc cancels, other keys beep). Permanent, no trash | 11b |
 | R / Ctrl-R | Rename the highlighted file (line prefilled with its name) / the tagged files (empty line). Input: a rename mask (3.3.1, `*` `?` `/` `<>`; a plain name is a mask without wildcards) or `"old"new"codes` find-and-replace (3.3.2). Invalid input beeps and shows the error in the prompt | 11b |
-| `To:` prompt keys | Default: the previous destination, else the current directory. The text is used exactly as typed (not trimmed; an all-blank line beeps); relative paths are relative to the current directory, a leading `~/` (or `~` alone) is the home directory. An unchanged prefill, Tab or history entry keeps its exact (also non-UTF-8) path; history files store text only. Up/Down/F3 history, Tab / Shift-Tab cycle current directory, previous destination, directory of the highlighted file | 11b |
+| `To:` prompt keys | Default: the previous destination, else the current directory. The text is used exactly as typed (not trimmed; an all-blank line beeps); relative paths are relative to the current directory, a leading `~/` (or `~` alone) is the home directory. An unchanged prefill, Tab or history entry keeps its exact (also non-UTF-8) path; history files store text only. Up/Down/F3 history, Tab / Shift-Tab cycle current directory, previous destination, the opposite side's current directory (Split Screen), directory of the highlighted file. In a Split Screen the default is always the opposite side's current directory, or in a Branch, Showall or Global File Window there the directory of its current file (1.8, 2.1.2) | 11b / 13 |
 | Relog during a prompt | A log that finishes while a Copy/Move/Delete/Rename prompt is open cancels the command with "Directory list changed - operation cancelled" (file references could be stale); every confirming step also re-checks the references | 11b |
 | After an operation | The result on the message line, e.g. `3 copied, 1 skipped, 2 failed, 1 conflict - <first error>`; `Aborted:` in front and `, N not done` if Esc stopped it. If the operation fails internally the whole tree is relogged at once. Failed, skipped, conflicting and unprocessed files stay tagged; the highlight stays on its file (its new name after Rename) or on the same row | 11b |
 | Copy/Move "As:" (rename while copying), F4 confirm each file, F5/F6 attributes, F2 force RSH, per-file "File exists" prompt with All/Older/neVer, JFC compare, Rename Src/Tgt, F8 opposite panel, Ctrl-Delete confirm each file, rename preview (F4), F5 previous name, Tab case change, colon pairs `:...:` in masks (Task 9b) | Deferred | later / 9b |
 | Ctrl-V, Alt-V, F7 | View tagged files (Next/Prev/Untag), alternate viewer, Autoview | later |
 | F5 / Ctrl-F5 / Alt-F5 | Archive file / tagged, open archive | 14 |
-| Tab | Switch split sides | 13 |
+| Tab | Switch split sides (Split Screen only; otherwise unbound in file windows) | 13 |
 | Alt-T/U Attributes, Branch, Current dir, Name, Extension, Filter | Other tag menu entries | later |
 | Ctrl-S | Search in tagged files | later |
 | F, Tab in the filter prompt | Cycle filters built from the highlighted file (name.ext, name.\*, \*.ext, size, date; 2.5) | later |

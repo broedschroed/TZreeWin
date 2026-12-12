@@ -11,11 +11,13 @@
 //! (tags, Tags-Only), `prompt` (filter, spell search prompt and the one-key
 //! menus), `treespec` (Treespec navigation), `fileops` (Copy, Move, Delete,
 //! Rename prompts, [`OpRequest`] and the busy state while one runs),
-//! `viewer` (the internal viewer window).
+//! `viewer` (the internal viewer window), `split` (Split Screen, the
+//! inactive side).
 
 mod fileops;
 mod nav;
 pub(crate) mod prompt;
+mod split;
 mod tagging;
 mod treespec;
 mod viewer;
@@ -34,6 +36,7 @@ use crate::view::{collect_files, stats, stats_for, FileRef, Sort, SortKey, Stats
 
 pub use fileops::{op_summary, run_request, Notice, OpRequest, RenameSpec, STALE_MSG};
 pub use prompt::{PathMode, Prompt, PromptKind};
+pub use split::Side;
 
 /// What the caller (GUI) has to do after a key.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -68,7 +71,8 @@ pub struct Cursor {
     pub file: Option<FileRef>,
 }
 
-/// One side of the screen. v1 has a single pane; Task 13 adds the second.
+/// One side of the screen. The active side is [`App::pane`]; in a Split
+/// Screen the inactive side is [`App::inactive_pane`] (manual 1.8).
 #[derive(Debug, Clone)]
 pub struct Pane {
     /// Current directory (highlighted in the directory window).
@@ -150,6 +154,8 @@ pub struct App {
     viewer_search: Option<crate::viewer::SearchState>,
     /// Text last put on the clipboard (F5 appends to it).
     clipboard: String,
+    /// The inactive side while the screen is split (manual 1.8).
+    split: Option<Box<split::Split>>,
 }
 
 /// Everything [`Pane::files`] depends on. The tag generation only matters
@@ -210,6 +216,7 @@ impl App {
             viewer: None,
             viewer_search: None,
             clipboard: String::new(),
+            split: None,
         };
         app.refresh();
         app
@@ -237,6 +244,7 @@ impl App {
     pub fn install_log(&mut self, at: DirId, sub: Tree) {
         self.cancel_stale_draft();
         self.tree.graft(at, sub);
+        self.prune_inactive_tags(at);
         let mut d = self.pane.dir;
         while !self.tree.is_attached(d) {
             d = self.tree.parent(d).unwrap_or(self.tree.root());
@@ -425,7 +433,17 @@ impl App {
     /// kind, the directory, the filter, Tags-Only or the sort order.
     /// Otherwise this only clamps the highlight and the scroll offset, so it
     /// is cheap to call after every key.
+    ///
+    /// In a Split Screen the inactive side's list is rebuilt too if the
+    /// tree structure changed (its directory falls back to the nearest
+    /// existing ancestor if it vanished).
     pub fn refresh(&mut self) {
+        self.refresh_active();
+        self.refresh_inactive_if_stale();
+    }
+
+    /// [`App::refresh`] for the active side only.
+    fn refresh_active(&mut self) {
         if self.is_busy() {
             return; // the tree is a placeholder
         }
@@ -508,7 +526,10 @@ impl App {
         if self.pane.prompt.is_some() {
             return self.prompt_key(k);
         }
-        match self.keymap.lookup(&self.pane.window, k) {
+        match self
+            .keymap
+            .lookup_split(&self.pane.window, k, self.split.is_some())
+        {
             Some(cmd) => self.run(cmd),
             None => Vec::new(),
         }
@@ -560,6 +581,8 @@ impl App {
             Command::Move(scope) => self.copy_move(OpKind::Move, scope),
             Command::Delete(tagged) => self.delete_cmd(tagged),
             Command::Rename(tagged) => self.rename_cmd(tagged),
+            Command::Split => self.toggle_split(),
+            Command::SwitchSide => self.switch_side(),
         }
     }
 

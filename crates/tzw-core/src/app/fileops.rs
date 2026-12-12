@@ -304,6 +304,7 @@ impl App {
         let job = self.job.take();
         self.tree = tree;
         self.list_key = None;
+        self.invalidate_inactive();
         *self.stats_cache.borrow_mut() = None;
         let mut d = self.pane.dir;
         if d.0 as usize >= self.tree.dir_count() {
@@ -498,14 +499,22 @@ impl App {
             .dest
             .recent()
             .map(|t| (t.to_owned(), self.dest_for_text(t)));
-        // Manual 2.1.2: the previous destination, else (ruling) the current
-        // directory instead of a blank line.
-        let default = previous.clone().unwrap_or_else(|| current.clone());
-        // Tab cycle (2.1.2): current directory, previous target, directory
-        // of the current file, back to the default.
+        // Manual 1.8 / 2.1.2: in a Split Screen always the opposite side's
+        // directory (of its current file in a Branch, Showall or Global
+        // window); otherwise the previous destination, else (ruling) the
+        // current directory instead of a blank line.
+        let opposite = self.opposite_dirs();
+        let default = match &opposite {
+            Some((_, containing)) => raw_entry(containing.clone()),
+            None => previous.clone().unwrap_or_else(|| current.clone()),
+        };
+        // Tab cycle (2.1.2): current directory, previous target, the
+        // opposite side's current directory, directory of the current file,
+        // back to the default.
         let mut tabs = vec![current];
         for t in [
             previous,
+            opposite.map(|(cur, _)| raw_entry(cur)),
             self.current_file()
                 .map(|r| raw_entry(self.tree.path(r.dir))),
             Some(default.clone()),

@@ -208,6 +208,10 @@ pub enum Command {
     Delete(bool),
     /// R / Ctrl-R in a file window (manual 3.3). `true` = tagged files.
     Rename(bool),
+    /// F8: split / unsplit the display (manual 1.8).
+    Split,
+    /// Tab in a Split Screen: move the highlight to the opposite side.
+    SwitchSide,
 }
 
 /// Which files a Copy or Move command works on.
@@ -302,6 +306,7 @@ pub static BINDINGS: &[Binding] = &[
     b(Both, Char('\\'), C, Cmd::PreviousTreespec),
     b(Both, Char(';'), C, Cmd::PreviousTreespec),
     b(Both, Char('|'), NO, Cmd::SpellSearch),
+    b(Both, F(8), NO, Cmd::Split),
     // Directory window
     b(D, Enter, NO, Cmd::OpenFiles(WindowKind::Normal)),
     b(D, Char('b'), NO, Cmd::OpenFiles(WindowKind::Branch)),
@@ -358,7 +363,22 @@ impl Default for KeyMap {
 }
 
 impl KeyMap {
-    /// The command bound to `k` in window `w`, if any.
+    /// Like [`KeyMap::lookup`], for a screen that may be split: in a Split
+    /// Screen plain Tab moves to the opposite side in the directory and
+    /// file windows (manual 1.8; Ctrl-Tab then moves to the next directory
+    /// at the same level, Shift-Tab and Ctrl-Shift-Tab keep their meaning).
+    pub fn lookup_split(&self, w: &Window, k: Key, split: bool) -> Option<Command> {
+        if split
+            && matches!(w, Window::Dir | Window::File(_))
+            && k.normalized() == Key::plain(KeyCode::Tab)
+        {
+            return Some(Command::SwitchSide);
+        }
+        self.lookup(w, k)
+    }
+
+    /// The command bound to `k` in window `w`, if any, on an unsplit
+    /// screen.
     pub fn lookup(&self, w: &Window, k: Key) -> Option<Command> {
         let scope_ok = |s: Scope| {
             matches!(
