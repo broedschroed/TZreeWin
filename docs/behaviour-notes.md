@@ -90,6 +90,12 @@ the original are used or included.
   no-replace policy); `..`, absolute names, drive prefixes and over-long
   names are refused; symbolic links and special files are never created;
   free-space and inode headroom is checked before and while writing.
+- Internal errors: a panic while handling a key, polling a job or drawing
+  is caught on the UI thread; the program shows "Internal error ... state
+  reset", closes the viewer and any prompt, and relogs the tree (tags are
+  cleared) instead of vanishing. Every panic is also written to stderr and
+  appended to `$XDG_STATE_HOME/tzreewin/crash.log` (default
+  `~/.local/state/tzreewin/crash.log`, mode 0600).
 - Viewer SIGBUS handler: files are memory-mapped, so a file truncated by
   another process would kill the program. A process-wide handler (unsafe
   code, 256 slots, refuses to open a file when full, reacts only to

@@ -251,6 +251,27 @@ impl App {
         self.set_dir(self.pane.dir);
     }
 
+    /// Puts the App into a safe state after an internal error (a panic
+    /// caught by the front end): closes the viewer (and an archive
+    /// listing), any prompt or menu and a pending command draft, moves the
+    /// current directory to an attached one and rebuilds the file list
+    /// from scratch (not while busy: the job's end does that). The tree itself is left alone (the caller relogs it).
+    pub fn reset_after_error(&mut self) {
+        self.close_viewer();
+        self.pane.prompt = None;
+        self.op_draft = None;
+        if self.is_busy() {
+            // The tree is out on a job; finish_job rebuilds the lists.
+            return;
+        }
+        self.pane.dir = self.tree.nearest_attached(self.pane.dir);
+        self.pane.file_row = 0;
+        self.pane.scroll = 0;
+        self.list_key = None;
+        *self.stats_cache.borrow_mut() = None;
+        self.refresh();
+    }
+
     /// Number of times the visible file list was recomputed (test hook for
     /// [`App::refresh`]'s cache; not part of the stable API).
     #[doc(hidden)]

@@ -80,6 +80,10 @@ use tzw_core::keys::{Key, KeyCode, Window};
 use tzw_core::ops::{OpProgress, OpReport};
 use tzw_core::tree::{log_dir, CancelToken, DirId, LogOptions, Tree};
 
+use crate::crash::panic_text;
+use crate::grid::{default_palette, Grid};
+use crate::render::{render_with, sync_size, RenderCtx};
+
 /// Logs a directory into a new tree: `(path, cancel, progress)`. The
 /// default is a recursive [`log_dir`]; tests substitute their own.
 pub type Logger =
@@ -164,6 +168,15 @@ impl OpJob {
     }
 }
 
+/// Test seam for [`Session::set_fault_hook`]: called with the key at the
+/// start of [`Session::handle_key`], with `None` at the start of
+/// [`Session::poll`].
+pub type FaultHook = Box<dyn FnMut(&mut App, Option<Key>)>;
+
+/// Renders the App: `(app, cols, rows, ctx)`; see
+/// [`Session::render_guarded_with`].
+pub type RenderFn<'a> = dyn FnMut(&mut App, usize, usize, &RenderCtx) -> Grid + 'a;
+
 /// The App plus at most one running job.
 pub struct Session {
     app: App,
@@ -174,6 +187,8 @@ pub struct Session {
     quit: bool,
     /// Shown in front of the next log result (failed operation recovery).
     log_note: Option<String>,
+    /// See [`Session::set_fault_hook`].
+    fault_hook: Option<FaultHook>,
 }
 
 impl Session {
@@ -185,7 +200,99 @@ impl Session {
             quit_after_op: false,
             quit: false,
             log_note: None,
+            fault_hook: None,
         }
+    }
+
+    /// Installs a hook run at the start of every key and poll (test seam to
+    /// inject failures; `None` removes it).
+    #[doc(hidden)]
+    pub fn set_fault_hook(&mut self, hook: Option<FaultHook>) {
+        self.fault_hook = hook;
+    }
+
+    fn run_fault_hook(&mut self, k: Option<Key>) {
+        if let Some(h) = self.fault_hook.as_mut() {
+            h(&mut self.app, k);
+        }
+    }
+
+    /// [`Session::handle_key`] that never unwinds: a panic is caught, the
+    /// App is reset to a safe state and the tree relogged (see
+    /// [`Session::recover_from_panic`]). The front end calls this.
+    pub fn handle_key_guarded(&mut self, k: Key) -> Vec<Effect> {
+        match catch_unwind(AssertUnwindSafe(|| self.handle_key(k))) {
+            Ok(fx) => fx,
+            Err(p) => {
+                self.recover_from_panic(&*p, true);
+                vec![Effect::Redraw]
+            }
+        }
+    }
+
+    /// [`Session::poll`] that never unwinds (see
+    /// [`Session::handle_key_guarded`]); true after a caught panic.
+    pub fn poll_guarded(&mut self) -> bool {
+        match catch_unwind(AssertUnwindSafe(|| self.poll())) {
+            Ok(changed) => changed,
+            Err(p) => {
+                self.recover_from_panic(&*p, true);
+                true
+            }
+        }
+    }
+
+    /// Adjusts the App to the grid size and renders it; never unwinds (see
+    /// [`Session::render_guarded_with`]).
+    pub fn render_guarded(&mut self, cols: usize, rows: usize, ctx: &RenderCtx) -> Grid {
+        self.render_guarded_with(cols, rows, ctx, &mut |app, cols, rows, ctx| {
+            sync_size(app, cols, rows);
+            render_with(app, cols, rows, ctx)
+        })
+    }
+
+    /// Renders with `render`. If it panics, the App is reset to a safe
+    /// state (rendering does not change the tree: no relog) and rendering
+    /// is tried once more; if that panics too, a grid with a one-line
+    /// error message is returned.
+    #[doc(hidden)]
+    pub fn render_guarded_with(
+        &mut self,
+        cols: usize,
+        rows: usize,
+        ctx: &RenderCtx,
+        render: &mut RenderFn<'_>,
+    ) -> Grid {
+        let app = &mut self.app;
+        let first = catch_unwind(AssertUnwindSafe(|| render(app, cols, rows, ctx)));
+        let p = match first {
+            Ok(g) => return g,
+            Err(p) => p,
+        };
+        self.recover_from_panic(&*p, false);
+        let app = &mut self.app;
+        match catch_unwind(AssertUnwindSafe(|| render(app, cols, rows, ctx))) {
+            Ok(g) => g,
+            Err(p) => error_grid(cols, rows, &internal_error(&*p)),
+        }
+    }
+
+    /// After a panic caught on the UI thread: shows "Internal error ...",
+    /// resets the App ([`App::reset_after_error`]: viewer, prompts and
+    /// drafts closed, lists rebuilt) and, if `relog` (the tree may have
+    /// been left mid-update) and no job runs, relogs the whole tree like
+    /// after a failed file operation. Never unwinds itself.
+    fn recover_from_panic(&mut self, payload: &(dyn std::any::Any + Send), relog: bool) {
+        let msg = internal_error(payload);
+        let reset = catch_unwind(AssertUnwindSafe(|| self.app.reset_after_error())).is_ok();
+        let idle = self.op.is_none() && self.job.is_none();
+        if (relog || !reset) && idle {
+            let started = catch_unwind(AssertUnwindSafe(|| self.recover(&msg))).is_ok();
+            if started {
+                return;
+            }
+        }
+        self.app.set_message(msg);
     }
 
     /// True once a quit confirmed during a file operation can happen (the
@@ -343,6 +450,7 @@ impl Session {
     /// Processes worker messages and continues pending viewer work (a
     /// search, the line index); returns true if the display changed.
     pub fn poll(&mut self) -> bool {
+        self.run_fault_hook(None);
         let viewer = self.app.viewer_tick();
         self.poll_jobs() || viewer
     }
@@ -489,6 +597,7 @@ impl Session {
     /// and [`Effect::Quit`]. [`Effect::OpenViewer`] is carried out here
     /// ([`App::open_viewer`]).
     pub fn handle_key(&mut self, k: Key) -> Vec<Effect> {
+        self.run_fault_hook(Some(k));
         let plain_esc = k.code == KeyCode::Esc && !k.mods.ctrl && !k.mods.alt && !k.mods.shift;
         if let Some(op) = &self.op {
             if plain_esc && self.app.prompt().is_none() {
@@ -550,6 +659,24 @@ impl Session {
         }
         out
     }
+}
+
+/// The message shown after a caught panic.
+fn internal_error(payload: &(dyn std::any::Any + Send)) -> String {
+    format!(
+        "Internal error \u{2014} operation aborted, state reset: {}",
+        panic_text(payload)
+    )
+}
+
+/// A grid showing only `msg` on its first line.
+fn error_grid(cols: usize, rows: usize, msg: &str) -> Grid {
+    let pal = default_palette();
+    let mut g = Grid::new(cols, rows, pal.normal);
+    if rows > 0 {
+        g.put_str(0, 0, cols, msg, pal.normal);
+    }
+    g
 }
 
 fn push_once(out: &mut Vec<Effect>, fx: Effect) {

@@ -129,6 +129,9 @@ fn main() -> ExitCode {
         font,
         log_on_start: true,
     };
+    // Every panic is reported on stderr and in the crash log; the UI
+    // thread catches its own panics and keeps running.
+    tzw_ui::crash::install_panic_hook();
     let code = run(app, cfg);
     ExitCode::from(u8::try_from(code).unwrap_or(1))
 }

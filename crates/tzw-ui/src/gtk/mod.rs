@@ -14,11 +14,20 @@
 //! (and closes the window when a quit
 //! confirmed during an operation can happen); every second the clock, UTC offset and free disk
 //! space for the [`RenderCtx`] are refreshed.
+//!
+//! Panics: a panic unwinding into a GTK callback would abort the process
+//! (window gone, tags lost, a running operation killed mid-file). Keys,
+//! polling and rendering therefore go through the `Session::*_guarded`
+//! functions, which catch panics, reset the App to a safe state and show
+//! "Internal error ..."; the clock update is guarded too. The panic hook
+//! ([`crate::crash::install_panic_hook`]) records each panic on stderr and
+//! in the crash log.
 
 mod keymap;
 mod term;
 
 use std::cell::{Cell, RefCell};
+use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
@@ -31,7 +40,7 @@ pub use keymap::{translate, translate_key};
 pub use term::TermView;
 
 use crate::paint::window_title;
-use crate::render::{render_with, sync_size, RenderCtx};
+use crate::render::RenderCtx;
 use crate::session::Session;
 
 /// Default font (Pango description).
@@ -89,10 +98,12 @@ fn build_window(gapp: &gtk4::Application, app: App, cfg: RunConfig) {
     {
         let session = session.clone();
         let ctx = ctx.clone();
+        // Never unwinds: a render panic resets the App and, if it
+        // persists, draws a one-line error (Session::render_guarded).
         view.set_source(Box::new(move |cols, rows| {
-            let mut s = session.borrow_mut();
-            sync_size(s.app_mut(), cols, rows);
-            render_with(s.app(), cols, rows, &ctx.borrow())
+            session
+                .borrow_mut()
+                .render_guarded(cols, rows, &ctx.borrow())
         }));
     }
 
@@ -118,7 +129,7 @@ fn build_window(gapp: &gtk4::Application, app: App, cfg: RunConfig) {
             let Some(key) = translate(keyval, state) else {
                 return glib::Propagation::Stop;
             };
-            let effects = session.borrow_mut().handle_key(key);
+            let effects = session.borrow_mut().handle_key_guarded(key);
             for fx in effects {
                 match fx {
                     Effect::Beep => beep(&view, &last_beep),
@@ -160,7 +171,7 @@ fn build_window(gapp: &gtk4::Application, app: App, cfg: RunConfig) {
             let (Some(view), Some(window)) = (view.upgrade(), window.upgrade()) else {
                 return glib::ControlFlow::Break;
             };
-            if session.borrow_mut().poll() {
+            if session.borrow_mut().poll_guarded() {
                 if session.borrow().quit_requested() {
                     // Quit was confirmed during a file operation that is
                     // now back.
@@ -180,7 +191,11 @@ fn build_window(gapp: &gtk4::Application, app: App, cfg: RunConfig) {
                 return glib::ControlFlow::Break;
             };
             let before = ctx.borrow().clone();
-            update_clock(&mut ctx.borrow_mut(), &root);
+            // A failure here must not take the window down (a panic in a
+            // GTK callback aborts the process); keep the old values.
+            let _ = catch_unwind(AssertUnwindSafe(|| {
+                update_clock(&mut ctx.borrow_mut(), &root)
+            }));
             if *ctx.borrow() != before {
                 view.queue_draw();
             }

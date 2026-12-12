@@ -2,6 +2,7 @@
 
 //! TZreeWin user interface.
 
+pub mod crash;
 pub mod grid;
 #[cfg(feature = "gtk")]
 pub mod gtk;

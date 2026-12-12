@@ -977,6 +977,7 @@ name = "tzw-ui"
 version = "0.1.0"
 dependencies = [
  "gtk4",
+ "libc",
  "tempfile",
  "tzw-core",
 ]
