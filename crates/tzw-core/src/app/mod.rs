@@ -19,6 +19,7 @@ mod tagging;
 mod treespec;
 
 use std::cell::RefCell;
+use std::collections::HashMap;
 use std::path::PathBuf;
 use std::time::SystemTime;
 
@@ -129,6 +130,10 @@ pub struct App {
     op_draft: Option<fileops::OpDraft>,
     /// Set while the tree is out on a job (busy state).
     job: Option<fileops::JobState>,
+    /// Raw paths of accepted destinations by their displayed text, so a
+    /// history entry of a non-UTF-8 path still means that path (in memory
+    /// only; persisted history is text).
+    raw_dests: HashMap<String, PathBuf>,
 }
 
 /// Everything [`Pane::files`] depends on. The tag generation only matters
@@ -184,6 +189,7 @@ impl App {
             list_rebuilds: 0,
             op_draft: None,
             job: None,
+            raw_dests: HashMap::new(),
         };
         app.refresh();
         app
@@ -203,10 +209,13 @@ impl App {
     }
 
     /// Installs `sub`, a separately logged tree of directory `at`, into the
-    /// App's tree (see [`Tree::graft`]) and refreshes. If the current
+    /// App's tree (see [`Tree::graft`]) and refreshes. An open Copy/Move/
+    /// Delete/Rename prompt is cancelled with a message (its file references
+    /// would be stale). If the current
     /// directory vanished with the relog, the highlight moves to its nearest
     /// ancestor that still exists.
     pub fn install_log(&mut self, at: DirId, sub: Tree) {
+        self.cancel_stale_draft();
         self.tree.graft(at, sub);
         let mut d = self.pane.dir;
         while !self.tree.is_attached(d) {

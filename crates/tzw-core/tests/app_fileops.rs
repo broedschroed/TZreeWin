@@ -40,6 +40,7 @@ fn key(tok: &str) -> Key {
         "Enter" => KeyCode::Enter,
         "Esc" => KeyCode::Esc,
         "Tab" => KeyCode::Tab,
+        "Home" => KeyCode::Home,
         "Backspace" => KeyCode::Backspace,
         "Delete" => KeyCode::Delete,
         "F3" => KeyCode::F(3),
@@ -855,7 +856,7 @@ fn cancelled_job_message_and_tags() {
     app.finish_job(tree, &report, true);
     assert_eq!(tagged(&app), vec!["a.txt", "b.txt"]);
     let msg = app.message().unwrap_or("").to_string();
-    assert!(msg.starts_with("Aborted: 0 deleted"), "{msg}");
+    assert!(msg.starts_with("Aborted: 0 deleted, 2 not done"), "{msg}");
 }
 
 #[test]
@@ -881,4 +882,317 @@ fn busy_app_only_accepts_quit() {
     let report = tzw_core::ops::OpReport::default();
     app.finish_job(tree, &report, false);
     assert_eq!(app.visible_files().len(), 3);
+}
+
+// ---------------------------------------------------------------------------
+// Fix round 1: stale drafts after a relog, raw destination paths, details
+// ---------------------------------------------------------------------------
+
+/// A separately logged tree of the root after `extra` was created on disk:
+/// `a0.txt` sorts before `b.txt`, so b.txt's old index now names another
+/// file.
+fn relogged_root(t: &tempfile::TempDir, extra: &str) -> Tree {
+    fs::write(t.path().join(extra), "new").unwrap();
+    logged(t.path())
+}
+
+/// Graft behind the App's back (no install_log, so its draft cancelling
+/// does not apply): exercises the checks in the draft itself.
+fn graft_behind(app: &mut App, sub: Tree) {
+    let root = app.tree().root();
+    app.tree_mut().graft(root, sub);
+}
+
+fn disk_snapshot(t: &tempfile::TempDir) -> Vec<String> {
+    let mut v = names_in(t.path());
+    v.extend(
+        names_in(&t.path().join("dst"))
+            .into_iter()
+            .map(|n| format!("dst/{n}")),
+    );
+    v
+}
+
+#[test]
+fn relog_during_delete_confirmation_cancels_via_install_log() {
+    let (t, mut app) = sample();
+    press(&mut app, "Down d"); // b.txt
+    assert_eq!(prompt_kind(&app), Some(PromptKind::DeleteConfirm));
+    let sub = relogged_root(&t, "a0.txt");
+    let root = app.tree().root();
+    app.install_log(root, sub);
+    assert!(app.prompt().is_none(), "install_log closes the op prompt");
+    assert!(
+        app.message().unwrap_or("").contains("operation cancelled"),
+        "{:?}",
+        app.message()
+    );
+    let before = disk_snapshot(&t);
+    let fx = press(&mut app, "y");
+    no_start_op(&fx);
+    assert_eq!(disk_snapshot(&t), before);
+}
+
+#[test]
+fn stale_draft_is_refused_at_every_consuming_step() {
+    // (keys, keys after the graft, expected prompt before the graft)
+    let cases: [(&str, &str); 6] = [
+        ("Down d", "y"),
+        ("Down C-d", "y"),
+        ("Down r", "Enter"),
+        ("Down C-r", "Enter"),
+        ("Down C-m", "Enter"), // To: (dst) -> replace menu needs check
+        ("Down c", "Enter"),   // To: -> single target check
+    ];
+    for (keys, confirm) in cases {
+        let (t, mut app) = sample();
+        if keys.contains("C-") {
+            press(&mut app, "Down t Up"); // tag b.txt only
+        }
+        press(&mut app, keys);
+        assert!(app.prompt().is_some(), "{keys}");
+        if keys.ends_with('r') {
+            set_line(&mut app, "zz.txt");
+        } else if keys.ends_with('m') || keys.ends_with('c') {
+            set_line(&mut app, &t.path().join("dst").display().to_string());
+        }
+        let sub = relogged_root(&t, "a0.txt");
+        graft_behind(&mut app, sub);
+        let before = disk_snapshot(&t);
+        let fx = press(&mut app, confirm);
+        no_start_op(&fx);
+        assert!(app.prompt().is_none(), "{keys}");
+        assert!(
+            app.message().unwrap_or("").contains("operation cancelled"),
+            "{keys}: {:?}",
+            app.message()
+        );
+        assert_eq!(disk_snapshot(&t), before, "{keys}");
+    }
+}
+
+#[test]
+fn tag_flip_during_a_prompt_does_not_cancel() {
+    let (_t, mut app) = sample();
+    press(&mut app, "Down d");
+    let root = app.tree().root();
+    app.tree_mut().set_tag(root, 0, true);
+    let fx = press(&mut app, "y");
+    let b = fref(&app, "b.txt");
+    assert_eq!(
+        start_op(&fx),
+        Some(&plan(
+            OpKind::Delete,
+            vec![b],
+            PathBuf::new(),
+            DestLayout::Flat,
+            Conflict::Ask
+        ))
+    );
+}
+
+/// root/<0xff>: f.txt; the File Window of that directory is open.
+fn non_utf8_sample() -> (tempfile::TempDir, App, PathBuf) {
+    use std::os::unix::ffi::OsStrExt;
+    let t = tempfile::tempdir().unwrap();
+    let odd = t.path().join(std::ffi::OsStr::from_bytes(b"\xff"));
+    fs::create_dir(&odd).unwrap();
+    fs::create_dir(t.path().join("dst")).unwrap();
+    fs::write(odd.join("f.txt"), "f").unwrap();
+    fs::write(t.path().join("a.txt"), "a").unwrap();
+    let mut app = App::new(logged(t.path()));
+    press(&mut app, "End Enter"); // rows: root, dst, <0xff>
+    (t, app, odd)
+}
+
+#[test]
+fn unchanged_default_in_a_non_utf8_directory_targets_the_real_directory() {
+    let (_t, mut app, odd) = non_utf8_sample();
+    press(&mut app, "c");
+    let fx = press(&mut app, "Enter");
+    no_start_op(&fx);
+    // Copy onto itself, not "Make new path?" for a U+FFFD look-alike.
+    assert_eq!(prompt_kind(&app), Some(PromptKind::IntoItself));
+    let fx = press(&mut app, "r");
+    match start_op(&fx) {
+        Some(OpRequest::Files(p)) => assert_eq!(p.dest, odd),
+        other => panic!("{other:?}"),
+    }
+}
+
+#[test]
+fn edited_destination_uses_the_typed_text_and_tab_keeps_raw_paths() {
+    let (t, mut app, odd) = non_utf8_sample();
+    press(&mut app, "c");
+    // Edit away and back: the text equals the default again -> raw path.
+    press(&mut app, "x Backspace Enter");
+    assert_eq!(prompt_kind(&app), Some(PromptKind::IntoItself));
+    press(&mut app, "Esc");
+    // A typed path is parsed.
+    press(&mut app, "c");
+    set_line(&mut app, &t.path().join("dst").display().to_string());
+    let fx = press(&mut app, "Enter");
+    match start_op(&fx) {
+        Some(OpRequest::Files(p)) => assert_eq!(p.dest, t.path().join("dst")),
+        other => panic!("{other:?}"),
+    }
+    // Tab: the current directory, raw.
+    press(&mut app, "c Tab Enter");
+    assert_eq!(prompt_kind(&app), Some(PromptKind::IntoItself));
+    let fx = press(&mut app, "r");
+    match start_op(&fx) {
+        Some(OpRequest::Files(p)) => assert_eq!(p.dest, odd),
+        other => panic!("{other:?}"),
+    }
+}
+
+#[test]
+fn history_keeps_the_raw_destination_in_memory() {
+    let (_t, mut app, odd) = non_utf8_sample();
+    press(&mut app, "c Enter Esc"); // accepts the <0xff> dir as destination
+                                    // Back to the root's File Window: the default is the previous
+                                    // destination, which must still be the raw path.
+    press(&mut app, "Esc Home Enter c");
+    let fx = press(&mut app, "Enter");
+    match start_op(&fx) {
+        Some(OpRequest::Files(p)) => assert_eq!(p.dest, odd),
+        other => panic!("{other:?} / {:?}", app.prompt()),
+    }
+    // Same through F3 after typing something else.
+    press(&mut app, "c");
+    set_line(&mut app, "zzz");
+    press(&mut app, "F3");
+    let fx = press(&mut app, "Enter");
+    match start_op(&fx) {
+        Some(OpRequest::Files(p)) => assert_eq!(p.dest, odd),
+        other => panic!("{other:?} / {:?}", app.prompt()),
+    }
+}
+
+#[test]
+fn destination_text_is_not_trimmed_and_tilde_is_home() {
+    let (t, mut app) = sample();
+    press(&mut app, "c");
+    set_line(&mut app, " dst");
+    press(&mut app, "Enter");
+    assert_eq!(prompt_kind(&app), Some(PromptKind::MakePath));
+    assert!(label(&app).contains(&t.path().join(" dst").display().to_string()));
+    press(&mut app, "n");
+    press(&mut app, "c");
+    set_line(&mut app, "   ");
+    assert_eq!(press(&mut app, "Enter"), vec![Effect::Beep]);
+    press(&mut app, "Esc");
+    if let Some(home) = std::env::var_os("HOME") {
+        press(&mut app, "c");
+        set_line(&mut app, "~/tzw-test-surely-missing-dir");
+        press(&mut app, "Enter");
+        assert_eq!(prompt_kind(&app), Some(PromptKind::MakePath));
+        let want = PathBuf::from(home).join("tzw-test-surely-missing-dir");
+        assert!(
+            label(&app).contains(&want.display().to_string()),
+            "{}",
+            label(&app)
+        );
+        press(&mut app, "n");
+    }
+}
+
+#[test]
+fn esc_at_make_path_and_file_exists_changes_nothing() {
+    let (t, mut app) = sample();
+    let dst = t.path().join("dst");
+    fs::write(dst.join("a.txt"), "old").unwrap();
+    let before = disk_snapshot(&t);
+    press(&mut app, "c");
+    set_line(&mut app, &t.path().join("new").display().to_string());
+    press(&mut app, "Enter");
+    assert_eq!(prompt_kind(&app), Some(PromptKind::MakePath));
+    no_start_op(&press(&mut app, "Esc"));
+    assert!(app.prompt().is_none());
+    // The draft is gone: a later y is not a confirmation.
+    no_start_op(&press(&mut app, "y"));
+    press(&mut app, "c");
+    set_line(&mut app, &dst.display().to_string());
+    press(&mut app, "Enter");
+    assert_eq!(prompt_kind(&app), Some(PromptKind::FileExists));
+    no_start_op(&press(&mut app, "Esc"));
+    assert!(app.prompt().is_none());
+    no_start_op(&press(&mut app, "y"));
+    assert_eq!(disk_snapshot(&t), before);
+    assert_eq!(fs::read_to_string(dst.join("a.txt")).unwrap(), "old");
+}
+
+#[test]
+fn ctrl_delete_never_includes_filter_hidden_tagged_files() {
+    // Showall: tag everything, filter *.txt -> c.bin is tagged but hidden.
+    let (_t, mut app) = sample();
+    press(&mut app, "Esc s C-t f");
+    for c in "*.txt".chars() {
+        app.handle_key(Key::char(c));
+    }
+    press(&mut app, "Enter C-d");
+    let fx = press(&mut app, "y");
+    match start_op(&fx) {
+        Some(OpRequest::Files(p)) => {
+            let names: Vec<String> = p
+                .items
+                .iter()
+                .map(|r| {
+                    app.tree().files(r.dir)[r.idx]
+                        .name
+                        .to_string_lossy()
+                        .into_owned()
+                })
+                .collect();
+            assert_eq!(names, vec!["a.txt", "b.txt", "d.txt"]);
+        }
+        other => panic!("{other:?}"),
+    }
+    // Tags-Only mode with the same filter.
+    let (_t, mut app) = sample();
+    press(&mut app, "C-t f");
+    for c in "*.txt".chars() {
+        app.handle_key(Key::char(c));
+    }
+    press(&mut app, "Enter C-Enter C-d");
+    let fx = press(&mut app, "y");
+    match start_op(&fx) {
+        Some(OpRequest::Files(p)) => {
+            assert_eq!(p.items, vec![fref(&app, "a.txt"), fref(&app, "b.txt")]);
+        }
+        other => panic!("{other:?}"),
+    }
+}
+
+#[test]
+fn rename_collision_is_reported_and_keeps_tags() {
+    let (t, mut app) = sample();
+    press(&mut app, "t Up C-r");
+    set_line(&mut app, "b.txt");
+    let fx = press(&mut app, "Enter");
+    let req = start_op(&fx).unwrap().clone();
+    run_job(&mut app, &req);
+    assert_eq!(fs::read_to_string(t.path().join("b.txt")).unwrap(), "b.txt");
+    assert!(t.path().join("a.txt").exists());
+    assert_eq!(tagged(&app), vec!["a.txt"]);
+    let msg = app.message().unwrap_or("").to_string();
+    assert!(msg.starts_with("0 renamed, 1 conflict - exists: "), "{msg}");
+}
+
+#[test]
+fn finish_job_with_a_fresh_tree_resets_a_vanished_directory() {
+    let (t, mut app) = sample();
+    press(&mut app, "Esc End Enter"); // File Window of x (last dir row)
+    let x = dir_id(&app, "x");
+    assert_eq!(app.cursor().dir, x);
+    press(&mut app, "d");
+    let fx = press(&mut app, "y");
+    let req = start_op(&fx).unwrap().clone();
+    let _old = app.take_tree_for_job(&req);
+    // The tree came back as a fresh single-root tree (worker lost).
+    app.finish_job(Tree::new(t.path().to_path_buf()), &Default::default(), true);
+    assert_eq!(app.cursor().dir, app.tree().root());
+    assert!(app.visible_files().is_empty());
+    let _ = app.stats();
+    let _ = app.scope_stats();
 }

@@ -154,9 +154,10 @@ pub fn run_request(
 }
 
 /// The result line: `3 copied, 1 skipped, 2 failed, 1 conflict`, prefixed
-/// with `Aborted: ` if cancelled, followed by the first error (or the first
+/// with `Aborted: ` and with `, N not done` (files of `total` not reached)
+/// if cancelled, followed by the first error (or the first
 /// existing target if there was no error).
-pub fn op_summary(verb: &str, report: &OpReport, cancelled: bool) -> String {
+pub fn op_summary(verb: &str, report: &OpReport, total: Option<usize>, cancelled: bool) -> String {
     let mut s = String::new();
     if cancelled {
         s.push_str("Aborted: ");
@@ -171,6 +172,13 @@ pub fn op_summary(verb: &str, report: &OpReport, cancelled: bool) -> String {
     let c = report.conflicts.len();
     if c > 0 {
         s.push_str(&format!(", {c} conflict{}", if c == 1 { "" } else { "s" }));
+    }
+    if let Some(total) = total.filter(|_| cancelled) {
+        let handled = report.done + report.skipped + report.failed.len() + c;
+        let left = total.saturating_sub(handled);
+        if left > 0 {
+            s.push_str(&format!(", {left} not done"));
+        }
     }
     if let Some((p, e)) = report.failed.first() {
         s.push_str(&format!(" - {}: {e}", p.display()));
@@ -189,11 +197,18 @@ pub(super) struct OpDraft {
     items: Vec<FileRef>,
     dest: PathBuf,
     layout: DestLayout,
-    /// Destination prompt: Tab candidates and the current position.
-    tabs: Vec<String>,
+    /// Destination prompt: Tab candidates (displayed text, raw path) and
+    /// the current position.
+    tabs: Vec<(String, PathBuf)>,
     tab: Option<usize>,
     /// Label of the prompt (Rename shows errors in front of it).
     label: String,
+    /// [`Tree::structure_generation`] when the items were taken: any
+    /// structural change (a relog) makes the file references stale.
+    generation: u64,
+    /// `(dir, name)` of every item when it was taken, checked again before
+    /// the request (belt and braces with `generation`).
+    names: Vec<(DirId, OsString)>,
 }
 
 /// State of the App while a request runs on a worker.
@@ -204,7 +219,11 @@ pub(super) struct JobState {
     highlight: Vec<(DirId, OsString)>,
     row: usize,
     status: String,
+    /// Number of files in the request (for "N not done" after an abort).
+    total: usize,
 }
+
+const STALE_MSG: &str = "Directory list changed - operation cancelled";
 
 fn is_char(k: Key, c: char) -> bool {
     menu_char(k) == Some(c)
@@ -253,6 +272,7 @@ impl App {
             verb: req.verb(),
             highlight,
             row: self.pane.file_row,
+            total: req.len(),
             status: format!("{} {} files ... (Esc aborts)", req.activity(), req.len()),
         });
         let placeholder = Tree::new(self.tree.path(self.tree.root()));
@@ -270,6 +290,13 @@ impl App {
         self.list_key = None;
         *self.stats_cache.borrow_mut() = None;
         let mut d = self.pane.dir;
+        if d.0 as usize >= self.tree.dir_count() {
+            // A fresh tree (the job's tree was lost): only the root exists.
+            d = self.tree.root();
+            self.pane.files.clear();
+            self.pane.file_row = 0;
+            self.pane.scroll = 0;
+        }
         while !self.tree.is_attached(d) {
             d = self.tree.parent(d).unwrap_or(self.tree.root());
         }
@@ -291,7 +318,7 @@ impl App {
         let len = self.pane.files.len();
         self.pane.file_row = found.unwrap_or_else(|| job.row.min(len.saturating_sub(1)));
         self.ensure_visible();
-        self.set_message(op_summary(job.verb, report, cancelled));
+        self.set_message(op_summary(job.verb, report, Some(job.total), cancelled));
     }
 
     /// Keys while busy: Quit (with its confirmation) only.
@@ -342,10 +369,6 @@ impl App {
             .join(&self.tree.files(r.dir)[r.idx].name)
     }
 
-    fn dir_text(&self, d: DirId) -> String {
-        self.tree.path(d).display().to_string()
-    }
-
     fn what(&self, items: &[FileRef], scope: OpScope) -> String {
         match scope {
             OpScope::One => self.file_name(items[0]),
@@ -354,13 +377,101 @@ impl App {
         }
     }
 
+    fn new_draft(
+        &self,
+        kind: Option<OpKind>,
+        scope: OpScope,
+        items: Vec<FileRef>,
+        label: String,
+    ) -> OpDraft {
+        let names = items
+            .iter()
+            .map(|r| (r.dir, self.tree.files(r.dir)[r.idx].name.clone()))
+            .collect();
+        OpDraft {
+            kind,
+            scope,
+            items,
+            dest: PathBuf::new(),
+            layout: DestLayout::Flat,
+            tabs: Vec::new(),
+            tab: None,
+            label,
+            generation: self.tree.structure_generation(),
+            names,
+        }
+    }
+
+    /// (a) The tree structure is unchanged since the draft was made.
+    fn draft_generation_ok(&self, d: &OpDraft) -> bool {
+        d.generation == self.tree.structure_generation()
+    }
+
+    /// (b) Every reference still names the same file.
+    fn draft_names_ok(&self, d: &OpDraft) -> bool {
+        d.items.len() == d.names.len()
+            && d.items.iter().zip(&d.names).all(|(r, (dir, name))| {
+                r.dir == *dir
+                    && (r.dir.0 as usize) < self.tree.dir_count()
+                    && self.tree.is_attached(r.dir)
+                    && self
+                        .tree
+                        .files(r.dir)
+                        .get(r.idx)
+                        .is_some_and(|f| f.name == *name && f.mode & 0o170000 != 0o040000)
+            })
+    }
+
+    /// Refuses a draft whose file references went stale (a relog finished
+    /// while the prompt was open): cancels it with a message.
+    fn check_fresh(&mut self) -> Result<(), Vec<Effect>> {
+        let fresh = self
+            .op_draft
+            .as_ref()
+            .is_some_and(|d| self.draft_generation_ok(d) && self.draft_names_ok(d));
+        if fresh {
+            Ok(())
+        } else {
+            Err(self.fail_op(STALE_MSG.into()))
+        }
+    }
+
+    /// Called when a relog was installed: an open file operation prompt is
+    /// cancelled (its file references may be stale).
+    pub(super) fn cancel_stale_draft(&mut self) {
+        if self.op_draft.take().is_some() {
+            self.close_prompt();
+            self.set_message(STALE_MSG);
+        }
+    }
+
+    /// Raw path for a destination text: a prefill/Tab candidate or a
+    /// history entry whose displayed text is exactly `text` (so non-UTF-8
+    /// paths survive an unchanged line), else the parsed text.
+    fn dest_for_text(&self, text: &str) -> PathBuf {
+        if let Some(d) = self.op_draft.as_ref() {
+            if let Some((_, raw)) = d.tabs.iter().find(|(t, _)| t == text) {
+                return raw.clone();
+            }
+        }
+        if let Some(raw) = self.raw_dests.get(text) {
+            return raw.clone();
+        }
+        self.resolve_dest(text)
+    }
+
     /// C / M and their Ctrl and Alt forms: opens the `To:` prompt.
     pub(super) fn copy_move(&mut self, kind: OpKind, scope: OpScope) -> Vec<Effect> {
         let Some(items) = self.op_items(scope != OpScope::One) else {
             return beep();
         };
-        let current = self.dir_text(self.pane.dir);
-        let previous = self.histories.dest.recent().map(str::to_owned);
+        let raw_entry = |p: PathBuf| (p.display().to_string(), p);
+        let current = raw_entry(self.tree.path(self.pane.dir));
+        let previous = self
+            .histories
+            .dest
+            .recent()
+            .map(|t| (t.to_owned(), self.dest_for_text(t)));
         // Manual 2.1.2: the previous destination, else (ruling) the current
         // directory instead of a blank line.
         let default = previous.clone().unwrap_or_else(|| current.clone());
@@ -369,30 +480,24 @@ impl App {
         let mut tabs = vec![current];
         for t in [
             previous,
-            self.current_file().map(|r| self.dir_text(r.dir)),
+            self.current_file()
+                .map(|r| raw_entry(self.tree.path(r.dir))),
             Some(default.clone()),
         ]
         .into_iter()
         .flatten()
         {
-            if !tabs.contains(&t) {
+            if !tabs.iter().any(|(text, _)| *text == t.0) {
                 tabs.push(t);
             }
         }
         let verb = if kind == OpKind::Copy { "Copy" } else { "Move" };
         let label = format!("{verb} {} to:", self.what(&items, scope));
         self.histories.dest.end_browse();
-        self.op_draft = Some(OpDraft {
-            kind: Some(kind),
-            scope,
-            items,
-            dest: PathBuf::new(),
-            layout: DestLayout::Flat,
-            tabs,
-            tab: None,
-            label: label.clone(),
-        });
-        self.open_info(PromptKind::OpDest, &default, label);
+        let mut draft = self.new_draft(Some(kind), scope, items, label.clone());
+        draft.tabs = tabs;
+        self.op_draft = Some(draft);
+        self.open_info(PromptKind::OpDest, &default.0, label);
         redraw()
     }
 
@@ -416,20 +521,12 @@ impl App {
                 self.file_path(items[0]).display()
             )
         };
-        self.op_draft = Some(OpDraft {
-            kind: Some(OpKind::Delete),
-            scope: if tagged {
-                OpScope::Tagged
-            } else {
-                OpScope::One
-            },
-            items,
-            dest: PathBuf::new(),
-            layout: DestLayout::Flat,
-            tabs: Vec::new(),
-            tab: None,
-            label: label.clone(),
-        });
+        let scope = if tagged {
+            OpScope::Tagged
+        } else {
+            OpScope::One
+        };
+        self.op_draft = Some(self.new_draft(Some(OpKind::Delete), scope, items, label.clone()));
         self.open_info(PromptKind::DeleteConfirm, "", label);
         redraw()
     }
@@ -450,20 +547,12 @@ impl App {
             (format!("Rename {name} as:"), name)
         };
         self.histories.rename.end_browse();
-        self.op_draft = Some(OpDraft {
-            kind: None,
-            scope: if tagged {
-                OpScope::Tagged
-            } else {
-                OpScope::One
-            },
-            items,
-            dest: PathBuf::new(),
-            layout: DestLayout::Flat,
-            tabs: Vec::new(),
-            tab: None,
-            label: label.clone(),
-        });
+        let scope = if tagged {
+            OpScope::Tagged
+        } else {
+            OpScope::One
+        };
+        self.op_draft = Some(self.new_draft(None, scope, items, label.clone()));
         self.open_info(PromptKind::Rename, &text, label);
         redraw()
     }
@@ -497,6 +586,7 @@ impl App {
 
     /// Validates the draft; on error ends the command with a message.
     fn check_draft(&mut self) -> Result<(), Vec<Effect>> {
+        self.check_fresh()?;
         let Some(plan) = self.draft_plan(Conflict::Ask) else {
             return Err(self.cancel_op());
         };
@@ -547,12 +637,16 @@ impl App {
             return self.cancel_op();
         }
         if is(k, KeyCode::Enter) {
+            // Ruling: the text is used exactly as typed (no trimming; names
+            // may start or end with spaces); only an all-blank line is
+            // refused.
             let text = self.line_text();
             if text.trim().is_empty() {
                 return beep();
             }
+            let dest = self.dest_for_text(&text);
             self.histories.dest.push(&text);
-            let dest = self.resolve_dest(&text);
+            self.raw_dests.insert(text.clone(), dest.clone());
             if let Some(d) = self.op_draft.as_mut() {
                 d.dest = dest.clone();
             }
@@ -585,7 +679,7 @@ impl App {
                 (Some(i), false) => (i + n - 1) % n,
             };
             d.tab = Some(i);
-            let t = d.tabs[i].clone();
+            let t = d.tabs[i].0.clone();
             self.set_line(&t);
             return redraw();
         }
@@ -645,6 +739,9 @@ impl App {
     /// destination asks to replace it (3.1.1); the file itself offers Rename
     /// Seq for Copy and is refused for Move.
     fn single_target_check(&mut self, existed: bool) -> Vec<Effect> {
+        if let Err(fx) = self.check_fresh() {
+            return fx;
+        }
         let Some(d) = self.op_draft.as_ref() else {
             return self.cancel_op();
         };
@@ -790,6 +887,9 @@ impl App {
                 }
             };
             self.histories.rename.push(&text);
+            if let Err(fx) = self.check_fresh() {
+                return fx;
+            }
             let Some(d) = self.op_draft.take() else {
                 return self.cancel_op();
             };
