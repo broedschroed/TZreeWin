@@ -1,3 +1,935 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! TZreeWin archive handling.
+//! TZreeWin archive handling: listing, safe extraction and creation of
+//! ZIP, TAR (plain, gzip, xz, bzip2) and 7z archives with pure-Rust
+//! libraries.
+//!
+//! The format specific code sits behind [`ArchiveBackend`] (one per
+//! container: `zip`, `tar`, `sevenz`), so the libraries can later be
+//! replaced (e.g. by libarchive) without touching the callers. Everything
+//! that touches the destination of an extraction lives in `safe` and is
+//! shared by all backends; the backends never write to the disk while
+//! extracting, they only hand out members and their data.
+//!
+//! # Safety model of [`extract_with`]
+//! - Member names are raw bytes and are checked by [`safe_member_path`]:
+//!   empty names, NUL bytes, absolute paths, drive prefixes and any `..`
+//!   component (with `/` *or* `\` read as a separator) are refused with
+//!   [`ArchiveError::UnsafePath`]; the whole extraction stops. For ZIP and
+//!   7z all names are checked before anything is written.
+//! - Symbolic links, hard links, devices, FIFOs and other special members
+//!   are never created; they are skipped and listed in
+//!   [`ExtractReport::skipped`]. So no member can make a later member
+//!   escape the destination.
+//! - The destination is opened once; every directory below it is entered
+//!   with `openat(O_NOFOLLOW | O_DIRECTORY)`, so a symlink that already
+//!   exists inside the destination is never followed (the member fails).
+//! - Files are written to a fresh temporary file (`O_CREAT | O_EXCL |
+//!   O_NOFOLLOW`) and renamed into place: without replacing anything
+//!   (`renameat2(RENAME_NOREPLACE)`) unless the [`Conflict`] policy decided
+//!   to replace an existing file. A cancelled or failed member leaves no
+//!   partial file behind.
+//! - Modes are reduced to the permission bits (`& 0o777`, no setuid,
+//!   setgid or sticky bit) and the umask applies; directories are created
+//!   with `0o755` (minus the umask).
+//! - Resource use is bounded: data is copied in 64 KiB chunks with the
+//!   [`Cancel`] check between chunks; the total size written is capped by
+//!   [`ExtractOptions::max_bytes`] (default: the free space of the
+//!   destination's file system when extraction starts), which stops
+//!   decompression bombs; no buffer is ever sized from a length read from
+//!   the archive; decoder memory is limited (`MEMORY_LIMIT`).
+//!
+//! # Names
+//! Member names are bytes (Unix file names). ZIP: names with the UTF-8
+//! flag or that are valid UTF-8 are used as they are; other names are
+//! taken as raw bytes, not decoded from CP437 (ruling: on Linux such names
+//! come from Unix tools with a legacy 8-bit locale far more often than
+//! from DOS, and raw bytes never lose information). 7z stores UTF-16, so
+//! non-UTF-8 file names cannot be put into a 7z archive (they are skipped
+//! with a warning by [`create_with`]).
+
+mod safe;
+mod sevenz;
+mod tar;
+mod zip;
+
+use std::collections::HashSet;
+use std::ffi::OsStr;
+use std::fmt;
+use std::fs::{self, File};
+use std::io::{self, Read};
+use std::os::unix::ffi::OsStrExt;
+use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::SystemTime;
+
+pub use safe::safe_member_path;
+
+/// Decoder memory limit (dictionary sizes of LZMA/LZMA2/xz, 7z headers).
+pub const MEMORY_LIMIT: usize = 512 * 1024 * 1024;
+
+/// Most members [`list`] and the extraction accept from one archive.
+pub const MAX_ENTRIES: usize = 2_000_000;
+
+/// Size of the copy buffer; the cancel check runs between chunks.
+pub const CHUNK: usize = 64 * 1024;
+
+/// Archive formats.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Format {
+    Zip,
+    Tar,
+    TarGz,
+    TarXz,
+    TarBz2,
+    SevenZ,
+    /// Recognised (extension or magic) but not supported: there is no free
+    /// RAR library. [`list`], [`extract`] return
+    /// [`ArchiveError::Unsupported`], [`create`] too.
+    Rar,
+}
+
+impl Format {
+    /// All formats [`create`] can write, in the order the UI cycles them.
+    pub const WRITABLE: [Format; 6] = [
+        Format::Zip,
+        Format::Tar,
+        Format::TarGz,
+        Format::TarXz,
+        Format::TarBz2,
+        Format::SevenZ,
+    ];
+
+    /// The usual file name extension (without the leading dot).
+    pub fn extension(self) -> &'static str {
+        match self {
+            Format::Zip => "zip",
+            Format::Tar => "tar",
+            Format::TarGz => "tar.gz",
+            Format::TarXz => "tar.xz",
+            Format::TarBz2 => "tar.bz2",
+            Format::SevenZ => "7z",
+            Format::Rar => "rar",
+        }
+    }
+
+    /// Short name for messages ("ZIP", "TAR.GZ").
+    pub fn name(self) -> &'static str {
+        match self {
+            Format::Zip => "ZIP",
+            Format::Tar => "TAR",
+            Format::TarGz => "TAR.GZ",
+            Format::TarXz => "TAR.XZ",
+            Format::TarBz2 => "TAR.BZ2",
+            Format::SevenZ => "7Z",
+            Format::Rar => "RAR",
+        }
+    }
+
+    pub fn is_supported(self) -> bool {
+        self != Format::Rar
+    }
+
+    /// The format a file name's extension stands for (case-insensitive):
+    /// `.zip`, `.tar`, `.tar.gz`/`.tgz`, `.tar.xz`/`.txz`,
+    /// `.tar.bz2`/`.tbz2`/`.tbz`, `.7z`, `.rar`.
+    pub fn from_name(name: &OsStr) -> Option<Format> {
+        let lower = name.as_bytes().to_ascii_lowercase();
+        let ends = |s: &str| lower.ends_with(s.as_bytes()) && lower.len() > s.len();
+        if ends(".tar.gz") || ends(".tgz") {
+            Some(Format::TarGz)
+        } else if ends(".tar.xz") || ends(".txz") {
+            Some(Format::TarXz)
+        } else if ends(".tar.bz2") || ends(".tbz2") || ends(".tbz") {
+            Some(Format::TarBz2)
+        } else if ends(".tar") {
+            Some(Format::Tar)
+        } else if ends(".zip") {
+            Some(Format::Zip)
+        } else if ends(".7z") {
+            Some(Format::SevenZ)
+        } else if ends(".rar") {
+            Some(Format::Rar)
+        } else {
+            None
+        }
+    }
+}
+
+impl fmt::Display for Format {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.name())
+    }
+}
+
+/// One member as [`list`] reports it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ArchiveEntry {
+    /// The member name as stored (bytes, `/`-separated, trailing `/` of
+    /// directories removed). Not checked: use [`safe_member_path`] before
+    /// touching the disk with it.
+    pub path: PathBuf,
+    pub size: u64,
+    /// `UNIX_EPOCH` if the archive has no time for the member.
+    pub mtime: SystemTime,
+    pub is_dir: bool,
+    pub kind: EntryKind,
+}
+
+/// What a member is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum EntryKind {
+    File,
+    Dir,
+    Symlink,
+    Hardlink,
+    /// Device, FIFO, sparse or another special member.
+    Other,
+}
+
+/// Errors of this crate. Public functions return `io::Error`s that carry
+/// one of these; get it back with [`ArchiveError::of`].
+#[derive(Debug)]
+pub enum ArchiveError {
+    /// A member name that would leave the destination (or is malformed).
+    /// Holds the raw name.
+    UnsafePath(PathBuf),
+    /// The archive is damaged or not of the expected format.
+    Corrupt(String),
+    /// A format or feature that is not supported (RAR, encryption, ...).
+    Unsupported(String),
+    /// The output archive already exists (and replacing it was not asked
+    /// for).
+    Exists(PathBuf),
+    /// Extraction would write more than [`ExtractOptions::max_bytes`].
+    TooLarge(u64),
+    /// Too many members (see [`MAX_ENTRIES`]).
+    TooManyEntries,
+    /// The [`Cancel`] check said stop.
+    Cancelled,
+    Io(io::Error),
+}
+
+impl ArchiveError {
+    /// The [`ArchiveError`] inside an error returned by this crate.
+    pub fn of(e: &io::Error) -> Option<&ArchiveError> {
+        e.get_ref()?.downcast_ref::<ArchiveError>()
+    }
+
+    /// True if `e` reports a cancellation.
+    pub fn is_cancelled(e: &io::Error) -> bool {
+        matches!(ArchiveError::of(e), Some(ArchiveError::Cancelled))
+    }
+}
+
+impl fmt::Display for ArchiveError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            ArchiveError::UnsafePath(p) => {
+                write!(f, "unsafe member name refused: {}", p.display())
+            }
+            ArchiveError::Corrupt(m) => write!(f, "damaged archive: {m}"),
+            ArchiveError::Unsupported(m) => write!(f, "{m}"),
+            ArchiveError::Exists(p) => write!(f, "{} already exists", p.display()),
+            ArchiveError::TooLarge(n) => {
+                write!(
+                    f,
+                    "extraction stopped: more than {n} bytes (not enough space)"
+                )
+            }
+            ArchiveError::TooManyEntries => write!(f, "too many members"),
+            ArchiveError::Cancelled => write!(f, "cancelled"),
+            ArchiveError::Io(e) => write!(f, "{e}"),
+        }
+    }
+}
+
+impl std::error::Error for ArchiveError {}
+
+impl From<ArchiveError> for io::Error {
+    fn from(e: ArchiveError) -> io::Error {
+        let kind = match &e {
+            ArchiveError::Io(inner) => {
+                // Keep plain I/O errors as they are, unless they carry ours.
+                if ArchiveError::of(inner).is_some() {
+                    return match e {
+                        ArchiveError::Io(inner) => inner,
+                        _ => unreachable!(),
+                    };
+                }
+                inner.kind()
+            }
+            ArchiveError::UnsafePath(_) | ArchiveError::Corrupt(_) => io::ErrorKind::InvalidData,
+            ArchiveError::Unsupported(_) => io::ErrorKind::Unsupported,
+            ArchiveError::Exists(_) => io::ErrorKind::AlreadyExists,
+            ArchiveError::TooLarge(_) => io::ErrorKind::StorageFull,
+            ArchiveError::TooManyEntries => io::ErrorKind::InvalidData,
+            ArchiveError::Cancelled => io::ErrorKind::Other,
+        };
+        io::Error::new(kind, e)
+    }
+}
+
+pub(crate) fn corrupt(msg: impl fmt::Display) -> io::Error {
+    ArchiveError::Corrupt(msg.to_string()).into()
+}
+
+pub(crate) fn unsupported(msg: impl Into<String>) -> io::Error {
+    ArchiveError::Unsupported(msg.into()).into()
+}
+
+pub(crate) fn cancelled() -> io::Error {
+    ArchiveError::Cancelled.into()
+}
+
+/// A stop request, checked between members and between data chunks.
+///
+/// Implemented for `AtomicBool`, for closures `Fn() -> bool` and by the
+/// caller's own token types (tzw-core implements it for its
+/// `CancelToken`, so this crate does not depend on tzw-core).
+pub trait Cancel {
+    fn is_cancelled(&self) -> bool;
+}
+
+impl Cancel for AtomicBool {
+    fn is_cancelled(&self) -> bool {
+        self.load(Ordering::Relaxed)
+    }
+}
+
+impl<F: Fn() -> bool> Cancel for F {
+    fn is_cancelled(&self) -> bool {
+        self()
+    }
+}
+
+/// Never cancels.
+pub struct NoCancel;
+
+impl Cancel for NoCancel {
+    fn is_cancelled(&self) -> bool {
+        false
+    }
+}
+
+/// What to do when a member's target already exists (the vocabulary of
+/// the copy/move "Automatically replace existing files?" menu).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Conflict {
+    /// Leave the existing file alone and report it in
+    /// [`ExtractReport::conflicts`] (no prompt inside the extraction).
+    #[default]
+    Ask,
+    /// Replace existing files (never a directory).
+    Overwrite,
+    /// Leave existing files alone (counted as skipped).
+    Skip,
+    /// Replace only files older than the member.
+    Newer,
+    /// Replace files with a different size or time.
+    Diff,
+    /// Extract under the next free numbered name, `name(2).ext`.
+    Rename,
+}
+
+/// Options of [`extract_with`].
+#[derive(Debug, Clone, Default)]
+pub struct ExtractOptions {
+    pub conflict: Conflict,
+    /// Most bytes to write in total. `None`: the free space of the
+    /// destination file system at the start (statvfs).
+    pub max_bytes: Option<u64>,
+}
+
+/// Progress of a running extraction or creation.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Progress {
+    /// Members handled so far.
+    pub entries: u64,
+    /// Bytes of member data handled so far.
+    pub bytes: u64,
+    /// The member (extraction) or source file (creation) just handled.
+    pub path: PathBuf,
+}
+
+/// Outcome of [`extract_with`] (all paths relative to the destination).
+#[derive(Debug, Default)]
+pub struct ExtractReport {
+    /// Files written.
+    pub files: Vec<PathBuf>,
+    /// Directories created or entered by directory members.
+    pub dirs: Vec<PathBuf>,
+    /// Members not extracted on purpose: links, special files, encrypted
+    /// members, members left alone by [`Conflict::Skip`]/`Newer`/`Diff`.
+    pub skipped: Vec<(PathBuf, String)>,
+    /// Members whose target existed under [`Conflict::Ask`].
+    pub conflicts: Vec<PathBuf>,
+    /// Members that failed (the extraction went on with the next one).
+    pub failed: Vec<(PathBuf, io::Error)>,
+    /// Bytes written.
+    pub bytes: u64,
+    /// First components of every path written (to refresh a file list).
+    pub top_level: Vec<PathBuf>,
+}
+
+/// Options of [`create_with`].
+#[derive(Debug, Clone, Default)]
+pub struct CreateOptions {
+    /// Replace an existing output file (atomically, at the end).
+    pub overwrite: bool,
+}
+
+/// Outcome of [`create_with`].
+#[derive(Debug, Default)]
+pub struct CreateReport {
+    /// Sources stored (files and directories).
+    pub added: Vec<PathBuf>,
+    /// Sources not stored: symlinks, special files, duplicate or
+    /// unrepresentable names (source path, reason).
+    pub skipped: Vec<(PathBuf, String)>,
+}
+
+/// One member as a backend hands it out.
+#[derive(Debug, Clone)]
+pub struct Member {
+    /// Raw name bytes as stored (may be unsafe).
+    pub name: Vec<u8>,
+    pub kind: EntryKind,
+    pub size: u64,
+    pub mtime: Option<SystemTime>,
+    /// Unix mode (permission bits) if the archive has one.
+    pub mode: Option<u32>,
+    /// Encrypted data the backend cannot read.
+    pub encrypted: bool,
+}
+
+/// Visitor decision for [`ArchiveBackend::read`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Flow {
+    Continue,
+    Stop,
+}
+
+/// A source prepared for [`ArchiveBackend::write`]: already checked by
+/// [`create_with`] (regular file or directory, safe relative name).
+#[derive(Debug, Clone)]
+pub struct Source {
+    pub path: PathBuf,
+    /// In-archive name, `/`-separated, relative, without trailing `/`.
+    pub name: Vec<u8>,
+    pub is_dir: bool,
+    pub size: u64,
+    pub mtime: SystemTime,
+    pub mode: u32,
+    /// Device and inode at preparation (the file opened must be the same).
+    pub dev: u64,
+    pub ino: u64,
+}
+
+/// The format specific part. Backends read members and write archives;
+/// they never write extracted data themselves.
+pub trait ArchiveBackend {
+    /// Calls `visit` with every member in archive order. `data` reads the
+    /// member's content (nothing for non-files); a visitor may leave it
+    /// unread.
+    fn read(
+        &self,
+        archive: &Path,
+        visit: &mut dyn FnMut(&Member, &mut dyn Read) -> io::Result<Flow>,
+    ) -> io::Result<()>;
+
+    /// Calls `visit` with every member without their data. The default
+    /// goes through [`ArchiveBackend::read`] (a full pass for streams).
+    fn list(
+        &self,
+        archive: &Path,
+        visit: &mut dyn FnMut(&Member) -> io::Result<Flow>,
+    ) -> io::Result<()> {
+        self.read(archive, &mut |m, _| visit(m))
+    }
+
+    /// True if [`ArchiveBackend::list`] is cheap
+    /// (a central directory), so extraction checks every name first.
+    fn cheap_listing(&self) -> bool;
+
+    /// Writes `sources` as a new archive into `out` (an empty file).
+    /// `open` opens a source for reading (checked, cancellable).
+    fn write<'a>(&self, out: File, sources: &[Source], open: &mut SourceOpen<'a>)
+        -> io::Result<()>;
+}
+
+/// The backend of `format`.
+pub fn backend(format: Format) -> io::Result<Box<dyn ArchiveBackend>> {
+    Ok(match format {
+        Format::Zip => Box::new(zip::ZipBackend),
+        Format::Tar | Format::TarGz | Format::TarXz | Format::TarBz2 => {
+            Box::new(tar::TarBackend(format))
+        }
+        Format::SevenZ => Box::new(sevenz::SevenZBackend),
+        Format::Rar => return Err(rar_unsupported()),
+    })
+}
+
+fn rar_unsupported() -> io::Error {
+    unsupported("RAR archives are not supported (no free RAR library)")
+}
+
+// -- detection ----------------------------------------------------------------
+
+/// The archive format of `path`, by its first bytes (magic) and, if they
+/// say nothing, by its extension ([`Format::from_name`]). Magic wins over
+/// the extension. Compressed data (gzip, xz, bzip2) counts as a TAR
+/// archive only if it decompresses to a TAR header or its name says
+/// `.tar.*`/`.t?z`. RAR is recognised (to say it is not supported).
+pub fn detect(path: &Path) -> Option<Format> {
+    let by_name = path.file_name().and_then(Format::from_name);
+    let mut head = Vec::new();
+    if let Ok(f) = File::open(path) {
+        let _ = f.take(512).read_to_end(&mut head);
+    }
+    match detect_magic(&head) {
+        Magic::Format(f) => Some(f),
+        Magic::Compressed(f) => {
+            if by_name == Some(f) || decompresses_to_tar(path, f) {
+                Some(f)
+            } else {
+                None
+            }
+        }
+        Magic::Unknown => by_name.filter(|_| head.is_empty() || !looks_like_other(&head)),
+    }
+}
+
+enum Magic {
+    Format(Format),
+    Compressed(Format),
+    Unknown,
+}
+
+fn detect_magic(head: &[u8]) -> Magic {
+    let starts = |m: &[u8]| head.starts_with(m);
+    if starts(b"PK\x03\x04") || starts(b"PK\x05\x06") || starts(b"PK\x07\x08") {
+        Magic::Format(Format::Zip)
+    } else if starts(b"7z\xBC\xAF\x27\x1C") {
+        Magic::Format(Format::SevenZ)
+    } else if starts(b"Rar!\x1A\x07") {
+        Magic::Format(Format::Rar)
+    } else if starts(&[0x1F, 0x8B]) {
+        Magic::Compressed(Format::TarGz)
+    } else if starts(&[0xFD, b'7', b'z', b'X', b'Z', 0]) {
+        Magic::Compressed(Format::TarXz)
+    } else if starts(b"BZh") {
+        Magic::Compressed(Format::TarBz2)
+    } else if tar::is_tar_header(head) {
+        Magic::Format(Format::Tar)
+    } else {
+        Magic::Unknown
+    }
+}
+
+/// Some other well-known binary type the extension must not override
+/// (only a few cheap checks: an all-zero block may be an empty tar).
+fn looks_like_other(head: &[u8]) -> bool {
+    head.len() >= 4 && head.iter().any(|&b| b != 0) && !tar::is_tar_header(head)
+}
+
+fn decompresses_to_tar(path: &Path, f: Format) -> bool {
+    let Ok(file) = File::open(path) else {
+        return false;
+    };
+    let Ok(r) = tar::decoder(f, io::BufReader::new(file)) else {
+        return false;
+    };
+    let mut head = Vec::new();
+    let _ = r.take(512).read_to_end(&mut head);
+    tar::is_tar_header(&head)
+}
+
+fn supported_format(path: &Path) -> io::Result<Format> {
+    if fs::metadata(path)?.len() == 0 {
+        return Err(corrupt("empty file"));
+    }
+    match detect(path) {
+        Some(Format::Rar) => Err(rar_unsupported()),
+        Some(f) => Ok(f),
+        None => Err(unsupported(format!(
+            "{} is not a supported archive",
+            path.display()
+        ))),
+    }
+}
+
+// -- listing -------------------------------------------------------------------
+
+/// All members of the archive at `path` (format by [`detect`]).
+pub fn list(path: &Path) -> io::Result<Vec<ArchiveEntry>> {
+    list_with(path, &NoCancel)
+}
+
+/// [`list`] that stops with [`ArchiveError::Cancelled`] when `cancel`
+/// says so; the entries found until then are returned in the `Err` case
+/// through [`list_partial`].
+pub fn list_with(path: &Path, cancel: &dyn Cancel) -> io::Result<Vec<ArchiveEntry>> {
+    let (entries, res) = list_partial(path, cancel);
+    res.map(|()| entries)
+}
+
+/// Lists as far as possible: the entries read and the error, if any (a
+/// damaged tail or a cancellation still yields the members before it).
+pub fn list_partial(path: &Path, cancel: &dyn Cancel) -> (Vec<ArchiveEntry>, io::Result<()>) {
+    let mut out = Vec::new();
+    let res = (|| {
+        let format = supported_format(path)?;
+        let be = backend(format)?;
+        be.list(path, &mut |m| {
+            if cancel.is_cancelled() {
+                return Err(cancelled());
+            }
+            if out.len() >= MAX_ENTRIES {
+                return Err(ArchiveError::TooManyEntries.into());
+            }
+            out.push(entry_of(m));
+            Ok(Flow::Continue)
+        })
+    })();
+    (out, res)
+}
+
+fn entry_of(m: &Member) -> ArchiveEntry {
+    let mut name = m.name.as_slice();
+    while name.len() > 1 && name.ends_with(b"/") {
+        name = &name[..name.len() - 1];
+    }
+    ArchiveEntry {
+        path: PathBuf::from(OsStr::from_bytes(name)),
+        size: m.size,
+        mtime: m.mtime.unwrap_or(SystemTime::UNIX_EPOCH),
+        is_dir: m.kind == EntryKind::Dir,
+        kind: m.kind,
+    }
+}
+
+// -- extraction ----------------------------------------------------------------
+
+/// Extracts the archive at `path` into the existing directory `dest`;
+/// `entries` limits it to these members (paths as [`safe_member_path`]
+/// returns them; a directory selects everything below it). Existing files
+/// are left alone ([`Conflict::Ask`]) and reported as an error at the end
+/// if there were any, like failed members.
+pub fn extract(
+    path: &Path,
+    entries: Option<&[PathBuf]>,
+    dest: &Path,
+    cancel: &dyn Cancel,
+) -> io::Result<()> {
+    let r = extract_with(
+        path,
+        entries,
+        dest,
+        &ExtractOptions::default(),
+        cancel,
+        &mut |_| {},
+    )?;
+    if let Some((p, e)) = r.failed.into_iter().next() {
+        return Err(io::Error::new(e.kind(), format!("{}: {e}", p.display())));
+    }
+    if let Some(p) = r.conflicts.first() {
+        return Err(io::Error::new(
+            io::ErrorKind::AlreadyExists,
+            format!("{} already exists", p.display()),
+        ));
+    }
+    Ok(())
+}
+
+/// Extracts with a [`Conflict`] policy and a size cap (see the module
+/// docs for the safety rules). Fatal problems (unsafe name, damaged
+/// archive, cancel, size cap, unreadable destination) end it with `Err`;
+/// files completed until then stay. Per-member problems are collected in
+/// the report.
+pub fn extract_with(
+    path: &Path,
+    entries: Option<&[PathBuf]>,
+    dest: &Path,
+    opts: &ExtractOptions,
+    cancel: &dyn Cancel,
+    progress: &mut dyn FnMut(&Progress),
+) -> io::Result<ExtractReport> {
+    let format = supported_format(path)?;
+    let be = backend(format)?;
+    if be.cheap_listing() {
+        // Refuse a malicious archive before writing anything.
+        let mut count = 0usize;
+        be.list(path, &mut |m| {
+            if cancel.is_cancelled() {
+                return Err(cancelled());
+            }
+            count += 1;
+            if count > MAX_ENTRIES {
+                return Err(ArchiveError::TooManyEntries.into());
+            }
+            safe_member_path(&m.name).map_err(io::Error::from)?;
+            Ok(Flow::Continue)
+        })?;
+    }
+    let mut sink = safe::Sink::open(dest, opts)?;
+    let mut count = 0usize;
+    let mut bytes = 0u64;
+    let res = be.read(path, &mut |m, data| {
+        if cancel.is_cancelled() {
+            return Err(cancelled());
+        }
+        count += 1;
+        if count > MAX_ENTRIES {
+            return Err(ArchiveError::TooManyEntries.into());
+        }
+        let rel = safe_member_path(&m.name).map_err(io::Error::from)?;
+        let selected = match entries {
+            None => true,
+            Some(list) => list.iter().any(|e| rel.starts_with(e)),
+        };
+        if selected && !rel.as_os_str().is_empty() {
+            sink.member(&rel, m, data, cancel)?;
+        }
+        bytes = sink.report.bytes;
+        progress(&Progress {
+            entries: count as u64,
+            bytes,
+            path: rel,
+        });
+        Ok(Flow::Continue)
+    });
+    sink.finish();
+    match res {
+        Ok(()) => Ok(sink.report),
+        Err(e) if cancel.is_cancelled() => Err(keep_ours(e, ArchiveError::Cancelled)),
+        Err(e) => Err(e),
+    }
+}
+
+/// `e` if it carries an [`ArchiveError`], else `fallback`.
+fn keep_ours(e: io::Error, fallback: ArchiveError) -> io::Error {
+    if ArchiveError::of(&e).is_some() {
+        e
+    } else {
+        fallback.into()
+    }
+}
+
+// -- creation ------------------------------------------------------------------
+
+/// Creates a new archive `out` from `(source, name in the archive)` pairs.
+/// Refuses to replace an existing `out` ([`ArchiveError::Exists`]).
+pub fn create(
+    format: Format,
+    out: &Path,
+    files: &[(PathBuf, PathBuf)],
+    cancel: &dyn Cancel,
+) -> io::Result<()> {
+    create_with(
+        format,
+        out,
+        files,
+        &CreateOptions::default(),
+        cancel,
+        &mut |_| {},
+    )
+    .map(|_| ())
+}
+
+/// Creates an archive (see [`create`]): only regular files and
+/// directories are stored (a directory pair stores the directory entry
+/// only, not its contents); symlinks (never followed), special files,
+/// duplicate in-archive names and names the format cannot hold are
+/// skipped and reported. In-archive names must be relative without `..`.
+/// Modification times are kept to the second, modes as permission bits.
+/// The archive is written to a temporary file in `out`'s directory and
+/// renamed to `out` at the end (without replacing an existing file unless
+/// [`CreateOptions::overwrite`]); on error or cancel it is removed.
+pub fn create_with(
+    format: Format,
+    out: &Path,
+    files: &[(PathBuf, PathBuf)],
+    opts: &CreateOptions,
+    cancel: &dyn Cancel,
+    progress: &mut dyn FnMut(&Progress),
+) -> io::Result<CreateReport> {
+    let be = backend(format)?;
+    if !opts.overwrite && fs::symlink_metadata(out).is_ok() {
+        return Err(ArchiveError::Exists(out.to_path_buf()).into());
+    }
+    let mut report = CreateReport::default();
+    let mut sources = Vec::new();
+    let mut names = HashSet::new();
+    for (src, name) in files {
+        let name_bytes = archive_name(name)?;
+        if format == Format::SevenZ && std::str::from_utf8(&name_bytes).is_err() {
+            report
+                .skipped
+                .push((src.clone(), "name is not UTF-8 (7z)".into()));
+            continue;
+        }
+        let meta = match fs::symlink_metadata(src) {
+            Ok(m) => m,
+            Err(e) => return Err(io::Error::new(e.kind(), format!("{}: {e}", src.display()))),
+        };
+        let ft = meta.file_type();
+        if !(ft.is_file() || ft.is_dir()) {
+            let why = if ft.is_symlink() {
+                "symbolic link not stored"
+            } else {
+                "special file not stored"
+            };
+            report.skipped.push((src.clone(), why.into()));
+            continue;
+        }
+        if !names.insert(name_bytes.clone()) {
+            report
+                .skipped
+                .push((src.clone(), "duplicate name in the archive".into()));
+            continue;
+        }
+        sources.push(Source {
+            path: src.clone(),
+            name: name_bytes,
+            is_dir: ft.is_dir(),
+            size: if ft.is_dir() { 0 } else { meta.len() },
+            mtime: meta.modified().unwrap_or(SystemTime::UNIX_EPOCH),
+            mode: meta.mode() & 0o777,
+            dev: meta.dev(),
+            ino: meta.ino(),
+        });
+    }
+    let (tmp, file) = safe::create_temp_beside(out)?;
+    let mut done = 0u64;
+    let mut bytes = 0u64;
+    let res = be.write(file, &sources, &mut |s| {
+        if cancel.is_cancelled() {
+            return Err(cancelled());
+        }
+        done += 1;
+        bytes += s.size;
+        progress(&Progress {
+            entries: done,
+            bytes,
+            path: s.path.clone(),
+        });
+        open_source(s, cancel)
+    });
+    let res = res.and_then(|()| {
+        if cancel.is_cancelled() {
+            return Err(cancelled());
+        }
+        if opts.overwrite {
+            fs::rename(&tmp, out)
+        } else {
+            safe::rename_noreplace(&tmp, out).map_err(|e| {
+                if e.kind() == io::ErrorKind::AlreadyExists {
+                    ArchiveError::Exists(out.to_path_buf()).into()
+                } else {
+                    e
+                }
+            })
+        }
+    });
+    match res {
+        Ok(()) => {
+            report.added = sources.into_iter().map(|s| s.path).collect();
+            Ok(report)
+        }
+        Err(e) => {
+            let _ = fs::remove_file(&tmp);
+            if cancel.is_cancelled() {
+                Err(keep_ours(e, ArchiveError::Cancelled))
+            } else {
+                Err(e)
+            }
+        }
+    }
+}
+
+/// The in-archive name for `name`: relative, normal components only,
+/// joined with `/`.
+fn archive_name(name: &Path) -> Result<Vec<u8>, ArchiveError> {
+    let raw = name.as_os_str().as_bytes();
+    let rel = safe_member_path(raw)?;
+    if rel.as_os_str().is_empty() {
+        return Err(ArchiveError::UnsafePath(name.to_path_buf()));
+    }
+    let mut out = Vec::new();
+    for c in rel.components() {
+        if !out.is_empty() {
+            out.push(b'/');
+        }
+        out.extend_from_slice(c.as_os_str().as_bytes());
+    }
+    Ok(out)
+}
+
+/// Opens a prepared source: no symlink is followed, special files are
+/// never opened for reading (no blocking on a FIFO), and it must still be
+/// the file that was checked. The reader honours `cancel` per read and
+/// yields exactly the size recorded (a file that shrank is an error).
+fn open_source<'a>(s: &Source, cancel: &'a dyn Cancel) -> io::Result<Box<dyn Read + 'a>> {
+    if s.is_dir {
+        return Ok(Box::new(io::empty()));
+    }
+    let f = fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+        .open(&s.path)
+        .map_err(|e| io::Error::new(e.kind(), format!("{}: {e}", s.path.display())))?;
+    let m = f.metadata()?;
+    if !m.is_file() || m.dev() != s.dev || m.ino() != s.ino {
+        return Err(io::Error::other(format!(
+            "{} changed while archiving",
+            s.path.display()
+        )));
+    }
+    Ok(Box::new(SourceReader {
+        inner: f,
+        left: s.size,
+        cancel,
+        path: s.path.clone(),
+    }))
+}
+
+struct SourceReader<'a> {
+    inner: File,
+    left: u64,
+    cancel: &'a dyn Cancel,
+    path: PathBuf,
+}
+
+impl Read for SourceReader<'_> {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        if self.cancel.is_cancelled() {
+            return Err(cancelled());
+        }
+        if self.left == 0 {
+            return Ok(0);
+        }
+        let want = buf
+            .len()
+            .min(CHUNK)
+            .min(self.left.min(usize::MAX as u64) as usize);
+        let n = loop {
+            match self.inner.read(&mut buf[..want]) {
+                Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
+                r => break r?,
+            }
+        };
+        if n == 0 {
+            return Err(io::Error::new(
+                io::ErrorKind::UnexpectedEof,
+                format!("{} shrank while archiving", self.path.display()),
+            ));
+        }
+        self.left -= n as u64;
+        Ok(n)
+    }
+}
+
+/// The source opener handed to [`ArchiveBackend::write`].
+pub type SourceOpen<'a> = dyn FnMut(&Source) -> io::Result<Box<dyn Read + 'a>> + 'a;

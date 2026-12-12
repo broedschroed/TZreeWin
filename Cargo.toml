@@ -6,3 +6,16 @@ members = ["crates/tzw-core", "crates/tzw-archive", "crates/tzw-ui", "crates/tzr
 version = "0.1.0"
 edition = "2021"
 license = "GPL-3.0-or-later"
+
+# The compression libraries are very slow unoptimised (tests compress a
+# few MiB); optimise just them in dev/test builds.
+[profile.dev.package.lzma-rust2]
+opt-level = 3
+[profile.dev.package.sevenz-rust2]
+opt-level = 3
+[profile.dev.package.miniz_oxide]
+opt-level = 3
+[profile.dev.package.libbz2-rs-sys]
+opt-level = 3
+[profile.dev.package.crc32fast]
+opt-level = 3

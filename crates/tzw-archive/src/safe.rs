@@ -1,0 +1,583 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+//! Everything that writes to the disk: the member name check, the
+//! extraction sink (all directory traversal with `openat` and
+//! `O_NOFOLLOW`, temporary files and no-replace renames) and the
+//! temporary output file of an archive being created.
+
+use std::ffi::{CString, OsStr, OsString};
+use std::fs::File;
+use std::io::{self, Read, Write};
+use std::os::fd::{AsRawFd, FromRawFd, OwnedFd, RawFd};
+use std::os::unix::ffi::{OsStrExt, OsStringExt};
+use std::path::{Component, Path, PathBuf};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+use crate::{
+    cancelled, ArchiveError, Cancel, Conflict, EntryKind, ExtractOptions, ExtractReport, Member,
+    CHUNK,
+};
+
+/// Checks a member name (raw bytes) and returns it as a relative path of
+/// normal components. Refused ([`ArchiveError::UnsafePath`]): an empty
+/// name, a NUL byte, an absolute path (`/x`, `\x`), a drive prefix
+/// (`C:`), and any `..` component, with both `/` and `\` read as
+/// separators (so `a\..\..\x` is refused like `a/../../x`; a backslash in
+/// an otherwise safe name stays part of the file name). `.` components
+/// and repeated or trailing separators are dropped; a name of only those
+/// (`./`) gives an empty path, meaning the destination itself.
+pub fn safe_member_path(raw: &[u8]) -> Result<PathBuf, ArchiveError> {
+    let bad = || ArchiveError::UnsafePath(PathBuf::from(OsStr::from_bytes(raw)));
+    if raw.is_empty() || raw.contains(&0) {
+        return Err(bad());
+    }
+    if raw[0] == b'/' || raw[0] == b'\\' {
+        return Err(bad());
+    }
+    if raw.len() >= 2 && raw[1] == b':' && raw[0].is_ascii_alphabetic() {
+        return Err(bad());
+    }
+    // Any `..` between separators of either kind.
+    if raw
+        .split(|&b| b == b'/' || b == b'\\')
+        .any(|part| part == b"..")
+    {
+        return Err(bad());
+    }
+    let mut out = PathBuf::new();
+    for part in raw.split(|&b| b == b'/') {
+        if part.is_empty() || part == b"." {
+            continue;
+        }
+        out.push(OsStr::from_bytes(part));
+    }
+    // Belt and braces: the result must consist of normal components only.
+    if !out.components().all(|c| matches!(c, Component::Normal(_))) {
+        return Err(bad());
+    }
+    Ok(out)
+}
+
+fn cstr(name: &OsStr) -> io::Result<CString> {
+    CString::new(name.as_bytes()).map_err(|_| io::Error::from(io::ErrorKind::InvalidInput))
+}
+
+fn cvt(r: libc::c_int) -> io::Result<libc::c_int> {
+    if r < 0 {
+        Err(io::Error::last_os_error())
+    } else {
+        Ok(r)
+    }
+}
+
+fn openat_dir(dir: RawFd, name: &OsStr) -> io::Result<OwnedFd> {
+    let c = cstr(name)?;
+    let fd = cvt(unsafe {
+        libc::openat(
+            dir,
+            c.as_ptr(),
+            libc::O_RDONLY | libc::O_DIRECTORY | libc::O_NOFOLLOW | libc::O_CLOEXEC,
+        )
+    })
+    .map_err(|e| {
+        if e.raw_os_error() == Some(libc::ELOOP) || e.raw_os_error() == Some(libc::ENOTDIR) {
+            io::Error::new(
+                io::ErrorKind::InvalidInput,
+                format!(
+                    "{} is not a directory (symbolic links are not followed)",
+                    name.to_string_lossy()
+                ),
+            )
+        } else {
+            e
+        }
+    })?;
+    Ok(unsafe { OwnedFd::from_raw_fd(fd) })
+}
+
+fn mkdirat(dir: RawFd, name: &OsStr, mode: libc::mode_t) -> io::Result<bool> {
+    let c = cstr(name)?;
+    match cvt(unsafe { libc::mkdirat(dir, c.as_ptr(), mode) }) {
+        Ok(_) => Ok(true),
+        Err(e) if e.raw_os_error() == Some(libc::EEXIST) => Ok(false),
+        Err(e) => Err(e),
+    }
+}
+
+fn lstatat(dir: RawFd, name: &OsStr) -> io::Result<Option<libc::stat>> {
+    let c = cstr(name)?;
+    let mut st: libc::stat = unsafe { std::mem::zeroed() };
+    match cvt(unsafe { libc::fstatat(dir, c.as_ptr(), &mut st, libc::AT_SYMLINK_NOFOLLOW) }) {
+        Ok(_) => Ok(Some(st)),
+        Err(e) if e.raw_os_error() == Some(libc::ENOENT) => Ok(None),
+        Err(e) => Err(e),
+    }
+}
+
+fn unlinkat(dir: RawFd, name: &OsStr) {
+    if let Ok(c) = cstr(name) {
+        unsafe {
+            libc::unlinkat(dir, c.as_ptr(), 0);
+        }
+    }
+}
+
+/// Renames `from` to `to` in `dir`, never replacing an existing `to`:
+/// `renameat2(RENAME_NOREPLACE)`, or `linkat` + `unlinkat` where the file
+/// system lacks it. `AlreadyExists` if `to` exists.
+fn renameat_noreplace(dir: RawFd, from: &OsStr, to: &OsStr) -> io::Result<()> {
+    let f = cstr(from)?;
+    let t = cstr(to)?;
+    let r = unsafe {
+        libc::syscall(
+            libc::SYS_renameat2,
+            dir,
+            f.as_ptr(),
+            dir,
+            t.as_ptr(),
+            libc::RENAME_NOREPLACE,
+        )
+    };
+    if r == 0 {
+        return Ok(());
+    }
+    let e = io::Error::last_os_error();
+    match e.raw_os_error() {
+        Some(libc::EINVAL) | Some(libc::ENOSYS) | Some(libc::EOPNOTSUPP) => {
+            cvt(unsafe { libc::linkat(dir, f.as_ptr(), dir, t.as_ptr(), 0) })?;
+            unsafe {
+                libc::unlinkat(dir, f.as_ptr(), 0);
+            }
+            Ok(())
+        }
+        _ => Err(e),
+    }
+}
+
+fn renameat_replace(dir: RawFd, from: &OsStr, to: &OsStr) -> io::Result<()> {
+    let f = cstr(from)?;
+    let t = cstr(to)?;
+    cvt(unsafe { libc::renameat(dir, f.as_ptr(), dir, t.as_ptr()) }).map(|_| ())
+}
+
+/// No-replace rename of whole paths (same directory not required).
+pub(crate) fn rename_noreplace(from: &Path, to: &Path) -> io::Result<()> {
+    let f = cstr(from.as_os_str())?;
+    let t = cstr(to.as_os_str())?;
+    let r = unsafe {
+        libc::syscall(
+            libc::SYS_renameat2,
+            libc::AT_FDCWD,
+            f.as_ptr(),
+            libc::AT_FDCWD,
+            t.as_ptr(),
+            libc::RENAME_NOREPLACE,
+        )
+    };
+    if r == 0 {
+        return Ok(());
+    }
+    let e = io::Error::last_os_error();
+    match e.raw_os_error() {
+        Some(libc::EINVAL) | Some(libc::ENOSYS) | Some(libc::EOPNOTSUPP) => {
+            std::fs::hard_link(from, to)?;
+            let _ = std::fs::remove_file(from);
+            Ok(())
+        }
+        _ => Err(e),
+    }
+}
+
+fn timespec(t: SystemTime) -> libc::timespec {
+    let (sec, nsec) = match t.duration_since(UNIX_EPOCH) {
+        Ok(d) => (d.as_secs().min(i64::MAX as u64) as i64, d.subsec_nanos()),
+        Err(e) => {
+            let d = e.duration();
+            // Before 1970: whole seconds towards the past.
+            let s = d.as_secs() as i64 + i64::from(d.subsec_nanos() > 0);
+            let n = if d.subsec_nanos() > 0 {
+                1_000_000_000 - d.subsec_nanos()
+            } else {
+                0
+            };
+            (-s, n)
+        }
+    };
+    libc::timespec {
+        tv_sec: sec as libc::time_t,
+        tv_nsec: nsec as _,
+    }
+}
+
+fn set_times(fd: RawFd, mtime: SystemTime) {
+    let ts = [timespec(mtime), timespec(mtime)];
+    unsafe {
+        libc::futimens(fd, ts.as_ptr());
+    }
+}
+
+fn mtime_of(st: &libc::stat) -> SystemTime {
+    if st.st_mtime >= 0 {
+        UNIX_EPOCH + Duration::new(st.st_mtime as u64, st.st_mtime_nsec as u32)
+    } else {
+        UNIX_EPOCH - Duration::from_secs(st.st_mtime.unsigned_abs())
+    }
+}
+
+fn is_dir(st: &libc::stat) -> bool {
+    st.st_mode & libc::S_IFMT == libc::S_IFDIR
+}
+
+/// Free bytes for an unprivileged user on the file system of `fd`.
+fn free_space(fd: RawFd) -> Option<u64> {
+    let mut s: libc::statvfs = unsafe { std::mem::zeroed() };
+    if unsafe { libc::fstatvfs(fd, &mut s) } != 0 {
+        return None;
+    }
+    Some((s.f_bavail as u64).saturating_mul(s.f_frsize as u64))
+}
+
+/// `name(n).ext` (the Rename Seq pattern of the file operations).
+fn rename_seq(name: &OsStr, n: u32) -> OsString {
+    let b = name.as_bytes();
+    let split = match b.iter().rposition(|&c| c == b'.') {
+        Some(i) if i > 0 => i,
+        _ => b.len(),
+    };
+    let mut out = b[..split].to_vec();
+    out.extend_from_slice(format!("({n})").as_bytes());
+    out.extend_from_slice(&b[split..]);
+    OsString::from_vec(out)
+}
+
+/// The extraction target: the destination directory and the report.
+pub(crate) struct Sink {
+    root: OwnedFd,
+    conflict: Conflict,
+    limit: u64,
+    pub(crate) report: ExtractReport,
+    /// Directory members and their times, applied at the end (writing
+    /// files into a directory changes its time).
+    dir_times: Vec<(PathBuf, SystemTime)>,
+}
+
+impl Sink {
+    pub(crate) fn open(dest: &Path, opts: &ExtractOptions) -> io::Result<Sink> {
+        let c = cstr(dest.as_os_str())?;
+        // The destination itself is the user's choice and may be a link.
+        let fd = cvt(unsafe {
+            libc::open(
+                c.as_ptr(),
+                libc::O_RDONLY | libc::O_DIRECTORY | libc::O_CLOEXEC,
+            )
+        })
+        .map_err(|e| io::Error::new(e.kind(), format!("{}: {e}", dest.display())))?;
+        let root = unsafe { OwnedFd::from_raw_fd(fd) };
+        let limit = opts
+            .max_bytes
+            .or_else(|| free_space(root.as_raw_fd()))
+            .unwrap_or(u64::MAX);
+        Ok(Sink {
+            root,
+            conflict: opts.conflict,
+            limit,
+            report: ExtractReport::default(),
+            dir_times: Vec::new(),
+        })
+    }
+
+    /// Opens (creating as needed) the directory `rel` below the root.
+    fn dir_fd(&self, rel: &Path, create: bool) -> io::Result<OwnedFd> {
+        let mut cur = openat_dir(self.root.as_raw_fd(), OsStr::new("."))?;
+        for c in rel.components() {
+            let Component::Normal(name) = c else {
+                return Err(io::Error::from(io::ErrorKind::InvalidInput));
+            };
+            if create {
+                mkdirat(cur.as_raw_fd(), name, 0o755)?;
+            }
+            cur = openat_dir(cur.as_raw_fd(), name)?;
+        }
+        Ok(cur)
+    }
+
+    fn note_top(&mut self, rel: &Path) {
+        if let Some(Component::Normal(first)) = rel.components().next() {
+            let p = PathBuf::from(first);
+            if !self.report.top_level.contains(&p) {
+                self.report.top_level.push(p);
+            }
+        }
+    }
+
+    /// Handles one member (already name-checked). Per-member problems go
+    /// to the report; `Err` ends the extraction (cancel, size cap, read
+    /// errors of the archive).
+    pub(crate) fn member(
+        &mut self,
+        rel: &Path,
+        m: &Member,
+        data: &mut dyn Read,
+        cancel: &dyn Cancel,
+    ) -> io::Result<()> {
+        if m.encrypted {
+            self.report
+                .skipped
+                .push((rel.to_path_buf(), "encrypted (not supported)".into()));
+            return Ok(());
+        }
+        match m.kind {
+            EntryKind::Dir => {
+                match self.dir_fd(rel, true) {
+                    Ok(_) => {
+                        self.note_top(rel);
+                        self.report.dirs.push(rel.to_path_buf());
+                        if let Some(t) = m.mtime {
+                            self.dir_times.push((rel.to_path_buf(), t));
+                        }
+                    }
+                    Err(e) => self.report.failed.push((rel.to_path_buf(), e)),
+                }
+                Ok(())
+            }
+            EntryKind::File => self.file(rel, m, data, cancel),
+            EntryKind::Symlink => {
+                self.skip(rel, "symbolic link not extracted");
+                Ok(())
+            }
+            EntryKind::Hardlink => {
+                self.skip(rel, "hard link not extracted");
+                Ok(())
+            }
+            EntryKind::Other => {
+                self.skip(rel, "special file not extracted");
+                Ok(())
+            }
+        }
+    }
+
+    fn skip(&mut self, rel: &Path, why: &str) {
+        self.report.skipped.push((rel.to_path_buf(), why.into()));
+    }
+
+    fn file(
+        &mut self,
+        rel: &Path,
+        m: &Member,
+        data: &mut dyn Read,
+        cancel: &dyn Cancel,
+    ) -> io::Result<()> {
+        let (Some(parent_rel), Some(name)) = (rel.parent(), rel.file_name()) else {
+            return Ok(());
+        };
+        let parent = match self.dir_fd(parent_rel, true) {
+            Ok(fd) => fd,
+            Err(e) => {
+                self.report.failed.push((rel.to_path_buf(), e));
+                return Ok(());
+            }
+        };
+        let pfd = parent.as_raw_fd();
+        let existing = match lstatat(pfd, name) {
+            Ok(s) => s,
+            Err(e) => {
+                self.report.failed.push((rel.to_path_buf(), e));
+                return Ok(());
+            }
+        };
+        // Decide before reading any data.
+        let mut replace = false;
+        if let Some(st) = existing.as_ref() {
+            if is_dir(st) {
+                self.report.failed.push((
+                    rel.to_path_buf(),
+                    io::Error::new(
+                        io::ErrorKind::IsADirectory,
+                        "a directory of that name exists",
+                    ),
+                ));
+                return Ok(());
+            }
+            let older = m.mtime.is_some_and(|t| mtime_of(st) < t);
+            let differs = st.st_size as u64 != m.size
+                || m.mtime.is_some_and(|t| {
+                    t.duration_since(UNIX_EPOCH).map(|d| d.as_secs()).ok()
+                        != Some(st.st_mtime as u64)
+                });
+            match self.conflict {
+                Conflict::Ask => {
+                    self.report.conflicts.push(rel.to_path_buf());
+                    return Ok(());
+                }
+                Conflict::Skip => {
+                    self.skip(rel, "exists");
+                    return Ok(());
+                }
+                Conflict::Newer if !older => {
+                    self.skip(rel, "exists (not older)");
+                    return Ok(());
+                }
+                Conflict::Diff if !differs => {
+                    self.skip(rel, "exists (same size and time)");
+                    return Ok(());
+                }
+                Conflict::Overwrite | Conflict::Newer | Conflict::Diff => replace = true,
+                Conflict::Rename => {}
+            }
+        }
+        let (tmp, file) = match create_temp_at(pfd, m.mode.unwrap_or(0o644)) {
+            Ok(t) => t,
+            Err(e) => {
+                self.report.failed.push((rel.to_path_buf(), e));
+                return Ok(());
+            }
+        };
+        if let Err(e) = self.fill(&file, data, cancel) {
+            drop(file);
+            unlinkat(pfd, &tmp);
+            return Err(e);
+        }
+        if let Some(t) = m.mtime {
+            set_times(file.as_raw_fd(), t);
+        }
+        drop(file);
+        let placed = if replace {
+            renameat_replace(pfd, &tmp, name).map(|()| name.to_owned())
+        } else if existing.is_some() {
+            // Conflict::Rename: the next free numbered name.
+            let mut r = Err(io::Error::from(io::ErrorKind::AlreadyExists));
+            for n in 2..100_000 {
+                let cand = rename_seq(name, n);
+                match renameat_noreplace(pfd, &tmp, &cand) {
+                    Ok(()) => {
+                        r = Ok(cand);
+                        break;
+                    }
+                    Err(e) if e.kind() == io::ErrorKind::AlreadyExists => continue,
+                    Err(e) => {
+                        r = Err(e);
+                        break;
+                    }
+                }
+            }
+            r
+        } else {
+            renameat_noreplace(pfd, &tmp, name).map(|()| name.to_owned())
+        };
+        match placed {
+            Ok(final_name) => {
+                let p = parent_rel.join(final_name);
+                self.note_top(&p);
+                self.report.files.push(p);
+            }
+            Err(e) => {
+                unlinkat(pfd, &tmp);
+                if e.kind() == io::ErrorKind::AlreadyExists {
+                    // Appeared meanwhile: never replaced.
+                    self.report.conflicts.push(rel.to_path_buf());
+                } else {
+                    self.report.failed.push((rel.to_path_buf(), e));
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn fill(
+        &mut self,
+        mut file: &File,
+        data: &mut dyn Read,
+        cancel: &dyn Cancel,
+    ) -> io::Result<()> {
+        let mut buf = vec![0u8; CHUNK];
+        loop {
+            if cancel.is_cancelled() {
+                return Err(cancelled());
+            }
+            let n = match data.read(&mut buf) {
+                Ok(0) => return Ok(()),
+                Ok(n) => n,
+                Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
+                Err(e) => return Err(e),
+            };
+            let total = self.report.bytes + n as u64;
+            if total > self.limit {
+                return Err(ArchiveError::TooLarge(self.limit).into());
+            }
+            file.write_all(&buf[..n])?;
+            self.report.bytes = total;
+        }
+    }
+
+    /// Applies the directory members' times (best effort).
+    pub(crate) fn finish(&mut self) {
+        for (rel, t) in std::mem::take(&mut self.dir_times).into_iter().rev() {
+            if let Ok(fd) = self.dir_fd(&rel, false) {
+                set_times(fd.as_raw_fd(), t);
+            }
+        }
+    }
+}
+
+/// A fresh temporary file in directory `dir` (mode `mode & 0o777`, umask
+/// applies): `.tzw-<pid>-<n>.part`, created exclusively.
+fn create_temp_at(dir: RawFd, mode: u32) -> io::Result<(OsString, File)> {
+    let pid = std::process::id();
+    for n in 0..10_000u32 {
+        let name = OsString::from(format!(".tzw-{pid}-{n}.part"));
+        let c = cstr(&name)?;
+        let r = unsafe {
+            libc::openat(
+                dir,
+                c.as_ptr(),
+                libc::O_WRONLY | libc::O_CREAT | libc::O_EXCL | libc::O_NOFOLLOW | libc::O_CLOEXEC,
+                (mode & 0o777) as libc::c_uint,
+            )
+        };
+        if r >= 0 {
+            return Ok((name, unsafe { File::from_raw_fd(r) }));
+        }
+        let e = io::Error::last_os_error();
+        if e.raw_os_error() != Some(libc::EEXIST) {
+            return Err(e);
+        }
+    }
+    Err(io::Error::from(io::ErrorKind::AlreadyExists))
+}
+
+/// A fresh temporary file next to `out` for a new archive.
+pub(crate) fn create_temp_beside(out: &Path) -> io::Result<(PathBuf, File)> {
+    let parent = match out.parent() {
+        Some(p) if !p.as_os_str().is_empty() => p,
+        _ => Path::new("."),
+    };
+    let c = cstr(parent.as_os_str())?;
+    let fd = cvt(unsafe {
+        libc::open(
+            c.as_ptr(),
+            libc::O_RDONLY | libc::O_DIRECTORY | libc::O_CLOEXEC,
+        )
+    })?;
+    let dir = unsafe { OwnedFd::from_raw_fd(fd) };
+    let (name, file) = create_temp_at(dir.as_raw_fd(), 0o666)?;
+    Ok((parent.join(name), file))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rename_seq_pattern() {
+        assert_eq!(rename_seq(OsStr::new("a.txt"), 2), OsStr::new("a(2).txt"));
+        assert_eq!(rename_seq(OsStr::new(".rc"), 3), OsStr::new(".rc(3)"));
+    }
+
+    #[test]
+    fn timespec_before_epoch() {
+        let t = UNIX_EPOCH - Duration::from_millis(1500);
+        let ts = timespec(t);
+        assert_eq!(ts.tv_sec, -2);
+        assert_eq!(ts.tv_nsec, 500_000_000);
+    }
+}
