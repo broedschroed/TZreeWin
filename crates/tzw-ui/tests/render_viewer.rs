@@ -246,3 +246,22 @@ fn window_title_shows_the_viewed_file() {
     let (_t, app, p) = viewing(b"x");
     assert!(tzw_ui::paint::window_title(&app).ends_with(&p.display().to_string()));
 }
+
+#[test]
+fn rendering_only_reads_the_viewer() {
+    let data: String = (0..100_000).map(|i| format!("line {i}\n")).collect();
+    let (_t, mut app, _) = viewing(data.as_bytes());
+    sync_size(&mut app, 80, 24);
+    {
+        let v = app.viewer_mut().unwrap();
+        v.set_line_mode(true);
+        v.goto_offset(900_000);
+    }
+    let before = app.viewer().unwrap().indexed_bytes();
+    let g1 = render(&app, 80, 24);
+    let g2 = render(&app, 80, 24);
+    assert_eq!(g1, g2);
+    assert_eq!(app.viewer().unwrap().indexed_bytes(), before);
+    // The line number is not known yet: a placeholder.
+    assert!(row(&g1, 1).contains("┤Line ?├"), "{}", row(&g1, 1));
+}

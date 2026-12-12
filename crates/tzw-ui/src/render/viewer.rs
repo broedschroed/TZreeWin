@@ -57,7 +57,7 @@ pub(super) fn draw(g: &mut Grid, pal: &Palette, v: &Viewer) {
     let path = crate::grid::display_name(v.path().as_os_str());
     g.put_str(0, 0, cols, &keep_end(&path, cols), pal.title);
 
-    let view_rows = v.rows(w, h);
+    let view_rows = v.rows_visible(w, h);
     let page_end = match view_rows.last() {
         Some(_) if view_rows.len() == h => v.page_end(),
         _ => v.len(),
