@@ -16,12 +16,20 @@
 //!   replacement the destination is created with `O_EXCL` and never
 //!   clobbers.
 //! - A source is never copied or moved onto itself (same device and inode,
-//!   which also catches symlinked destination paths): "Cannot copy/move file
-//!   into itself" (manual 3.1.1). Only Copy with [`Conflict::Rename`] makes
-//!   a numbered copy then.
-//! - Move first tries `rename`. Across filesystems (`EXDEV`) it copies and
-//!   deletes the source only after the copy fully succeeded and the copied
-//!   size matches the source.
+//!   which also catches symlinked destination paths and hard links; a
+//!   symlink source is also compared with the file it points to):
+//!   "Cannot copy/move file into itself" (manual 3.1.1). Only Copy with
+//!   [`Conflict::Rename`] makes a numbered copy then.
+//! - One run never replaces a file it wrote itself (two sources with the
+//!   same name into one directory): the later one becomes a conflict.
+//! - Move with replacement uses `rename`; without replacement it uses
+//!   `link` + `unlink`, which never replaces a target that appeared in the
+//!   meantime. Across filesystems (`EXDEV`) or without hard link support it
+//!   copies and deletes the source only after the copy fully succeeded and
+//!   the copied size matches the source.
+//! - Only regular files and symlinks are copied; FIFOs, devices and sockets
+//!   are refused before anything is opened (a same-filesystem Move of them
+//!   is allowed).
 //! - [`OpKind::Delete`] removes files permanently (v1 has no trash).
 //! - Files that succeed lose their tag; skipped, conflicting and failed
 //!   files keep it. A problem with one file never aborts the others.
@@ -190,6 +198,13 @@ pub struct OpEnv {
     /// Copies the contents and permissions of a regular file into the
     /// already created, empty file `to` (`std::fs::copy`).
     pub copy_file: fn(&Path, &Path) -> io::Result<u64>,
+    /// Creates a hard link (`std::fs::hard_link`). Used by Move without
+    /// replacement because it never replaces an existing target.
+    pub hard_link: fn(&Path, &Path) -> io::Result<()>,
+}
+
+fn real_hard_link(from: &Path, to: &Path) -> io::Result<()> {
+    fs::hard_link(from, to)
 }
 
 fn real_rename(from: &Path, to: &Path) -> io::Result<()> {
@@ -205,6 +220,7 @@ impl Default for OpEnv {
         OpEnv {
             rename: real_rename,
             copy_file: real_copy,
+            hard_link: real_hard_link,
         }
     }
 }
@@ -296,6 +312,12 @@ pub fn run_with(
     }
     let items = snapshot(tree, plan);
     let total = items.len();
+    // Targets written by this run: never replaced again by the same run.
+    let mut written: HashSet<PathBuf> = HashSet::new();
+    // Sources not (yet) done: their tree entries keep their tag even if an
+    // earlier target replaced the entry.
+    let mut open: HashSet<(DirId, OsString)> =
+        items.iter().map(|it| (it.dir, it.name.clone())).collect();
     for (i, it) in items.iter().enumerate() {
         if cancel.is_cancelled() {
             break;
@@ -312,18 +334,21 @@ pub fn run_with(
                 &it.src,
                 &it.dest_dir,
                 &it.name,
+                &written,
             ),
         };
         match outcome {
             Outcome::Done(dest) => {
                 report.done += 1;
+                open.remove(&(it.dir, it.name.clone()));
                 if plan.kind == OpKind::Copy {
                     untag_entry(tree, it.dir, &it.name);
                 } else {
                     remove_entry(tree, it.dir, &it.name);
                 }
                 if let Some(d) = dest {
-                    add_dest_entry(tree, &d);
+                    add_dest_entry(tree, &d, &open);
+                    written.insert(d);
                 }
             }
             Outcome::Skipped => report.skipped += 1,
@@ -331,7 +356,8 @@ pub fn run_with(
             Outcome::Failed(e, dest) => {
                 report.failed.push((it.src.clone(), e));
                 if let Some(d) = dest {
-                    add_dest_entry(tree, &d);
+                    add_dest_entry(tree, &d, &open);
+                    written.insert(d);
                 }
             }
         }
@@ -476,6 +502,7 @@ fn transfer(
     src: &Path,
     dest_dir: &Path,
     name: &OsStr,
+    written: &HashSet<PathBuf>,
 ) -> Outcome {
     let meta = match fs::symlink_metadata(src) {
         Ok(m) if m.is_dir() => {
@@ -493,8 +520,7 @@ fn transfer(
         Err(e) if e.kind() == io::ErrorKind::NotFound => {}
         Err(e) => return Outcome::Failed(e, None),
         Ok(dm) => {
-            let same = dm.dev() == meta.dev() && dm.ino() == meta.ino();
-            let decision = if same {
+            let decision = if same_file(src, &meta, &dm) {
                 if kind == OpKind::Copy && conflict == Conflict::Rename {
                     Decision::Rename
                 } else {
@@ -506,6 +532,9 @@ fn transfer(
             match decision {
                 Decision::Ask => return Outcome::Conflict(target),
                 Decision::Skip => return Outcome::Skipped,
+                // Never replace what this run itself wrote (e.g. two
+                // sources with the same name into a flat destination).
+                Decision::Replace if written.contains(&target) => return Outcome::Conflict(target),
                 Decision::Replace if dm.is_dir() => {
                     return Outcome::Failed(io::Error::other("destination is a directory"), None)
                 }
@@ -517,15 +546,47 @@ fn transfer(
             }
         }
     }
-    if kind == OpKind::Move {
+    if kind == OpKind::Move && replace {
+        // rename replaces the target atomically; that is wanted here.
         match (env.rename)(src, &target) {
             Ok(()) => return Outcome::Done(Some(target)),
             Err(e) if e.kind() == io::ErrorKind::CrossesDevices => {}
             Err(e) => return Outcome::Failed(e, None),
         }
+    } else if kind == OpKind::Move {
+        // Without replacement: link + unlink, because link never replaces
+        // a target that appeared after the existence check (rename would).
+        loop {
+            match (env.hard_link)(src, &target) {
+                Ok(()) => {
+                    // Both names refer to the same inode; nothing can be lost.
+                    return match fs::remove_file(src) {
+                        Ok(()) => Outcome::Done(Some(target)),
+                        Err(e) => Outcome::Failed(e, Some(target)),
+                    };
+                }
+                Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {
+                    if conflict != Conflict::Rename {
+                        return Outcome::Conflict(target);
+                    }
+                    match free_seq_name(dest_dir, name) {
+                        Ok(t) => target = t,
+                        Err(e) => return Outcome::Failed(e, None),
+                    }
+                }
+                // Other filesystem, or no hard links (vfat, exfat, some
+                // FUSE): race-free copy (O_EXCL) and delete below.
+                Err(e) if link_unsupported(&e) => break,
+                Err(e) => return Outcome::Failed(e, None),
+            }
+        }
     }
-    if let Err(e) = copy_one(env, src, &meta, &target, replace) {
-        return Outcome::Failed(e, None);
+    match copy_one(env, src, &meta, &target, replace) {
+        Ok(()) => {}
+        Err(e) if !replace && e.kind() == io::ErrorKind::AlreadyExists => {
+            return Outcome::Conflict(target)
+        }
+        Err(e) => return Outcome::Failed(e, None),
     }
     if kind == OpKind::Move {
         // The copy is complete and its size verified; only now delete.
@@ -534,6 +595,25 @@ fn transfer(
         }
     }
     Outcome::Done(Some(target))
+}
+
+/// True if `target` (lstat metadata `dm`) is the source itself: the same
+/// inode, or, for a symlink source, the file the link points to (copying
+/// or moving the link there would replace its own target).
+fn same_file(src: &Path, meta: &Metadata, dm: &Metadata) -> bool {
+    let same = |m: &Metadata| m.dev() == dm.dev() && m.ino() == dm.ino();
+    same(meta) || (meta.file_type().is_symlink() && fs::metadata(src).is_ok_and(|m| same(&m)))
+}
+
+/// Errors of `link` after which copy + delete is the right fallback.
+fn link_unsupported(e: &io::Error) -> bool {
+    const EMLINK: i32 = 31;
+    matches!(
+        e.kind(),
+        io::ErrorKind::CrossesDevices
+            | io::ErrorKind::PermissionDenied
+            | io::ErrorKind::Unsupported
+    ) || e.raw_os_error() == Some(EMLINK)
 }
 
 enum Decision {
@@ -580,6 +660,15 @@ fn copy_one(
     target: &Path,
     replace: bool,
 ) -> io::Result<()> {
+    // Checked before anything is opened: copying a FIFO blocks in open,
+    // a device like /dev/zero never ends.
+    let ft = meta.file_type();
+    if !ft.is_file() && !ft.is_symlink() {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "not a regular file (device, FIFO or socket); cannot copy",
+        ));
+    }
     let link = if meta.file_type().is_symlink() {
         Some(fs::read_link(src)?)
     } else {
@@ -684,7 +773,7 @@ fn remove_entry(tree: &mut Tree, dir: DirId, name: &OsStr) {
 /// Adds (or refreshes) the entry of a newly written destination file if
 /// its directory belongs to the tree. Directories created below a known
 /// directory are added as children.
-fn add_dest_entry(tree: &mut Tree, path: &Path) {
+fn add_dest_entry(tree: &mut Tree, path: &Path, open: &HashSet<(DirId, OsString)>) {
     let (Some(parent), Some(name)) = (path.parent(), path.file_name()) else {
         return;
     };
@@ -694,16 +783,21 @@ fn add_dest_entry(tree: &mut Tree, path: &Path) {
     let Ok(meta) = fs::symlink_metadata(path) else {
         return;
     };
-    let entry = FileEntry {
+    let mut entry = FileEntry {
         name: name.to_owned(),
         size: meta.len(),
         mtime: meta.modified().unwrap_or(SystemTime::UNIX_EPOCH),
         mode: meta.mode(),
         tagged: false,
     };
+    let pending = open.contains(&(dir, name.to_owned()));
     let files = tree.files_mut(dir);
     match files.binary_search_by(|f| f.name.as_os_str().cmp(name)) {
-        Ok(i) => files[i] = entry,
+        Ok(i) => {
+            // A source still to be handled (or failed) keeps its tag.
+            entry.tagged = pending && files[i].tagged;
+            files[i] = entry;
+        }
         Err(i) => files.insert(i, entry),
     }
 }
