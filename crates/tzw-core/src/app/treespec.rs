@@ -43,7 +43,8 @@ impl App {
     }
 
     /// The directory a Treespec line leads to, if any.
-    fn treespec_resolve(&self, text: &str) -> Option<DirId> {
+    /// Levels passed on the way are logged if need be (1.3.3).
+    fn treespec_resolve(&mut self, text: &str) -> Option<DirId> {
         let root = self.tree.root();
         let root_text = self.path_text(root);
         let r = root_text.trim_end_matches('/');
@@ -53,6 +54,9 @@ impl App {
         let rest = text.strip_prefix(r)?.strip_prefix('/')?;
         let mut cur = root;
         for part in rest.split('/').filter(|p| !p.is_empty()) {
+            if !self.tree.is_logged(cur) {
+                self.expand(cur);
+            }
             cur = self.child_matching(cur, part)?;
         }
         Some(cur)
@@ -74,6 +78,9 @@ impl App {
                     self.refresh();
                 }
                 self.histories.treespec.end_browse();
+                if !self.tree.is_logged(self.pane.dir) {
+                    self.expand(self.pane.dir);
+                }
                 let text = self.path_slash(self.pane.dir);
                 self.open(kind, &text);
                 redraw()
@@ -105,13 +112,17 @@ impl App {
         // Toggle (manual 2.3): of the two most recent Treespecs, the newest
         // one that leads somewhere else than the current directory.
         let cur = self.pane.dir;
-        let target = self
+        let recent: Vec<String> = self
             .histories
             .treespec
             .entries()
             .iter()
             .rev()
             .take(2)
+            .cloned()
+            .collect();
+        let target = recent
+            .iter()
             .filter_map(|t| self.treespec_resolve(t))
             .find(|d| *d != cur);
         match target {
@@ -150,8 +161,11 @@ impl App {
             self.set_dir(origin);
             return redraw();
         }
-        // Enter / Shift-Esc: stay on the directory reached.
+        // Enter / Shift-Esc: stay on the directory reached; Enter logs it.
         if is(k, KeyCode::Enter) || (k.code == KeyCode::Esc && k.mods.shift) {
+            if is(k, KeyCode::Enter) && !self.tree.is_logged(self.pane.dir) {
+                self.expand(self.pane.dir);
+            }
             self.histories.treespec.push(&text);
             self.close_prompt();
             return redraw();
@@ -159,6 +173,9 @@ impl App {
         let cur = self.pane.dir;
         // `\` or `/`: complete the name and add a separator.
         if matches!(plain_char(k), Some('\\' | '/')) {
+            if !self.tree.is_logged(cur) {
+                self.expand(cur);
+            }
             if !text.ends_with('/') {
                 let t = self.path_slash(cur);
                 self.set_line(&t);

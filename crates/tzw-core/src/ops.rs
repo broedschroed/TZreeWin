@@ -1005,6 +1005,9 @@ impl Batch {
         let Some(dir) = locate_dir(tree, parent) else {
             return;
         };
+        if !tree.is_logged(dir) {
+            return;
+        }
         let Ok(meta) = fs::symlink_metadata(path) else {
             return;
         };
@@ -1054,6 +1057,10 @@ pub(crate) fn add_dest_entry(tree: &mut Tree, path: &Path, open: &HashSet<(DirId
     let Some(dir) = locate_dir(tree, parent) else {
         return;
     };
+    // Never list an unlogged directory partially.
+    if !tree.is_logged(dir) {
+        return;
+    }
     let Ok(meta) = fs::symlink_metadata(path) else {
         return;
     };
@@ -1085,6 +1092,10 @@ pub(crate) fn locate_dir(tree: &mut Tree, path: &Path) -> Option<DirId> {
         missing.push(cur.file_name()?.to_owned());
         cur = cur.parent()?;
     };
+    // Below an unlogged directory nothing is listed, not even new ones.
+    if !missing.is_empty() && !tree.is_logged(dir) {
+        return None;
+    }
     for name in missing.iter().rev() {
         dir = tree.add_child(dir, name);
     }

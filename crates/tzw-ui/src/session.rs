@@ -337,7 +337,7 @@ impl Session {
     /// keeps what it reached. False if a job is already running.
     pub fn start_initial_log(&mut self) -> bool {
         let root = self.app.tree().root();
-        self.start_job_with(root, true, Box::new(default_logger))
+        self.start_job_with(root, true, Box::new(shallow_logger))
     }
 
     /// Starts relogging `dir` and its branch. False (with a message) if a
@@ -535,7 +535,7 @@ impl Session {
         }
         let root = self.app.tree().root();
         self.log_note = Some(what.to_string());
-        self.start_job_with(root, false, Box::new(default_logger));
+        self.start_job_with(root, false, Box::new(shallow_logger));
         let status = self.job.as_ref().map(LogJob::status).unwrap_or_default();
         self.app.set_message(format!(
             "{what}; relogging the tree (tags cleared): {status}"
@@ -692,14 +692,29 @@ fn count_files(tree: &Tree) -> usize {
         .sum()
 }
 
+/// Logs the whole branch at `path` (`*`).
 fn default_logger(path: &Path, cancel: &CancelToken, progress: &mut dyn FnMut(u64)) -> Tree {
+    logger(path, true, cancel, progress)
+}
+
+/// Logs one level: what the program starts with (manual 1.1).
+fn shallow_logger(path: &Path, cancel: &CancelToken, progress: &mut dyn FnMut(u64)) -> Tree {
+    logger(path, false, cancel, progress)
+}
+
+fn logger(
+    path: &Path,
+    recursive: bool,
+    cancel: &CancelToken,
+    progress: &mut dyn FnMut(u64),
+) -> Tree {
     let mut tree = Tree::new(path.to_path_buf());
     let root = tree.root();
     // log_dir records unreadable directories in the tree and never fails.
     let _ = log_dir(
         &mut tree,
         root,
-        true,
+        recursive,
         &LogOptions::default(),
         cancel,
         progress,

@@ -32,6 +32,28 @@ use gtk4::glib::translate::IntoGlib;
 use gtk4::glib::value::ToValue;
 use tzw_core::keys::{Key, KeyCode, Mods};
 
+use crate::render::Held;
+
+/// The modifier menu to show after `key` went down (`pressed`) or up, with
+/// the event's `state` (which does not yet include a change made by the
+/// event itself). Ctrl wins over Alt; AltGr is neither.
+pub fn held_after(key: G, pressed: bool, state: M) -> Option<Held> {
+    let mut ctrl = state.contains(M::CONTROL_MASK);
+    let mut alt = state.contains(M::ALT_MASK);
+    match key {
+        G::Control_L | G::Control_R => ctrl = pressed,
+        G::Alt_L | G::Alt_R => alt = pressed,
+        _ => {}
+    }
+    if ctrl {
+        Some(Held::Ctrl)
+    } else if alt {
+        Some(Held::Alt)
+    } else {
+        None
+    }
+}
+
 /// Translates a GDK key value and modifier state into a core key; `None`
 /// for keys the App does not use (modifier-only presses, dead keys).
 pub fn translate_key(keyval: u32, state: u32) -> Option<Key> {

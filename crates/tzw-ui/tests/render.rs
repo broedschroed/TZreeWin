@@ -14,7 +14,7 @@ use tzw_core::filter::Date;
 use tzw_core::keys::{Key, KeyCode, Mods};
 use tzw_core::tree::{log_dir, CancelToken, LogOptions, Tree};
 use tzw_ui::grid::{default_palette, str_width, Grid};
-use tzw_ui::render::{page_rows_for, render, render_with, RenderCtx};
+use tzw_ui::render::{page_rows_for, render, render_with, Held, RenderCtx};
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -723,8 +723,18 @@ fn names_with_control_characters_combining_marks_and_great_length() {
     use tzw_core::tree::FileEntry;
     let long = "L".repeat(250) + &"長".repeat(250);
     assert_eq!(long.chars().count(), 500);
-    let mut tree = Tree::new("/names-root".into());
+    let tmp = tempfile::tempdir().unwrap();
+    let mut tree = Tree::new(tmp.path().to_path_buf());
     let root = tree.root();
+    log_dir(
+        &mut tree,
+        root,
+        false,
+        &LogOptions::default(),
+        &CancelToken::default(),
+        &mut |_| {},
+    )
+    .unwrap();
     tree.add_child(root, &OsString::from("dir\nname"));
     for (i, n) in [
         "new\nline",
@@ -811,4 +821,50 @@ fn archive_prompts_render_with_their_hints() {
     let rows = rows_text(&g);
     assert!(rows[23].contains("Archive a.txt as:"), "{}", rows[23]);
     assert!(rows[24].contains("Tab/Shift-Tab type"), "{}", rows[24]);
+}
+
+#[test]
+fn unlogged_directories_carry_a_plus() {
+    let (_t, mut app) = sample();
+    let d = app.dir_rows()[1];
+    app.tree_mut().release(d);
+    app.refresh();
+    let g = draw(&mut app, 100, 30);
+    let row = |n| g.text_of_row(find_row(&g, n).unwrap());
+    assert!(row("docs").contains("+├──docs"), "{}", row("docs"));
+    assert!(row("src").contains(" ├──src"), "{}", row("src"));
+}
+
+#[test]
+fn ctrl_and_alt_show_their_own_commands() {
+    let (_t, mut app) = sample();
+    let menu = |app: &mut App, held| {
+        app.set_page_rows(page_rows_for(app, 100, 30));
+        let g = render_with(app, 100, 30, &RenderCtx { held, ..ctx() });
+        format!("{}\n{}", g.text_of_row(28), g.text_of_row(29))
+    };
+    let normal = menu(&mut app, None);
+    assert!(normal.starts_with("DIR "), "{normal}");
+    let ctrl_dir = menu(&mut app, Some(Held::Ctrl));
+    assert!(ctrl_dir.starts_with("CTRL DIR"), "{ctrl_dir}");
+    assert!(ctrl_dir.contains("Tag all"), "{ctrl_dir}");
+    assert!(!ctrl_dir.contains("Quit"), "{ctrl_dir}");
+    let alt_dir = menu(&mut app, Some(Held::Alt));
+    assert!(alt_dir.starts_with("ALT DIR"), "{alt_dir}");
+    assert!(alt_dir.contains("Sort"), "{alt_dir}");
+    assert!(!alt_dir.contains("Copy"), "{alt_dir}");
+
+    press(&mut app, &[key(KeyCode::Enter)]);
+    let ctrl_file = menu(&mut app, Some(Held::Ctrl));
+    assert!(ctrl_file.starts_with("CTRL FILE"), "{ctrl_file}");
+    assert!(ctrl_file.contains("Delete tagged"), "{ctrl_file}");
+    let alt_file = menu(&mut app, Some(Held::Alt));
+    assert!(alt_file.starts_with("ALT FILE"), "{alt_file}");
+    assert!(alt_file.contains("F5 extract"), "{alt_file}");
+    assert!(!alt_file.contains("Delete"), "{alt_file}");
+
+    // An open prompt keeps its own lines.
+    press(&mut app, &[key(KeyCode::Char('f'))]);
+    let prompt = menu(&mut app, Some(Held::Ctrl));
+    assert!(!prompt.contains("CTRL"), "{prompt}");
 }

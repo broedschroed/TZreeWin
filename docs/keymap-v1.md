@@ -23,6 +23,10 @@ Status column:
 The key table itself lives in `crates/tzw-core/src/keys.rs` (`BINDINGS`);
 this document and that table must stay in sync.
 
+While Ctrl or Alt is held, the two bottom lines show the commands available
+with that modifier in the current window. At start only the first level below
+the start directory is logged; unlogged directories carry a `+`.
+
 ## Both Directory and File Windows
 
 | Key | Command | Status |
@@ -60,9 +64,9 @@ this document and that table must stay in sync.
 
 | Key | Command | Status |
 |---|---|---|
-| Enter | Enter the Normal File Window | 6 |
+| Enter | Enter the Normal File Window; on an unlogged (`+`) directory: log one level first, like `+` | 6 |
 | Ctrl-Enter | Normal File Window in Tags-Only mode (only if matching tagged files exist) | 6 |
-| Ctrl-Enter, "log the directory if not logged" half (2.3) | Needs a logged flag in the tree | later |
+| Ctrl-Enter, "log the directory if not logged" half (2.3) | Not done | later |
 | B / S / G | Branch / Showall / Global File Window | 6 |
 | Ctrl-B / Ctrl-S / Ctrl-G | Same in Tags-Only mode | 6 |
 | Left | Parent directory, but stops at the first level under the root | 6 |
@@ -76,6 +80,8 @@ this document and that table must stay in sync.
 | I | Invert menu: T or I = tags of matching files in the directory, F = filter | 6 |
 | Ctrl-I | Invert menu: tags of all matching files of the tree, or filter | 6 |
 | `*` | Log the entire branch (emits `StartLog(dir)`) | 6 |
+| `+`, `=` | Log one level: the files and the subdirectory names (again: relog; deeper logged levels stay) | 1.1 |
+| `-`, `_` | Release (unlog) the files and the whole branch below; tags there are lost | 1.1 |
 | Shift-Up / Shift-Down, Shift-PgUp / Shift-PgDn | Previous / next logged / unlogged directory | later |
 | Ctrl-Left / Ctrl-Right, `+` `-`, Ctrl-Backspace | Log / unlog while navigating | later |
 | F5 / F6 | Collapse / expand subdirectory levels | later |

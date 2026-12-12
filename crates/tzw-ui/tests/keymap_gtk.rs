@@ -8,7 +8,8 @@
 use gtk4::gdk::{Key as G, ModifierType as M};
 use gtk4::glib::translate::IntoGlib;
 use tzw_core::keys::{Key, KeyCode, Mods};
-use tzw_ui::gtk::translate_key;
+use tzw_ui::gtk::{held_after, translate_key};
+use tzw_ui::render::Held;
 
 fn tr(k: G, m: M) -> Option<Key> {
     translate_key(k.into_glib(), m.bits())
@@ -336,4 +337,21 @@ fn german_layout_symbols_arrive_as_typed() {
         assert!(!key.mods.alt && !key.mods.ctrl, "{k:?}");
         assert_eq!(key.normalized(), Key::char(c), "{k:?}");
     }
+}
+
+#[test]
+fn holding_ctrl_or_alt_is_tracked() {
+    let c = M::CONTROL_MASK;
+    let a = M::ALT_MASK;
+    let held = |k: G, down, state| held_after(k, down, state);
+    // The state of a modifier's own event does not include the change yet.
+    assert_eq!(held(G::Control_L, true, M::empty()), Some(Held::Ctrl));
+    assert_eq!(held(G::Control_R, false, c), None);
+    assert_eq!(held(G::Alt_L, true, M::empty()), Some(Held::Alt));
+    assert_eq!(held(G::Alt_L, false, a), None);
+    assert_eq!(held(G::Control_L, false, c | a), Some(Held::Alt));
+    // Other keys report the state; AltGr is not Alt.
+    assert_eq!(held(G::a, true, c), Some(Held::Ctrl));
+    assert_eq!(held(G::ISO_Level3_Shift, true, M::empty()), None);
+    assert_eq!(held(G::Shift_L, true, M::empty()), None);
 }

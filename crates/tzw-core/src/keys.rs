@@ -192,6 +192,10 @@ pub enum Command {
     View,
     /// `*`: log the entire branch.
     LogBranch,
+    /// `+` / `=`: log one level of the current directory.
+    Expand,
+    /// `-` / `_`: release (unlog) the current directory and its branch.
+    Release,
     /// `\` or `;`.
     Treespec,
     /// Ctrl-`\` or Ctrl-`;`: toggle between the two most recent Treespecs.
@@ -337,6 +341,10 @@ pub static BINDINGS: &[Binding] = &[
     b(D, Home, C, Cmd::FirstSibling),
     b(D, End, C, Cmd::LastSibling),
     b(D, Char('*'), NO, Cmd::LogBranch),
+    b(D, Char('+'), NO, Cmd::Expand),
+    b(D, Char('='), NO, Cmd::Expand),
+    b(D, Char('-'), NO, Cmd::Release),
+    b(D, Char('_'), NO, Cmd::Release),
     // File windows
     b(Fw, Enter, NO, Cmd::CloseFiles),
     b(Fw, Esc, NO, Cmd::CloseFiles),

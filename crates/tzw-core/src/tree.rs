@@ -61,6 +61,8 @@ struct Dir {
     parent: Option<DirId>,
     children: Vec<DirId>,
     files: Vec<FileEntry>,
+    /// True once the files and subdirectory names have been read (1.1).
+    logged: bool,
 }
 
 /// Arena-based directory tree. Directory ids are never reused: a directory
@@ -94,6 +96,7 @@ impl Tree {
                 parent: None,
                 children: Vec::new(),
                 files: Vec::new(),
+                logged: false,
             }],
             errors: Vec::new(),
             structure_generation: 0,
@@ -145,6 +148,23 @@ impl Tree {
     /// A tag change through [`Tree::files_mut`] counts as structural.
     pub fn tag_generation(&self) -> u64 {
         self.tag_generation
+    }
+
+    /// True if the files and subdirectory names of `d` are in memory. An
+    /// unlogged directory is shown with `+` and lists nothing (manual 1.1).
+    pub fn is_logged(&self, d: DirId) -> bool {
+        self.dirs[d.0 as usize].logged
+    }
+
+    /// Releases (unlogs) `d`: its files and tags are dropped and the whole
+    /// branch below it leaves the tree (`-`, manual 1.1).
+    pub fn release(&mut self, d: DirId) {
+        self.structure_generation += 1;
+        let dir = &mut self.dirs[d.0 as usize];
+        dir.files = Vec::new();
+        dir.logged = false;
+        let old = std::mem::take(&mut dir.children);
+        self.clear_detached(&old, &[]);
     }
 
     pub fn root(&self) -> DirId {
@@ -258,6 +278,8 @@ impl Tree {
             return c;
         }
         let id = self.add_dir(name.to_owned(), parent);
+        // Just created, so there is nothing unread in it.
+        self.dirs[id.0 as usize].logged = true;
         let pos = self
             .children(parent)
             .iter()
@@ -281,6 +303,7 @@ impl Tree {
         while let Some((dst, src)) = stack.pop() {
             let s = &mut sub.dirs[src.0 as usize];
             self.dirs[dst.0 as usize].files = std::mem::take(&mut s.files);
+            self.dirs[dst.0 as usize].logged = s.logged;
             let src_children = std::mem::take(&mut s.children);
             let old = std::mem::take(&mut self.dirs[dst.0 as usize].children);
             let mut children = Vec::with_capacity(src_children.len());
@@ -368,6 +391,7 @@ impl Tree {
             parent: Some(parent),
             children: Vec::new(),
             files: Vec::new(),
+            logged: false,
         });
         id
     }
@@ -441,7 +465,9 @@ fn log_rec(
     let path = tree.path(dir);
     let mut files = Vec::new();
     let mut subdirs: Vec<OsString> = Vec::new();
-    match fs::read_dir(&path) {
+    let listing = fs::read_dir(&path);
+    tree.dirs[dir.0 as usize].logged = listing.is_ok();
+    match listing {
         Err(e) => tree.errors.push((path.clone(), e)),
         Ok(rd) => {
             for entry in rd {

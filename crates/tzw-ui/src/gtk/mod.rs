@@ -36,11 +36,11 @@ use gtk4::prelude::*;
 use gtk4::{gio, glib};
 use tzw_core::app::{App, Effect};
 
-pub use keymap::{translate, translate_key};
+pub use keymap::{held_after, translate, translate_key};
 pub use term::TermView;
 
 use crate::paint::window_title;
-use crate::render::RenderCtx;
+use crate::render::{Held, RenderCtx};
 use crate::session::Session;
 
 /// Default font (Pango description).
@@ -125,7 +125,9 @@ fn build_window(gapp: &gtk4::Application, app: App, cfg: RunConfig) {
         let session = session.clone();
         let view = view.clone();
         let window = window.clone();
+        let ctx = ctx.clone();
         keys.connect_key_pressed(move |_, keyval, _code, state| {
+            set_held(&ctx, &view, held_after(keyval, true, state));
             let Some(key) = translate(keyval, state) else {
                 return glib::Propagation::Stop;
             };
@@ -148,7 +150,24 @@ fn build_window(gapp: &gtk4::Application, app: App, cfg: RunConfig) {
             glib::Propagation::Stop
         });
     }
+    {
+        let ctx = ctx.clone();
+        let view = view.clone();
+        keys.connect_key_released(move |_, keyval, _code, state| {
+            set_held(&ctx, &view, held_after(keyval, false, state));
+        });
+    }
     window.add_controller(keys);
+    {
+        // The release of a modifier goes elsewhere once the focus is gone.
+        let ctx = ctx.clone();
+        let view = view.clone();
+        window.connect_is_active_notify(move |w| {
+            if !w.is_active() {
+                set_held(&ctx, &view, None);
+            }
+        });
+    }
     {
         // Never cut a file operation off in the middle of a file.
         let session = session.clone();
@@ -207,6 +226,14 @@ fn build_window(gapp: &gtk4::Application, app: App, cfg: RunConfig) {
         session.borrow_mut().start_initial_log();
     }
     window.present();
+}
+
+/// Switches the bottom lines to the menu of the held modifier.
+fn set_held(ctx: &RefCell<RenderCtx>, view: &TermView, held: Option<Held>) {
+    if ctx.borrow().held != held {
+        ctx.borrow_mut().held = held;
+        view.queue_draw();
+    }
 }
 
 fn update_title(window: &gtk4::ApplicationWindow, session: &Session) {

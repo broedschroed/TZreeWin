@@ -93,7 +93,7 @@ fn initial_log_runs_in_the_background_and_installs_the_tree() {
     wait_idle(&mut s);
     assert_eq!(s.app().visible_files().len(), 1);
     assert_eq!(s.app().dir_rows().len(), 2);
-    assert!(message(&s).contains("2 files logged"), "{}", message(&s));
+    assert!(message(&s).contains("1 files logged"), "{}", message(&s));
 }
 
 #[test]
@@ -658,4 +658,20 @@ fn extraction_progress_shows_the_member_count_and_esc_cancels() {
         "{}",
         message(&s)
     );
+}
+
+#[test]
+fn initial_log_reads_one_level_only() {
+    let tmp = tempfile::tempdir().unwrap();
+    fs::create_dir_all(tmp.path().join("sub/deeper")).unwrap();
+    fs::write(tmp.path().join("a.txt"), "x").unwrap();
+    fs::write(tmp.path().join("sub/b.txt"), "x").unwrap();
+    let mut s = Session::new(App::new(Tree::new(tmp.path().to_path_buf())));
+    s.start_initial_log();
+    wait_idle(&mut s);
+    let tree = s.app().tree();
+    assert_eq!(s.app().dir_rows().len(), 2);
+    let sub = tree.find_dir(&tmp.path().join("sub")).unwrap();
+    assert!(!tree.is_logged(sub));
+    assert!(tree.files(sub).is_empty());
 }

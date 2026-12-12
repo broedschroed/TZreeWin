@@ -5,15 +5,14 @@
 //! its cursor, a one-key menu such as the quit confirmation, or a status
 //! message.
 //!
+//! While Ctrl or Alt is held, the lines list that modifier's commands.
 //! Only commands bound in the v1 keymap are listed (`docs/keymap-v1.md`).
-//! The Ctrl and Alt menus are not rendered yet (see the deferred list in
-//! the `render` module docs).
 
 use tzw_core::app::PromptKind;
 use tzw_core::input::InputLine;
 use tzw_core::keys::Window;
 
-use super::Renderer;
+use super::{Held, Renderer};
 use crate::grid::{char_width, str_width, Grid, Palette};
 
 /// Menu item: highlighted key, then the rest of the text.
@@ -30,6 +29,8 @@ const DIR_MENU: [&[Item]; 2] = [
         ("T", "ag"),
         ("U", "ntag"),
         ("*", " log"),
+        ("+", " expand"),
+        ("-", " close"),
     ],
     &[
         ("Enter", " files"),
@@ -62,6 +63,54 @@ const FILE_MENU: [&[Item]; 2] = [
         ("\\", " treespec"),
         ("|", " spell"),
     ],
+];
+
+const DIR_CTRL: [&[Item]; 2] = [
+    &[
+        ("B", "ranch tagged"),
+        ("F", " last filter"),
+        ("G", "lobal tagged"),
+        ("I", "nvert all"),
+        ("S", "howall tagged"),
+        ("T", "ag all"),
+        ("U", "ntag all"),
+    ],
+    &[
+        ("Enter", " tags-only"),
+        ("\\", " last treespec"),
+        ("Tab/Home/End", " same level"),
+    ],
+];
+
+const DIR_ALT: [&[Item]; 2] = [&[("S", "ort")], &[]];
+
+const FILE_CTRL: [&[Item]; 2] = [
+    &[
+        ("C", "opy tagged"),
+        ("D", "elete tagged"),
+        ("M", "ove tagged"),
+        ("R", "ename tagged"),
+        ("T", "ag all"),
+        ("U", "ntag all"),
+    ],
+    &[
+        ("F", " last filter"),
+        ("I", "nvert all"),
+        ("F5", " pack tagged"),
+        ("Enter", " tags-only"),
+        ("\\", " last treespec"),
+    ],
+];
+
+const FILE_ALT: [&[Item]; 2] = [
+    &[
+        ("C", "opy with paths"),
+        ("M", "ove with paths"),
+        ("S", "ort"),
+        ("T", "ag"),
+        ("U", "ntag"),
+    ],
+    &[("F5", " extract")],
 ];
 
 /// Width of the menu titles (`DIR`, `FILE`, `COMMANDS`).
@@ -111,11 +160,17 @@ impl Renderer<'_> {
             self.text(r2, hint);
             return;
         }
-        let (title1, menu) = match self.app.window() {
-            Window::File(_) => ("FILE", FILE_MENU),
-            _ => ("DIR", DIR_MENU),
+        let file = matches!(self.app.window(), Window::File(_));
+        let (title1, menu) = match (self.ctx.held, file) {
+            (None, false) => ("DIR", DIR_MENU),
+            (None, true) => ("FILE", FILE_MENU),
+            (Some(Held::Ctrl), false) => ("CTRL DIR", DIR_CTRL),
+            (Some(Held::Ctrl), true) => ("CTRL FILE", FILE_CTRL),
+            (Some(Held::Alt), false) => ("ALT DIR", DIR_ALT),
+            (Some(Held::Alt), true) => ("ALT FILE", FILE_ALT),
         };
-        match self.app.message() {
+        // A held modifier's menu goes before a status message.
+        match self.app.message().filter(|_| self.ctx.held.is_none()) {
             Some(msg) => {
                 let w = self.lay.cols;
                 self.g.put_str(r1, 0, w, msg, self.pal.error);

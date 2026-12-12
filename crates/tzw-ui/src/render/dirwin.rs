@@ -38,9 +38,11 @@ impl Renderer<'_> {
 
         for (i, &d) in dirs.iter().enumerate() {
             let r = self.lay.top + i;
-            // Column 1 is reserved for the logged-state symbol (1.1); v1
-            // has no unlogged directories, so it stays blank.
             let x = x0 + 2;
+            // Column 1 holds the logged-state symbol (1.1).
+            if !tree.is_logged(d) {
+                self.g.put(r, x0 + 1, '+', self.pal.directory);
+            }
             let w = self.lay.left_w - 1;
             let prefix = branch_prefix(tree, d);
             let used = self.g.put_str(r, x, w, &prefix, self.pal.directory);

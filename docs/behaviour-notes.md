@@ -36,6 +36,12 @@ the original are used or included.
 
 ## 2. Known gaps and deferred features
 
+- Tree outlining: `+`, `=`, `*`, `-`, `_` and Enter on an unlogged directory
+  work. F5/F6 (collapse without releasing), Shift-Numpad-minus,
+  Ctrl-Backspace, Ctrl-Left/Right in the directory window, the Alt-Log level
+  options and the start-up configuration (log depth) are not done. Branch,
+  Showall and tree-wide operations cover logged directories only, as in the
+  original.
 - Directory operations: Alt-Copy and Alt-Move of directories, Alt-Graft,
   Alt-Mirror, and directory delete (task 8b). Files can be copied, moved and
   deleted tree-wide; directories cannot.
@@ -111,7 +117,7 @@ the original are used or included.
 The GUI has never been checked by a human; all behaviour was verified through
 unit and headless tests only. Please try, in a real window:
 
-- Start with a directory (`cargo run -p tzreewin -- DIR`), log it, navigate
+- Start with a directory (`cargo run -p tzreewin -- DIR`), log it (`+`, `*`, `-`), navigate
   with the cursor keys, Left/Right/Tab/Backspace, and the window changes
   (Enter, B, S, G, Esc). Check that fonts, scaling and redraw look right.
 - Tag with T/U, Ctrl-T/U, Alt-T/U, by filter (`F`), Tags-Only mode.

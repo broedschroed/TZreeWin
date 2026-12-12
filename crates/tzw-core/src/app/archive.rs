@@ -848,6 +848,9 @@ fn refresh_dest(tree: &mut Tree, dest: &Path, tops: &[PathBuf]) {
     let Some(d) = locate_dir(tree, dest) else {
         return;
     };
+    if !tree.is_logged(d) {
+        return;
+    }
     if tops.iter().any(|t| t == Path::new("*")) {
         relog_keep_tags(tree, d, true);
         return;

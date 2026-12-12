@@ -47,10 +47,10 @@
 //! progress text (and the quit confirmation, if open) replaces the windows,
 //! so nothing reads the placeholder.
 //!
-//! Not rendered yet (deferred): the Ctrl and Alt menus (only the Normal
-//! menu), the `<Search>` spell string on the bottom frame, the busy spinner
+//! Not rendered yet (deferred): the `<Search>` spell string on the bottom frame, the busy spinner
 //! `\`, the scroll bar in the left border, the left-arrow marker of the
-//! current directory, the logged-state symbols of the directory window, and
+//! current directory, the logged-state symbols other than `+` (collapsed
+//! branches, F5/F6), and
 //! the DISK box shows the root directory name and free space instead of the
 //! volume ID and disk size (1.5); in a Split Screen the Shift-F8
 //! statistics panels (Current / Both, from 102 / 122 columns).
@@ -87,6 +87,15 @@ pub struct RenderCtx {
     pub utc_offset_secs: i64,
     /// Available bytes on the disk of the tree root (DISK box), if known.
     pub disk_free: Option<u64>,
+    /// Modifier held down right now: the bottom lines show its commands.
+    pub held: Option<Held>,
+}
+
+/// A modifier that has its own command menu (manual 2.3, 2.4).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Held {
+    Ctrl,
+    Alt,
 }
 
 /// Renders with an empty date/time, UTC file times and unknown free space.

@@ -32,6 +32,7 @@ use crate::filter::{Date, Filter};
 use crate::input::{History, InputLine};
 use crate::keys::{Command, Key, KeyMap, Window};
 use crate::ops::OpKind;
+use crate::tree::{log_dir, CancelToken, LogOptions};
 use crate::tree::{DirId, Tree};
 use crate::view::{collect_files, stats, stats_for, FileRef, Sort, SortKey, Stats, WindowKind};
 
@@ -587,6 +588,11 @@ impl App {
             Command::Quit => self.open_menu(PromptKind::QuitConfirm),
             Command::View => self.view(),
             Command::LogBranch => vec![Effect::StartLog(self.pane.dir)],
+            Command::Expand => {
+                self.expand(self.pane.dir);
+                redraw()
+            }
+            Command::Release => self.release(),
             Command::Treespec => self.treespec(),
             Command::PreviousTreespec => self.previous_treespec(),
             Command::SpellSearch => self.open_spell(),
@@ -604,7 +610,45 @@ impl App {
 
     // -- window changes -----------------------------------------------------
 
+    /// Logs one level of `d` (`+`, manual 1.1): its files and the names of
+    /// its subdirectories. Deeper levels already logged stay. Reading one
+    /// directory is quick enough to do at once.
+    pub(super) fn expand(&mut self, d: DirId) {
+        if self.is_busy() {
+            return;
+        }
+        // Unreadable directories are recorded in the tree and stay unlogged.
+        let _ = log_dir(
+            &mut self.tree,
+            d,
+            false,
+            &LogOptions::default(),
+            &CancelToken::default(),
+            &mut |_| {},
+        );
+        if !self.tree.is_logged(d) {
+            self.set_message("Cannot read this directory");
+        }
+        self.refresh();
+    }
+
+    fn release(&mut self) -> Vec<Effect> {
+        if self.is_busy() {
+            return beep();
+        }
+        self.tree.release(self.pane.dir);
+        self.pane.file_row = 0;
+        self.refresh();
+        self.ensure_visible();
+        redraw()
+    }
+
     fn open_files(&mut self, kind: WindowKind) -> Vec<Effect> {
+        // Enter on an unlogged directory logs it first (manual 1.1).
+        if kind == WindowKind::Normal && !self.tree.is_logged(self.pane.dir) {
+            self.expand(self.pane.dir);
+            return redraw();
+        }
         self.pane.window = Window::File(kind);
         self.pane.tags_only = false;
         self.pane.file_row = 0;
