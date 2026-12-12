@@ -39,8 +39,11 @@ pub struct Tree {
     root_path: PathBuf,
     dirs: Vec<Dir>,
     errors: Vec<(PathBuf, io::Error)>,
-    /// Bumped on every mutable access (see [`Tree::generation`]).
-    generation: u64,
+    /// Bumped by every mutable access that may change which files exist or
+    /// their attributes (see [`Tree::structure_generation`]).
+    structure_generation: u64,
+    /// Bumped by pure tag changes (see [`Tree::tag_generation`]).
+    tag_generation: u64,
 }
 
 impl Tree {
@@ -59,15 +62,33 @@ impl Tree {
                 files: Vec::new(),
             }],
             errors: Vec::new(),
-            generation: 0,
+            structure_generation: 0,
+            tag_generation: 0,
         }
     }
 
     /// Modification counter: changes whenever the tree may have changed
     /// (every mutable access: `files_mut`, `add_child`, `log_dir`, tagging).
-    /// Equal values mean unchanged content, for caches.
+    /// Equal values mean unchanged content, for caches. The sum of
+    /// [`Tree::structure_generation`] and [`Tree::tag_generation`]; both
+    /// only grow, so an equal sum means neither changed.
     pub fn generation(&self) -> u64 {
-        self.generation
+        self.structure_generation + self.tag_generation
+    }
+
+    /// Counter of changes that may alter which files exist, their names,
+    /// attributes or the directory structure: `files_mut`, `add_child`,
+    /// `log_dir` (everything except the tag functions of
+    /// [`crate::tags`]). Caches of file lists key on this, plus
+    /// [`Tree::tag_generation`] where tags matter.
+    pub fn structure_generation(&self) -> u64 {
+        self.structure_generation
+    }
+
+    /// Counter of pure tag changes (`set_tag`, `tag_*`, `invert_tags_*`).
+    /// A tag change through [`Tree::files_mut`] counts as structural.
+    pub fn tag_generation(&self) -> u64 {
+        self.tag_generation
     }
 
     pub fn root(&self) -> DirId {
@@ -92,8 +113,17 @@ impl Tree {
         &self.dirs[d.0 as usize].files
     }
 
+    /// Mutable file list of `d`. Counts as a structural change (see
+    /// [`Tree::structure_generation`]), whatever the caller changes.
     pub fn files_mut(&mut self, d: DirId) -> &mut Vec<FileEntry> {
-        self.generation += 1;
+        self.structure_generation += 1;
+        &mut self.dirs[d.0 as usize].files
+    }
+
+    /// Files of `d` for tag changes only: callers must not change anything
+    /// but [`FileEntry::tagged`]. Bumps [`Tree::tag_generation`] only.
+    pub(crate) fn tag_files_mut(&mut self, d: DirId) -> &mut [FileEntry] {
+        self.tag_generation += 1;
         &mut self.dirs[d.0 as usize].files
     }
 
@@ -155,7 +185,7 @@ impl Tree {
     /// with no files) if it is not known yet. Used after creating a
     /// directory on disk below a logged directory.
     pub fn add_child(&mut self, parent: DirId, name: &OsStr) -> DirId {
-        self.generation += 1;
+        self.structure_generation += 1;
         if let Some(c) = self
             .children(parent)
             .iter()
@@ -175,7 +205,7 @@ impl Tree {
     }
 
     fn add_dir(&mut self, name: OsString, parent: DirId) -> DirId {
-        self.generation += 1;
+        self.structure_generation += 1;
         let id = DirId(self.dirs.len() as u32);
         self.dirs.push(Dir {
             name,
@@ -226,9 +256,9 @@ pub fn log_dir(
     progress: &mut dyn FnMut(u64),
 ) -> io::Result<()> {
     let mut count = 0;
-    tree.generation += 1;
+    tree.structure_generation += 1;
     log_rec(tree, dir, recursive, opts, cancel, progress, &mut count);
-    tree.generation += 1;
+    tree.structure_generation += 1;
     Ok(())
 }
 

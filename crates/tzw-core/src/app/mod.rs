@@ -71,7 +71,8 @@ pub struct Pane {
     /// Cached file list of the window (the small file window of `dir` while
     /// in the directory window). Recomputed on window, directory, filter,
     /// sort and Tags-Only changes, not on tagging (manual 1.7.1: untagged
-    /// files stay listed in Tags-Only mode until a refresh).
+    /// files stay listed in Tags-Only mode until a refresh). See
+    /// [`App::refresh`] for when a refresh actually recomputes it.
     pub files: Vec<FileRef>,
     /// Highlighted row in `files` (file windows).
     pub file_row: usize,
@@ -114,6 +115,25 @@ pub struct App {
     /// Last [`App::scope_stats`] result with the inputs it was computed
     /// from.
     stats_cache: RefCell<Option<StatsCache>>,
+    /// Inputs [`Pane::files`] was last computed from (see
+    /// [`App::refresh`]); `None` forces the next refresh to rebuild.
+    list_key: Option<ListKey>,
+    /// Number of list rebuilds so far (test hook, see
+    /// [`App::list_rebuilds`]).
+    list_rebuilds: u64,
+}
+
+/// Everything [`Pane::files`] depends on. The tag generation only matters
+/// in Tags-Only mode (tags change neither membership nor order otherwise).
+#[derive(Debug, Clone, PartialEq)]
+struct ListKey {
+    structure_generation: u64,
+    tag_generation: Option<u64>,
+    kind: WindowKind,
+    dir: DirId,
+    filter: Filter,
+    tags_only: bool,
+    sort: Sort,
 }
 
 #[derive(Debug)]
@@ -152,6 +172,8 @@ impl App {
             recent_filters: Vec::new(),
             message: None,
             stats_cache: RefCell::new(None),
+            list_key: None,
+            list_rebuilds: 0,
         };
         app.refresh();
         app
@@ -161,6 +183,20 @@ impl App {
 
     pub fn tree(&self) -> &Tree {
         &self.tree
+    }
+
+    /// Mutable access to the tree, e.g. to apply a relog or the result of
+    /// a file operation. Call [`App::refresh`] afterwards; it rebuilds the
+    /// file list only if the change can affect it.
+    pub fn tree_mut(&mut self) -> &mut Tree {
+        &mut self.tree
+    }
+
+    /// Number of times the visible file list was recomputed (test hook for
+    /// [`App::refresh`]'s cache; not part of the stable API).
+    #[doc(hidden)]
+    pub fn list_rebuilds(&self) -> u64 {
+        self.list_rebuilds
     }
 
     pub fn pane(&self) -> &Pane {
@@ -314,14 +350,62 @@ impl App {
         self.ensure_visible();
     }
 
-    /// Recomputes the file list (e.g. after the tree changed), keeping the
-    /// highlighted file if it is still listed.
+    /// Brings the file list up to date (e.g. after the tree changed),
+    /// keeping the highlighted file if it is still listed.
+    ///
+    /// The list is only recomputed if one of its inputs changed since the
+    /// last computation: the tree structure ([`Tree::structure_generation`]),
+    /// the tags in Tags-Only mode ([`Tree::tag_generation`]), the window
+    /// kind, the directory, the filter, Tags-Only or the sort order.
+    /// Otherwise this only clamps the highlight and the scroll offset, so it
+    /// is cheap to call after every key.
     pub fn refresh(&mut self) {
-        let keep = self.pane.files.get(self.pane.file_row).copied();
         let (kind, tags_only) = match self.pane.window {
             Window::File(k) => (k, self.pane.tags_only),
             _ => (WindowKind::Normal, false),
         };
+        let structure_generation = self.tree.structure_generation();
+        let tag_generation = tags_only.then(|| self.tree.tag_generation());
+        let unchanged = self.list_key.as_ref().is_some_and(|k| {
+            k.structure_generation == structure_generation
+                && k.tag_generation == tag_generation
+                && k.kind == kind
+                && k.dir == self.pane.dir
+                && k.tags_only == tags_only
+                && k.sort == self.pane.sort
+                && k.filter == self.pane.filter
+        });
+        if unchanged {
+            let len = self.pane.files.len();
+            self.pane.file_row = self.pane.file_row.min(len.saturating_sub(1));
+        } else {
+            self.rebuild_list(kind, tags_only);
+            self.list_key = Some(ListKey {
+                structure_generation,
+                tag_generation,
+                kind,
+                dir: self.pane.dir,
+                filter: self.pane.filter.clone(),
+                tags_only,
+                sort: self.pane.sort,
+            });
+        }
+        self.ensure_visible();
+    }
+
+    /// Empties the file list (no highlighted file to keep); the next
+    /// [`App::refresh`] rebuilds it.
+    fn clear_list(&mut self) {
+        self.pane.files.clear();
+        self.list_key = None;
+    }
+
+    /// Recomputes [`Pane::files`]; the highlight follows the previously
+    /// highlighted file (a linear scan, only on this rare path).
+    fn rebuild_list(&mut self, kind: WindowKind, tags_only: bool) {
+        self.list_rebuilds += 1;
+        let old_row = self.pane.file_row;
+        let keep = self.pane.files.get(old_row).copied();
         self.pane.files = collect_files(
             &self.tree,
             kind,
@@ -332,9 +416,14 @@ impl App {
         );
         let len = self.pane.files.len();
         self.pane.file_row = keep
-            .and_then(|k| self.pane.files.iter().position(|r| *r == k))
-            .unwrap_or_else(|| self.pane.file_row.min(len.saturating_sub(1)));
-        self.ensure_visible();
+            .and_then(|k| {
+                if self.pane.files.get(old_row) == Some(&k) {
+                    Some(old_row)
+                } else {
+                    self.pane.files.iter().position(|r| *r == k)
+                }
+            })
+            .unwrap_or_else(|| old_row.min(len.saturating_sub(1)));
     }
 
     // -- key handling -------------------------------------------------------

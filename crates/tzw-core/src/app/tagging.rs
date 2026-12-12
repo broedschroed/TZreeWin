@@ -7,7 +7,7 @@ use super::{redraw, App, Effect};
 use crate::keys::Window;
 use crate::tags::TagsOnly;
 use crate::tree::Tree;
-use crate::view::{collect_files, WindowKind};
+use crate::view::{stats_for, WindowKind};
 
 impl App {
     /// T / U. File window: the highlighted file, then the next file.
@@ -116,20 +116,17 @@ impl App {
     /// the file window in Tags-Only mode, only if matching tagged files
     /// exist (1.7.1).
     pub(super) fn open_files_tagged(&mut self, kind: WindowKind) -> Vec<Effect> {
-        let any = !collect_files(
-            &self.tree,
-            kind,
-            self.pane.dir,
-            &self.pane.filter,
-            true,
-            self.pane.sort,
-        )
-        .is_empty();
-        if !any {
+        let (_, matching) = stats_for(&self.tree, kind, self.pane.dir, &self.pane.filter, true);
+        if matching.files == 0 {
             return Vec::new();
         }
-        self.open_files(kind);
+        self.pane.window = Window::File(kind);
         self.pane.tags_only = true;
+        self.pane.file_row = 0;
+        self.pane.scroll = 0;
+        // Start on the first row, like opening the window and then
+        // switching to Tags-Only.
+        self.clear_list();
         self.refresh();
         redraw()
     }

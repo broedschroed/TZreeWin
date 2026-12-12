@@ -52,7 +52,7 @@ impl App {
         if self.pane.dir != d {
             self.pane.dir = d;
             self.pane.file_row = 0;
-            self.pane.files.clear();
+            self.clear_list();
         }
         self.refresh();
     }

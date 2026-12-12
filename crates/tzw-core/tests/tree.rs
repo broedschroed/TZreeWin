@@ -198,3 +198,63 @@ fn generation_counts_every_mutable_access() {
     let _ = tree.files_mut(root);
     assert!(tree.generation() > g3);
 }
+
+#[test]
+fn tag_flips_bump_only_the_tag_generation() {
+    use tzw_core::filter::Filter;
+    let t = tempfile::tempdir().unwrap();
+    fs::write(t.path().join("a"), "a").unwrap();
+    fs::write(t.path().join("b"), "b").unwrap();
+    let mut tree = Tree::new(t.path().to_path_buf());
+    let root = tree.root();
+    log(&mut tree, true);
+    let all = Filter::all();
+    let tag_ops: [&dyn Fn(&mut Tree); 6] = [
+        &|t| t.set_tag(root, 0, true),
+        &|t| {
+            t.tag_matching_in_dir(root, &all, true);
+        },
+        &|t| {
+            t.tag_matching_all(&all, false);
+        },
+        &|t| {
+            t.tag_above_below(root, 1, true, true);
+        },
+        &|t| {
+            t.invert_tags_in_dir(root, &all);
+        },
+        &|t| {
+            t.invert_tags_all(&all);
+        },
+    ];
+    for op in tag_ops {
+        let (g, s, tg) = (
+            tree.generation(),
+            tree.structure_generation(),
+            tree.tag_generation(),
+        );
+        op(&mut tree);
+        assert_eq!(
+            tree.structure_generation(),
+            s,
+            "tags do not change structure"
+        );
+        assert!(tree.tag_generation() > tg);
+        assert!(tree.generation() > g, "combined counter still moves");
+    }
+    let structural: [&dyn Fn(&mut Tree); 3] = [
+        &|t| {
+            t.files_mut(root);
+        },
+        &|t| {
+            t.add_child(root, OsStr::new("new"));
+        },
+        &|t| log(t, false),
+    ];
+    for op in structural {
+        let (g, s) = (tree.generation(), tree.structure_generation());
+        op(&mut tree);
+        assert!(tree.structure_generation() > s);
+        assert!(tree.generation() > g);
+    }
+}

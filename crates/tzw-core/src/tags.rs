@@ -27,7 +27,7 @@ impl Tree {
     /// Sets or clears the tag of file `idx` (index into `files(dir)`). An
     /// out-of-range (stale) index is ignored.
     pub fn set_tag(&mut self, dir: DirId, idx: usize, tagged: bool) {
-        if let Some(e) = self.files_mut(dir).get_mut(idx) {
+        if let Some(e) = self.tag_files_mut(dir).get_mut(idx) {
             e.tagged = tagged;
         }
     }
@@ -36,7 +36,7 @@ impl Tree {
     /// changed their tag state.
     pub fn tag_matching_in_dir(&mut self, dir: DirId, f: &Filter, tagged: bool) -> usize {
         let mut n = 0;
-        for e in self.files_mut(dir) {
+        for e in self.tag_files_mut(dir) {
             if e.tagged != tagged && f.matches(e) {
                 e.tagged = tagged;
                 n += 1;
@@ -56,7 +56,7 @@ impl Tree {
     /// (`up`) or below it, in the current order of `files(dir)` (sorting is
     /// not this module's concern). An out-of-range `idx` changes nothing. Returns the number of changed entries.
     pub fn tag_above_below(&mut self, dir: DirId, idx: usize, up: bool, tagged: bool) -> usize {
-        let files = self.files_mut(dir);
+        let files = self.tag_files_mut(dir);
         if idx >= files.len() {
             return 0; // stale index: nothing to do
         }
@@ -75,7 +75,7 @@ impl Tree {
     /// number of inverted entries.
     pub fn invert_tags_in_dir(&mut self, dir: DirId, f: &Filter) -> usize {
         let mut n = 0;
-        for e in self.files_mut(dir) {
+        for e in self.tag_files_mut(dir) {
             if f.matches(e) {
                 e.tagged = !e.tagged;
                 n += 1;
