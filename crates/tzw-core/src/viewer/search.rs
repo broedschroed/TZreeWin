@@ -12,11 +12,10 @@
 //! - The search runs in chunks of [`SEARCH_CHUNK`] bytes so the UI can
 //!   search a few chunks per key or timer tick and stays responsive.
 
-use super::layout::line_end_from;
 use super::source::Source;
 
 /// Bytes searched per step.
-pub const SEARCH_CHUNK: usize = 1024 * 1024;
+pub const SEARCH_CHUNK: usize = 256 * 1024;
 
 /// Longest search string (characters, manual 3.8.4).
 pub const MAX_NEEDLE: usize = 255;
@@ -127,7 +126,8 @@ impl SearchSpec {
     }
 
     /// A plain byte string.
-    pub fn bytes(needle: &[u8], case_insensitive: bool) -> SearchSpec {
+    /// `needle` must not be empty (the callers check).
+    pub(crate) fn bytes(needle: &[u8], case_insensitive: bool) -> SearchSpec {
         let f: Vec<bool> = needle
             .iter()
             .map(|b| case_insensitive && b.is_ascii_alphabetic())
@@ -177,13 +177,19 @@ impl SearchSpec {
 
     /// The match starting at `at` (relative to `hay`, which starts at file
     /// offset `base`), as an absolute range.
-    fn match_at(&self, src: &Source, hay: &[u8], base: usize, at: usize) -> Option<(usize, usize)> {
+    fn match_at(&self, hay: &[u8], base: usize, at: usize) -> Option<(usize, usize)> {
         if !self.part_at(0, hay, at) {
             return None;
         }
         let mut pos = at + self.parts[0].len();
         if self.wildcard() {
-            let line_end = line_end_from(src, base + pos, WILDCARD_SPAN) - base;
+            // The line end from the bytes already fetched (they reach
+            // WILDCARD_SPAN past the chunk): no file access per candidate.
+            let lim = (pos + WILDCARD_SPAN).min(hay.len());
+            let line_end = hay[pos.min(lim)..lim]
+                .iter()
+                .position(|&b| b == b'\n' || b == b'\r')
+                .map_or(lim, |i| pos + i);
             for k in 1..self.parts.len() {
                 let len = self.parts[k].len();
                 let end = line_end.min(hay.len());
@@ -209,7 +215,10 @@ impl SearchSpec {
 fn parse_hex(text: &str) -> Result<Vec<u8>, String> {
     let digits: Vec<u8> = text.bytes().filter(|b| !b.is_ascii_whitespace()).collect();
     let bad = || "Hex string: pairs of hex digits separated by spaces".to_string();
-    if digits.is_empty() || !digits.len().is_multiple_of(2) {
+    if digits.is_empty()
+        || !digits.len().is_multiple_of(2)
+        || !digits.iter().all(u8::is_ascii_hexdigit)
+    {
         return Err(bad());
     }
     for tok in text.split_whitespace() {
@@ -253,7 +262,7 @@ pub(crate) fn step_forward(src: &Source, spec: &SearchSpec, from: usize) -> Step
             break;
         };
         let at = i + k;
-        if let Some((s, e)) = spec.match_at(src, hay, from, at) {
+        if let Some((s, e)) = spec.match_at(hay, from, at) {
             return Step::Found(s, e);
         }
         i = at + 1;
@@ -279,7 +288,7 @@ pub(crate) fn step_backward(src: &Source, spec: &SearchSpec, before: usize) -> S
         let Some(at) = hay[..j].iter().rposition(|&b| spec.first_matches(b)) else {
             break;
         };
-        if let Some((s, e)) = spec.match_at(src, hay, lo, at) {
+        if let Some((s, e)) = spec.match_at(hay, lo, at) {
             return Step::Found(s, e);
         }
         j = at;
@@ -309,7 +318,7 @@ pub(crate) fn matches_in(
             break;
         };
         let at = i + k;
-        match spec.match_at(src, hay, from, at) {
+        match spec.match_at(hay, from, at) {
             Some(m) => {
                 out.push(m);
                 i = (m.1 - from).max(at + 1);

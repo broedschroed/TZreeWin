@@ -60,17 +60,6 @@ impl LineIndex {
         any
     }
 
-    /// Indexes up to at least `off` within `budget` bytes; true if `off`
-    /// is covered.
-    pub(crate) fn extend_to(&mut self, src: &Source, off: usize, budget: usize) -> bool {
-        let need = off.min(self.len);
-        if self.indexed_to() < need {
-            let missing = need - self.indexed_to();
-            self.step(src, missing.min(budget));
-        }
-        self.indexed_to() >= need
-    }
-
     /// Number of lines, once complete: line ends plus a final unterminated
     /// line.
     pub(crate) fn line_count(&self, src: &Source) -> Option<usize> {

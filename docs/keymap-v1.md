@@ -151,7 +151,7 @@ starts binary files (NUL bytes or many control characters in the first
 | Ctrl-S | Toggle between the two most recent search strings | 12 |
 | F8 | Stop at each hit, or advance by pages of hits (continue from the page end) | 12 |
 | Search prompt | F2 case sensitivity (default: any case; ASCII letters fold), F4 text / hex (pairs, spaces optional) / Unicode (UTF-16LE), F8 as above, F3 / Up / Down history, Enter on an empty line clears the search, Esc cancels. Text strings: `*` between two characters matches anything within one line; a leading or trailing `*` makes all `*` literal. At most 255 characters | 12 |
-| Long searches | Run in 1 MiB chunks: 8 MiB right away, then 16 MiB per 50 ms timer tick; the menu shows `Searching n% - Esc stops`; any key stops the search (Esc only stops it) | 12 |
+| Long searches | Run in 256 KiB chunks bounded by time: up to 8 ms right after the key, then up to 8 ms per 50 ms timer tick; the menu shows `Searching n% - Esc stops`; any key stops the search (Esc only stops it). The line index is built only on demand (Line mode line number, going to a line), also in 8 ms slices | 12 |
 | F4 / F5 | Line mode: copy / append the current line to the clipboard | 12 |
 | F3 | Reload the file from disk (also after "File changed on disk") | 12 |
 | Esc, Q | Leave the viewer (back to the File Window) | 12 |
@@ -163,6 +163,7 @@ starts binary files (NUL bytes or many control characters in the first
 | N / P / U, Alt-Home / Alt-End | Ctrl-View of tagged files | later |
 | Alt-Left / Alt-Right / Alt-Home | Autoview widths | later |
 | F1 | Help in the viewer | later |
+| Alt-F5 / Alt-F6 / Alt-F7 / Alt-F8 / Alt-F9 | Foreground / background colour, maximize, window width / height cycle | later |
 
 ## Treespec (`\`, manual 1.3.3)
 

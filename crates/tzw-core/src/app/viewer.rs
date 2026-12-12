@@ -13,13 +13,15 @@
 //! operation can be started from inside the viewer.
 
 use std::path::Path;
+use std::time::Duration;
 
 use super::{redraw, App, Effect};
 use crate::keys::Key;
 use crate::viewer::{Outcome, Viewer};
 
-/// Bytes of pending viewer work (search, line index) per timer tick.
-const VIEWER_TICK_BUDGET: usize = 16 * crate::viewer::SEARCH_CHUNK;
+/// Time spent on pending viewer work (search, goto line, Line mode
+/// line number) per timer tick.
+const VIEWER_TICK_TIME: Duration = Duration::from_millis(8);
 
 impl App {
     /// Opens the viewer on `path`. On failure the window stays and the
@@ -92,11 +94,11 @@ impl App {
     }
 
     /// Continues pending viewer work (a search, a goto line, the line
-    /// index) by 16 MiB; true if the display
+    /// number in Line mode) for at most 8 ms; true if the display
     /// changed. Call from the UI timer.
     pub fn viewer_tick(&mut self) -> bool {
         match self.viewer.as_deref_mut() {
-            Some(v) => v.tick(VIEWER_TICK_BUDGET),
+            Some(v) => v.tick(VIEWER_TICK_TIME),
             None => false,
         }
     }

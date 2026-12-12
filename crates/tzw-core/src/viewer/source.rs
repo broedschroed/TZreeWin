@@ -7,20 +7,30 @@
 //! # Files that change underneath (ruling)
 //!
 //! A mapped file that another process truncates makes every access to a
-//! page past the new end raise `SIGBUS`, which would kill the process. Two
-//! layers keep that from happening:
+//! page past the new end raise `SIGBUS`, which would kill the process.
 //!
-//! 1. **Size check.** Every access goes through [`Source::get`], which
+//! 1. **SIGBUS handler (the actual protection, Linux).** [`Source::get`]
+//!    hands out slices of the map that live for a whole row layout, index
+//!    block or search chunk, so a truncation can always land while they
+//!    are being read. A process-wide `SIGBUS` handler catches exactly
+//!    that: for a `BUS_ADRERR` fault inside a registered viewer map, the
+//!    page is replaced by an anonymous zero page (`mmap(MAP_FIXED)`) and
+//!    the read resumes, returning zeros. Every other fault goes to the
+//!    previously installed handler (Rust's stack overflow handler) or the
+//!    default action, unchanged. Maps are registered in a table of
+//!    [`MAX_MAPS`] slots; when it is full, opening is refused ("too many
+//!    open viewers") rather than mapping without protection.
+//! 2. **Size check (detection and clamping).** Every [`Source::get`]
 //!    `fstat`s the open file first and never hands out bytes past its
-//!    current size. A shrunken (or grown) file sets
-//!    [`Source::changed`]; the viewer shows that and F3 reloads.
-//! 2. **SIGBUS backstop** (Linux). A truncation that lands between the
-//!    size check and the read (a window of microseconds) is caught by a
-//!    process-wide `SIGBUS` handler: if the faulting address lies inside a
-//!    viewer map, the page is replaced by an anonymous zero page
-//!    (`mmap(MAP_FIXED)`) and the read resumes, returning zeros; faults
-//!    anywhere else go to the previously installed handler (Rust's stack
-//!    overflow handler) or the default action, unchanged.
+//!    current size, so after a truncation no new reads touch the missing
+//!    pages, and a shrunken (or grown) file sets [`Source::changed`]; the
+//!    viewer shows that and F3 reloads. It does not protect reads already
+//!    in flight; the handler does.
+//!
+//! Calling `mmap` in a signal handler is not formally async-signal-safe
+//! in POSIX; on Linux it is a plain system call and this is an
+//! established technique. A later alternative is a `pread`-based source
+//! without a map (no signals at all, at the cost of copying).
 //!
 //! Only regular files are opened: directories, devices and FIFOs are
 //! refused before opening (a FIFO would block), and the open itself uses
@@ -33,6 +43,9 @@ use std::path::Path;
 
 use memmap2::Mmap;
 
+/// Maps protected by the SIGBUS handler at the same time.
+pub const MAX_MAPS: usize = 256;
+
 /// The mapped file.
 pub(crate) struct Source {
     file: Option<File>,
@@ -41,6 +54,8 @@ pub(crate) struct Source {
     len: usize,
     /// An access found the file size different from `len`.
     changed: Cell<bool>,
+    /// Number of size checks (test hook).
+    fstats: Cell<u64>,
     /// Registration with the SIGBUS backstop.
     slot: Option<usize>,
 }
@@ -72,6 +87,7 @@ impl Source {
                 map: None,
                 len: 0,
                 changed: Cell::new(false),
+                fstats: Cell::new(0),
                 slot: None,
             });
         }
@@ -82,14 +98,25 @@ impl Source {
         // bytes read (they are copied out and treated as plain data).
         let map = unsafe { Mmap::map(&file)? };
         let len = map.len();
-        let slot = sigbus::register(map.as_ptr() as usize, len);
+        let Some(slot) = sigbus::register(map.as_ptr() as usize, len) else {
+            // Never map without the backstop.
+            return Err(io::Error::other(format!(
+                "too many open viewers (at most {MAX_MAPS})"
+            )));
+        };
+        let slot = Some(slot);
         Ok(Source {
             file: Some(file),
             map: Some(map),
             len,
             changed: Cell::new(false),
+            fstats: Cell::new(0),
             slot,
         })
+    }
+
+    pub(crate) fn fstat_count(&self) -> u64 {
+        self.fstats.get()
     }
 
     /// Size of the mapped file.
@@ -109,6 +136,7 @@ impl Source {
         let Some(file) = &self.file else {
             return 0;
         };
+        self.fstats.set(self.fstats.get() + 1);
         match file.metadata() {
             Ok(m) => {
                 let now = usize::try_from(m.len()).unwrap_or(usize::MAX);
@@ -186,7 +214,7 @@ mod sigbus {
     use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
     use std::sync::{Once, OnceLock};
 
-    const SLOTS: usize = 16;
+    const SLOTS: usize = super::MAX_MAPS;
 
     static STARTS: [AtomicUsize; SLOTS] = [const { AtomicUsize::new(0) }; SLOTS];
     static LENS: [AtomicUsize; SLOTS] = [const { AtomicUsize::new(0) }; SLOTS];
@@ -244,9 +272,15 @@ mod sigbus {
 
     extern "C" fn handler(sig: libc::c_int, info: *mut libc::siginfo_t, ctx: *mut libc::c_void) {
         // SAFETY: the kernel passes a valid siginfo for SA_SIGINFO handlers.
-        let addr = unsafe { (*info).si_addr() } as usize;
+        let (addr, code) = unsafe { ((*info).si_addr() as usize, (*info).si_code) };
         let page = PAGE.load(Ordering::Relaxed);
+        // Only "nonexistent physical address" (access past the end of the
+        // file) is ours; other bus errors are chained.
+        let ours = code == libc::BUS_ADRERR;
         for i in 0..SLOTS {
+            if !ours {
+                break;
+            }
             let start = STARTS[i].load(Ordering::Acquire);
             let len = LENS[i].load(Ordering::Acquire);
             if start == 0 || start == usize::MAX || addr < start || addr - start >= len {
@@ -305,7 +339,7 @@ mod sigbus {
     //! No backstop on other systems: only the size check applies.
     pub(super) fn install() {}
     pub(super) fn register(_start: usize, _len: usize) -> Option<usize> {
-        None
+        Some(0)
     }
     pub(super) fn unregister(_slot: usize) {}
     pub(super) fn was_hit(_slot: usize) -> bool {

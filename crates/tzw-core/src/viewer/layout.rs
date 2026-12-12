@@ -7,7 +7,7 @@
 //!
 //! - **Alpha**: one row per line (LF, CR LF or CR end a line, the ends are
 //!   not shown). Lines longer than [`LINE_CAP`] bytes continue on the next
-//!   row. Tabs expand to the tab width, other control characters show as
+//!   row (cut before a UTF-8 character, never inside it). Tabs expand to the tab width, other control characters show as
 //!   their OEM (code page 437) glyphs, invalid UTF-8 as U+FFFD.
 //! - **Wrap**: Alpha rows wrapped at the window width.
 //! - **Dump**: every byte as an OEM glyph, the window width per row, the
@@ -125,10 +125,50 @@ fn alpha_line(src: &Source, s: usize) -> (usize, usize) {
             (e, if crlf { e + 2 } else { e + 1 })
         }
         None => {
-            let e = s + bytes.len();
+            let mut e = s + bytes.len();
+            if bytes.len() == LINE_CAP && src.byte(e).is_some_and(is_continuation) {
+                // The cut would split a UTF-8 character: end the row before
+                // its lead byte instead.
+                let lead = (1..=3)
+                    .take_while(|&i| i < bytes.len())
+                    .find(|&i| !is_continuation(bytes[bytes.len() - i]));
+                if let Some(i) = lead {
+                    if bytes[bytes.len() - i] >= 0xC0 {
+                        e -= i;
+                    }
+                }
+            }
             (e, e)
         }
     }
+}
+
+fn is_continuation(b: u8) -> bool {
+    (0x80..0xC0).contains(&b)
+}
+
+/// The Alpha row of the line starting at `s0` that contains `off`
+/// (walking its rows forward; the line is at most [`BACK_LIMIT`] long).
+fn seg_containing(src: &Source, s0: usize, off: usize) -> usize {
+    let mut s = s0;
+    loop {
+        let (_, next) = alpha_line(src, s);
+        if next > off || next <= s {
+            return s;
+        }
+        s = next;
+    }
+}
+
+/// The row before a continuation row at `start` of a line longer than
+/// [`BACK_LIMIT`]: about [`LINE_CAP`] back, adjusted for a cut moved to a
+/// character boundary.
+fn far_prev(src: &Source, start: usize) -> usize {
+    let base = start.saturating_sub(LINE_CAP);
+    (0..=3)
+        .map(|d| base + d)
+        .find(|&p| p < start && alpha_line(src, p).1 == start)
+        .unwrap_or(base)
 }
 
 /// Start of the line containing `off` (just after the previous line end),
@@ -150,7 +190,7 @@ fn alpha_align(src: &Source, off: usize) -> usize {
         off -= 1; // inside a CR LF
     }
     match line_start_back(src, off) {
-        Some(s0) => s0 + (off - s0) / LINE_CAP * LINE_CAP,
+        Some(s0) => seg_containing(src, s0, off),
         None => off,
     }
 }
@@ -173,14 +213,14 @@ fn alpha_prev(src: &Source, start: usize) -> Option<usize> {
             start - 1
         };
         Some(match line_start_back(src, pe) {
-            Some(s0) => s0 + (pe - s0) / LINE_CAP * LINE_CAP,
+            Some(s0) => seg_containing(src, s0, pe),
             None => (pe + 1).saturating_sub(LINE_CAP),
         })
     } else {
         // A continuation row of a long line.
         Some(match line_start_back(src, start) {
-            Some(s0) => s0 + (start - 1 - s0) / LINE_CAP * LINE_CAP,
-            None => start.saturating_sub(LINE_CAP),
+            Some(s0) => seg_containing(src, s0, start - 1),
+            None => far_prev(src, start),
         })
     }
 }
@@ -488,14 +528,4 @@ pub(crate) fn line_bytes(src: &Source, start: usize) -> &[u8] {
 /// [`LINE_CAP`]).
 pub(crate) fn line_at(src: &Source, off: usize) -> &[u8] {
     line_bytes(src, alpha_align(src, off))
-}
-
-/// Bytes `start..` up to the end of its line (at most `max` bytes): the
-/// range an embedded `*` may span.
-pub(crate) fn line_end_from(src: &Source, start: usize, max: usize) -> usize {
-    let bytes = src.get(start, start.saturating_add(max));
-    match bytes.iter().position(|&b| is_end(b)) {
-        Some(i) => start + i,
-        None => start + bytes.len(),
-    }
 }

@@ -30,7 +30,7 @@ fn index_all(v: &mut Viewer) -> usize {
         if let Some(n) = v.line_count() {
             return n;
         }
-        v.tick(1 << 20);
+        v.index_more(&mut || true);
     }
     panic!("index never completed");
 }
@@ -371,7 +371,8 @@ fn line_count_indexes_in_bounded_steps() {
     }
     let (_t, mut v) = open(&data);
     assert_eq!(v.line_count(), None);
-    v.tick(64 * 1024);
+    // One unit of work: a single 64 KiB block.
+    v.index_more(&mut || false);
     assert_eq!(v.line_count(), None);
     assert_eq!(index_all(&mut v), 200_000);
     assert_eq!(v.line(123_456), "line 123456");
@@ -394,4 +395,166 @@ fn fifo_is_refused_without_blocking() {
         .recv_timeout(Duration::from_secs(5))
         .expect("opening a FIFO blocked");
     assert!(res.is_err());
+}
+
+// ---------------------------------------------------------------------------
+// Fix round 1: performance, on-demand indexing, bounded work
+// ---------------------------------------------------------------------------
+
+#[test]
+fn dense_hits_are_marked_fast_and_correctly() {
+    // Minified-JSON-like: 16 KiB lines full of quotes.
+    let line = format!("{}\n", "\"a".repeat(8 * 1024));
+    let (_t, mut v) = open(line.repeat(40).as_bytes());
+    v.set_mode(Mode::Alpha);
+    assert_eq!(v.find(b"\"", 0, true, false), Some(0));
+    let start = Instant::now();
+    let rows = v.rows(118, 10);
+    let elapsed = start.elapsed();
+    assert!(elapsed < Duration::from_millis(1500), "took {elapsed:?}");
+    let marks: String = rows[0].cells[..8]
+        .iter()
+        .map(|c| match c.hit {
+            Hit::None => '.',
+            Hit::Other => 'o',
+            Hit::Current => 'C',
+        })
+        .collect();
+    assert_eq!(marks, "C.o.o.o.");
+    // The last cell of a row and a cell of a later row are marked too.
+    let last = rows[0].cells.last().unwrap();
+    assert_eq!((last.ch, last.hit), ('a', Hit::None));
+    assert_eq!(rows[3].cells[2].hit, Hit::Other);
+}
+
+#[test]
+fn idle_ticks_do_no_index_work() {
+    let data: String = (0..100_000).map(|i| format!("line {i}\n")).collect();
+    let (_t, mut v) = open(data.as_bytes());
+    assert!(!v.tick(Duration::from_millis(50)));
+    assert_eq!(v.indexed_bytes(), 0);
+    assert_eq!(v.line_count(), None);
+    // Line mode wants the line number of the highlighted row only.
+    v.set_line_mode(true);
+    v.goto_offset(300_000);
+    v.tick(Duration::from_secs(5));
+    let covered = v.indexed_bytes();
+    assert!(
+        covered >= v.cursor_offset() && covered < data.len(),
+        "{covered}"
+    );
+    assert!(!v.tick(Duration::from_secs(5)), "nothing more to do");
+    assert_eq!(v.indexed_bytes(), covered);
+}
+
+#[test]
+fn work_stops_when_the_budget_says_so() {
+    let t = tempfile::tempdir().unwrap();
+    let p = t.path().join("zeros");
+    let f = fs::File::create(&p).unwrap();
+    f.set_len(64 * SEARCH_CHUNK as u64).unwrap();
+    drop(f);
+    let mut v = Viewer::open(&p).unwrap();
+    let spec = SearchSpec::parse("x", SearchKind::Text, false).unwrap();
+    v.begin_search(&spec, 0, true);
+    assert_eq!(v.pending_position(), Some(0));
+    // The budget allows two more units after the first.
+    let mut left = 2;
+    let mut more = || {
+        left -= 1;
+        left >= 0
+    };
+    assert!(v.work(&mut more));
+    assert_eq!(v.pending_position(), Some(3 * SEARCH_CHUNK));
+    assert!(v.work(&mut || false));
+    assert_eq!(v.pending_position(), Some(4 * SEARCH_CHUNK));
+    while v.is_pending() {
+        v.work(&mut || true);
+    }
+    assert_eq!(v.message(), Some("Not found: x"));
+}
+
+#[test]
+fn wildcard_search_checks_the_file_size_once_per_step() {
+    let text = "the quick brown fox jumps over the lazy dog\n".repeat(100_000);
+    let (_t, mut v) = open(text.as_bytes());
+    let spec = SearchSpec::parse("e*Q", SearchKind::Text, false).unwrap();
+    let before = v.fstat_count();
+    assert_eq!(v.search(&spec, 0, true), None);
+    let steps = text.len().div_ceil(SEARCH_CHUNK) as u64;
+    let used = v.fstat_count() - before;
+    assert!(
+        used <= 2 * steps + 2,
+        "{used} size checks for {steps} steps"
+    );
+}
+
+#[test]
+fn wildcard_and_backward_matches_across_chunk_borders() {
+    let mut data = vec![b'.'; 3 * SEARCH_CHUNK];
+    let p = SEARCH_CHUNK - 3;
+    data[p..p + 9].copy_from_slice(b"ab-----yz");
+    let q = 2 * SEARCH_CHUNK + 10;
+    data[q..q + 4].copy_from_slice(b"WXYZ");
+    let (_t, mut v) = open(&data);
+    let spec = SearchSpec::parse("ab*yz", SearchKind::Text, false).unwrap();
+    assert_eq!(v.search(&spec, 0, true), Some(p));
+    assert_eq!(v.hit(), Some((p, p + 9)));
+    assert_eq!(v.search(&spec, data.len(), false), Some(p));
+    // Backward: the first step covers q+1 .. q+1+CHUNK, the match is just
+    // before it.
+    assert_eq!(v.find(b"WXYZ", q + 1 + SEARCH_CHUNK, false, false), Some(q));
+}
+
+#[test]
+fn long_line_cut_keeps_utf8_characters_whole() {
+    let cap = tzw_core::viewer::LINE_CAP;
+    let mut data = vec![b'x'; cap - 1];
+    data.extend_from_slice("日end\n".as_bytes());
+    let (_t, mut v) = open(&data);
+    v.set_mode(Mode::Alpha);
+    let rows = v.rows(20, 5);
+    assert_eq!(rows[0].offset, 0);
+    assert_eq!(rows[0].text().len(), cap - 1);
+    assert_eq!(rows[1].offset, cap - 1);
+    assert_eq!(rows[1].text(), "日end");
+    assert!(rows.iter().all(|r| !r.text().contains('\u{FFFD}')));
+    v.set_size(20, 1);
+    v.scroll(1);
+    assert_eq!(v.top(), cap - 1);
+    v.scroll(-1);
+    assert_eq!(v.top(), 0);
+}
+
+#[test]
+fn hex_strings_reject_signs_and_other_characters() {
+    assert!(SearchSpec::parse("+1 02", SearchKind::Hex, false).is_err());
+    assert!(SearchSpec::parse("-1", SearchKind::Hex, false).is_err());
+    assert!(SearchSpec::parse("0x 41", SearchKind::Hex, false).is_err());
+    assert!(SearchSpec::parse("4142", SearchKind::Hex, false).is_ok());
+}
+
+#[test]
+fn files_over_4_gib_page_to_the_end() {
+    let t = tempfile::tempdir().unwrap();
+    let p = t.path().join("huge");
+    let f = fs::File::create(&p).unwrap();
+    let len: usize = 5 << 30;
+    f.set_len(len as u64).unwrap();
+    drop(f);
+    let mut v = Viewer::open(&p).unwrap();
+    assert_eq!(v.mode(), Mode::Hex);
+    v.set_size(80, 3);
+    v.end();
+    assert_eq!(v.top(), len - 3 * 16);
+    v.page_down();
+    assert_eq!(v.top(), len - 3 * 16);
+    let rows = v.rows(80, 3);
+    assert!(
+        rows[2].text().starts_with("13FFFFFF0  00 00"),
+        "{}",
+        rows[2].text()
+    );
+    v.page_up();
+    assert_eq!(v.top(), len - 6 * 16);
 }

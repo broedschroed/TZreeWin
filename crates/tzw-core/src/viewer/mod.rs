@@ -25,6 +25,7 @@ mod source;
 use std::cell::RefCell;
 use std::io;
 use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
 
 use index::LineIndex;
 use layout::Params;
@@ -33,6 +34,7 @@ use source::Source;
 pub use keys::{Outcome, PromptKind, ViewerPrompt};
 pub use layout::{oem_glyph, LINE_CAP};
 pub use search::{SearchKind, SearchSpec, MAX_NEEDLE, SEARCH_CHUNK};
+pub use source::MAX_MAPS;
 
 use crate::width::char_width;
 
@@ -169,15 +171,28 @@ enum Pending {
     GotoLine(u64),
 }
 
+/// True if `off` lies in one of the sorted, non-overlapping `ranges`.
+fn in_ranges(ranges: &[(usize, usize)], off: usize) -> bool {
+    let i = ranges.partition_point(|&(a, _)| a <= off);
+    i > 0 && off < ranges[i - 1].1
+}
+
+/// A "keep going?" check that turns false after `d`.
+pub fn deadline(d: Duration) -> impl FnMut() -> bool {
+    let end = Instant::now() + d;
+    move || Instant::now() < end
+}
+
 /// Tab widths cycled by the Tab key (3.8.2).
 const TAB_WIDTHS: [usize; 5] = [2, 3, 4, 6, 8];
 
 /// Default text area until the UI reports its size.
 const DEFAULT_SIZE: (usize, usize) = (78, 20);
 
-/// Bytes indexed or searched synchronously by a key before the work
-/// becomes pending.
-pub const KEY_BUDGET: usize = 8 * SEARCH_CHUNK;
+/// Time a key may spend on searching or indexing before the work becomes
+/// pending (continued by [`Viewer::tick`]). At least one unit (a search
+/// chunk, an index block) is always done.
+pub const KEY_TIME: Duration = Duration::from_millis(8);
 
 /// The viewer of one file.
 pub struct Viewer {
@@ -380,13 +395,14 @@ impl Viewer {
         self.index.borrow().line_count(&self.src)
     }
 
-    /// 1-based line number at `off`. Indexes up to [`KEY_BUDGET`] more
-    /// bytes if needed; `None` if the index does not reach `off` yet (the
-    /// timer continues it).
+    /// 1-based line number at `off`, if the line index already covers
+    /// it. Read-only: the index grows by keys, [`Viewer::tick`] and
+    /// [`Viewer::index_more`] only.
     pub fn line_number_at(&self, off: usize) -> Option<u64> {
-        let mut idx = self.index.borrow_mut();
-        idx.extend_to(&self.src, off, KEY_BUDGET);
-        idx.ends_before(&self.src, off).map(|n| n + 1)
+        self.index
+            .borrow()
+            .ends_before(&self.src, off)
+            .map(|n| n + 1)
     }
 
     /// Text of line `n` (0-based) without its line end, invalid UTF-8 as
@@ -474,6 +490,22 @@ impl Viewer {
     /// The rows of a `width` x `height` text area from the top row, with
     /// search hits marked.
     pub fn rows(&self, width: usize, height: usize) -> Vec<ViewRow> {
+        self.rows_impl(width, height, None)
+    }
+
+    /// [`Viewer::rows`] cut to what a `width` columns wide window shows at
+    /// the current horizontal scroll (cells past `left + width` columns
+    /// are dropped before hits are marked). The renderer uses this.
+    pub fn rows_visible(&self, width: usize, height: usize) -> Vec<ViewRow> {
+        let limit = if self.mode_scrolls_horizontally() {
+            self.left + width
+        } else {
+            width
+        };
+        self.rows_impl(width, height, Some(limit))
+    }
+
+    fn rows_impl(&self, width: usize, height: usize, col_limit: Option<usize>) -> Vec<ViewRow> {
         let p = self.params(width.max(1));
         if self.src.safe_len() == 0 {
             return Vec::new();
@@ -492,13 +524,14 @@ impl Viewer {
         } else {
             self.src.safe_len()
         };
+        // Sorted, non-overlapping; bounded by the bytes of the page.
         let hits = match &self.search.spec {
             Some(spec) if !starts.is_empty() => search::matches_in(
                 &self.src,
                 spec,
                 starts[0],
                 page_end.max(starts[0] + 1),
-                10_000,
+                usize::MAX,
             ),
             _ => Vec::new(),
         };
@@ -506,14 +539,26 @@ impl Viewer {
         starts
             .iter()
             .map(|&start| {
-                let cells = layout::cells(&self.src, &p, start)
+                let mut cells = layout::cells(&self.src, &p, start);
+                if let Some(limit) = col_limit {
+                    let mut col = 0;
+                    let keep = cells
+                        .iter()
+                        .position(|&(c, _)| {
+                            col += char_width(c);
+                            col > limit
+                        })
+                        .unwrap_or(cells.len());
+                    cells.truncate(keep);
+                }
+                let cells = cells
                     .into_iter()
                     .map(|(ch, off)| {
                         let hit = if off == layout::NO_OFFSET {
                             Hit::None
                         } else if current.is_some_and(|(a, b)| off >= a && off < b) {
                             Hit::Current
-                        } else if hits.iter().any(|&(a, b)| off >= a && off < b) {
+                        } else if in_ranges(&hits, off) {
                             Hit::Other
                         } else {
                             Hit::None
@@ -655,11 +700,8 @@ impl Viewer {
         }
         self.line_mode = on;
         self.cursor = 0;
-        if on {
-            let off = self.cursor_offset();
-            self.index
-                .borrow_mut()
-                .extend_to(&self.src, off, KEY_BUDGET);
+        if on && self.pending.is_none() {
+            self.work(&mut deadline(KEY_TIME));
         }
         true
     }
@@ -898,16 +940,22 @@ impl Viewer {
     /// budget, else leaves it pending.
     fn start_goto_line(&mut self, n: u64) {
         self.pending = Some(Pending::GotoLine(n.max(1)));
-        self.tick(KEY_BUDGET);
+        self.work(&mut deadline(KEY_TIME));
     }
 
     // -- horizontal movement ------------------------------------------------
 
-    /// Widest row of the current page.
+    /// Widest row of the current page (layout only, no hit marking).
     fn page_width(&self) -> usize {
-        self.rows(self.width, self.height)
+        let p = self.p();
+        self.page_starts()
             .iter()
-            .map(ViewRow::width)
+            .map(|&s| {
+                layout::cells(&self.src, &p, s)
+                    .iter()
+                    .map(|&(c, _)| char_width(c))
+                    .sum::<usize>()
+            })
             .max()
             .unwrap_or(0)
     }
@@ -940,7 +988,8 @@ impl Viewer {
 
     // -- bookmarks ----------------------------------------------------------
 
-    /// Ctrl-0..9: remembers the top row.
+    /// Ctrl-0..9: remembers the highlighted row (Line mode) or the top
+    /// row.
     pub fn set_bookmark(&mut self, n: u8) {
         let off = self.cursor_offset();
         if let Some(b) = self.bookmarks.get_mut(n as usize) {
@@ -1013,96 +1062,154 @@ impl Viewer {
         }
     }
 
-    /// Starts a bounded search with the active string: a first step of
-    /// [`KEY_BUDGET`] bytes now, the rest by [`Viewer::tick`].
+    /// Starts a bounded search with the active string: work for up to
+    /// [`KEY_TIME`] now, the rest by [`Viewer::tick`].
     fn start_search(&mut self, from: usize, forward: bool) {
         let Some(spec) = self.search.spec.clone() else {
             return;
         };
+        self.begin_search(&spec, from, forward);
+        self.work(&mut deadline(KEY_TIME));
+    }
+
+    /// Makes `spec` the active search string and leaves a search from
+    /// `from` pending, without doing any of it ([`Viewer::work`] does).
+    pub fn begin_search(&mut self, spec: &SearchSpec, from: usize, forward: bool) {
+        self.search.spec = Some(spec.clone());
         self.search.forward = forward;
         self.pending = Some(Pending::Search {
-            spec,
+            spec: spec.clone(),
             forward,
             pos: from,
             origin: from,
         });
-        self.tick(KEY_BUDGET);
     }
 
-    /// Continues pending work (a search, a goto line) or, if there is
-    /// none, the line index, by about `budget` bytes. True if the display
-    /// changed.
-    pub fn tick(&mut self, budget: usize) -> bool {
+    /// Continues pending work for at most `max` (UI timer).
+    pub fn tick(&mut self, max: Duration) -> bool {
+        self.work(&mut deadline(max))
+    }
+
+    /// Does one unit of the pending work (a search chunk, an index block),
+    /// then more while `more()` says so. Without pending work it only
+    /// extends the line index to the highlighted row in Line mode (the
+    /// line number display); otherwise nothing is indexed (on demand
+    /// only). True if the display may have changed.
+    pub fn work(&mut self, more: &mut dyn FnMut() -> bool) -> bool {
         match self.pending.take() {
             Some(Pending::Search {
                 spec,
                 forward,
                 mut pos,
                 origin,
-            }) => {
-                let mut done = 0;
-                loop {
-                    let step = if forward {
-                        search::step_forward(&self.src, &spec, pos)
-                    } else {
-                        search::step_backward(&self.src, &spec, pos)
-                    };
-                    match step {
-                        search::Step::Found(s, e) => {
-                            self.show_hit(s, e);
+            }) => loop {
+                let step = if forward {
+                    search::step_forward(&self.src, &spec, pos)
+                } else {
+                    search::step_backward(&self.src, &spec, pos)
+                };
+                match step {
+                    search::Step::Found(s, e) => {
+                        self.show_hit(s, e);
+                        return true;
+                    }
+                    search::Step::NotFound => {
+                        self.message = Some(format!("Not found: {}", spec.text));
+                        return true;
+                    }
+                    search::Step::Continue(p) => {
+                        pos = p;
+                        if !more() {
+                            self.pending = Some(Pending::Search {
+                                spec,
+                                forward,
+                                pos,
+                                origin,
+                            });
                             return true;
-                        }
-                        search::Step::NotFound => {
-                            self.message = Some(format!("Not found: {}", spec.text));
-                            return true;
-                        }
-                        search::Step::Continue(p) => {
-                            pos = p;
-                            done += SEARCH_CHUNK;
-                            if done >= budget {
-                                self.pending = Some(Pending::Search {
-                                    spec,
-                                    forward,
-                                    pos,
-                                    origin,
-                                });
-                                return true;
-                            }
                         }
                     }
                 }
-            }
-            Some(Pending::GotoLine(n)) => {
+            },
+            Some(Pending::GotoLine(n)) => loop {
                 let target = n - 1;
-                let found = self.index.borrow().line_start(&self.src, target);
+                let (found, complete) = {
+                    let idx = self.index.borrow();
+                    (idx.line_start(&self.src, target), idx.complete())
+                };
                 if let Some(off) = found {
                     self.goto_offset(off);
                     return true;
                 }
-                let more = {
+                if complete {
+                    let len = self.src.safe_len();
+                    self.goto_offset(len);
+                    self.message = Some(format!("Line {n} is past the end"));
+                    return true;
+                }
+                self.index.borrow_mut().step(&self.src, index::BLOCK);
+                if !more() {
+                    self.pending = Some(Pending::GotoLine(n));
+                    return true;
+                }
+            },
+            None => {
+                if !self.line_mode {
+                    return false;
+                }
+                let target = self.cursor_offset();
+                let mut any = false;
+                loop {
                     let mut idx = self.index.borrow_mut();
-                    !idx.complete() && idx.step(&self.src, budget)
-                };
-                let found = self.index.borrow().line_start(&self.src, target);
-                match found {
-                    Some(off) => self.goto_offset(off),
-                    None if more => self.pending = Some(Pending::GotoLine(n)),
-                    None => {
-                        let len = self.src.safe_len();
-                        self.goto_offset(len);
-                        self.message = Some(format!("Line {n} is past the end"));
+                    if idx.complete() || idx.indexed_to() >= target {
+                        return any;
+                    }
+                    idx.step(&self.src, index::BLOCK);
+                    any = true;
+                    drop(idx);
+                    if !more() {
+                        return any;
                     }
                 }
-                true
-            }
-            None => {
-                // Background indexing; only the Line mode display (the
-                // line number) changes with it.
-                let mut idx = self.index.borrow_mut();
-                let grew = !idx.complete() && idx.step(&self.src, budget);
-                grew && self.line_mode
             }
         }
+    }
+
+    /// Indexes the file on demand: one 64 KiB block, then more while
+    /// `more()` says so. True if the index grew. ([`Viewer::line_count`]
+    /// is known once it is complete.)
+    pub fn index_more(&mut self, more: &mut dyn FnMut() -> bool) -> bool {
+        let mut idx = self.index.borrow_mut();
+        let mut any = false;
+        while !idx.complete() {
+            idx.step(&self.src, index::BLOCK);
+            any = true;
+            if !more() {
+                break;
+            }
+        }
+        any
+    }
+
+    /// Bytes covered by the line index (test hook).
+    #[doc(hidden)]
+    pub fn indexed_bytes(&self) -> usize {
+        self.index.borrow().indexed_to()
+    }
+
+    /// Where a pending search continues (test hook).
+    #[doc(hidden)]
+    pub fn pending_position(&self) -> Option<usize> {
+        match &self.pending {
+            Some(Pending::Search { pos, .. }) => Some(*pos),
+            _ => None,
+        }
+    }
+
+    /// Number of file size checks so far (test hook).
+    #[doc(hidden)]
+    pub fn fstat_count(&self) -> u64 {
+        self.src.fstat_count()
     }
 
     /// True while a search or goto runs in steps.

@@ -415,7 +415,7 @@ fn long_searches_run_in_steps_and_esc_stops_them() {
     let t = tempfile::tempdir().unwrap();
     let path = t.path().join("big.bin");
     let mut f = fs::File::create(&path).unwrap();
-    let at = 24 * SEARCH_CHUNK as u64;
+    let at = 64 * SEARCH_CHUNK as u64;
     f.seek(SeekFrom::Start(at)).unwrap();
     f.write_all(b"NEEDLE").unwrap();
     drop(f);
@@ -443,7 +443,7 @@ fn long_searches_run_in_steps_and_esc_stops_them() {
     while app.viewer().unwrap().is_pending() {
         assert!(app.viewer_tick());
         ticks += 1;
-        assert!(ticks < 100);
+        assert!(ticks < 10_000);
     }
     assert_eq!(hit(&app), Some((at as usize, at as usize + 6)));
 }

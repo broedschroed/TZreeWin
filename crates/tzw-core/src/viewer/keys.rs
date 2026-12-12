@@ -119,6 +119,11 @@ impl Viewer {
             return vec![Outcome::Redraw];
         }
         let out = self.command_key(k, history);
+        // Line mode shows the line number of the highlighted row: index up
+        // to it, bounded in time (the timer continues).
+        if self.line_mode && self.pending.is_none() {
+            self.work(&mut super::deadline(super::KEY_TIME));
+        }
         if self.changed_on_disk() && self.message.is_none() && self.prompt.is_none() {
             self.message = Some("File changed on disk - F3 reloads".into());
         }
