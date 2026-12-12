@@ -6,9 +6,9 @@
 //!   as UTF-16LE) strings of at most 255 characters (F4 in the prompt).
 //! - Case-insensitive matching (F2) folds ASCII letters only; the default
 //!   is case-insensitive (ruling: the manual does not say).
-//! - Text strings: an asterisk embedded between two other characters
-//!   matches zero or more characters within the same line; a leading or
-//!   trailing asterisk makes every asterisk literal.
+//! - Text strings: a `*` with characters on both sides stands for any
+//!   run of characters (possibly none) inside one line; a `*` at the start
+//!   or end of the string turns all `*` into plain characters.
 //! - The search runs in chunks of [`SEARCH_CHUNK`] bytes so the UI can
 //!   search a few chunks per key or timer tick and stays responsive.
 

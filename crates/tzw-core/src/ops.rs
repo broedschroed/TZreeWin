@@ -63,8 +63,8 @@ use crate::tree::{CancelToken, DirId, FileEntry, Tree};
 use crate::view::FileRef;
 
 /// First number used by [`Conflict::Rename`] ("Rename Seq", manual 3.1.1
-/// and 3.1.2: "appending a sequential number in parenthesis, eg.
-/// filename(2).txt").
+/// and 3.1.2: the copy gets a free name with a counter in brackets added
+/// before the extension).
 ///
 /// Pattern: `<stem>(<n>)<ext>` where `<ext>` is the part from the last `.`
 /// on (a leading dot does not start an extension), `n` counts up from this

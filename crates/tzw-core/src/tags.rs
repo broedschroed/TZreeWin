@@ -14,7 +14,7 @@ use crate::tree::{side_bit, DirId, Tree};
 /// Outcome of Ctrl-Enter / Ctrl-F4 in a File Window.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TagsOnly {
-    /// Enter the Tags-Only mode showing only matching tagged files.
+    /// Switch to Tags-Only mode: list just the tagged files that match.
     Enter,
     /// Already in Tags-Only mode: reduce the list to the tagged files.
     ReduceToTagged,

@@ -17,7 +17,7 @@ pub enum WindowKind {
     Branch,
     /// All logged files of the disk (v1: the whole tree).
     Showall,
-    /// All logged files on all logged disks (v1: the one tree).
+    /// Every logged file of every logged drive (v1: the one tree).
     Global,
 }
 

@@ -803,8 +803,8 @@ impl Viewer {
         };
     }
 
-    /// Up / Down: in Line mode the highlight moves until it reaches the
-    /// top or bottom of the window, then the display scrolls.
+    /// Up / Down: in Line mode the highlight moves first; once it sits on
+    /// the first or last visible line, the text scrolls instead.
     pub fn line_up(&mut self) {
         if self.line_mode && self.cursor > 0 {
             self.cursor -= 1;
@@ -824,8 +824,8 @@ impl Viewer {
         }
     }
 
-    /// PgUp / PgDn: in Line mode the highlight first goes to the top or
-    /// bottom of the window.
+    /// PgUp / PgDn: in Line mode the highlight first jumps to the first or
+    /// last visible line.
     pub fn page_up(&mut self) {
         if self.line_mode && self.cursor > 0 {
             self.cursor = 0;
@@ -846,8 +846,9 @@ impl Viewer {
         }
     }
 
-    /// Ctrl-Up / Ctrl-Down (Line mode): the display scrolls and the
-    /// highlighted line stays until it reaches the top or bottom edge.
+    /// Ctrl-Up / Ctrl-Down (Line mode): the text scrolls under a fixed
+    /// highlight, which is pushed along only at the first or last visible
+    /// line.
     pub fn scroll_keep_line(&mut self, down: bool) {
         let before = self.top;
         if down {

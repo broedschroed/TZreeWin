@@ -6,7 +6,7 @@
 //! inside one block. 8 bytes per 64 KiB (a 4 GB file needs 512 KiB).
 //!
 //! A line end is LF, CR LF, or a CR not followed by LF (manual 3.8.1,
-//! Alpha: "observing line termination codes (CR and LF)").
+//! Alpha mode: lines are split at CR and LF).
 
 use super::source::Source;
 

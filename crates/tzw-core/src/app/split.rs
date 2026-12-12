@@ -224,9 +224,9 @@ impl App {
 
     /// The opposite side's directories for a Copy/Move destination
     /// (manual 1.8, 2.1.2): `(its current directory, the directory of its
-    /// current file)`. The second is the default: in a Branch, Showall or
-    /// Global File Window the directory containing the current file, else
-    /// the current directory. `None` if the screen is not split.
+    /// current file)`. The second is the default: where that side lists
+    /// files of several directories (Branch, Showall, Global), the folder
+    /// of its highlighted file, otherwise its current directory. `None` if the screen is not split.
     pub(super) fn opposite_dirs(&self) -> Option<(PathBuf, PathBuf)> {
         let s = self.split.as_ref()?;
         let p = &s.other;
