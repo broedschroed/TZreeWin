@@ -22,7 +22,37 @@ pub struct FileEntry {
     pub size: u64,
     pub mtime: SystemTime,
     pub mode: u32,
-    pub tagged: bool,
+    /// Tag bits, one per side of a Split Screen (bit 0 and bit 1, manual
+    /// 1.8: each side keeps its own tags). Which bit counts is the tree's
+    /// [`Tree::tag_side`]; read and change tags through [`Tree::is_tagged`]
+    /// and the tag functions of [`crate::tags`], or with an explicit side
+    /// through [`FileEntry::tagged_on`] / [`FileEntry::set_tagged_on`].
+    pub tags: u8,
+}
+
+impl FileEntry {
+    /// True if the entry is tagged on side `side` (0 or 1).
+    pub fn tagged_on(&self, side: usize) -> bool {
+        self.tags & side_bit(side) != 0
+    }
+
+    /// Sets or clears the tag of side `side` (0 or 1).
+    pub fn set_tagged_on(&mut self, side: usize, on: bool) {
+        if on {
+            self.tags |= side_bit(side);
+        } else {
+            self.tags &= !side_bit(side);
+        }
+    }
+}
+
+/// Bit of tag side `side` (anything but 0 counts as side 1).
+pub(crate) fn side_bit(side: usize) -> u8 {
+    if side == 0 {
+        1
+    } else {
+        2
+    }
 }
 
 #[derive(Debug)]
@@ -44,6 +74,8 @@ pub struct Tree {
     structure_generation: u64,
     /// Bumped by pure tag changes (see [`Tree::tag_generation`]).
     tag_generation: u64,
+    /// The tag bit in effect (see [`FileEntry::tags`]).
+    tag_side: usize,
 }
 
 impl Tree {
@@ -64,7 +96,29 @@ impl Tree {
             errors: Vec::new(),
             structure_generation: 0,
             tag_generation: 0,
+            tag_side: 0,
         }
+    }
+
+    /// The tag side in effect (0 or 1): the side whose tag bit
+    /// [`Tree::is_tagged`] and all tag functions use.
+    pub fn tag_side(&self) -> usize {
+        self.tag_side
+    }
+
+    /// Makes `side` (0 or 1) the tag side in effect. O(1); counts as a tag
+    /// change (bumps [`Tree::tag_generation`]) if the side changes.
+    pub fn set_tag_side(&mut self, side: usize) {
+        let side = usize::from(side != 0);
+        if side != self.tag_side {
+            self.tag_side = side;
+            self.tag_generation += 1;
+        }
+    }
+
+    /// True if `e` is tagged on the tag side in effect.
+    pub fn is_tagged(&self, e: &FileEntry) -> bool {
+        e.tagged_on(self.tag_side)
     }
 
     /// Modification counter: changes whenever the tree may have changed
@@ -124,6 +178,13 @@ impl Tree {
     /// but [`FileEntry::tagged`]. Bumps [`Tree::tag_generation`] only.
     pub(crate) fn tag_files_mut(&mut self, d: DirId) -> &mut [FileEntry] {
         self.tag_generation += 1;
+        &mut self.dirs[d.0 as usize].files
+    }
+
+    /// Files of `d` for changes of the tag bit NOT in effect only (the
+    /// inactive Split Screen side): no generation changes, since nothing
+    /// visible through [`Tree::is_tagged`] changes.
+    pub(crate) fn other_tag_files_mut(&mut self, d: DirId) -> &mut [FileEntry] {
         &mut self.dirs[d.0 as usize].files
     }
 
@@ -357,7 +418,7 @@ fn log_rec(
                         size: meta.len(),
                         mtime: meta.modified().unwrap_or(SystemTime::UNIX_EPOCH),
                         mode: meta.mode(),
-                        tagged: false,
+                        tags: 0,
                     });
                     *count += 1;
                     progress(*count);

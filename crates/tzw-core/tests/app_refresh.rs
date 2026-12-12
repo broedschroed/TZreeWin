@@ -30,7 +30,7 @@ fn mem_tree(tops: usize, subs: usize, files: u64) -> Tree {
                     size: v,
                     mtime: SystemTime::UNIX_EPOCH + Duration::from_secs(v * 1000),
                     mode: 0o100644,
-                    tagged: k % 7 == 0,
+                    tags: u8::from(k % 7 == 0),
                 });
             }
         }
@@ -290,7 +290,7 @@ fn external_tree_changes_rebuild_on_refresh() {
             size: 1,
             mtime: SystemTime::UNIX_EPOCH,
             mode: 0o100644,
-            tagged: false,
+            tags: 0,
         },
     );
     assert_eq!(refresh(&mut app), 1);
@@ -299,7 +299,7 @@ fn external_tree_changes_rebuild_on_refresh() {
     check_stats(&app);
     // Any `files_mut` access counts as structural, even if only a tag
     // changed through it.
-    app.tree_mut().files_mut(d)[0].tagged = false;
+    app.tree_mut().files_mut(d)[0].set_tagged_on(0, false);
     assert_eq!(refresh(&mut app), 1);
     assert_eq!(app.visible_files(), fresh(&app));
 }

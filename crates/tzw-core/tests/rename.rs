@@ -248,7 +248,7 @@ fn tagged(tree: &Tree, name: &str) -> bool {
         .iter()
         .find(|f| f.name == name)
         .unwrap()
-        .tagged
+        .tagged_on(0)
 }
 
 fn upper(n: &OsStr) -> OsString {
@@ -269,7 +269,7 @@ fn renames_files_and_keeps_tags() {
     let (t, mut tree) = setup(&[("a.txt", "A"), ("b.txt", "B")]);
     let items = [fref(&tree, "a.txt"), fref(&tree, "b.txt")];
     for r in &items {
-        tree.files_mut(r.dir)[r.idx].tagged = true;
+        tree.files_mut(r.dir)[r.idx].set_tagged_on(0, true);
     }
     let rep = rename_tagged(&mut tree, &items, upper, &CancelToken::default());
     assert_eq!((rep.done, rep.skipped), (2, 0));
@@ -294,7 +294,7 @@ fn entries_stay_sorted_after_rename() {
 fn unchanged_name_is_skipped() {
     let (t, mut tree) = setup(&[("A.TXT", "x")]);
     let items = [fref(&tree, "A.TXT")];
-    tree.files_mut(items[0].dir)[0].tagged = true;
+    tree.files_mut(items[0].dir)[0].set_tagged_on(0, true);
     let rep = rename_tagged(&mut tree, &items, upper, &CancelToken::default());
     assert_eq!((rep.done, rep.skipped), (0, 1));
     assert!(rep.failed.is_empty() && rep.conflicts.is_empty());
@@ -306,7 +306,7 @@ fn unchanged_name_is_skipped() {
 fn existing_target_is_a_conflict_not_overwritten() {
     let (t, mut tree) = setup(&[("a.txt", "A"), ("A.TXT", "other")]);
     let items = [fref(&tree, "a.txt")];
-    tree.files_mut(items[0].dir)[items[0].idx].tagged = true;
+    tree.files_mut(items[0].dir)[items[0].idx].set_tagged_on(0, true);
     let rep = rename_tagged(&mut tree, &items, upper, &CancelToken::default());
     assert_eq!(rep.done, 0);
     assert_eq!(rep.conflicts.len(), 1);

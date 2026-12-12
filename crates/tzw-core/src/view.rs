@@ -178,7 +178,7 @@ pub fn collect_files(
     let mut items: Vec<(u32, FileRef)> = Vec::new();
     for info in &infos {
         for (idx, e) in tree.files(info.id).iter().enumerate() {
-            if tags_only && !e.tagged {
+            if tags_only && !tree.is_tagged(e) {
                 continue;
             }
             let n = if needs_len {
@@ -220,7 +220,7 @@ pub fn stats(tree: &Tree, refs: &[FileRef]) -> Stats {
         let e = &tree.files(r.dir)[r.idx];
         s.files += 1;
         s.bytes = s.bytes.saturating_add(e.size);
-        if e.tagged {
+        if tree.is_tagged(e) {
             s.tagged += 1;
             s.tagged_bytes = s.tagged_bytes.saturating_add(e.size);
         }
@@ -256,10 +256,10 @@ pub fn stats_for(
         };
         let (mut any_total, mut any_match) = (false, false);
         for e in tree.files(d) {
-            if tags_only && !e.tagged {
+            if tags_only && !tree.is_tagged(e) {
                 continue;
             }
-            add(&mut total, e);
+            add(&mut total, e, tree.is_tagged(e));
             any_total = true;
             let ok = match_all || {
                 let n = if needs_len {
@@ -270,7 +270,7 @@ pub fn stats_for(
                 f.matches_with(e, full_prefix + n, rel_prefix + n)
             };
             if ok {
-                add(&mut matching, e);
+                add(&mut matching, e, tree.is_tagged(e));
                 any_match = true;
             }
         }
@@ -293,10 +293,10 @@ pub fn stats_for(
     (total, matching)
 }
 
-fn add(s: &mut Stats, e: &FileEntry) {
+fn add(s: &mut Stats, e: &FileEntry, tagged: bool) {
     s.files += 1;
     s.bytes = s.bytes.saturating_add(e.size);
-    if e.tagged {
+    if tagged {
         s.tagged += 1;
         s.tagged_bytes = s.tagged_bytes.saturating_add(e.size);
     }

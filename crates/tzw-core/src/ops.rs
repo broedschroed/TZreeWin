@@ -827,7 +827,8 @@ fn entry_pos(tree: &Tree, dir: DirId, name: &OsStr) -> Option<usize> {
 
 fn untag_entry(tree: &mut Tree, dir: DirId, name: &OsStr) {
     if let Some(i) = entry_pos(tree, dir, name) {
-        tree.files_mut(dir)[i].tagged = false;
+        let side = tree.tag_side();
+        tree.files_mut(dir)[i].set_tagged_on(side, false);
     }
 }
 
@@ -855,14 +856,17 @@ fn add_dest_entry(tree: &mut Tree, path: &Path, open: &HashSet<(DirId, OsString)
         size: meta.len(),
         mtime: meta.modified().unwrap_or(SystemTime::UNIX_EPOCH),
         mode: meta.mode(),
-        tagged: false,
+        tags: 0,
     };
     let pending = open.contains(&(dir, name.to_owned()));
+    let side = tree.tag_side();
     let files = tree.files_mut(dir);
     match files.binary_search_by(|f| f.name.as_os_str().cmp(name)) {
         Ok(i) => {
-            // A source still to be handled (or failed) keeps its tag.
-            entry.tagged = pending && files[i].tagged;
+            // A source still to be handled (or failed) keeps its tag on the
+            // side in effect. The new content is another file: the other
+            // Split Screen side's tag does not pass to it.
+            entry.set_tagged_on(side, pending && files[i].tagged_on(side));
             files[i] = entry;
         }
         Err(i) => files.insert(i, entry),

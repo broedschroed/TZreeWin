@@ -150,7 +150,7 @@ fn tagged(app: &App) -> Vec<String> {
     let mut v = Vec::new();
     for i in 0..tree.dir_count() as u32 {
         for e in tree.files(DirId(i)) {
-            if e.tagged {
+            if e.tagged_on(0) {
                 v.push(e.name.to_string_lossy().into_owned());
             }
         }

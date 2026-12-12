@@ -71,7 +71,7 @@ fn blocking_logger(progress: u64, started: Arc<AtomicBool>) -> Logger {
             size: 0,
             mtime: std::time::SystemTime::UNIX_EPOCH,
             mode: 0o100644,
-            tagged: false,
+            tags: 0,
         });
         t
     })
@@ -145,7 +145,7 @@ fn esc_cancels_a_relog_and_keeps_the_old_tree() {
     wait_for(&mut s, |_| started.load(Ordering::SeqCst));
     // Keys work on the old tree while the job runs.
     s.handle_key(Key::char('t'));
-    assert!(s.app().tree().files(root)[0].tagged);
+    assert!(s.app().tree().files(root)[0].tagged_on(0));
     assert_eq!(s.handle_key(Key::plain(KeyCode::Esc)), vec![Effect::Redraw]);
     wait_idle(&mut s);
     let names: Vec<_> = s
@@ -352,7 +352,7 @@ fn tagged_names(s: &Session) -> Vec<String> {
         .tree()
         .files(root)
         .iter()
-        .filter(|f| f.tagged)
+        .filter(|f| f.tagged_on(0))
         .map(|f| f.name.to_string_lossy().into_owned())
         .collect()
 }

@@ -37,7 +37,7 @@ fn sample() -> (tempfile::TempDir, Tree) {
 }
 
 fn tags(tree: &Tree, d: tzw_core::tree::DirId) -> Vec<bool> {
-    tree.files(d).iter().map(|f| f.tagged).collect()
+    tree.files(d).iter().map(|f| f.tagged_on(0)).collect()
 }
 
 fn txt() -> Filter {

@@ -149,7 +149,7 @@ fn tagged(app: &App) -> Vec<String> {
     app.tree()
         .files(root)
         .iter()
-        .filter(|f| f.tagged)
+        .filter(|f| f.tagged_on(0))
         .map(|f| f.name.to_string_lossy().into_owned())
         .collect()
 }

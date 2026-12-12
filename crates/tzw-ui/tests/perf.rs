@@ -28,7 +28,7 @@ fn big_tree() -> Tree {
                     size: k,
                     mtime: SystemTime::UNIX_EPOCH + Duration::from_secs(k * 1000),
                     mode: 0o100644,
-                    tagged: k % 7 == 0,
+                    tags: u8::from(k % 7 == 0),
                 });
             }
         }

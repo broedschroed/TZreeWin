@@ -82,7 +82,7 @@ fn tag(tree: &mut Tree, files: &[(&str, &str)]) -> Vec<FileRef> {
         .iter()
         .map(|(d, n)| {
             let r = fref(tree, d, n);
-            tree.files_mut(r.dir)[r.idx].tagged = true;
+            tree.files_mut(r.dir)[r.idx].set_tagged_on(0, true);
             r
         })
         .collect()
@@ -94,7 +94,7 @@ fn is_tagged(tree: &Tree, rel_dir: &str, name: impl AsRef<OsStr>) -> bool {
         .iter()
         .find(|f| f.name == name.as_ref())
         .unwrap_or_else(|| panic!("no entry {:?}", name.as_ref()))
-        .tagged
+        .tagged_on(0)
 }
 
 fn has_entry(tree: &Tree, rel_dir: &str, name: impl AsRef<OsStr>) -> bool {
@@ -742,14 +742,14 @@ fn non_utf8_names_are_copied_and_moved() {
     write(&f.src.join(other), b"other");
     let mut tree = logged(&f.src);
     let a = fref(&tree, "", name);
-    tree.files_mut(a.dir)[a.idx].tagged = true;
+    tree.files_mut(a.dir)[a.idx].set_tagged_on(0, true);
     let r = go(
         &mut tree,
         &plan(OpKind::Copy, vec![a], &f.dst, Conflict::Rename),
     );
     assert_eq!(r.done, 1);
     let b = fref(&tree, "", other);
-    tree.files_mut(b.dir)[b.idx].tagged = true;
+    tree.files_mut(b.dir)[b.idx].set_tagged_on(0, true);
     let r = go(
         &mut tree,
         &plan(OpKind::Move, vec![b], &f.dst, Conflict::Ask),
@@ -794,7 +794,7 @@ fn logged_destination_directories_are_updated_in_the_tree() {
     let names: Vec<_> = tree.files(to).iter().map(|e| e.name.clone()).collect();
     assert_eq!(names, ["a.txt", "z.txt"]);
     assert_eq!(tree.files(to)[0].size, 3);
-    assert!(!tree.files(to)[0].tagged);
+    assert!(!tree.files(to)[0].tagged_on(0));
     // Newly created subdirectory appears as a child with its file.
     assert!(has_entry(&tree, "to/sub", "b.txt"));
     assert_eq!(tree.path(dir(&tree, "to/sub")), root.join("to/sub"));

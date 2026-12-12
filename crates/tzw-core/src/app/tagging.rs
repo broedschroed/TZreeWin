@@ -55,12 +55,17 @@ impl App {
                 let Some(r) = self.current_file() else {
                     return Vec::new();
                 };
-                let t = self.tree.files(r.dir)[r.idx].tagged;
+                let t = self.tree.is_tagged(&self.tree.files(r.dir)[r.idx]);
                 self.tree.set_tag(r.dir, r.idx, !t);
             }
             (Window::File(_), true) => {
                 for r in self.pane.files.iter().copied() {
-                    if let Some(t) = self.tree.files(r.dir).get(r.idx).map(|e| e.tagged) {
+                    if let Some(t) = self
+                        .tree
+                        .files(r.dir)
+                        .get(r.idx)
+                        .map(|e| self.tree.is_tagged(e))
+                    {
                         self.tree.set_tag(r.dir, r.idx, !t);
                     }
                 }
@@ -101,7 +106,12 @@ impl App {
             .pane
             .files
             .iter()
-            .filter(|r| self.tree.files(r.dir).get(r.idx).is_some_and(|e| e.tagged))
+            .filter(|r| {
+                self.tree
+                    .files(r.dir)
+                    .get(r.idx)
+                    .is_some_and(|e| self.tree.is_tagged(e))
+            })
             .count();
         match Tree::tags_only_decision(shown, tagged_shown, self.pane.tags_only) {
             TagsOnly::Enter | TagsOnly::ReduceToTagged => self.pane.tags_only = true,

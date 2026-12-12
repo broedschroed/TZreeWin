@@ -60,7 +60,7 @@ fn a_recursive_log_finds_dirs_and_files() {
     assert_eq!(tree.files(root)[0].size, 5);
     assert_eq!(tree.files(a)[0].size, 3);
     assert_eq!(tree.files(bs[0])[0].size, 0);
-    assert!(!tree.files(root)[0].tagged);
+    assert!(!tree.files(root)[0].tagged_on(0));
     assert!(tree.errors().is_empty());
 }
 
@@ -164,9 +164,9 @@ fn relog_clears_tags() {
     log(&mut tree, false);
     let root = tree.root();
     tree.set_tag(root, 0, true);
-    assert!(tree.files(root)[0].tagged);
+    assert!(tree.files(root)[0].tagged_on(0));
     log(&mut tree, false);
-    assert!(!tree.files(root)[0].tagged);
+    assert!(!tree.files(root)[0].tagged_on(0));
 }
 
 #[test]

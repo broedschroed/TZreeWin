@@ -112,7 +112,7 @@ fn fref(app: &App, dir: DirId, name: &str) -> FileRef {
 }
 
 fn is_tagged(app: &App, r: FileRef) -> bool {
-    app.tree().files(r.dir)[r.idx].tagged
+    app.tree().is_tagged(&app.tree().files(r.dir)[r.idx])
 }
 
 fn current_name(app: &App) -> String {
@@ -572,28 +572,29 @@ fn key_table_split_bindings() {
 }
 
 #[test]
-fn tag_sets_survive_index_shifts_and_ignore_unknown_entries() {
-    let (t, mut app) = sample();
-    press(&mut app, "Enter Down t"); // b.txt
-    let set = app.tree().tag_set();
-    assert_eq!(set.len(), 1);
-    let root = app.tree().root();
-    assert!(set.contains(root, OsStr::new("b.txt")));
-    // A new file before b.txt shifts the indices; the set still means b.txt.
-    fs::write(t.path().join("a0.txt"), "x").unwrap();
-    let mut tree = logged(t.path());
-    tree.apply_tag_set(&set);
-    let tagged: Vec<_> = tree
-        .files(tree.root())
-        .iter()
-        .filter(|e| e.tagged)
-        .map(|e| e.name.clone())
-        .collect();
-    assert_eq!(tagged, vec![std::ffi::OsString::from("b.txt")]);
-    // Against a tree with only the root nothing breaks.
-    let mut bare = Tree::new(t.path().to_path_buf());
-    bare.apply_tag_set(&set);
-    assert!(bare.tag_set().is_empty());
+fn tag_bits_per_side_and_the_tag_side_selector() {
+    let (_t, mut app) = sample();
+    press(&mut app, "Enter Down t"); // b.txt, side 0
+    let tree = app.tree_mut();
+    let root = tree.root();
+    assert_eq!(tree.tag_side(), 0);
+    let g = tree.tag_generation();
+    let s = tree.structure_generation();
+    tree.copy_tags_to_other_side();
+    assert_eq!((tree.tag_generation(), tree.structure_generation()), (g, s));
+    assert!(tree.files(root)[1].tagged_on(1));
+    tree.set_tag_side(1);
+    assert!(tree.tag_generation() > g, "switching sides is a tag change");
+    assert_eq!(tree.structure_generation(), s);
+    tree.set_tag(root, 0, true);
+    assert!(tree.is_tagged(&tree.files(root)[0]));
+    assert!(!tree.files(root)[0].tagged_on(0));
+    tree.clear_other_side_tags();
+    assert!(!tree.files(root)[1].tagged_on(0));
+    assert!(tree.files(root)[1].tagged_on(1));
+    let g = tree.tag_generation();
+    tree.set_tag_side(1);
+    assert_eq!(tree.tag_generation(), g, "no change, no bump");
 }
 
 #[test]
@@ -616,4 +617,161 @@ fn tags_only_list_of_the_active_side_survives_an_inactive_refresh() {
     let n = app.list_rebuilds();
     app.refresh();
     assert_eq!(app.list_rebuilds(), n);
+}
+
+// ---------------------------------------------------------------------------
+// Fix round 1: tags belong to file entries, per side (data-loss class)
+// ---------------------------------------------------------------------------
+
+/// Like [`sample`], plus root/x: a.txt b.txt (different files with the
+/// names of root files). x rows: a.txt b.txt d.txt.
+fn sample_twins() -> (tempfile::TempDir, App) {
+    let t = tempfile::tempdir().unwrap();
+    let p = t.path();
+    fs::create_dir_all(p.join("x")).unwrap();
+    fs::create_dir_all(p.join("dst")).unwrap();
+    for n in ["a.txt", "b.txt", "c.bin", "x/d.txt"] {
+        fs::write(p.join(n), n).unwrap();
+    }
+    fs::write(p.join("x/a.txt"), "other a").unwrap();
+    fs::write(p.join("x/b.txt"), "other b").unwrap();
+    let app = App::new(logged(p));
+    (t, app)
+}
+
+fn tagged_names(app: &App, dir: DirId) -> Vec<String> {
+    let tree = app.tree();
+    tree.files(dir)
+        .iter()
+        .filter(|e| tree.is_tagged(e))
+        .map(|e| e.name.to_string_lossy().into_owned())
+        .collect()
+}
+
+#[test]
+fn a_new_file_with_the_name_of_a_deleted_tagged_one_is_not_tagged() {
+    let (t, mut app) = sample_twins();
+    let root = app.tree().root();
+    // Right (B): tag a.txt. Left (A): delete a.txt, then copy x/a.txt
+    // into the root.
+    press(&mut app, "Enter F8 Tab t Tab");
+    assert_eq!(current_name(&app), "a.txt");
+    let fx = press(&mut app, "d y");
+    run_job(&mut app, start_op(&fx).unwrap());
+    assert!(!t.path().join("a.txt").exists());
+    press(&mut app, "Esc Down Down Down Enter"); // rows root dst x: x
+    assert_eq!(current_name(&app), "a.txt");
+    press(&mut app, "c");
+    set_line(&mut app, &t.path().display().to_string());
+    let fx = press(&mut app, "Enter");
+    run_job(&mut app, start_op(&fx).expect("copy request"));
+    assert_eq!(fs::read(t.path().join("a.txt")).unwrap(), b"other a");
+    press(&mut app, "Tab");
+    assert_eq!(tagged_names(&app, root), Vec::<String>::new());
+    let fx = press(&mut app, "C-d");
+    assert!(start_op(&fx).is_none());
+    assert!(
+        app.prompt().is_none(),
+        "no tagged files: nothing to confirm"
+    );
+}
+
+#[test]
+fn rename_on_one_side_keeps_the_other_sides_tag_on_the_entry() {
+    let (_t, mut app) = sample();
+    let root = app.tree().root();
+    press(&mut app, "Enter F8 Tab t Tab"); // a.txt tagged on B only
+    assert_eq!(current_name(&app), "a.txt");
+    press(&mut app, "r");
+    set_line(&mut app, "z.txt");
+    let fx = press(&mut app, "Enter");
+    run_job(&mut app, start_op(&fx).expect("rename request"));
+    assert_eq!(tagged_names(&app, root), Vec::<String>::new());
+    press(&mut app, "Tab");
+    assert_eq!(tagged_names(&app, root), vec!["z.txt".to_string()]);
+}
+
+#[test]
+fn overwriting_a_file_does_not_hand_its_tag_to_the_new_content() {
+    let (t, mut app) = sample_twins();
+    let root = app.tree().root();
+    press(&mut app, "Enter F8 Tab Down t Tab"); // b.txt tagged on B
+    press(&mut app, "Esc Down Down Down Enter Down"); // A: x/b.txt
+    assert_eq!(current_name(&app), "b.txt");
+    press(&mut app, "c");
+    set_line(&mut app, &t.path().display().to_string());
+    press(&mut app, "Enter");
+    assert_eq!(app.prompt().unwrap().kind, PromptKind::FileExists);
+    let fx = press(&mut app, "y");
+    run_job(&mut app, start_op(&fx).expect("copy request"));
+    assert_eq!(fs::read(t.path().join("b.txt")).unwrap(), b"other b");
+    press(&mut app, "Tab");
+    assert_eq!(tagged_names(&app, root), Vec::<String>::new());
+}
+
+#[test]
+fn tagged_delete_and_move_use_only_the_active_sides_tags() {
+    for (cmd, gone_to) in [("C-d y", None), ("C-m", Some("dst"))] {
+        let (t, mut app) = sample();
+        let root = app.tree().root();
+        // Left tags a.txt, right tags b.txt.
+        press(&mut app, "Enter F8 t Tab Down t");
+        assert_eq!(tagged_names(&app, root), vec!["b.txt".to_string()]);
+        let mut fx = press(&mut app, cmd);
+        if let Some(d) = gone_to {
+            set_line(&mut app, &t.path().join(d).display().to_string());
+            fx = press(&mut app, "Enter");
+            if start_op(&fx).is_none() {
+                fx = press(&mut app, "n"); // automatically replace? no
+            }
+        }
+        let req = start_op(&fx)
+            .unwrap_or_else(|| panic!("{cmd}: no request"))
+            .clone();
+        run_job(&mut app, &req);
+        assert!(t.path().join("a.txt").exists(), "{cmd}");
+        assert!(!t.path().join("b.txt").exists(), "{cmd}");
+        assert!(t.path().join("c.bin").exists(), "{cmd}");
+        if let Some(d) = gone_to {
+            assert!(t.path().join(d).join("b.txt").exists(), "{cmd}");
+        }
+        assert_valid(&app);
+        press(&mut app, "Tab");
+        let root = app.tree().root();
+        assert_eq!(tagged_names(&app, root), vec!["a.txt".to_string()], "{cmd}");
+        if gone_to.is_some() {
+            let dst = dir_id(&app, "dst");
+            assert_eq!(tagged_names(&app, dst), Vec::<String>::new(), "{cmd}");
+        }
+    }
+}
+
+/// Tab only switches which tag bit is active: no per-file work. Release
+/// only (`cargo test --release -p tzw-core --test app_split -- --ignored`).
+#[test]
+#[ignore]
+fn tab_does_no_per_file_work_at_200k_files() {
+    use std::ffi::OsString;
+    use std::time::{Duration, Instant, SystemTime};
+    use tzw_core::tree::FileEntry;
+    let mut tree = Tree::new(PathBuf::from("/perf-root"));
+    let root = tree.root();
+    let files = tree.files_mut(root);
+    for k in 0..200_000u32 {
+        files.push(FileEntry {
+            name: OsString::from(format!("f{k:07}")),
+            size: 1,
+            mtime: SystemTime::UNIX_EPOCH,
+            mode: 0o100644,
+            tags: 0,
+        });
+    }
+    let mut app = App::new(tree);
+    press(&mut app, "C-t F8"); // all tagged, on both sides
+    let start = Instant::now();
+    for _ in 0..1000 {
+        press(&mut app, "Tab");
+    }
+    let took = start.elapsed();
+    assert!(took < Duration::from_millis(100), "1000 Tabs took {took:?}");
 }

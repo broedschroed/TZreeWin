@@ -2,49 +2,14 @@
 
 //! Tagging of files (manual section 2.10) and the Tags-Only decision (1.7.1).
 //!
-//! Tags live in [`FileEntry::tagged`]; relogging a directory replaces its
+//! Tags live in [`crate::tree::FileEntry::tags`], one bit per Split Screen side; the
+//! functions here use the side in effect ([`Tree::tag_side`]). Relogging a directory replaces its
 //! file list and therefore drops its tags. Wherever a [`Filter`] is taken,
 //! [`Filter::matches`] is used: the path-length specs (F/R) are not relevant
 //! to tagging in v1.
 
-use std::collections::HashMap;
-use std::ffi::{OsStr, OsString};
-
 use crate::filter::Filter;
-use crate::tree::{DirId, Tree};
-
-/// A saved set of tags, by directory and file name (so it stays meaningful
-/// when file indices shift). Used for the inactive side of a Split Screen,
-/// which keeps its own tags (manual 1.8).
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct TagSet {
-    /// Tagged names per directory, sorted; directories without tags are
-    /// absent.
-    dirs: HashMap<DirId, Vec<OsString>>,
-}
-
-impl TagSet {
-    /// True if file `name` of `dir` is in the set.
-    pub fn contains(&self, dir: DirId, name: &OsStr) -> bool {
-        self.dirs
-            .get(&dir)
-            .is_some_and(|v| v.binary_search_by(|n| n.as_os_str().cmp(name)).is_ok())
-    }
-
-    /// Keeps only the directories for which `keep` returns true.
-    pub fn retain_dirs(&mut self, mut keep: impl FnMut(DirId) -> bool) {
-        self.dirs.retain(|d, _| keep(*d));
-    }
-
-    /// Number of tagged names in the set.
-    pub fn len(&self) -> usize {
-        self.dirs.values().map(Vec::len).sum()
-    }
-
-    pub fn is_empty(&self) -> bool {
-        self.dirs.is_empty()
-    }
-}
+use crate::tree::{side_bit, DirId, Tree};
 
 /// Outcome of Ctrl-Enter / Ctrl-F4 in a File Window.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -60,37 +25,31 @@ pub enum TagsOnly {
 }
 
 impl Tree {
-    /// The current tags of the whole tree as a [`TagSet`].
-    pub fn tag_set(&self) -> TagSet {
-        let mut dirs = HashMap::new();
+    /// Split Screen (manual 1.8): sets the tag bit of the side NOT in
+    /// effect to the tag in effect on every entry (when the display is
+    /// split, the new side starts with the current tags). O(files), once
+    /// per split; no generation change.
+    pub fn copy_tags_to_other_side(&mut self) {
+        let (cur, other) = (side_bit(self.tag_side()), side_bit(1 - self.tag_side()));
         for i in 0..self.dir_count() as u32 {
-            let mut names: Vec<OsString> = self
-                .files(DirId(i))
-                .iter()
-                .filter(|e| e.tagged)
-                .map(|e| e.name.clone())
-                .collect();
-            if !names.is_empty() {
-                names.sort();
-                dirs.insert(DirId(i), names);
+            for e in self.other_tag_files_mut(DirId(i)) {
+                e.tags = if e.tags & cur != 0 {
+                    e.tags | other
+                } else {
+                    e.tags & !other
+                };
             }
         }
-        TagSet { dirs }
     }
 
-    /// Replaces all tags of the tree by `set`: a file is tagged exactly if
-    /// its directory and name are in the set. Entries for unknown
-    /// directories or names are ignored. A pure tag change.
-    pub fn apply_tag_set(&mut self, set: &TagSet) {
+    /// Clears the tag bit of the side NOT in effect on every entry
+    /// (unsplitting loses the tags only the other side had, 1.8). O(files);
+    /// no generation change.
+    pub fn clear_other_side_tags(&mut self) {
+        let other = side_bit(1 - self.tag_side());
         for i in 0..self.dir_count() as u32 {
-            let d = DirId(i);
-            let names = set.dirs.get(&d);
-            if names.is_none() && !self.files(d).iter().any(|e| e.tagged) {
-                continue; // nothing to change, no generation bump
-            }
-            for e in self.tag_files_mut(d) {
-                e.tagged = names
-                    .is_some_and(|v| v.binary_search_by(|n| n.as_os_str().cmp(&e.name)).is_ok());
+            for e in self.other_tag_files_mut(DirId(i)) {
+                e.tags &= !other;
             }
         }
     }
@@ -98,18 +57,20 @@ impl Tree {
     /// Sets or clears the tag of file `idx` (index into `files(dir)`). An
     /// out-of-range (stale) index is ignored.
     pub fn set_tag(&mut self, dir: DirId, idx: usize, tagged: bool) {
+        let side = self.tag_side();
         if let Some(e) = self.tag_files_mut(dir).get_mut(idx) {
-            e.tagged = tagged;
+            e.set_tagged_on(side, tagged);
         }
     }
 
     /// Tags/untags all files of `dir` matching `f`; returns how many entries
     /// changed their tag state.
     pub fn tag_matching_in_dir(&mut self, dir: DirId, f: &Filter, tagged: bool) -> usize {
+        let side = self.tag_side();
         let mut n = 0;
         for e in self.tag_files_mut(dir) {
-            if e.tagged != tagged && f.matches(e) {
-                e.tagged = tagged;
+            if e.tagged_on(side) != tagged && f.matches(e) {
+                e.set_tagged_on(side, tagged);
                 n += 1;
             }
         }
@@ -127,6 +88,7 @@ impl Tree {
     /// (`up`) or below it, in the current order of `files(dir)` (sorting is
     /// not this module's concern). An out-of-range `idx` changes nothing. Returns the number of changed entries.
     pub fn tag_above_below(&mut self, dir: DirId, idx: usize, up: bool, tagged: bool) -> usize {
+        let side = self.tag_side();
         let files = self.tag_files_mut(dir);
         if idx >= files.len() {
             return 0; // stale index: nothing to do
@@ -134,8 +96,8 @@ impl Tree {
         let range = if up { 0..idx + 1 } else { idx..files.len() };
         let mut n = 0;
         for e in &mut files[range] {
-            if e.tagged != tagged {
-                e.tagged = tagged;
+            if e.tagged_on(side) != tagged {
+                e.set_tagged_on(side, tagged);
                 n += 1;
             }
         }
@@ -145,10 +107,11 @@ impl Tree {
     /// Inverts the tags of all files of `dir` matching `f`; returns the
     /// number of inverted entries.
     pub fn invert_tags_in_dir(&mut self, dir: DirId, f: &Filter) -> usize {
+        let side = self.tag_side();
         let mut n = 0;
         for e in self.tag_files_mut(dir) {
             if f.matches(e) {
-                e.tagged = !e.tagged;
+                e.set_tagged_on(side, !e.tagged_on(side));
                 n += 1;
             }
         }
@@ -169,7 +132,7 @@ impl Tree {
         let mut bytes = 0;
         for i in 0..self.dir_count() as u32 {
             for e in self.files(DirId(i)) {
-                if e.tagged && f.matches(e) {
+                if self.is_tagged(e) && f.matches(e) {
                     count += 1;
                     bytes += e.size;
                 }

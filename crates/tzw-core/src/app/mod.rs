@@ -244,7 +244,6 @@ impl App {
     pub fn install_log(&mut self, at: DirId, sub: Tree) {
         self.cancel_stale_draft();
         self.tree.graft(at, sub);
-        self.prune_inactive_tags(at);
         let mut d = self.pane.dir;
         while !self.tree.is_attached(d) {
             d = self.tree.parent(d).unwrap_or(self.tree.root());

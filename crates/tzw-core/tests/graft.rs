@@ -18,7 +18,7 @@ fn entry(name: &str) -> FileEntry {
         size: 1,
         mtime: SystemTime::UNIX_EPOCH,
         mode: 0o100644,
-        tagged: false,
+        tags: 0,
     }
 }
 

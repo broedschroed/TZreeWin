@@ -5,10 +5,13 @@
 //! shared tree.
 //!
 //! The active side is always [`App::pane`], so every command works on it
-//! unchanged. The inactive side is kept in [`Split`]: its pane, the inputs
-//! its file list was built from and its tags as a [`TagSet`] (by name). The
-//! tree's tag flags always belong to the active side; Tab saves them and
-//! installs the other side's ([`App::exchange_sides`]).
+//! unchanged. The inactive side is kept in [`Split`]: its pane and the
+//! inputs its file list was built from. Tags are per file entry with one
+//! bit per side ([`crate::tree::FileEntry::tags`]); the tree's
+//! [`Tree::tag_side`](crate::tree::Tree::tag_side) selects the active
+//! side's bit, so Tab only flips that selector (O(1)) and a tag stays with
+//! its entry through renames, while a deleted or moved entry takes both
+//! bits with it.
 //!
 //! Settings common to both sides (1.8): logging (the tree), the histories,
 //! and the sort order (the original's 'Same' default; the 'Diff' setting
@@ -19,11 +22,11 @@
 //! (file references are indices, a frozen list could show the wrong files),
 //! and its directory falls back to the nearest existing ancestor.
 
+use std::cell::Cell;
 use std::path::PathBuf;
 
 use super::{redraw, App, Effect, ListKey, Pane};
 use crate::keys::Window;
-use crate::tags::TagSet;
 use crate::tree::DirId;
 use crate::view::{FileRef, WindowKind};
 
@@ -49,10 +52,9 @@ pub(super) struct Split {
     other: Pane,
     /// Inputs `other.files` was built from (see [`App::refresh`]).
     other_list_key: Option<ListKey>,
-    /// The inactive side's tags.
-    other_tags: TagSet,
-    /// Tagged files in `other.files` (counted when the list is frozen).
-    other_listed_tagged: usize,
+    /// Tagged files in `other.files`, counted on first use after the list
+    /// or the side changed.
+    other_listed_tagged: Cell<Option<usize>>,
     /// The side holding the highlight bar.
     active: Side,
 }
@@ -80,21 +82,36 @@ impl App {
     /// True if `r` is tagged on the inactive side (false if the screen is
     /// not split or `r` is stale).
     pub fn inactive_tagged(&self, r: FileRef) -> bool {
-        let Some(s) = self.split.as_ref() else {
-            return false;
-        };
-        if self.is_busy() || r.dir.0 as usize >= self.tree.dir_count() {
+        if self.split.is_none() || self.is_busy() || r.dir.0 as usize >= self.tree.dir_count() {
             return false;
         }
+        let other = 1 - self.tree.tag_side();
         self.tree
             .files(r.dir)
             .get(r.idx)
-            .is_some_and(|e| s.other_tags.contains(r.dir, &e.name))
+            .is_some_and(|e| e.tagged_on(other))
     }
 
     /// Number of tagged files listed on the inactive side (0 if not split).
+    /// Counted once per change of the inactive list (O(listed files)),
+    /// then cached.
     pub fn inactive_listed_tagged(&self) -> usize {
-        self.split.as_ref().map_or(0, |s| s.other_listed_tagged)
+        let Some(s) = self.split.as_ref() else {
+            return 0;
+        };
+        if let Some(n) = s.other_listed_tagged.get() {
+            return n;
+        }
+        let n = s
+            .other
+            .files
+            .iter()
+            .filter(|r| self.inactive_tagged(**r))
+            .count();
+        if !self.is_busy() {
+            s.other_listed_tagged.set(Some(n));
+        }
+        n
     }
 
     // -- commands ---------------------------------------------------------------
@@ -104,19 +121,19 @@ impl App {
     /// unsplits it, keeping the active side; the other side's tags are lost.
     pub(super) fn toggle_split(&mut self) -> Vec<Effect> {
         if self.split.take().is_some() {
+            self.tree.clear_other_side_tags();
             self.refresh();
             return redraw();
         }
         let mut other = self.pane.clone();
         other.prompt = None;
+        self.tree.copy_tags_to_other_side();
         self.split = Some(Box::new(Split {
             other,
             other_list_key: self.list_key.clone(),
-            other_tags: self.tree.tag_set(),
-            other_listed_tagged: 0,
+            other_listed_tagged: Cell::new(None),
             active: Side::Left,
         }));
-        self.recount_inactive();
         redraw()
     }
 
@@ -131,20 +148,19 @@ impl App {
         self.split = Some(s);
         self.fix_pane_dir();
         self.refresh();
-        self.recount_inactive();
         redraw()
     }
 
     // -- helpers ----------------------------------------------------------------
 
-    /// Swaps the active and the inactive pane, list key and tags (without
-    /// changing which side is marked active).
+    /// Swaps the active and the inactive pane and list key and selects the
+    /// other tag bit (without changing which side is marked active). O(1).
     fn exchange_sides(&mut self, s: &mut Split) {
-        let mine = self.tree.tag_set();
-        self.tree.apply_tag_set(&s.other_tags);
-        s.other_tags = mine;
+        let side = self.tree.tag_side();
+        self.tree.set_tag_side(1 - side);
         std::mem::swap(&mut self.pane, &mut s.other);
         std::mem::swap(&mut self.list_key, &mut s.other_list_key);
+        s.other_listed_tagged.set(None);
     }
 
     /// Moves the active pane's directory to the nearest existing ancestor
@@ -196,61 +212,13 @@ impl App {
             }
         }
         self.split = Some(s);
-        self.recount_inactive();
     }
 
-    /// Recounts the tagged files of the inactive list.
-    fn recount_inactive(&mut self) {
-        let Some(mut s) = self.split.take() else {
-            return;
-        };
-        s.other_listed_tagged = s
-            .other
-            .files
-            .iter()
-            .filter(|r| {
-                (r.dir.0 as usize) < self.tree.dir_count()
-                    && self
-                        .tree
-                        .files(r.dir)
-                        .get(r.idx)
-                        .is_some_and(|e| s.other_tags.contains(r.dir, &e.name))
-            })
-            .count();
-        self.split = Some(s);
-    }
-
-    /// After a relog of `at`: the inactive side loses its tags in that
-    /// branch too (relogging replaces the file lists; manual 1.8, tags stay
-    /// separate "unless you unlog a directory with tagged files in it").
-    pub(super) fn prune_inactive_tags(&mut self, at: DirId) {
-        let Some(s) = self.split.as_mut() else {
-            return;
-        };
-        let tree = &self.tree;
-        let n = tree.dir_count();
-        s.other_tags.retain_dirs(|d| {
-            if d.0 as usize >= n {
-                return false;
-            }
-            let mut cur = Some(d);
-            while let Some(c) = cur {
-                if c == at {
-                    return false;
-                }
-                cur = tree.parent(c);
-            }
-            true
-        });
-    }
-
-    /// After a job: the inactive list must be rebuilt, and tags of
-    /// directories that no longer exist are dropped.
+    /// After a job: the inactive list must be rebuilt.
     pub(super) fn invalidate_inactive(&mut self) {
-        let n = self.tree.dir_count();
         if let Some(s) = self.split.as_mut() {
             s.other_list_key = None;
-            s.other_tags.retain_dirs(|d| (d.0 as usize) < n);
+            s.other_listed_tagged.set(None);
         }
     }
 

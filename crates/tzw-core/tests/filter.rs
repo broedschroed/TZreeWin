@@ -28,7 +28,7 @@ fn entry_full(name: OsString, size: u64, date: Date) -> FileEntry {
         size,
         mtime: time_of(date),
         mode: 0o644,
-        tagged: false,
+        tags: 0,
     }
 }
 

@@ -226,11 +226,11 @@ fn filter_and_tags_only_combine() {
     let x = dir(&tree, "x");
     // Tag only d.txt (matches *.txt) and E.bin (does not match *.txt).
     for e in tree.files_mut(x) {
-        e.tagged = true;
+        e.set_tagged_on(0, true);
     }
     let root = tree.root();
     for e in tree.files_mut(root) {
-        e.tagged = e.name == "c.bin"; // tagged, no match
+        e.set_tagged_on(0, e.name == "c.bin"); // tagged, no match
     }
     let txt = Filter::parse("*.txt", today()).unwrap();
     let run = |f: &Filter, tags_only| {
@@ -307,7 +307,7 @@ fn stats_counts_files_bytes_tags_and_dirs() {
     let (_t, mut tree) = sample();
     let x = dir(&tree, "x");
     for e in tree.files_mut(x) {
-        e.tagged = e.name == "d.txt"; // 1000 bytes
+        e.set_tagged_on(0, e.name == "d.txt"); // 1000 bytes
     }
     let r = collect_files(
         &tree,
@@ -384,9 +384,9 @@ fn stats_for_equals_stats_over_collected_files() {
     let x = dir(&tree, "x");
     let y = dir(&tree, "y");
     let root = tree.root();
-    tree.files_mut(root)[0].tagged = true;
-    tree.files_mut(x)[1].tagged = true;
-    tree.files_mut(y)[0].tagged = true;
+    tree.files_mut(root)[0].set_tagged_on(0, true);
+    tree.files_mut(x)[1].set_tagged_on(0, true);
+    tree.files_mut(y)[0].set_tagged_on(0, true);
     let filters = [
         all(),
         Filter::parse("*.txt", today()).unwrap(),

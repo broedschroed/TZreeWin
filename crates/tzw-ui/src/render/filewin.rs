@@ -72,7 +72,11 @@ impl Renderer<'_> {
             let tree = self.app.tree();
             files
                 .iter()
-                .filter(|r| tree.files(r.dir).get(r.idx).is_some_and(|e| e.tagged))
+                .filter(|r| {
+                    tree.files(r.dir)
+                        .get(r.idx)
+                        .is_some_and(|e| tree.is_tagged(e))
+                })
                 .count()
         } else {
             self.stats.1.tagged
@@ -118,7 +122,7 @@ impl Renderer<'_> {
             self.normal()
         };
         self.g.fill(r, x, w, ' ', style);
-        let tagged = self.is_tagged(f, e.tagged);
+        let tagged = self.is_tagged(f, tree.is_tagged(e));
         let marker = current && !self.active;
         if tagged {
             let tag = if marker {

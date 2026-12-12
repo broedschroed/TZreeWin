@@ -215,6 +215,8 @@ pub(super) struct OpDraft {
 #[derive(Debug)]
 pub(super) struct JobState {
     verb: &'static str,
+    /// [`Tree::tag_side`] when the job started (restored on a fresh tree).
+    tag_side: usize,
     /// Names the highlighted file may have afterwards, in order.
     highlight: Vec<(DirId, OsString)>,
     row: usize,
@@ -286,6 +288,7 @@ impl App {
         self.op_draft = None;
         self.job = Some(JobState {
             verb: req.verb(),
+            tag_side: self.tree.tag_side(),
             highlight,
             row: self.pane.file_row,
             total: req.len(),
@@ -303,6 +306,9 @@ impl App {
     pub fn finish_job(&mut self, tree: Tree, report: &OpReport, cancelled: bool) {
         let job = self.job.take();
         self.tree = tree;
+        if let Some(j) = job.as_ref() {
+            self.tree.set_tag_side(j.tag_side);
+        }
         self.list_key = None;
         self.invalidate_inactive();
         *self.stats_cache.borrow_mut() = None;
@@ -363,7 +369,12 @@ impl App {
             .pane
             .files
             .iter()
-            .filter(|r| self.tree.files(r.dir).get(r.idx).is_some_and(|f| f.tagged))
+            .filter(|r| {
+                self.tree
+                    .files(r.dir)
+                    .get(r.idx)
+                    .is_some_and(|f| self.tree.is_tagged(f))
+            })
             .copied()
             .collect();
         if items.is_empty() {
