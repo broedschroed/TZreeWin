@@ -580,13 +580,21 @@ fn attempt(job: &Job, pending: &HashSet<PathBuf>, env: &OpEnv) -> Attempt {
         },
         Err(e) if e.kind() == io::ErrorKind::AlreadyExists => Attempt::Conflict,
         // No hard links either (vfat, FUSE, protected_hardlinks): the
-        // race-free exclusive copy of ops (O_EXCL), then delete the source.
+        // race-free no-replace copy of ops (temporary file,
+        // then RENAME_NOREPLACE), then delete the source.
         Err(e) if link_unsupported(&e) => {
             let meta = match fs::symlink_metadata(&job.src) {
                 Ok(m) => m,
                 Err(e) => return Attempt::Failed(e),
             };
-            match copy_one(env, &job.src, &meta, &job.target, false) {
+            match copy_one(
+                env,
+                &job.src,
+                &meta,
+                &job.target,
+                false,
+                &crate::tree::CancelToken::default(),
+            ) {
                 Ok(()) => match fs::remove_file(&job.src) {
                     Ok(()) => Attempt::Done,
                     Err(e) => {

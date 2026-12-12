@@ -9,12 +9,14 @@
 //! replace existing files?") are the caller's job; `run` never asks.
 //!
 //! Safety rules:
-//! - Nothing is overwritten unless the [`Conflict`] policy says so. A
-//!   replaced file is written to a temporary file in the destination
-//!   directory first and renamed over the old one only after the copy
-//!   succeeded, so a failed copy never destroys the existing file. Without
-//!   replacement the destination is created with `O_EXCL` and never
-//!   clobbers.
+//! - Nothing is overwritten unless the [`Conflict`] policy says so. Every
+//!   copy is written to a temporary file in the destination directory
+//!   first and takes its final name only when it is complete (see
+//!   `copy_one`): with replacement by `rename` over the old file, so a
+//!   failed copy never destroys it; without replacement by
+//!   `renameat2(RENAME_NOREPLACE)`, so a file that appeared in the
+//!   meantime is never clobbered. An interrupted copy never leaves a
+//!   partial file under the real name.
 //! - A source is never copied or moved onto itself (same device and inode,
 //!   which also catches symlinked destination paths and hard links; a
 //!   symlink source is also compared with the file it points to):
@@ -28,18 +30,23 @@
 //!   `renameat2(RENAME_NOREPLACE)` (atomic, keeps inode and owner), only
 //!   where that is unsupported `link` + `unlink`; both never replace a
 //!   target that appeared in the meantime. Across filesystems (`EXDEV`) or
-//!   without hard link support it copies (`O_EXCL`) and deletes the source
+//!   without hard link support it copies (as above) and deletes the source
 //!   only after the copy fully succeeded and the copied size matches the
 //!   source.
 //! - Only regular files and symlinks are copied; FIFOs, devices and sockets
 //!   are refused before anything is opened (a same-filesystem Move of them
-//!   is allowed).
+//!   is allowed). The source is opened once without following symlinks or
+//!   blocking and must still be the planned regular file (device and
+//!   inode); the contents are copied from that descriptor.
+//! - Cancel is checked between files and between 8 MiB chunks of a file; a
+//!   file interrupted by it is removed again and keeps its tag.
 //! - [`OpKind::Delete`] removes files permanently (v1 has no trash).
 //! - Files that succeed lose their tag; skipped, conflicting and failed
 //!   files keep it. A problem with one file never aborts the others.
 //!
 //! Copies keep the modification and access times (best effort) and the
-//! permission bits. Symlinks are copied as symlinks.
+//! permission bits `0o777` (never setuid/setgid). Symlinks are copied as
+//! symlinks.
 
 use std::collections::{HashMap, HashSet};
 use std::ffi::{OsStr, OsString};
@@ -398,6 +405,7 @@ pub fn run_with(
                     written: &written,
                     pending: &pending,
                 },
+                cancel,
             ),
         };
         match outcome {
@@ -422,6 +430,9 @@ pub fn run_with(
                     written.insert(d);
                 }
             }
+            // Interrupted by the user: nothing was written, the file
+            // keeps its tag and counts nowhere.
+            Outcome::Cancelled => break,
             Outcome::Skipped => report.skipped += 1,
             Outcome::Conflict(dest) => report.conflicts.push((it.src.clone(), dest)),
             Outcome::Failed(e, dest) => {
@@ -559,6 +570,8 @@ enum Outcome {
     /// Finished; the destination file if one was created.
     Done(Option<PathBuf>),
     Skipped,
+    /// Cancelled while the file was copied; its partial copy was removed.
+    Cancelled,
     Conflict(PathBuf),
     /// Failed; a destination file that exists anyway (Move whose source
     /// could not be deleted after the copy).
@@ -580,6 +593,7 @@ fn into_itself() -> io::Error {
 }
 
 /// Copies or moves one file into `dest_dir`.
+#[allow(clippy::too_many_arguments)]
 fn transfer(
     env: &OpEnv,
     kind: OpKind,
@@ -588,6 +602,7 @@ fn transfer(
     dest_dir: &Path,
     name: &OsStr,
     protected: &Protected,
+    cancel: &CancelToken,
 ) -> Outcome {
     let meta = match fs::symlink_metadata(src) {
         Ok(m) if m.is_dir() => {
@@ -684,8 +699,9 @@ fn transfer(
             }
         }
     }
-    match copy_one(env, src, &meta, &target, replace) {
+    match copy_one(env, src, &meta, &target, replace, cancel) {
         Ok(()) => {}
+        Err(_) if cancel.is_cancelled() => return Outcome::Cancelled,
         Err(e) if !replace && e.kind() == io::ErrorKind::AlreadyExists => {
             return Outcome::Conflict(target)
         }
@@ -752,16 +768,29 @@ fn free_seq_name(dir: &Path, name: &OsStr) -> io::Result<PathBuf> {
     Err(io::Error::other("no free sequence name"))
 }
 
-/// Copies `src` to `target`. With `replace` the copy goes to a temporary
-/// file in the same directory that is renamed over `target` on success;
-/// otherwise `target` is created exclusively. On failure every file this
-/// function created is removed again.
+/// Copies `src` (lstat metadata `meta`) to `target`.
+///
+/// The copy is written to a fresh temporary file in the destination
+/// directory (`O_EXCL`, mode 0600 while it is written), gets its times and
+/// permissions (the source's `& 0o777`: no setuid/setgid) and only then
+/// takes the final name: with `replace` by `rename` over `target`,
+/// otherwise by `renameat2(RENAME_NOREPLACE)`, which fails with
+/// `AlreadyExists` if `target` appeared in the meantime (it is never
+/// replaced). So an interrupted copy (error, cancel, crash) never leaves a
+/// partial file under the real name. On every failure path the temporary
+/// file is removed again.
+///
+/// The source is opened once (`O_NOFOLLOW | O_NONBLOCK`) and checked with
+/// `fstat` to be the regular file that was planned (same device and inode
+/// as `meta`), and the contents are copied from that descriptor: a source
+/// swapped for a FIFO, device or another file is refused, never read.
 pub(crate) fn copy_one(
     env: &OpEnv,
     src: &Path,
     meta: &Metadata,
     target: &Path,
     replace: bool,
+    cancel: &CancelToken,
 ) -> io::Result<()> {
     // Checked before anything is opened: copying a FIFO blocks in open,
     // a device like /dev/zero never ends.
@@ -772,58 +801,92 @@ pub(crate) fn copy_one(
             "not a regular file (device, FIFO or socket); cannot copy",
         ));
     }
-    let link = if meta.file_type().is_symlink() {
-        Some(fs::read_link(src)?)
+    let dir = target.parent().unwrap_or(Path::new("."));
+    let (work, filled) = if ft.is_symlink() {
+        let link = fs::read_link(src)?;
+        let (work, _) = create_temp::<File>(dir, &|p| {
+            std::os::unix::fs::symlink(&link, p).map(|()| None)
+        })?;
+        (work, Ok(()))
     } else {
-        None
+        let from = open_source(src, meta)?;
+        let (work, file) = create_temp(dir, &|p| {
+            use std::os::unix::fs::OpenOptionsExt;
+            OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .mode(0o600)
+                .custom_flags(libc::O_CLOEXEC)
+                .open(p)
+                .map(Some)
+        })?;
+        let res = match file {
+            Some(f) => fill(env, &from, meta, &f, cancel),
+            None => Err(io::Error::other("temporary file not opened")),
+        };
+        (work, res)
     };
-    let create = |p: &Path| match &link {
-        Some(l) => std::os::unix::fs::symlink(l, p),
-        None => OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(p)
-            .map(drop),
-    };
-    let work = if replace {
-        let dir = target.parent().unwrap_or(Path::new("."));
-        let name = target.file_name().unwrap_or_default();
-        create_temp(dir, name, &create)?
-    } else {
-        create(target)?;
-        target.to_path_buf()
-    };
-    let res = if link.is_some() {
-        Ok(())
-    } else {
-        fill(env, src, meta, &work)
-    };
-    let res = res.and_then(|()| {
-        if replace {
-            fs::rename(&work, target)
-        } else {
-            Ok(())
-        }
-    });
+    let res = filled.and_then(|()| commit(&work, target, replace));
     if res.is_err() {
         let _ = fs::remove_file(&work);
     }
     res
 }
 
-/// Creates a fresh temporary file next to `name` in `dir`.
-fn create_temp(
+/// Opens the planned source once, without following symlinks and without
+/// blocking on a FIFO, and checks that it is still the same regular file.
+fn open_source(src: &Path, meta: &Metadata) -> io::Result<File> {
+    use std::os::unix::fs::OpenOptionsExt;
+    let from = OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK | libc::O_NOCTTY | libc::O_CLOEXEC)
+        .open(src)?;
+    let now = from.metadata()?;
+    if !now.file_type().is_file() {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "not a regular file (device, FIFO or socket); cannot copy",
+        ));
+    }
+    if (now.dev(), now.ino()) != (meta.dev(), meta.ino()) {
+        return Err(io::Error::other("source was replaced while copying"));
+    }
+    Ok(from)
+}
+
+/// Gives the finished temporary file `work` its final name (see
+/// [`copy_one`]).
+fn commit(work: &Path, target: &Path, replace: bool) -> io::Result<()> {
+    if replace {
+        return fs::rename(work, target);
+    }
+    match crate::fsutil::rename_noreplace(work, target) {
+        Err(e) if noreplace_unsupported(&e) => {
+            // No RENAME_NOREPLACE here: claim the name exclusively with an
+            // empty file, then rename the finished copy over that claim.
+            OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(target)?;
+            fs::rename(work, target).inspect_err(|_| {
+                let _ = fs::remove_file(target);
+            })
+        }
+        other => other,
+    }
+}
+
+/// Creates a fresh temporary entry (`.tzw-copy-<pid>-<n>`) in `dir` with
+/// `create`, which must fail with `AlreadyExists` for a taken name.
+fn create_temp<T>(
     dir: &Path,
-    name: &OsStr,
-    create: &dyn Fn(&Path) -> io::Result<()>,
-) -> io::Result<PathBuf> {
+    create: &dyn Fn(&Path) -> io::Result<Option<T>>,
+) -> io::Result<(PathBuf, Option<T>)> {
+    let pid = std::process::id();
     for n in 0..RENAME_SEQ_LIMIT {
-        let mut t = OsString::from(".");
-        t.push(name);
-        t.push(format!(".tzw-tmp{n}"));
-        let p = dir.join(t);
+        let p = dir.join(format!(".tzw-copy-{pid}-{n}"));
         match create(&p) {
-            Ok(()) => return Ok(p),
+            Ok(v) => return Ok((p, v)),
             Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {}
             Err(e) => return Err(e),
         }
@@ -831,13 +894,22 @@ fn create_temp(
     Err(io::Error::other("no free temporary name"))
 }
 
-/// Copies the contents into the created file `work`, keeps the timestamps
-/// (best effort) and verifies the size.
-fn fill(env: &OpEnv, src: &Path, meta: &Metadata, work: &Path) -> io::Result<()> {
-    let from = File::open(src)?;
-    let f = OpenOptions::new().write(true).open(work)?;
-    (env.copy_file)(&from, &f, &CancelToken::default())?;
-    f.set_permissions(from.metadata()?.permissions())?;
+/// Copies the contents from the verified source `from` into the created
+/// temporary file `f`, sets the permissions (without setuid/setgid) and
+/// the timestamps (best effort) and verifies the size.
+fn fill(
+    env: &OpEnv,
+    from: &File,
+    meta: &Metadata,
+    f: &File,
+    cancel: &CancelToken,
+) -> io::Result<()> {
+    use std::os::unix::fs::PermissionsExt;
+    (env.copy_file)(from, f, cancel)?;
+    if cancel.is_cancelled() {
+        return Err(cancelled());
+    }
+    f.set_permissions(fs::Permissions::from_mode(meta.mode() & 0o777))?;
     let mut times = FileTimes::new();
     if let Ok(m) = meta.modified() {
         times = times.set_modified(m);

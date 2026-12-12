@@ -68,6 +68,12 @@ the original are used or included.
 
 - No-replace move: `renameat2` with `RENAME_NOREPLACE` (see rulings); a file
   that appears at the target between check and move is never overwritten.
+- Copies (and moves across filesystems) are written to a temporary file
+  `.tzw-copy-<pid>-<n>` in the destination directory and take their final
+  name only when complete (`rename` when replacing, `RENAME_NOREPLACE`
+  otherwise); an aborted copy leaves no partial file under the real name and
+  the temporary file is removed. The source is opened once and must still be
+  the planned regular file. Copies never keep setuid/setgid bits.
 - Same-file detection: copy, move and archive packing compare device and
   inode (also through symbolic links) so a file is never copied onto itself
   or packed into itself.

@@ -4,7 +4,7 @@ use std::ffi::{OsStr, OsString};
 use std::fs;
 use std::io;
 use std::os::unix::ffi::OsStrExt;
-use std::os::unix::fs::symlink;
+use std::os::unix::fs::{symlink, FileTypeExt};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
@@ -1238,4 +1238,256 @@ fn a_target_appearing_before_the_atomic_rename_is_never_replaced() {
     );
     assert_eq!(fs::read(f.dst.join("a.txt")).unwrap(), b"intruder");
     assert_eq!(fs::read(f.src.join("a.txt")).unwrap(), b"payload");
+}
+
+// --- Final review I3: copies appear under their name only when complete ---
+
+use std::cell::{Cell, RefCell};
+
+thread_local! {
+    /// Final target path the observing copy hooks look at.
+    static WATCH: RefCell<Option<PathBuf>> = const { RefCell::new(None) };
+    /// Whether the watched path existed while the contents were copied.
+    static SEEN: Cell<Option<bool>> = const { Cell::new(None) };
+}
+
+fn watch(p: PathBuf) {
+    WATCH.with(|w| *w.borrow_mut() = Some(p));
+    SEEN.with(|s| s.set(None));
+}
+
+fn watched_exists() -> bool {
+    WATCH.with(|w| {
+        w.borrow()
+            .as_ref()
+            .is_some_and(|p| fs::symlink_metadata(p).is_ok())
+    })
+}
+
+/// Records whether the final name exists, then fails half-way.
+fn observing_failing_copy(_: &fs::File, mut to: &fs::File, _: &CancelToken) -> io::Result<u64> {
+    SEEN.with(|s| s.set(Some(watched_exists())));
+    io::Write::write_all(&mut to, b"par")?;
+    Err(io::Error::other("simulated crash mid-copy"))
+}
+
+/// Records whether the final name exists, then copies everything.
+fn observing_copy(from: &fs::File, to: &fs::File, _: &CancelToken) -> io::Result<u64> {
+    SEEN.with(|s| s.set(Some(watched_exists())));
+    let (mut from, mut to) = (from, to);
+    io::copy(&mut from, &mut to)
+}
+
+/// Another process creates the final name while the contents are copied.
+fn intruding_copy(from: &fs::File, to: &fs::File, _: &CancelToken) -> io::Result<u64> {
+    WATCH.with(|w| {
+        if let Some(p) = w.borrow().as_ref() {
+            let _ = fs::remove_file(p);
+            fs::write(p, b"intruder").unwrap();
+        }
+    });
+    let (mut from, mut to) = (from, to);
+    io::copy(&mut from, &mut to)
+}
+
+/// The user cancels while the contents are copied.
+fn cancelling_copy(_: &fs::File, mut to: &fs::File, cancel: &CancelToken) -> io::Result<u64> {
+    io::Write::write_all(&mut to, b"par")?;
+    cancel.cancel();
+    Err(io::Error::new(io::ErrorKind::Interrupted, "cancelled"))
+}
+
+#[test]
+fn a_copy_never_exists_under_its_final_name_before_it_is_complete() {
+    for kind in [OpKind::Copy, OpKind::Move] {
+        let f = fixture();
+        write(&f.src.join("a.txt"), b"payload");
+        let mut tree = logged(&f.src);
+        let items = tag(&mut tree, &[("", "a.txt")]);
+        let p = plan(kind, items, &f.dst, Conflict::Ask);
+        watch(f.dst.join("a.txt"));
+        let env = OpEnv {
+            rename: exdev_rename,
+            hard_link: exdev_rename,
+            rename_noreplace: exdev_rename,
+            copy_file: observing_failing_copy,
+        };
+        let r = run_with(&mut tree, &p, &CancelToken::default(), &mut |_| {}, &env);
+        assert_eq!(
+            SEEN.with(Cell::get),
+            Some(false),
+            "{kind:?}: name visible mid-copy"
+        );
+        assert_eq!((r.done, r.failed.len()), (0, 1), "{kind:?}");
+        assert!(
+            listing(&f.dst).is_empty(),
+            "{kind:?}: leftovers {:?}",
+            listing(&f.dst)
+        );
+        assert_eq!(fs::read(f.src.join("a.txt")).unwrap(), b"payload");
+
+        // The same with a complete copy: the name appears at the end only.
+        let f = fixture();
+        write(&f.src.join("a.txt"), b"payload");
+        set_mtime(&f.src.join("a.txt"), old_time());
+        let mut tree = logged(&f.src);
+        let items = tag(&mut tree, &[("", "a.txt")]);
+        let p = plan(kind, items, &f.dst, Conflict::Ask);
+        watch(f.dst.join("a.txt"));
+        let env = OpEnv {
+            copy_file: observing_copy,
+            ..env
+        };
+        let r = run_with(&mut tree, &p, &CancelToken::default(), &mut |_| {}, &env);
+        assert_eq!(SEEN.with(Cell::get), Some(false), "{kind:?}");
+        assert_eq!((r.done, r.failed.len()), (1, 0), "{kind:?}");
+        assert_eq!(listing(&f.dst), ["a.txt"], "{kind:?}");
+        assert_eq!(fs::read(f.dst.join("a.txt")).unwrap(), b"payload");
+        assert_eq!(mtime(&f.dst.join("a.txt")), old_time(), "{kind:?}");
+    }
+}
+
+#[test]
+fn a_target_appearing_during_the_copy_is_never_replaced() {
+    for conflict in [
+        Conflict::Ask,
+        Conflict::Skip,
+        Conflict::Newer,
+        Conflict::Diff,
+    ] {
+        let f = fixture();
+        write(&f.src.join("a.txt"), b"payload");
+        let mut tree = logged(&f.src);
+        let items = tag(&mut tree, &[("", "a.txt")]);
+        let p = plan(OpKind::Copy, items, &f.dst, conflict);
+        watch(f.dst.join("a.txt"));
+        let env = OpEnv {
+            copy_file: intruding_copy,
+            ..OpEnv::default()
+        };
+        let r = run_with(&mut tree, &p, &CancelToken::default(), &mut |_| {}, &env);
+        assert_eq!(r.done, 0, "{conflict:?}");
+        assert_eq!(
+            r.conflicts,
+            vec![(f.src.join("a.txt"), f.dst.join("a.txt"))],
+            "{conflict:?}"
+        );
+        assert_eq!(fs::read(f.dst.join("a.txt")).unwrap(), b"intruder");
+        assert_eq!(listing(&f.dst), ["a.txt"], "{conflict:?}: temp left");
+        assert!(is_tagged(&tree, "", "a.txt"));
+    }
+}
+
+#[test]
+fn cancel_during_a_copy_removes_the_partial_file() {
+    let f = fixture();
+    write(&f.src.join("a.txt"), b"payload");
+    write(&f.src.join("b.txt"), b"b");
+    let mut tree = logged(&f.src);
+    let items = tag(&mut tree, &[("", "a.txt"), ("", "b.txt")]);
+    let p = plan(OpKind::Copy, items, &f.dst, Conflict::Ask);
+    let env = OpEnv {
+        copy_file: cancelling_copy,
+        ..OpEnv::default()
+    };
+    let cancel = CancelToken::default();
+    let r = run_with(&mut tree, &p, &cancel, &mut |_| {}, &env);
+    assert!(cancel.is_cancelled());
+    assert_eq!((r.done, r.failed.len(), r.skipped), (0, 0, 0));
+    assert!(
+        listing(&f.dst).is_empty(),
+        "leftovers {:?}",
+        listing(&f.dst)
+    );
+    assert!(is_tagged(&tree, "", "a.txt"));
+    assert!(is_tagged(&tree, "", "b.txt"));
+}
+
+/// Swaps the source for a FIFO between the planning lstat and the copy,
+/// then reports another filesystem so Move copies.
+fn fifo_swapping_rename(from: &Path, _: &Path) -> io::Result<()> {
+    fs::remove_file(from)?;
+    assert!(mkfifo(from));
+    Err(io::Error::from_raw_os_error(18))
+}
+
+/// Swaps the source for another regular file of the same size.
+/// (Written before the old one goes, so the inode number differs.)
+fn file_swapping_rename(from: &Path, _: &Path) -> io::Result<()> {
+    let tmp = from.with_extension("swap");
+    fs::write(&tmp, b"swapped")?;
+    fs::rename(&tmp, from)?;
+    Err(io::Error::from_raw_os_error(18))
+}
+
+#[test]
+fn a_source_swapped_for_a_fifo_is_refused_without_hanging() {
+    let f = fixture();
+    write(&f.src.join("a.txt"), b"payload");
+    let mut tree = logged(&f.src);
+    let items = tag(&mut tree, &[("", "a.txt")]);
+    let p = plan(OpKind::Move, items, &f.dst, Conflict::Ask);
+    let env = OpEnv {
+        rename: fifo_swapping_rename,
+        hard_link: exdev_rename,
+        rename_noreplace: fifo_swapping_rename,
+        ..OpEnv::default()
+    };
+    let (_, r) = run_bounded(tree, p, env);
+    assert_eq!((r.done, r.failed.len()), (0, 1));
+    assert!(
+        listing(&f.dst).is_empty(),
+        "leftovers {:?}",
+        listing(&f.dst)
+    );
+    assert!(fs::symlink_metadata(f.src.join("a.txt"))
+        .unwrap()
+        .file_type()
+        .is_fifo());
+}
+
+#[test]
+fn a_source_replaced_by_another_file_is_not_copied_or_deleted() {
+    let f = fixture();
+    write(&f.src.join("a.txt"), b"payload");
+    let mut tree = logged(&f.src);
+    let items = tag(&mut tree, &[("", "a.txt")]);
+    let p = plan(OpKind::Move, items, &f.dst, Conflict::Ask);
+    let env = OpEnv {
+        rename: file_swapping_rename,
+        hard_link: exdev_rename,
+        rename_noreplace: file_swapping_rename,
+        ..OpEnv::default()
+    };
+    let r = run_with(&mut tree, &p, &CancelToken::default(), &mut |_| {}, &env);
+    assert_eq!((r.done, r.failed.len()), (0, 1));
+    assert!(listing(&f.dst).is_empty());
+    assert_eq!(fs::read(f.src.join("a.txt")).unwrap(), b"swapped");
+}
+
+#[test]
+fn copies_drop_setuid_and_setgid_bits() {
+    use std::os::unix::fs::PermissionsExt;
+    let f = fixture();
+    write(&f.src.join("a.sh"), b"#!/bin/sh\n");
+    fs::set_permissions(f.src.join("a.sh"), fs::Permissions::from_mode(0o6755)).unwrap();
+    if fs::metadata(f.src.join("a.sh"))
+        .unwrap()
+        .permissions()
+        .mode()
+        & 0o7777
+        != 0o6755
+    {
+        eprintln!("cannot set setuid/setgid here, skipping");
+        return;
+    }
+    let mut tree = logged(&f.src);
+    let items = tag(&mut tree, &[("", "a.sh")]);
+    let r = go(&mut tree, &plan(OpKind::Copy, items, &f.dst, Conflict::Ask));
+    assert_eq!(r.done, 1);
+    let mode = fs::metadata(f.dst.join("a.sh"))
+        .unwrap()
+        .permissions()
+        .mode();
+    assert_eq!(mode & 0o7777, 0o755);
 }
