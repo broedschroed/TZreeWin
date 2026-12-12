@@ -99,6 +99,11 @@ impl Tree {
         path
     }
 
+    /// Number of directories in the arena; valid ids are `DirId(0..n)`.
+    pub fn dir_count(&self) -> usize {
+        self.dirs.len()
+    }
+
     /// Unreadable directories/entries encountered while logging.
     pub fn errors(&self) -> &[(PathBuf, io::Error)] {
         &self.errors

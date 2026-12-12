@@ -1,0 +1,129 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+//! Tagging of files (manual section 2.10) and the Tags-Only decision (1.7.1).
+//!
+//! Tags live in [`FileEntry::tagged`]; relogging a directory replaces its
+//! file list and therefore drops its tags. Wherever a [`Filter`] is taken,
+//! [`Filter::matches`] is used: the path-length specs (F/R) are not relevant
+//! to tagging in v1.
+
+use crate::filter::Filter;
+use crate::tree::{DirId, Tree};
+
+/// Outcome of Ctrl-Enter / Ctrl-F4 in a File Window.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TagsOnly {
+    /// Enter the Tags-Only mode showing only matching tagged files.
+    Enter,
+    /// Already in Tags-Only mode: reduce the list to the tagged files.
+    ReduceToTagged,
+    /// Leave the Tags-Only mode and show all matching files.
+    Exit,
+    /// Do nothing.
+    NoAction,
+}
+
+impl Tree {
+    /// Sets or clears the tag of file `idx` (index into `files(dir)`).
+    pub fn set_tag(&mut self, dir: DirId, idx: usize, tagged: bool) {
+        self.files_mut(dir)[idx].tagged = tagged;
+    }
+
+    /// Tags/untags all files of `dir` matching `f`; returns how many entries
+    /// changed their tag state.
+    pub fn tag_matching_in_dir(&mut self, dir: DirId, f: &Filter, tagged: bool) -> usize {
+        let mut n = 0;
+        for e in self.files_mut(dir) {
+            if e.tagged != tagged && f.matches(e) {
+                e.tagged = tagged;
+                n += 1;
+            }
+        }
+        n
+    }
+
+    /// Like [`Tree::tag_matching_in_dir`] over every logged directory.
+    pub fn tag_matching_all(&mut self, f: &Filter, tagged: bool) -> usize {
+        (0..self.dir_count() as u32)
+            .map(|i| self.tag_matching_in_dir(DirId(i), f, tagged))
+            .sum()
+    }
+
+    /// Alt-Tag/Untag Up/Down: sets the tag of file `idx` and everything above
+    /// (`up`) or below it, in the current order of `files(dir)` (sorting is
+    /// not this module's concern). Returns the number of changed entries.
+    pub fn tag_above_below(&mut self, dir: DirId, idx: usize, up: bool, tagged: bool) -> usize {
+        let files = self.files_mut(dir);
+        let range = if up {
+            0..(idx + 1).min(files.len())
+        } else {
+            idx.min(files.len())..files.len()
+        };
+        let mut n = 0;
+        for e in &mut files[range] {
+            if e.tagged != tagged {
+                e.tagged = tagged;
+                n += 1;
+            }
+        }
+        n
+    }
+
+    /// Inverts the tags of all files of `dir` matching `f`; returns the
+    /// number of inverted entries.
+    pub fn invert_tags_in_dir(&mut self, dir: DirId, f: &Filter) -> usize {
+        let mut n = 0;
+        for e in self.files_mut(dir) {
+            if f.matches(e) {
+                e.tagged = !e.tagged;
+                n += 1;
+            }
+        }
+        n
+    }
+
+    /// Like [`Tree::invert_tags_in_dir`] over every logged directory.
+    pub fn invert_tags_all(&mut self, f: &Filter) -> usize {
+        (0..self.dir_count() as u32)
+            .map(|i| self.invert_tags_in_dir(DirId(i), f))
+            .sum()
+    }
+
+    /// Number and total size in bytes of tagged files matching `f`, over all
+    /// logged directories.
+    pub fn tagged_count(&self, f: &Filter) -> (usize, u64) {
+        let mut count = 0;
+        let mut bytes = 0;
+        for i in 0..self.dir_count() as u32 {
+            for e in self.files(DirId(i)) {
+                if e.tagged && f.matches(e) {
+                    count += 1;
+                    bytes += e.size;
+                }
+            }
+        }
+        (count, bytes)
+    }
+
+    /// Decision for Ctrl-Enter in a File Window (manual 1.7.1). `shown` is the
+    /// number of displayed (filter-matching) files, `tagged_shown` how many of
+    /// them are tagged.
+    ///
+    /// Not in Tags-Only mode: some but not all tagged -> `Enter`, else
+    /// `NoAction`. In Tags-Only mode: some but not all tagged ->
+    /// `ReduceToTagged`; all or none tagged -> `Exit`. (The manual's message
+    /// "No tagged files match the filter" is the caller's concern.)
+    pub fn tags_only_decision(
+        shown: usize,
+        tagged_shown: usize,
+        currently_tags_only: bool,
+    ) -> TagsOnly {
+        let some_not_all = tagged_shown > 0 && tagged_shown < shown;
+        match (currently_tags_only, some_not_all) {
+            (false, true) => TagsOnly::Enter,
+            (false, false) => TagsOnly::NoAction,
+            (true, true) => TagsOnly::ReduceToTagged,
+            (true, false) => TagsOnly::Exit,
+        }
+    }
+}

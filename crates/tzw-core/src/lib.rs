@@ -3,6 +3,7 @@
 //! TZreeWin core logic (no GUI dependencies).
 
 pub mod filter;
+pub mod tags;
 pub mod tree;
 
 /// Returns the crate version.

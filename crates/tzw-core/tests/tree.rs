@@ -155,3 +155,16 @@ fn relog_replaces_files() {
     log(&mut tree, false);
     assert_eq!(file_names(&tree, tree.root()), vec![OsString::from("two")]);
 }
+
+#[test]
+fn relog_clears_tags() {
+    let t = tempfile::tempdir().unwrap();
+    fs::write(t.path().join("a"), b"1").unwrap();
+    let mut tree = Tree::new(t.path().to_path_buf());
+    log(&mut tree, false);
+    let root = tree.root();
+    tree.set_tag(root, 0, true);
+    assert!(tree.files(root)[0].tagged);
+    log(&mut tree, false);
+    assert!(!tree.files(root)[0].tagged);
+}
