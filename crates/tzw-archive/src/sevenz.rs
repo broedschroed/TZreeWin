@@ -17,10 +17,14 @@ use sevenz_rust2::{
 
 use crate::{
     corrupt, ArchiveBackend, ArchiveError, Cancel, EntryKind, Flow, Guarded, Member, Source,
-    SourceOpen, MEMORY_LIMIT,
+    SourceOpen,
 };
 
-pub(crate) struct SevenZBackend;
+/// The 7z backend. `memory_limit` (bytes) bounds the parsed header,
+/// which includes the entry table, and each decoder's dictionary.
+pub(crate) struct SevenZBackend {
+    pub(crate) memory_limit: usize,
+}
 
 /// 100 ns steps between 1601-01-01 and 1970-01-01.
 const NT_UNIX_OFFSET: u64 = 116_444_736_000_000_000;
@@ -48,6 +52,10 @@ fn err(e: Error) -> io::Error {
         Error::UnsupportedCompressionMethod(m) => {
             crate::unsupported(format!("7z: compression method {m} not supported"))
         }
+        Error::MaxMemLimited { max_kb, .. } => crate::unsupported(format!(
+            "7z: archive needs more memory than the limit of {} MiB (too many entries or too large a dictionary)",
+            max_kb / 1024
+        )),
         Error::PasswordRequired | Error::MaybeBadPassword(_) => {
             crate::unsupported("encrypted 7z archives are not supported")
         }
@@ -94,8 +102,9 @@ impl ArchiveBackend for SevenZBackend {
     ) -> io::Result<()> {
         // Every read of the file checks `cancel` (headers and packed data).
         let f = BufReader::new(Guarded::new(File::open(archive)?, cancel));
-        let mut r = ArchiveReader::new_with_memory_limit(f, Password::empty(), MEMORY_LIMIT / 1024)
-            .map_err(err)?;
+        let mut r =
+            ArchiveReader::new_with_memory_limit(f, Password::empty(), self.memory_limit / 1024)
+                .map_err(err)?;
         if (0..r.archive().files.len()).any(|i| r.archive().is_file_encrypted(i)) {
             return Err(crate::unsupported(
                 "encrypted 7z archives are not supported",
@@ -128,8 +137,9 @@ impl ArchiveBackend for SevenZBackend {
         visit: &mut dyn FnMut(&Member) -> io::Result<Flow>,
     ) -> io::Result<()> {
         let mut f = BufReader::new(Guarded::new(File::open(archive)?, cancel));
-        let a = Archive::read_with_memory_limit(&mut f, &Password::empty(), MEMORY_LIMIT / 1024)
-            .map_err(err)?;
+        let a =
+            Archive::read_with_memory_limit(&mut f, &Password::empty(), self.memory_limit / 1024)
+                .map_err(err)?;
         for (i, e) in a.files.iter().enumerate() {
             if visit(&member_of(e, a.is_file_encrypted(i)))? == Flow::Stop {
                 break;

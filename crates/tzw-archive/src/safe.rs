@@ -16,8 +16,8 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use std::collections::{HashMap, HashSet};
 
 use crate::{
-    cancelled, space_limit, ArchiveError, Cancel, Conflict, EntryKind, ExtractOptions,
-    ExtractReport, Member, NoCancel, CHUNK, MAX_NAME_DEPTH, MAX_NAME_LEN,
+    cancelled, inode_limit, space_limit, ArchiveError, Cancel, Conflict, EntryKind, ExtractOptions,
+    ExtractReport, Member, NoCancel, Space, CHUNK, MAX_NAME_DEPTH, MAX_NAME_LEN,
 };
 
 /// Refuses ([`ArchiveError::UnsafePath`]) a name longer than
@@ -263,21 +263,28 @@ fn is_dir(st: &libc::stat) -> bool {
 
 /// `(available to an unprivileged user, total)` bytes of the file system
 /// of `fd`.
-fn free_space(fd: RawFd) -> Option<(u64, u64)> {
+fn free_space(fd: RawFd) -> Option<Space> {
     let mut s: libc::statvfs = unsafe { std::mem::zeroed() };
     if unsafe { libc::fstatvfs(fd, &mut s) } != 0 {
         return None;
     }
     let frsize = s.f_frsize as u64;
-    Some((
-        (s.f_bavail as u64).saturating_mul(frsize),
-        (s.f_blocks as u64).saturating_mul(frsize),
-    ))
+    Some(Space {
+        avail: (s.f_bavail as u64).saturating_mul(frsize),
+        total: (s.f_blocks as u64).saturating_mul(frsize),
+        block: frsize,
+        files_avail: s.f_favail as u64,
+        files_total: s.f_files as u64,
+    })
 }
 
-/// True if `e` is our cancellation.
-fn is_cancel(e: &io::Error) -> bool {
-    ArchiveError::is_cancelled(e)
+/// True if `e` ends the whole extraction (cancel, budget exhausted)
+/// rather than one member.
+fn is_fatal(e: &io::Error) -> bool {
+    matches!(
+        ArchiveError::of(e),
+        Some(ArchiveError::Cancelled | ArchiveError::NoSpace(_) | ArchiveError::TooLarge(_))
+    )
 }
 
 /// Opens the regular file `name` in `dir` for reading (no link followed,
@@ -320,6 +327,14 @@ pub(crate) struct Sink {
     /// The limit comes from the free space (headroom kept): exceeding it
     /// is [`ArchiveError::NoSpace`], else [`ArchiveError::TooLarge`].
     space_limited: bool,
+    /// Budget used so far: data bytes plus one block per created file or
+    /// directory.
+    used: u64,
+    /// The block charged per created file or directory (0 without a
+    /// free-space budget).
+    block: u64,
+    /// Files and directories that may still be created (inode budget).
+    inodes_left: u64,
     pub(crate) report: ExtractReport,
     /// The first components already in `report.top_level`.
     tops: HashSet<PathBuf>,
@@ -343,24 +358,32 @@ impl Sink {
         })
         .map_err(|e| io::Error::new(e.kind(), format!("{}: {e}", dest.display())))?;
         let root = unsafe { OwnedFd::from_raw_fd(fd) };
-        let (limit, space_limited) = match opts.max_bytes {
-            Some(max) => (max, false),
+        let (limit, space) = match opts.max_bytes {
+            Some(max) => (max, None),
             None => {
                 let space = match opts.space_probe {
                     Some(probe) => probe(dest),
                     None => free_space(root.as_raw_fd()),
                 };
                 match space {
-                    Some((avail, total)) => (space_limit(avail, total), true),
-                    None => (u64::MAX, false),
+                    Some(sp) => (space_limit(sp.avail, sp.total), Some(sp)),
+                    None => (u64::MAX, None),
                 }
             }
         };
+        // Per created file or directory: one block of the budget and one
+        // inode (only when the budget comes from the file system).
+        let block = space.map_or(0, |sp| sp.block);
+        let inodes_left = space.map_or(u64::MAX, |sp| inode_limit(sp.files_avail, sp.files_total));
+        let space_limited = space.is_some();
         Ok(Sink {
             root,
             conflict: opts.conflict,
             limit,
             space_limited,
+            used: 0,
+            block,
+            inodes_left,
             report: ExtractReport::default(),
             tops: HashSet::new(),
             written: HashMap::new(),
@@ -370,7 +393,7 @@ impl Sink {
 
     /// Opens (creating as needed) the directory `rel` below the root;
     /// `cancel` is checked at every level.
-    fn dir_fd(&self, rel: &Path, create: bool, cancel: &dyn Cancel) -> io::Result<OwnedFd> {
+    fn dir_fd(&mut self, rel: &Path, create: bool, cancel: &dyn Cancel) -> io::Result<OwnedFd> {
         let mut cur = openat_dir(self.root.as_raw_fd(), OsStr::new("."))?;
         for c in rel.components() {
             if cancel.is_cancelled() {
@@ -379,12 +402,36 @@ impl Sink {
             let Component::Normal(name) = c else {
                 return Err(io::Error::from(io::ErrorKind::InvalidInput));
             };
-            if create {
+            if create && lstatat(cur.as_raw_fd(), name)?.is_none() {
+                self.charge_entry()?;
                 mkdirat(cur.as_raw_fd(), name, 0o755)?;
             }
             cur = openat_dir(cur.as_raw_fd(), name)?;
         }
         Ok(cur)
+    }
+
+    /// Charges one created file or directory against the budgets: an
+    /// inode and a block.
+    fn charge_entry(&mut self) -> io::Result<()> {
+        if self.inodes_left == 0 {
+            return Err(ArchiveError::NoSpace(self.limit).into());
+        }
+        let used = self.used.saturating_add(self.block);
+        if used > self.limit {
+            return Err(self.over_limit());
+        }
+        self.inodes_left -= 1;
+        self.used = used;
+        Ok(())
+    }
+
+    fn over_limit(&self) -> io::Error {
+        if self.space_limited {
+            ArchiveError::NoSpace(self.limit).into()
+        } else {
+            ArchiveError::TooLarge(self.limit).into()
+        }
     }
 
     fn note_top(&mut self, rel: &Path) {
@@ -422,7 +469,7 @@ impl Sink {
                             self.dir_times.push((rel.to_path_buf(), t));
                         }
                     }
-                    Err(e) if is_cancel(&e) => return Err(e),
+                    Err(e) if is_fatal(&e) => return Err(e),
                     Err(e) => self.report.failed.push((rel.to_path_buf(), e)),
                 }
                 Ok(())
@@ -467,13 +514,19 @@ impl Sink {
             .and_then(|d| openat_file(d.as_raw_fd(), name))
         {
             Ok(f) => f,
-            Err(e) if is_cancel(&e) => return Err(e),
+            Err(e) if is_fatal(&e) => return Err(e),
             Err(e) => {
                 self.report.failed.push((rel.to_path_buf(), e));
                 return Ok(());
             }
         };
-        let size = src.metadata()?.len();
+        let size = match src.metadata() {
+            Ok(m) => m.len(),
+            Err(e) => {
+                self.report.failed.push((rel.to_path_buf(), e));
+                return Ok(());
+            }
+        };
         let copy = Member {
             kind: EntryKind::File,
             size,
@@ -499,7 +552,7 @@ impl Sink {
         };
         let parent = match self.dir_fd(parent_rel, true, cancel) {
             Ok(fd) => fd,
-            Err(e) if is_cancel(&e) => return Err(e),
+            Err(e) if is_fatal(&e) => return Err(e),
             Err(e) => {
                 self.report.failed.push((rel.to_path_buf(), e));
                 return Ok(());
@@ -553,6 +606,7 @@ impl Sink {
                 Conflict::Rename => {}
             }
         }
+        self.charge_entry()?;
         let (tmp, file) = match create_temp_at(pfd, m.mode.unwrap_or(0o644)) {
             Ok(t) => t,
             Err(e) => {
@@ -629,17 +683,13 @@ impl Sink {
                 Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
                 Err(e) => return Err(e),
             };
-            let total = self.report.bytes.saturating_add(n as u64);
-            if total > self.limit {
-                return Err(if self.space_limited {
-                    ArchiveError::NoSpace(self.limit)
-                } else {
-                    ArchiveError::TooLarge(self.limit)
-                }
-                .into());
+            let used = self.used.saturating_add(n as u64);
+            if used > self.limit {
+                return Err(self.over_limit());
             }
             file.write_all(&buf[..n])?;
-            self.report.bytes = total;
+            self.used = used;
+            self.report.bytes = self.report.bytes.saturating_add(n as u64);
         }
     }
 

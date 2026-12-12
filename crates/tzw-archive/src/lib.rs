@@ -45,12 +45,17 @@
 //!   effect inside a member, also while only listing); the total size
 //!   written is capped by [`ExtractOptions::max_bytes`] or, by default, by
 //!   the free space of the destination's file system at the start minus a
-//!   headroom of max(5 %, 1 GiB) ([`space_limit`]; exceeding it is
+//!   headroom of max(5 %, 1 GiB) ([`space_limit`]), where every created
+//!   file and directory costs at least one block (`f_frsize`) besides its
+//!   data, and the free inodes minus max(5 %, [`INODE_HEADROOM_MIN`])
+//!   ([`inode_limit`]) bound how many files and directories are created
+//!   (exceeding either is
 //!   [`ArchiveError::NoSpace`], "not enough free space left for
 //!   extraction, stopped": the members completed so far stay, the partial
 //!   one is removed), which stops decompression bombs; no buffer is ever
 //!   sized from a length read from the archive; decoder memory is limited
-//!   (`MEMORY_LIMIT`); creating directories checks [`Cancel`] at every
+//!   (`MEMORY_LIMIT` for extraction; listing parses 7z headers under
+//!   [`LIST_MEMORY_LIMIT`]); creating directories checks [`Cancel`] at every
 //!   level.
 //!
 //! # Names
@@ -377,9 +382,50 @@ pub struct ExtractOptions {
     pub space_probe: Option<SpaceProbe>,
 }
 
-/// Free space provider: `(available, total)` bytes of the file system of
-/// a path, `None` if unknown.
-pub type SpaceProbe = fn(&Path) -> Option<(u64, u64)>;
+/// What a file system has left (statvfs).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Space {
+    /// Bytes available to an unprivileged user.
+    pub avail: u64,
+    /// Size of the file system in bytes.
+    pub total: u64,
+    /// Block size (`f_frsize`): the least a file or directory costs.
+    pub block: u64,
+    /// Inodes available to an unprivileged user (`f_favail`).
+    pub files_avail: u64,
+    /// All inodes (`f_files`); 0 means not reported (no inode limit).
+    pub files_total: u64,
+}
+
+/// Free space provider for the file system of a path, `None` if unknown.
+pub type SpaceProbe = fn(&Path) -> Option<Space>;
+
+/// Inodes always left free: at least this many ...
+pub const INODE_HEADROOM_MIN: u64 = 10_000;
+
+/// ... or this percentage of all inodes, whichever is more.
+pub const INODE_HEADROOM_PERCENT: u64 = 5;
+
+/// Most files and directories an extraction may create given the free
+/// inodes: `available` minus the inode headroom (never below zero);
+/// unlimited if the file system reports no inode count (`total` 0).
+pub fn inode_limit(available: u64, total: u64) -> u64 {
+    if total == 0 {
+        return u64::MAX;
+    }
+    let headroom = (total / 100)
+        .saturating_mul(INODE_HEADROOM_PERCENT)
+        .max(INODE_HEADROOM_MIN);
+    available.saturating_sub(headroom)
+}
+
+/// Memory limit for parsing an archive's header while *listing* (V runs
+/// on the UI thread): 7z headers (with their entry table) needing more
+/// are refused with an error. Extraction (a background job) keeps
+/// [`MEMORY_LIMIT`], which also bounds the 7z decoder dictionaries.
+/// (sevenz-rust2 0.28 keeps its entry-count limit crate-private; its
+/// header memory limit charges the entry table and bounds it instead.)
+pub const LIST_MEMORY_LIMIT: usize = 64 * 1024 * 1024;
 
 /// Free space always left on the destination's file system: at least
 /// this many bytes ...
@@ -552,12 +598,18 @@ impl<R: Seek> Seek for Guarded<'_, R> {
 
 /// The backend of `format`.
 pub fn backend(format: Format) -> io::Result<Box<dyn ArchiveBackend>> {
+    backend_with(format, MEMORY_LIMIT)
+}
+
+/// The backend of `format` with `memory_limit` (bytes) for headers and
+/// decoders where the library supports one (7z).
+fn backend_with(format: Format, memory_limit: usize) -> io::Result<Box<dyn ArchiveBackend>> {
     Ok(match format {
         Format::Zip => Box::new(zip::ZipBackend),
         Format::Tar | Format::TarGz | Format::TarXz | Format::TarBz2 => {
             Box::new(tar::TarBackend(format))
         }
-        Format::SevenZ => Box::new(sevenz::SevenZBackend),
+        Format::SevenZ => Box::new(sevenz::SevenZBackend { memory_limit }),
         Format::Rar => return Err(rar_unsupported()),
     })
 }
@@ -696,9 +748,20 @@ pub fn for_each_entry(
     cancel: &dyn Cancel,
     visit: &mut dyn FnMut(ArchiveEntry) -> io::Result<Flow>,
 ) -> io::Result<()> {
+    for_each_entry_limited(path, cancel, LIST_MEMORY_LIMIT, visit)
+}
+
+/// [`for_each_entry`] with another header memory limit (bytes) than
+/// [`LIST_MEMORY_LIMIT`].
+pub fn for_each_entry_limited(
+    path: &Path,
+    cancel: &dyn Cancel,
+    memory_limit: usize,
+    visit: &mut dyn FnMut(ArchiveEntry) -> io::Result<Flow>,
+) -> io::Result<()> {
     let res = (|| {
         let format = supported_format(path)?;
-        let be = backend(format)?;
+        let be = backend_with(format, memory_limit)?;
         be.list(path, cancel, &mut |m| {
             if cancel.is_cancelled() {
                 return Err(cancelled());

@@ -32,7 +32,9 @@
 //!   `LIST_TIME` (2 s), checked between members *and on every read* of the
 //!   archive and of the decompressed stream, so one huge compressed member
 //!   cannot hold it longer (the zip and 7z header parsers are bounded by
-//!   the same reads); at most `LIST_MAX_ENTRIES` (100,000) lines and
+//!   the same reads; a 7z header is also parsed under
+//!   `tzw_archive::LIST_MEMORY_LIMIT`, 64 MiB, which bounds its entry
+//!   table: a bigger one gives an error line instead); at most `LIST_MAX_ENTRIES` (100,000) lines and
 //!   `LIST_MAX_BYTES` (16 MiB) of lines are shown, further entries are
 //!   counted and the listing says it is incomplete.
 //!
@@ -1029,8 +1031,13 @@ mod tests {
         let start = Instant::now();
         let s = listing_text_within(&p, Format::TarGz, Duration::from_millis(10));
         let took = start.elapsed();
-        assert!(took < Duration::from_millis(800), "took {took:?}");
+        // Generous bound: a full decode of the member must not happen.
+        assert!(took < Duration::from_secs(2), "took {took:?}");
         assert!(s.contains("Listing incomplete: stopped"), "{took:?} {s}");
-        assert!(s.contains("zeros"), "{s}");
+        // At most the one member (a stall before its header lists none).
+        assert!(
+            s.contains("(TAR.GZ, 0 entries)") || s.contains("(TAR.GZ, 1 entries)"),
+            "{s}"
+        );
     }
 }

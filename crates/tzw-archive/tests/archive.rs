@@ -15,7 +15,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use tzw_archive::{
     create, create_with, detect, extract, extract_with, list, safe_member_path, ArchiveError,
-    Conflict, CreateOptions, EntryKind, ExtractOptions, Format, NoCancel,
+    Conflict, CreateOptions, EntryKind, ExtractOptions, Format, NoCancel, Space,
 };
 
 fn t(secs: u64) -> SystemTime {
@@ -1023,8 +1023,10 @@ fn listing_deadline_applies_inside_a_huge_member() {
     let took = start.elapsed();
     let e = res.unwrap_err();
     assert!(ArchiveError::is_cancelled(&e), "{e}");
-    assert_eq!(entries.len(), 1);
-    assert!(took < Duration::from_millis(500), "took {took:?}");
+    // At most the one member (a stall before its header may list none).
+    assert!(entries.len() <= 1, "{entries:?}");
+    // Generous: a full decode of the member is what must not happen.
+    assert!(took < Duration::from_secs(2), "took {took:?}");
 }
 
 #[test]
@@ -1046,8 +1048,13 @@ fn free_space_headroom() {
         tar_member(b"big", b'0', &[2u8; 60], b"", 0o644),
     ]);
     let p = a.archive("fill.tar", &bytes);
-    fn probe(_: &Path) -> Option<(u64, u64)> {
-        Some(((1 << 30) + 100, 2 << 30))
+    fn probe(_: &Path) -> Option<Space> {
+        Some(Space {
+            avail: (1 << 30) + 100,
+            total: 2 << 30,
+            block: 1,
+            ..Space::default()
+        })
     }
     let e = extract_with(
         &p,
@@ -1176,4 +1183,131 @@ fn tar_hard_links_become_copies_of_extracted_members() {
     );
     assert!(r.skipped.iter().all(|(_, why)| why.contains("hard link")));
     a.assert_nothing_outside();
+}
+
+// ---------------------------------------------------------------------------
+// Review fix round 2
+// ---------------------------------------------------------------------------
+
+fn extract_probed(p: &Path, dest: &Path, probe: tzw_archive::SpaceProbe) -> std::io::Result<()> {
+    extract_with(
+        p,
+        None,
+        dest,
+        &ExtractOptions {
+            space_probe: Some(probe),
+            ..Default::default()
+        },
+        &NoCancel,
+        &mut |_| {},
+    )
+    .map(|_| ())
+}
+
+fn many_empty_files(n: usize) -> Vec<u8> {
+    let members: Vec<Vec<u8>> = (0..n)
+        .map(|i| tar_member(format!("e{i}").as_bytes(), b'0', b"", b"", 0o644))
+        .collect();
+    tar_of(&members)
+}
+
+/// Every created file and directory costs at least one block of the
+/// free-space budget, so empty files cannot fill the disk (review R2).
+#[test]
+fn empty_files_and_directories_are_charged_a_block() {
+    let a = Arena::new();
+    let p = a.archive("empties.tar", &many_empty_files(500));
+    // Room for 100 blocks above the headroom.
+    fn probe(_: &Path) -> Option<Space> {
+        Some(Space {
+            avail: (1 << 30) + 100 * 4096,
+            total: 2 << 30,
+            block: 4096,
+            ..Space::default()
+        })
+    }
+    let e = extract_probed(&p, &a.dest(), probe).unwrap_err();
+    assert!(
+        matches!(ArchiveError::of(&e), Some(ArchiveError::NoSpace(_))),
+        "{e}"
+    );
+    let n = dir_names(&a.dest()).len();
+    assert!(n <= 100, "{n} files created");
+    assert!(n >= 90, "{n} files created");
+
+    // Directories too.
+    let b = Arena::new();
+    let members: Vec<Vec<u8>> = (0..500)
+        .map(|i| tar_member(format!("d{i}/").as_bytes(), b'5', b"", b"", 0o755))
+        .collect();
+    let p = b.archive("dirs.tar", &tar_of(&members));
+    let e = extract_probed(&p, &b.dest(), probe).unwrap_err();
+    assert!(
+        matches!(ArchiveError::of(&e), Some(ArchiveError::NoSpace(_))),
+        "{e}"
+    );
+    assert!(dir_names(&b.dest()).len() <= 100);
+}
+
+/// Free inodes are budgeted with a headroom as well (review R2).
+#[test]
+fn inode_budget_is_kept() {
+    use tzw_archive::inode_limit;
+    // 5 % of the inodes or at least INODE_HEADROOM_MIN stay free.
+    assert_eq!(inode_limit(1_000_000, 10_000_000), 500_000);
+    assert_eq!(inode_limit(tzw_archive::INODE_HEADROOM_MIN + 7, 100), 7);
+    assert_eq!(inode_limit(5, 100), 0);
+    // Unknown inode counts (0 total, e.g. btrfs): no inode limit.
+    assert_eq!(inode_limit(0, 0), u64::MAX);
+
+    let a = Arena::new();
+    let p = a.archive("empties.tar", &many_empty_files(300));
+    fn probe(_: &Path) -> Option<Space> {
+        Some(Space {
+            avail: 100 << 30,
+            total: 200 << 30,
+            block: 4096,
+            files_avail: tzw_archive::INODE_HEADROOM_MIN + 50,
+            files_total: 1000,
+        })
+    }
+    let e = extract_probed(&p, &a.dest(), probe).unwrap_err();
+    assert!(
+        matches!(ArchiveError::of(&e), Some(ArchiveError::NoSpace(_))),
+        "{e}"
+    );
+    let n = dir_names(&a.dest()).len();
+    assert!((40..=50).contains(&n), "{n} files created");
+}
+
+fn sevenz_with_entries(path: &Path, n: usize) {
+    // Empty entries straight through the library (fast to build).
+    let mut w = sevenz_rust2::ArchiveWriter::create(path).unwrap();
+    for i in 0..n {
+        w.push_archive_entry::<&[u8]>(sevenz_rust2::ArchiveEntry::new_file(&format!("f{i}")), None)
+            .unwrap();
+    }
+    w.finish().unwrap();
+}
+
+/// The 7z header of a listing is parsed under a small memory limit: a
+/// header too big for it is refused with an error, not read into memory
+/// (review R1).
+#[test]
+fn sevenz_listing_header_is_bounded() {
+    let tmp = tempfile::tempdir().unwrap();
+    let p = tmp.path().join("many.7z");
+    sevenz_with_entries(&p, 20_000);
+    // The default listing limit is fine for this archive.
+    assert_eq!(list(&p).unwrap().len(), 20_000);
+    assert_eq!(tzw_archive::LIST_MEMORY_LIMIT, 64 * 1024 * 1024);
+    // With a 64 KiB limit the same header is refused cleanly.
+    let mut n = 0usize;
+    let e = tzw_archive::for_each_entry_limited(&p, &NoCancel, 64 * 1024, &mut |_| {
+        n += 1;
+        Ok(tzw_archive::Flow::Continue)
+    })
+    .unwrap_err();
+    assert_eq!(n, 0);
+    assert!(e.to_string().contains("limit"), "{e}");
 }

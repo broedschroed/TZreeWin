@@ -14,7 +14,9 @@ TZreeWin is a free, GPL-licensed clone of ZTreeWin for Linux: a dual-pane, tree-
   als eine Datei mit `\` im Namen entpackt, nicht als Unterverzeichnis.
 - TAR-Hardlinks werden als unabhängige Kopien entpackt (nur wenn das Ziel im
   selben Lauf entpackt wurde), symbolische Links und Gerätedateien gar nicht.
-- Beim Entpacken bleiben mindestens max(5 %, 1 GiB) des Dateisystems frei;
+- Beim Entpacken bleiben mindestens max(5 %, 1 GiB) des Dateisystems frei (jede
+  Datei und jedes Verzeichnis zählt mindestens einen Block) und max(5 %, 10.000)
+  der Inodes;
   sonst bricht es mit „not enough free space left for extraction, stopped“ ab.
 - Zeiten vor 1970 werden in Archiven als 0 bzw. DOS-1980 gespeichert; eine
   plain-TAR-Datei, die genau an einer Mitgliedsgrenze abgeschnitten ist, wird
