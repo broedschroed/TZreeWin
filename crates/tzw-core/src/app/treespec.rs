@@ -44,14 +44,24 @@ impl App {
 
     /// The directory a Treespec line leads to, if any.
     /// Levels passed on the way are logged if need be (1.3.3).
+    /// A line leading above the root raises the root (the tree begins at
+    /// the start directory, not at `/`).
     fn treespec_resolve(&mut self, text: &str) -> Option<DirId> {
-        let root = self.tree.root();
-        let root_text = self.path_text(root);
-        let r = root_text.trim_end_matches('/');
-        if text.len() <= r.len() {
-            return r.starts_with(text).then_some(root);
-        }
-        let rest = text.strip_prefix(r)?.strip_prefix('/')?;
+        let (root, rest) = loop {
+            let root = self.tree.root();
+            let root_text = self.path_text(root);
+            let r = root_text.trim_end_matches('/');
+            // Part of the root's own path, not ending in `/`: still there.
+            if r.starts_with(text) && !text.ends_with('/') {
+                return Some(root);
+            }
+            if let Some(rest) = text.strip_prefix(r).and_then(|s| s.strip_prefix('/')) {
+                break (root, rest);
+            }
+            if !text.starts_with('/') || self.is_busy() || !self.tree.raise_root() {
+                return None;
+            }
+        };
         let mut cur = root;
         for part in rest.split('/').filter(|p| !p.is_empty()) {
             if !self.tree.is_logged(cur) {

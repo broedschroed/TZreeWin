@@ -71,6 +71,8 @@ struct Dir {
 #[derive(Debug)]
 pub struct Tree {
     root_path: PathBuf,
+    /// The topmost directory; changes with [`Tree::raise_root`].
+    top: DirId,
     dirs: Vec<Dir>,
     errors: Vec<(PathBuf, io::Error)>,
     /// Bumped by every mutable access that may change which files exist or
@@ -91,6 +93,7 @@ impl Tree {
             .unwrap_or_else(|| root.as_os_str().to_owned());
         Tree {
             root_path: root,
+            top: DirId(0),
             dirs: vec![Dir {
                 name,
                 parent: None,
@@ -168,7 +171,56 @@ impl Tree {
     }
 
     pub fn root(&self) -> DirId {
-        DirId(0)
+        self.top
+    }
+
+    /// Makes the parent of the root directory the new root, logged one
+    /// level, with the tree so far below it (ids, files and tags stay).
+    /// False at `/`.
+    pub fn raise_root(&mut self) -> bool {
+        let Some(parent) = self.root_path.parent().map(Path::to_owned) else {
+            return false;
+        };
+        let old = self.top;
+        let name = parent
+            .file_name()
+            .map(OsStr::to_owned)
+            .unwrap_or_else(|| parent.as_os_str().to_owned());
+        let top = DirId(self.dirs.len() as u32);
+        self.dirs.push(Dir {
+            name,
+            parent: None,
+            children: Vec::new(),
+            files: Vec::new(),
+            logged: false,
+        });
+        self.top = top;
+        self.root_path = parent;
+        self.dirs[old.0 as usize].parent = Some(top);
+        // An unreadable parent stays unlogged and lists only the old root.
+        let _ = log_dir(
+            self,
+            top,
+            false,
+            &LogOptions::default(),
+            &CancelToken::default(),
+            &mut |_| {},
+        );
+        // The listing made a fresh entry for the old root: put it back.
+        let old_name = self.dirs[old.0 as usize].name.clone();
+        let mut children = std::mem::take(&mut self.dirs[top.0 as usize].children);
+        match children
+            .iter()
+            .position(|c| self.dirs[c.0 as usize].name == old_name)
+        {
+            Some(i) => children[i] = old,
+            None => {
+                let i = children.partition_point(|c| self.dirs[c.0 as usize].name < old_name);
+                children.insert(i, old);
+            }
+        }
+        self.dirs[top.0 as usize].children = children;
+        true
     }
 
     pub fn dir_name(&self, d: DirId) -> &OsStr {

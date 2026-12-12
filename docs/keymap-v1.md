@@ -180,6 +180,10 @@ starts binary files (NUL bytes or many control characters in the first
 
 ## Treespec (`\`, manual 1.3.3)
 
+The tree begins at the start directory. A line that leads above it (e.g.
+after deleting the last name and its `/`) raises the root level by level;
+what was logged below stays. The higher root remains after Esc.
+
 The input line starts with the current path plus `/`. Every edit navigates
 immediately to the directory matching the line; an edit that matches no
 logged directory is rejected with a beep. Linux paths use `/`; both `\` and

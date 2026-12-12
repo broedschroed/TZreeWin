@@ -203,3 +203,74 @@ fn copying_into_an_unlogged_directory_does_not_list_it_partially() {
     assert!(!app.tree().is_logged(d));
     assert!(app.tree().files(d).is_empty());
 }
+
+/// top/{start/{s.txt, sub/}, other/{o.txt}}; the tree starts at top/start.
+fn below_top() -> (tempfile::TempDir, App) {
+    let t = tempfile::tempdir().unwrap();
+    let p = t.path();
+    fs::create_dir_all(p.join("start/sub")).unwrap();
+    fs::create_dir(p.join("other")).unwrap();
+    fs::write(p.join("start/s.txt"), "x").unwrap();
+    fs::write(p.join("other/o.txt"), "x").unwrap();
+    let mut tree = Tree::new(p.join("start"));
+    let root = tree.root();
+    log_dir(
+        &mut tree,
+        root,
+        false,
+        &LogOptions::default(),
+        &CancelToken::default(),
+        &mut |_| {},
+    )
+    .unwrap();
+    (t, App::new(tree))
+}
+
+/// Opens Treespec and deletes the last component ("start/").
+fn treespec_up(app: &mut App) {
+    ch(app, '\\');
+    for _ in 0.."start/".len() {
+        code(app, KeyCode::Backspace);
+    }
+}
+
+fn current(app: &App) -> std::path::PathBuf {
+    app.tree().path(app.cursor().dir)
+}
+
+#[test]
+fn treespec_climbs_above_the_start_directory() {
+    let (t, mut app) = below_top();
+    ch(&mut app, 't'); // tag the files of the start directory
+    code(&mut app, KeyCode::Home);
+    let start = app.tree().root();
+    treespec_up(&mut app);
+    code(&mut app, KeyCode::Enter);
+    assert_eq!(current(&app), t.path());
+    assert_eq!(app.tree().path(app.tree().root()), t.path());
+    assert_eq!(rows(&app), ["other+", "start", "sub+"]);
+    // The old branch keeps its id, files and tags.
+    assert_eq!(app.tree().path(start), t.path().join("start"));
+    assert!(app.tree().is_attached(start));
+    let f = &app.tree().files(start)[0];
+    assert!(app.tree().is_tagged(f));
+}
+
+#[test]
+fn treespec_reaches_a_sibling_of_the_start_directory() {
+    let (t, mut app) = below_top();
+    treespec_up(&mut app);
+    ch(&mut app, 'o');
+    ch(&mut app, '\\');
+    code(&mut app, KeyCode::Enter);
+    assert_eq!(current(&app), t.path().join("other"));
+    assert_eq!(app.visible_files().len(), 1);
+}
+
+#[test]
+fn escape_after_climbing_returns_to_where_treespec_started() {
+    let (t, mut app) = below_top();
+    treespec_up(&mut app);
+    code(&mut app, KeyCode::Esc);
+    assert_eq!(current(&app), t.path().join("start"));
+}
