@@ -6,6 +6,7 @@ pub mod app;
 pub mod filter;
 pub mod input;
 pub mod keys;
+pub mod ops;
 pub mod tags;
 pub mod tree;
 pub mod view;

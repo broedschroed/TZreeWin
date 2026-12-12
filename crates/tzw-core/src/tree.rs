@@ -6,7 +6,7 @@ use std::ffi::{OsStr, OsString};
 use std::fs;
 use std::io;
 use std::os::unix::fs::MetadataExt;
-use std::path::PathBuf;
+use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::SystemTime;
@@ -107,6 +107,59 @@ impl Tree {
     /// Unreadable directories/entries encountered while logging.
     pub fn errors(&self) -> &[(PathBuf, io::Error)] {
         &self.errors
+    }
+
+    /// The directory of the tree at `path`, if it is known.
+    ///
+    /// The path is compared lexically below the root path; if that fails,
+    /// both are canonicalized (so symlinked or `..` spellings still match).
+    pub fn find_dir(&self, path: &Path) -> Option<DirId> {
+        if let Some(d) = self.find_lexical(&self.root_path, path) {
+            return Some(d);
+        }
+        let root = fs::canonicalize(&self.root_path).ok()?;
+        let path = fs::canonicalize(path).ok()?;
+        self.find_lexical(&root, &path)
+    }
+
+    fn find_lexical(&self, root: &Path, path: &Path) -> Option<DirId> {
+        let rel = path.strip_prefix(root).ok()?;
+        let mut cur = self.root();
+        for comp in rel.components() {
+            match comp {
+                Component::CurDir => {}
+                Component::Normal(name) => {
+                    cur = *self
+                        .children(cur)
+                        .iter()
+                        .find(|c| self.dir_name(**c) == name)?;
+                }
+                _ => return None,
+            }
+        }
+        Some(cur)
+    }
+
+    /// Returns the child `name` of `parent`, adding it (in sorted order and
+    /// with no files) if it is not known yet. Used after creating a
+    /// directory on disk below a logged directory.
+    pub fn add_child(&mut self, parent: DirId, name: &OsStr) -> DirId {
+        if let Some(c) = self
+            .children(parent)
+            .iter()
+            .copied()
+            .find(|c| self.dir_name(*c) == name)
+        {
+            return c;
+        }
+        let id = self.add_dir(name.to_owned(), parent);
+        let pos = self
+            .children(parent)
+            .iter()
+            .position(|c| self.dir_name(*c) > name)
+            .unwrap_or(self.children(parent).len());
+        self.dirs[parent.0 as usize].children.insert(pos, id);
+        id
     }
 
     fn add_dir(&mut self, name: OsString, parent: DirId) -> DirId {
