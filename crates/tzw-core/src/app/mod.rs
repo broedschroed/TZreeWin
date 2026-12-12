@@ -10,13 +10,15 @@
 //! Submodules: `nav` (highlight movement, spell search jumps), `tagging`
 //! (tags, Tags-Only), `prompt` (filter, spell search prompt and the one-key
 //! menus), `treespec` (Treespec navigation), `fileops` (Copy, Move, Delete,
-//! Rename prompts, [`OpRequest`] and the busy state while one runs).
+//! Rename prompts, [`OpRequest`] and the busy state while one runs),
+//! `viewer` (the internal viewer window).
 
 mod fileops;
 mod nav;
-mod prompt;
+pub(crate) mod prompt;
 mod tagging;
 mod treespec;
+mod viewer;
 
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -47,8 +49,11 @@ pub enum Effect {
     /// Run a file operation (Copy, Move, Delete, Rename), see
     /// [`run_request`], [`App::take_tree_for_job`] and [`App::finish_job`].
     StartOp(OpRequest),
-    /// Open the viewer on this file (Task 12).
+    /// Open the viewer on this file: the front end calls
+    /// [`App::open_viewer`].
     OpenViewer(PathBuf),
+    /// Put this text on the clipboard (viewer F4 / F5 in Line mode).
+    Clipboard(String),
 }
 
 /// The highlight of the current pane.
@@ -98,6 +103,8 @@ pub struct Histories {
     pub dest: History,
     /// Rename masks and find-and-replace strings.
     pub rename: History,
+    /// Viewer search strings.
+    pub view_search: History,
 }
 
 /// Default number of visible rows until the GUI reports the real size.
@@ -136,6 +143,13 @@ pub struct App {
     raw_dests: HashMap<String, PathBuf>,
     /// See [`App::take_notice`].
     notice: Option<Notice>,
+    /// The open viewer; while set, [`App::window`] is `Window::Viewer`
+    /// and keys go to it. The pane keeps its window underneath.
+    viewer: Option<Box<crate::viewer::Viewer>>,
+    /// Search strings and settings of the last viewer session.
+    viewer_search: Option<crate::viewer::SearchState>,
+    /// Text last put on the clipboard (F5 appends to it).
+    clipboard: String,
 }
 
 /// Everything [`Pane::files`] depends on. The tag generation only matters
@@ -193,6 +207,9 @@ impl App {
             job: None,
             raw_dests: HashMap::new(),
             notice: None,
+            viewer: None,
+            viewer_search: None,
+            clipboard: String::new(),
         };
         app.refresh();
         app
@@ -238,8 +255,14 @@ impl App {
         &self.pane
     }
 
+    /// The window receiving keys: `Window::Viewer` while the viewer is
+    /// open, else the pane's window.
     pub fn window(&self) -> &Window {
-        &self.pane.window
+        if self.viewer.is_some() {
+            &Window::Viewer
+        } else {
+            &self.pane.window
+        }
     }
 
     pub fn filter(&self) -> &Filter {
@@ -478,6 +501,9 @@ impl App {
         self.message = None;
         if self.is_busy() {
             return self.busy_key(k);
+        }
+        if self.viewer.is_some() {
+            return self.viewer_key(k);
         }
         if self.pane.prompt.is_some() {
             return self.prompt_key(k);

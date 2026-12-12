@@ -39,7 +39,7 @@ this document and that table must stay in sync.
 | Ctrl-`\` or Ctrl-`;` | Toggle between the two most recent Treespecs | 6 |
 | F8 | Split / unsplit | 13 |
 | Tab | Switch split sides (split mode only; see Directory Window) | 13 |
-| V | View file (File Window: highlighted file, emits `OpenViewer`) | 6 (effect), 12 (viewer) |
+| V | View file (File Window: highlighted file, emits `OpenViewer`; the internal viewer, see below). Directory Window V (view an entered file name) | 12 / later |
 | R | Rename: File Windows see below (11b); Directory Window (rename directory) | 11b / later |
 | Ctrl-PgUp / Ctrl-PgDn, Ctrl-Up / Ctrl-Down | Scroll keeping the highlight | later |
 | Numpad-5, Shift-Numpad-1..9 | Center / jump to x/10 | later |
@@ -99,7 +99,7 @@ this document and that table must stay in sync.
 | Ctrl-Enter, Ctrl-F4 | Tags-Only mode toggle / reduce (rule 1.7.1) | 6 |
 | Alt-S | Sort menu: N name, E ext, D or T date, S size, P path, O toggles order (also Up = ascending, Down = descending) | 6 |
 | `\` | Normal: Treespec; Branch/Showall/Global: Normal File Window of the highlighted file's directory | 6 |
-| V | View highlighted file (`OpenViewer(path)`) | 6 / 12 |
+| V | View the highlighted file in the internal viewer (`OpenViewer(path)`, see Internal Viewer) | 12 |
 | C / M | Copy / Move the highlighted file (3.1.1): `To:` prompt, then "Make new path?" (Y/N) if the directory is missing, "File exists, replace?" (Y/N) if a file of that name exists, and for Copy onto the file itself "Rename seq" (R makes `name(2).ext`; Move refuses with a message) | 11b |
 | Ctrl-C / Ctrl-M | Copy / Move the tagged files listed in the window (i.e. matching the filter) into one directory (3.1.2): `To:`, Make new path?, then "Automatically replace existing files?": Y yes, N or Enter no (existing targets are left alone, stay tagged and are counted as conflicts), D diff, O older, V never, R rename seq, Esc cancels | 11b |
 | Alt-C / Alt-M | Same keeping the directory structure (3.1.3): after `To:` "Source: Paths are full/current/relative" (F, C, R choose, P cycles, Enter accepts, default Full); always Full from Showall/Global or at `/` | 11b |
@@ -109,7 +109,7 @@ this document and that table must stay in sync.
 | Relog during a prompt | A log that finishes while a Copy/Move/Delete/Rename prompt is open cancels the command with "Directory list changed - operation cancelled" (file references could be stale); every confirming step also re-checks the references | 11b |
 | After an operation | The result on the message line, e.g. `3 copied, 1 skipped, 2 failed, 1 conflict - <first error>`; `Aborted:` in front and `, N not done` if Esc stopped it. If the operation fails internally the whole tree is relogged at once. Failed, skipped, conflicting and unprocessed files stay tagged; the highlight stays on its file (its new name after Rename) or on the same row | 11b |
 | Copy/Move "As:" (rename while copying), F4 confirm each file, F5/F6 attributes, F2 force RSH, per-file "File exists" prompt with All/Older/neVer, JFC compare, Rename Src/Tgt, F8 opposite panel, Ctrl-Delete confirm each file, rename preview (F4), F5 previous name, Tab case change, colon pairs `:...:` in masks (Task 9b) | Deferred | later / 9b |
-| Ctrl-V | View tagged files | 12 |
+| Ctrl-V, Alt-V, F7 | View tagged files (Next/Prev/Untag), alternate viewer, Autoview | later |
 | F5 / Ctrl-F5 / Alt-F5 | Archive file / tagged, open archive | 14 |
 | Tab | Switch split sides | 13 |
 | Alt-T/U Attributes, Branch, Current dir, Name, Extension, Filter | Other tag menu entries | later |
@@ -117,6 +117,52 @@ this document and that table must stay in sync.
 | F, Tab in the filter prompt | Cycle filters built from the highlighted file (name.ext, name.\*, \*.ext, size, date; 2.5) | later |
 | Alt-F (display mode), Shift-Left/Right/Home (extension column) | Display format | later (renderer) |
 | Alt-F4, J, Ctrl-B, Alt-B, Ctrl-F6, Ctrl-F7, Ctrl-F8, Alt-G, Alt-`\` | Compare, JFC, Batch, Merge tags, Megaview, Partial untag, Goto, Ordinal | later |
+
+## Internal Viewer (manual 3.8)
+
+Opened by V in a File Window. Read-only: the file is memory mapped, never
+read as a whole; a file of any size opens at once. Display mode detection
+starts binary files (NUL bytes or many control characters in the first
+4 KiB) in Hex, everything else in Alpha. Letters work with or without Shift
+(Caps Lock), as in the main windows.
+
+| Key | Command | Status |
+|---|---|---|
+| A / D / H / J / W | Alpha / Dump / Hex / Junk / Wrap mode; the key of the active mode switches back to the previous mode (3.8.1) | 12 |
+| Up / Down | One row; in Line mode the highlight moves to the edge first | 12 |
+| PgUp / PgDn | One page; in Line mode the highlight goes to the top / bottom first | 12 |
+| Home / End | Start / last page of the file | 12 |
+| Left / Right, Ctrl-Left / Ctrl-Right | Scroll 2 / 20 columns (Alpha, Hex), at most to the widest row of the page | 12 |
+| Ctrl-Home / Ctrl-End | Leftmost / rightmost character of the page visible | 12 |
+| Ctrl-Up / Ctrl-Down, Ctrl-PgUp / Ctrl-PgDn | Line mode only: scroll keeping the highlighted line until it reaches the edge | 12 |
+| Numpad-5 | Line mode: highlighted line to the middle; otherwise to 50 % of the file | 12 |
+| Shift-Numpad-1..9 (NumLock off) | To 10 % .. 90 % of the file (arrives as Shift + digit) | 12 |
+| O, 0..9 | Offset prompt (a digit starts it with that digit). Alpha/Wrap: decimal line number, or a hex offset written `0x..` / `$..`; Dump/Hex/Junk: hex offset (`0x`, `$`, trailing `h` allowed). Enter goes, Esc cancels | 12 |
+| Ctrl-0..9 / Alt-0..9 | Set / go to bookmark 0..9 (per viewed file) | 12 |
+| L | Line mode (Alpha, Wrap): highlight bar, line number in the top border | 12 |
+| M | Mask (3.8.2) | 12 |
+| R | Ruler in the top border | 12 |
+| Tab | Tab width 2, 3, 4, 6, 8 (Alpha, Wrap; default 8) | 12 |
+| F | Find: search forward from the start of the file | 12 |
+| B | Backward: search backward from the end of the file | 12 |
+| `/`, S, F9 | Search forward from the top of the page | 12 |
+| `\` | Search backward from the bottom of the page | 12 |
+| `+` / `-` / Space | Continue forward / backward / in the current direction (arrow after Esc on the menu) | 12 |
+| Ctrl-S | Toggle between the two most recent search strings | 12 |
+| F8 | Stop at each hit, or advance by pages of hits (continue from the page end) | 12 |
+| Search prompt | F2 case sensitivity (default: any case; ASCII letters fold), F4 text / hex (pairs, spaces optional) / Unicode (UTF-16LE), F8 as above, F3 / Up / Down history, Enter on an empty line clears the search, Esc cancels. Text strings: `*` between two characters matches anything within one line; a leading or trailing `*` makes all `*` literal. At most 255 characters | 12 |
+| Long searches | Run in 1 MiB chunks: 8 MiB right away, then 16 MiB per 50 ms timer tick; the menu shows `Searching n% - Esc stops`; any key stops the search (Esc only stops it) | 12 |
+| F4 / F5 | Line mode: copy / append the current line to the clipboard | 12 |
+| F3 | Reload the file from disk (also after "File changed on disk") | 12 |
+| Esc, Q | Leave the viewer (back to the File Window) | 12 |
+| F4 / F5 without Line mode, G (Gather), Ctrl-Ins / Ctrl-C in Gather | Gather lines to a file / clipboard | later |
+| E, Alt-E, hex editing (3.8.6) | Edit (no editor configuration in v1), hex editor | later |
+| C, Shift-C | Charset (v1 shows UTF-8; OEM glyphs for control characters and in Dump/Hex) | later |
+| Shift-F2..F6, Shift-F7, Ctrl-F3 | Auto-scroll, its loop, auto reload | later |
+| X, Alt-X | eXecute | later |
+| N / P / U, Alt-Home / Alt-End | Ctrl-View of tagged files | later |
+| Alt-Left / Alt-Right / Alt-Home | Autoview widths | later |
+| F1 | Help in the viewer | later |
 
 ## Treespec (`\`, manual 1.3.3)
 

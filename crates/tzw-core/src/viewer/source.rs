@@ -1,0 +1,314 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+//! Read-only file access for the viewer: a `memmap2` memory map of the
+//! whole file, so opening costs nothing and only the pages actually shown
+//! or searched are read by the kernel.
+//!
+//! # Files that change underneath (ruling)
+//!
+//! A mapped file that another process truncates makes every access to a
+//! page past the new end raise `SIGBUS`, which would kill the process. Two
+//! layers keep that from happening:
+//!
+//! 1. **Size check.** Every access goes through [`Source::get`], which
+//!    `fstat`s the open file first and never hands out bytes past its
+//!    current size. A shrunken (or grown) file sets
+//!    [`Source::changed`]; the viewer shows that and F3 reloads.
+//! 2. **SIGBUS backstop** (Linux). A truncation that lands between the
+//!    size check and the read (a window of microseconds) is caught by a
+//!    process-wide `SIGBUS` handler: if the faulting address lies inside a
+//!    viewer map, the page is replaced by an anonymous zero page
+//!    (`mmap(MAP_FIXED)`) and the read resumes, returning zeros; faults
+//!    anywhere else go to the previously installed handler (Rust's stack
+//!    overflow handler) or the default action, unchanged.
+//!
+//! Only regular files are opened: directories, devices and FIFOs are
+//! refused before opening (a FIFO would block), and the open itself uses
+//! `O_NONBLOCK`. Empty files are not mapped at all.
+
+use std::cell::Cell;
+use std::fs::File;
+use std::io;
+use std::path::Path;
+
+use memmap2::Mmap;
+
+/// The mapped file.
+pub(crate) struct Source {
+    file: Option<File>,
+    map: Option<Mmap>,
+    /// Size of the file when it was mapped (the map length).
+    len: usize,
+    /// An access found the file size different from `len`.
+    changed: Cell<bool>,
+    /// Registration with the SIGBUS backstop.
+    slot: Option<usize>,
+}
+
+impl Source {
+    pub(crate) fn open(path: &Path) -> io::Result<Source> {
+        // Look before opening: opening a FIFO for reading blocks until a
+        // writer appears, a device may have side effects.
+        let meta = std::fs::metadata(path)?;
+        if meta.is_dir() {
+            return Err(io::Error::other("is a directory"));
+        }
+        if !meta.is_file() {
+            return Err(io::Error::other("not a regular file"));
+        }
+        let file = open_nonblocking(path)?;
+        let meta = file.metadata()?;
+        if meta.is_dir() {
+            return Err(io::Error::other("is a directory"));
+        }
+        if !meta.is_file() {
+            return Err(io::Error::other("not a regular file"));
+        }
+        let len =
+            usize::try_from(meta.len()).map_err(|_| io::Error::other("file too large to map"))?;
+        if len == 0 {
+            return Ok(Source {
+                file: Some(file),
+                map: None,
+                len: 0,
+                changed: Cell::new(false),
+                slot: None,
+            });
+        }
+        sigbus::install();
+        // SAFETY: the map is read-only and private to this Source. Another
+        // process may still change the file; truncation is handled as
+        // described in the module docs, other changes only change the
+        // bytes read (they are copied out and treated as plain data).
+        let map = unsafe { Mmap::map(&file)? };
+        let len = map.len();
+        let slot = sigbus::register(map.as_ptr() as usize, len);
+        Ok(Source {
+            file: Some(file),
+            map: Some(map),
+            len,
+            changed: Cell::new(false),
+            slot,
+        })
+    }
+
+    /// Size of the mapped file.
+    pub(crate) fn len(&self) -> usize {
+        self.len
+    }
+
+    /// True once an access found the file shorter or longer than when it
+    /// was mapped (or a page had to be replaced after a truncation).
+    pub(crate) fn changed(&self) -> bool {
+        self.changed.get() || self.slot.is_some_and(sigbus::was_hit)
+    }
+
+    /// Bytes that can be read safely right now: the map length, capped by
+    /// the current file size.
+    pub(crate) fn safe_len(&self) -> usize {
+        let Some(file) = &self.file else {
+            return 0;
+        };
+        match file.metadata() {
+            Ok(m) => {
+                let now = usize::try_from(m.len()).unwrap_or(usize::MAX);
+                if now != self.len {
+                    self.changed.set(true);
+                }
+                now.min(self.len)
+            }
+            Err(_) => {
+                self.changed.set(true);
+                0
+            }
+        }
+    }
+
+    /// Bytes `start..end`, cut to what can be read safely now (possibly
+    /// empty).
+    pub(crate) fn get(&self, start: usize, end: usize) -> &[u8] {
+        let Some(map) = &self.map else {
+            return &[];
+        };
+        let end = end.min(self.safe_len());
+        if start >= end {
+            return &[];
+        }
+        &map[start..end]
+    }
+
+    /// One byte, if it can be read safely.
+    pub(crate) fn byte(&self, at: usize) -> Option<u8> {
+        self.get(at, at.saturating_add(1)).first().copied()
+    }
+
+    /// Reads one byte of the map without the size check (test hook for
+    /// the SIGBUS backstop). Out-of-map offsets read as 0.
+    pub(crate) fn read_unchecked(&self, at: usize) -> u8 {
+        match &self.map {
+            // SAFETY: `at` is inside the map; a page made invalid by a
+            // truncation is handled by the SIGBUS backstop.
+            Some(map) if at < map.len() => unsafe { std::ptr::read_volatile(map.as_ptr().add(at)) },
+            _ => 0,
+        }
+    }
+}
+
+/// Opens read-only; `O_NONBLOCK` keeps a file swapped for a FIFO between
+/// the check and the open from blocking (regular files ignore it).
+#[cfg(unix)]
+fn open_nonblocking(path: &Path) -> io::Result<File> {
+    use std::os::unix::fs::OpenOptionsExt;
+    std::fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NONBLOCK)
+        .open(path)
+}
+
+#[cfg(not(unix))]
+fn open_nonblocking(path: &Path) -> io::Result<File> {
+    File::open(path)
+}
+
+impl Drop for Source {
+    fn drop(&mut self) {
+        // Unregister before the map field is dropped (unmapped).
+        if let Some(s) = self.slot.take() {
+            sigbus::unregister(s);
+        }
+    }
+}
+
+#[cfg(target_os = "linux")]
+mod sigbus {
+    //! The process-wide SIGBUS backstop (see the module docs above).
+
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+    use std::sync::{Once, OnceLock};
+
+    const SLOTS: usize = 16;
+
+    static STARTS: [AtomicUsize; SLOTS] = [const { AtomicUsize::new(0) }; SLOTS];
+    static LENS: [AtomicUsize; SLOTS] = [const { AtomicUsize::new(0) }; SLOTS];
+    static HIT: [AtomicBool; SLOTS] = [const { AtomicBool::new(false) }; SLOTS];
+    static PAGE: AtomicUsize = AtomicUsize::new(4096);
+    static PREVIOUS: OnceLock<libc::sigaction> = OnceLock::new();
+    static INSTALL: Once = Once::new();
+
+    /// Installs the handler once per process.
+    pub(super) fn install() {
+        INSTALL.call_once(|| {
+            // SAFETY: plain libc calls with valid, zero-initialised structs.
+            unsafe {
+                let page = libc::sysconf(libc::_SC_PAGESIZE);
+                if page > 0 {
+                    PAGE.store(page as usize, Ordering::Relaxed);
+                }
+                let mut action: libc::sigaction = std::mem::zeroed();
+                action.sa_sigaction = handler as *const () as usize;
+                action.sa_flags = libc::SA_SIGINFO | libc::SA_ONSTACK;
+                libc::sigemptyset(&mut action.sa_mask);
+                let mut previous: libc::sigaction = std::mem::zeroed();
+                if libc::sigaction(libc::SIGBUS, &action, &mut previous) == 0 {
+                    let _ = PREVIOUS.set(previous);
+                }
+            }
+        });
+    }
+
+    /// Registers a mapped range; `None` if all slots are taken (the size
+    /// check still applies then).
+    pub(super) fn register(start: usize, len: usize) -> Option<usize> {
+        for i in 0..SLOTS {
+            if STARTS[i]
+                .compare_exchange(0, usize::MAX, Ordering::AcqRel, Ordering::Relaxed)
+                .is_ok()
+            {
+                HIT[i].store(false, Ordering::Relaxed);
+                LENS[i].store(len, Ordering::Release);
+                STARTS[i].store(start, Ordering::Release);
+                return Some(i);
+            }
+        }
+        None
+    }
+
+    pub(super) fn unregister(slot: usize) {
+        LENS[slot].store(0, Ordering::Release);
+        STARTS[slot].store(0, Ordering::Release);
+    }
+
+    pub(super) fn was_hit(slot: usize) -> bool {
+        HIT[slot].load(Ordering::Acquire)
+    }
+
+    extern "C" fn handler(sig: libc::c_int, info: *mut libc::siginfo_t, ctx: *mut libc::c_void) {
+        // SAFETY: the kernel passes a valid siginfo for SA_SIGINFO handlers.
+        let addr = unsafe { (*info).si_addr() } as usize;
+        let page = PAGE.load(Ordering::Relaxed);
+        for i in 0..SLOTS {
+            let start = STARTS[i].load(Ordering::Acquire);
+            let len = LENS[i].load(Ordering::Acquire);
+            if start == 0 || start == usize::MAX || addr < start || addr - start >= len {
+                continue;
+            }
+            let at = addr & !(page - 1);
+            // SAFETY: replaces one page of our own read-only map with a
+            // zero page; mmap is a plain system call on Linux.
+            let r = unsafe {
+                libc::mmap(
+                    at as *mut libc::c_void,
+                    page,
+                    libc::PROT_READ,
+                    libc::MAP_PRIVATE | libc::MAP_ANONYMOUS | libc::MAP_FIXED,
+                    -1,
+                    0,
+                )
+            };
+            if r != libc::MAP_FAILED {
+                HIT[i].store(true, Ordering::Release);
+                return;
+            }
+        }
+        // Not ours: hand over to the previous handler or the default.
+        if let Some(prev) = PREVIOUS.get() {
+            let f = prev.sa_sigaction;
+            if f != libc::SIG_DFL && f != libc::SIG_IGN {
+                // SAFETY: the previous handler was installed with these
+                // signatures (SA_SIGINFO decides which).
+                unsafe {
+                    if prev.sa_flags & libc::SA_SIGINFO != 0 {
+                        let f: extern "C" fn(libc::c_int, *mut libc::siginfo_t, *mut libc::c_void) =
+                            std::mem::transmute(f);
+                        f(sig, info, ctx);
+                    } else {
+                        let f: extern "C" fn(libc::c_int) = std::mem::transmute(f);
+                        f(sig);
+                    }
+                }
+                return;
+            }
+        }
+        // Default action: restore it; the faulting access repeats and
+        // terminates the process as it would have without us.
+        // SAFETY: plain libc call with a zero-initialised struct.
+        unsafe {
+            let mut dfl: libc::sigaction = std::mem::zeroed();
+            dfl.sa_sigaction = libc::SIG_DFL;
+            libc::sigaction(libc::SIGBUS, &dfl, std::ptr::null_mut());
+        }
+    }
+}
+
+#[cfg(not(target_os = "linux"))]
+mod sigbus {
+    //! No backstop on other systems: only the size check applies.
+    pub(super) fn install() {}
+    pub(super) fn register(_start: usize, _len: usize) -> Option<usize> {
+        None
+    }
+    pub(super) fn unregister(_slot: usize) {}
+    pub(super) fn was_hit(_slot: usize) -> bool {
+        false
+    }
+}

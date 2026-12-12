@@ -1,0 +1,321 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+//! Viewer search strings and the chunked byte search (manual 3.8.4).
+//!
+//! - Text, Hex (pairs of hex digits, spaces optional) or Unicode (the text
+//!   as UTF-16LE) strings of at most 255 characters (F4 in the prompt).
+//! - Case-insensitive matching (F2) folds ASCII letters only; the default
+//!   is case-insensitive (ruling: the manual does not say).
+//! - Text strings: an asterisk embedded between two other characters
+//!   matches zero or more characters within the same line; a leading or
+//!   trailing asterisk makes every asterisk literal.
+//! - The search runs in chunks of [`SEARCH_CHUNK`] bytes so the UI can
+//!   search a few chunks per key or timer tick and stays responsive.
+
+use super::layout::line_end_from;
+use super::source::Source;
+
+/// Bytes searched per step.
+pub const SEARCH_CHUNK: usize = 1024 * 1024;
+
+/// Longest search string (characters, manual 3.8.4).
+pub const MAX_NEEDLE: usize = 255;
+
+/// How far an embedded `*` may reach (bytes).
+const WILDCARD_SPAN: usize = super::layout::LINE_CAP;
+
+/// What the search string means (F4 in the search prompt).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SearchKind {
+    Text,
+    Hex,
+    /// The text encoded as UTF-16LE.
+    Unicode,
+}
+
+impl SearchKind {
+    pub fn next(self) -> SearchKind {
+        match self {
+            SearchKind::Text => SearchKind::Hex,
+            SearchKind::Hex => SearchKind::Unicode,
+            SearchKind::Unicode => SearchKind::Text,
+        }
+    }
+
+    pub fn name(self) -> &'static str {
+        match self {
+            SearchKind::Text => "text",
+            SearchKind::Hex => "hex",
+            SearchKind::Unicode => "unicode",
+        }
+    }
+}
+
+/// A parsed search string.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SearchSpec {
+    /// The string as entered.
+    pub text: String,
+    pub kind: SearchKind,
+    pub case_insensitive: bool,
+    /// Byte parts separated by embedded `*` (one part: a plain string);
+    /// letters that fold are stored in lower case.
+    parts: Vec<Vec<u8>>,
+    /// Per byte of each part: compare case-insensitively.
+    fold: Vec<Vec<bool>>,
+}
+
+impl SearchSpec {
+    /// Parses `text`; errors are messages for the user.
+    pub fn parse(
+        text: &str,
+        kind: SearchKind,
+        case_insensitive: bool,
+    ) -> Result<SearchSpec, String> {
+        if text.is_empty() {
+            return Err("Empty search string".into());
+        }
+        if text.chars().count() > MAX_NEEDLE {
+            return Err(format!("Search string longer than {MAX_NEEDLE} characters"));
+        }
+        let raw_parts: Vec<Vec<u8>> = match kind {
+            SearchKind::Hex => vec![parse_hex(text)?],
+            SearchKind::Unicode => vec![text.encode_utf16().flat_map(u16::to_le_bytes).collect()],
+            SearchKind::Text => {
+                let literal = text.starts_with('*') || text.ends_with('*') || !text.contains('*');
+                if literal {
+                    vec![text.as_bytes().to_vec()]
+                } else {
+                    text.split('*')
+                        .filter(|p| !p.is_empty())
+                        .map(|p| p.as_bytes().to_vec())
+                        .collect()
+                }
+            }
+        };
+        let mut parts = Vec::new();
+        let mut fold = Vec::new();
+        for part in raw_parts {
+            let f: Vec<bool> = part
+                .iter()
+                .enumerate()
+                .map(|(i, &b)| {
+                    case_insensitive
+                        && b.is_ascii_alphabetic()
+                        && match kind {
+                            SearchKind::Text => true,
+                            SearchKind::Unicode => i % 2 == 0 && part.get(i + 1) == Some(&0),
+                            SearchKind::Hex => false,
+                        }
+                })
+                .collect();
+            let p: Vec<u8> = part
+                .iter()
+                .zip(&f)
+                .map(|(&b, &fo)| if fo { b.to_ascii_lowercase() } else { b })
+                .collect();
+            parts.push(p);
+            fold.push(f);
+        }
+        Ok(SearchSpec {
+            text: text.to_string(),
+            kind,
+            case_insensitive,
+            parts,
+            fold,
+        })
+    }
+
+    /// A plain byte string.
+    pub fn bytes(needle: &[u8], case_insensitive: bool) -> SearchSpec {
+        let f: Vec<bool> = needle
+            .iter()
+            .map(|b| case_insensitive && b.is_ascii_alphabetic())
+            .collect();
+        let p = needle
+            .iter()
+            .zip(&f)
+            .map(|(&b, &fo)| if fo { b.to_ascii_lowercase() } else { b })
+            .collect();
+        SearchSpec {
+            text: String::from_utf8_lossy(needle).into_owned(),
+            kind: SearchKind::Text,
+            case_insensitive,
+            parts: vec![p],
+            fold: vec![f],
+        }
+    }
+
+    fn wildcard(&self) -> bool {
+        self.parts.len() > 1
+    }
+
+    /// Bytes past a match start the matcher may look at.
+    fn reach(&self) -> usize {
+        if self.wildcard() {
+            WILDCARD_SPAN + self.parts.iter().map(Vec::len).sum::<usize>()
+        } else {
+            self.parts[0].len()
+        }
+    }
+
+    fn part_at(&self, k: usize, hay: &[u8], at: usize) -> bool {
+        let p = &self.parts[k];
+        let f = &self.fold[k];
+        hay.len() >= at + p.len()
+            && hay[at..at + p.len()]
+                .iter()
+                .zip(p.iter().zip(f))
+                .all(|(&h, (&n, &fo))| {
+                    if fo {
+                        h.to_ascii_lowercase() == n
+                    } else {
+                        h == n
+                    }
+                })
+    }
+
+    /// The match starting at `at` (relative to `hay`, which starts at file
+    /// offset `base`), as an absolute range.
+    fn match_at(&self, src: &Source, hay: &[u8], base: usize, at: usize) -> Option<(usize, usize)> {
+        if !self.part_at(0, hay, at) {
+            return None;
+        }
+        let mut pos = at + self.parts[0].len();
+        if self.wildcard() {
+            let line_end = line_end_from(src, base + pos, WILDCARD_SPAN) - base;
+            for k in 1..self.parts.len() {
+                let len = self.parts[k].len();
+                let end = line_end.min(hay.len());
+                let found = (pos..=end.saturating_sub(len))
+                    .find(|&i| i + len <= end && self.part_at(k, hay, i))?;
+                pos = found + len;
+            }
+        }
+        Some((base + at, base + pos))
+    }
+
+    /// Candidate starts: positions whose first byte can begin a match.
+    fn first_matches(&self, b: u8) -> bool {
+        let n = self.parts[0][0];
+        if self.fold[0][0] {
+            b.to_ascii_lowercase() == n
+        } else {
+            b == n
+        }
+    }
+}
+
+fn parse_hex(text: &str) -> Result<Vec<u8>, String> {
+    let digits: Vec<u8> = text.bytes().filter(|b| !b.is_ascii_whitespace()).collect();
+    let bad = || "Hex string: pairs of hex digits separated by spaces".to_string();
+    if digits.is_empty() || !digits.len().is_multiple_of(2) {
+        return Err(bad());
+    }
+    for tok in text.split_whitespace() {
+        if !tok.len().is_multiple_of(2) {
+            return Err(bad());
+        }
+    }
+    digits
+        .chunks(2)
+        .map(|c| {
+            std::str::from_utf8(c)
+                .ok()
+                .and_then(|s| u8::from_str_radix(s, 16).ok())
+                .ok_or_else(bad)
+        })
+        .collect()
+}
+
+/// Result of one search step.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Step {
+    Found(usize, usize),
+    /// Nothing in the searched range; continue at this position.
+    Continue(usize),
+    /// Reached the end (forward) or the start (backward).
+    NotFound,
+}
+
+/// Forward: the first match starting in `from..from + SEARCH_CHUNK`.
+pub(crate) fn step_forward(src: &Source, spec: &SearchSpec, from: usize) -> Step {
+    let len = src.safe_len();
+    if from >= len {
+        return Step::NotFound;
+    }
+    let chunk_end = from.saturating_add(SEARCH_CHUNK).min(len);
+    let hay = src.get(from, chunk_end.saturating_add(spec.reach()));
+    let limit = (chunk_end - from).min(hay.len());
+    let mut i = 0;
+    while i < limit {
+        let Some(k) = hay[i..limit].iter().position(|&b| spec.first_matches(b)) else {
+            break;
+        };
+        let at = i + k;
+        if let Some((s, e)) = spec.match_at(src, hay, from, at) {
+            return Step::Found(s, e);
+        }
+        i = at + 1;
+    }
+    if chunk_end >= len {
+        Step::NotFound
+    } else {
+        Step::Continue(chunk_end)
+    }
+}
+
+/// Backward: the last match starting in `before - SEARCH_CHUNK..before`.
+pub(crate) fn step_backward(src: &Source, spec: &SearchSpec, before: usize) -> Step {
+    let before = before.min(src.safe_len());
+    if before == 0 {
+        return Step::NotFound;
+    }
+    let lo = before.saturating_sub(SEARCH_CHUNK);
+    let hay = src.get(lo, before.saturating_add(spec.reach()));
+    let limit = (before - lo).min(hay.len());
+    let mut j = limit;
+    while j > 0 {
+        let Some(at) = hay[..j].iter().rposition(|&b| spec.first_matches(b)) else {
+            break;
+        };
+        if let Some((s, e)) = spec.match_at(src, hay, lo, at) {
+            return Step::Found(s, e);
+        }
+        j = at;
+    }
+    if lo == 0 {
+        Step::NotFound
+    } else {
+        Step::Continue(lo)
+    }
+}
+
+/// All matches starting in `from..to` (hits on the visible page), at most
+/// `max`.
+pub(crate) fn matches_in(
+    src: &Source,
+    spec: &SearchSpec,
+    from: usize,
+    to: usize,
+    max: usize,
+) -> Vec<(usize, usize)> {
+    let mut out = Vec::new();
+    let hay = src.get(from, to.saturating_add(spec.reach()));
+    let limit = (to.saturating_sub(from)).min(hay.len());
+    let mut i = 0;
+    while i < limit && out.len() < max {
+        let Some(k) = hay[i..limit].iter().position(|&b| spec.first_matches(b)) else {
+            break;
+        };
+        let at = i + k;
+        match spec.match_at(src, hay, from, at) {
+            Some(m) => {
+                out.push(m);
+                i = (m.1 - from).max(at + 1);
+            }
+            None => i = at + 1,
+        }
+    }
+    out
+}

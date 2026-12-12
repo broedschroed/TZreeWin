@@ -155,7 +155,7 @@ pub(super) fn is(k: Key, code: KeyCode) -> bool {
 
 /// Standard input line editing (manual 2.1.3). Returns false if `k` is not
 /// an editing key.
-fn edit_line(line: &mut InputLine, k: Key) -> bool {
+pub(crate) fn edit_line(line: &mut InputLine, k: Key) -> bool {
     let ctrl = k.mods.ctrl;
     match k.code {
         KeyCode::Char(c) if !ctrl && !k.mods.alt => line.insert(c),
@@ -178,7 +178,7 @@ fn edit_line(line: &mut InputLine, k: Key) -> bool {
 }
 
 /// Up / Down / F3: a history entry for the line, if any.
-pub(super) fn history_key(h: &mut History, k: Key) -> Option<Option<String>> {
+pub(crate) fn history_key(h: &mut History, k: Key) -> Option<Option<String>> {
     if is(k, KeyCode::Up) {
         Some(h.prev().map(str::to_owned))
     } else if is(k, KeyCode::Down) {
