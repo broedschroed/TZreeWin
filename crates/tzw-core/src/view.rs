@@ -62,13 +62,11 @@ pub struct Stats {
     pub dirs: usize,
 }
 
-/// Directories shown by a window, in arena/DFS order.
+/// Directories shown by a window, in DFS order (attached directories only).
 fn visit_dirs(tree: &Tree, kind: WindowKind, cur: DirId) -> Vec<DirId> {
     match kind {
         WindowKind::Normal => vec![cur],
-        WindowKind::Showall | WindowKind::Global => {
-            (0..tree.dir_count() as u32).map(DirId).collect()
-        }
+        WindowKind::Showall | WindowKind::Global => tree.attached_dirs(),
         WindowKind::Branch => {
             let mut out = Vec::new();
             let mut stack = vec![cur];
@@ -280,7 +278,7 @@ pub fn stats_for(
     match kind {
         WindowKind::Normal => visit(cur),
         WindowKind::Showall | WindowKind::Global => {
-            (0..tree.dir_count() as u32).map(DirId).for_each(&mut visit);
+            tree.attached_dirs().into_iter().for_each(&mut visit);
         }
         WindowKind::Branch => {
             let mut stack = vec![cur];

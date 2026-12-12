@@ -248,11 +248,7 @@ impl App {
     pub fn install_log(&mut self, at: DirId, sub: Tree) {
         self.cancel_stale_draft();
         self.tree.graft(at, sub);
-        let mut d = self.pane.dir;
-        while !self.tree.is_attached(d) {
-            d = self.tree.parent(d).unwrap_or(self.tree.root());
-        }
-        self.set_dir(d);
+        self.set_dir(self.pane.dir);
     }
 
     /// Number of times the visible file list was recomputed (test hook for
@@ -373,13 +369,7 @@ impl App {
 
     /// All directories in display order (depth first, children sorted).
     pub fn dir_rows(&self) -> Vec<DirId> {
-        let mut out = Vec::with_capacity(self.tree.dir_count());
-        let mut stack = vec![self.tree.root()];
-        while let Some(d) = stack.pop() {
-            out.push(d);
-            stack.extend(self.tree.children(d).iter().rev().copied());
-        }
-        out
+        self.tree.attached_dirs()
     }
 
     /// Status message shown on the message line, if any.

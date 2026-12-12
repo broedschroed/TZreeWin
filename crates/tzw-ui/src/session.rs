@@ -559,8 +559,9 @@ fn push_once(out: &mut Vec<Effect>, fx: Effect) {
 }
 
 fn count_files(tree: &Tree) -> usize {
-    (0..tree.dir_count())
-        .map(|i| tree.files(DirId(i as u32)).len())
+    tree.attached_dirs()
+        .into_iter()
+        .map(|d| tree.files(d).len())
         .sum()
 }
 

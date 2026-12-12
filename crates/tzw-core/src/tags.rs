@@ -31,8 +31,8 @@ impl Tree {
     /// per split; no generation change.
     pub fn copy_tags_to_other_side(&mut self) {
         let (cur, other) = (side_bit(self.tag_side()), side_bit(1 - self.tag_side()));
-        for i in 0..self.dir_count() as u32 {
-            for e in self.other_tag_files_mut(DirId(i)) {
+        for d in self.attached_dirs() {
+            for e in self.other_tag_files_mut(d) {
                 e.tags = if e.tags & cur != 0 {
                     e.tags | other
                 } else {
@@ -47,8 +47,8 @@ impl Tree {
     /// no generation change.
     pub fn clear_other_side_tags(&mut self) {
         let other = side_bit(1 - self.tag_side());
-        for i in 0..self.dir_count() as u32 {
-            for e in self.other_tag_files_mut(DirId(i)) {
+        for d in self.attached_dirs() {
+            for e in self.other_tag_files_mut(d) {
                 e.tags &= !other;
             }
         }
@@ -79,8 +79,9 @@ impl Tree {
 
     /// Like [`Tree::tag_matching_in_dir`] over every logged directory.
     pub fn tag_matching_all(&mut self, f: &Filter, tagged: bool) -> usize {
-        (0..self.dir_count() as u32)
-            .map(|i| self.tag_matching_in_dir(DirId(i), f, tagged))
+        self.attached_dirs()
+            .into_iter()
+            .map(|d| self.tag_matching_in_dir(d, f, tagged))
             .sum()
     }
 
@@ -120,8 +121,9 @@ impl Tree {
 
     /// Like [`Tree::invert_tags_in_dir`] over every logged directory.
     pub fn invert_tags_all(&mut self, f: &Filter) -> usize {
-        (0..self.dir_count() as u32)
-            .map(|i| self.invert_tags_in_dir(DirId(i), f))
+        self.attached_dirs()
+            .into_iter()
+            .map(|d| self.invert_tags_in_dir(d, f))
             .sum()
     }
 
@@ -130,8 +132,8 @@ impl Tree {
     pub fn tagged_count(&self, f: &Filter) -> (usize, u64) {
         let mut count = 0;
         let mut bytes = 0;
-        for i in 0..self.dir_count() as u32 {
-            for e in self.files(DirId(i)) {
+        for d in self.attached_dirs() {
+            for e in self.files(d) {
                 if self.is_tagged(e) && f.matches(e) {
                     count += 1;
                     bytes += e.size;

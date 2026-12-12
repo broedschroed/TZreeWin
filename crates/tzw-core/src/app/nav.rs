@@ -47,8 +47,11 @@ impl App {
         }
     }
 
-    /// Makes `d` the current directory and recomputes the file list.
+    /// Makes `d` the current directory and recomputes the file list. A
+    /// directory detached by a relog (e.g. a saved Treespec origin) is
+    /// replaced by its nearest attached ancestor.
     pub(super) fn set_dir(&mut self, d: DirId) {
+        let d = self.tree.nearest_attached(d);
         if self.pane.dir != d {
             self.pane.dir = d;
             self.pane.file_row = 0;

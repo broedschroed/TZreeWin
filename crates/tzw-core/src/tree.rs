@@ -63,7 +63,9 @@ struct Dir {
     files: Vec<FileEntry>,
 }
 
-/// Arena-based directory tree. Directories are never removed, only added.
+/// Arena-based directory tree. Directory ids are never reused: a directory
+/// that vanishes on a relog is detached (see [`Tree::is_attached`]) and
+/// emptied, its id stays valid but lists nothing.
 #[derive(Debug)]
 pub struct Tree {
     root_path: PathBuf,
@@ -270,7 +272,8 @@ impl Tree {
     /// directory (e.g. by a background thread, so this tree is never seen
     /// half-built). Like relogging with [`log_dir`]: known children keep
     /// their ids (matched by name), children missing from `sub` are
-    /// detached (see [`Tree::is_attached`]), file lists are replaced (tags
+    /// detached (see [`Tree::is_attached`]) and emptied with their whole
+    /// branch (no files, no children), file lists are replaced (tags
     /// in the branch are lost) and `sub`'s errors are appended.
     pub fn graft(&mut self, at: DirId, mut sub: Tree) {
         self.structure_generation += 1;
@@ -291,6 +294,7 @@ impl Tree {
                 children.push(id);
                 stack.push((id, sc));
             }
+            self.clear_detached(&old, &children);
             self.dirs[dst.0 as usize].children = children;
         }
         self.errors.append(&mut sub.errors);
@@ -308,6 +312,52 @@ impl Tree {
             cur = p;
         }
         cur == self.root()
+    }
+
+    /// The nearest directory at or above `d` that is attached (see
+    /// [`Tree::is_attached`]); the root for an out-of-range id. Use it
+    /// wherever a saved `DirId` is restored after the tree may have been
+    /// relogged.
+    pub fn nearest_attached(&self, d: DirId) -> DirId {
+        if d.0 as usize >= self.dirs.len() {
+            return self.root();
+        }
+        let mut d = d;
+        while !self.is_attached(d) {
+            d = self.parent(d).unwrap_or(self.root());
+        }
+        d
+    }
+
+    /// Every directory attached to the tree (reachable from the root), in
+    /// display order (depth first, children sorted). Detached directories
+    /// (vanished on a relog) are never part of it; iterate this, not the
+    /// arena ids, wherever all logged directories are meant.
+    pub fn attached_dirs(&self) -> Vec<DirId> {
+        let mut out = Vec::with_capacity(self.dirs.len());
+        let mut stack = vec![self.root()];
+        while let Some(d) = stack.pop() {
+            out.push(d);
+            stack.extend(self.children(d).iter().rev().copied());
+        }
+        out
+    }
+
+    /// Detaches the directories of `old` that are not in `kept` for good:
+    /// their file lists and children (recursively) are dropped, so no stale
+    /// [`crate::view::FileRef`] into them resolves to a file and no
+    /// iteration over the arena finds anything in them.
+    fn clear_detached(&mut self, old: &[DirId], kept: &[DirId]) {
+        if old.is_empty() {
+            return;
+        }
+        let kept: std::collections::HashSet<DirId> = kept.iter().copied().collect();
+        let mut stack: Vec<DirId> = old.iter().copied().filter(|d| !kept.contains(d)).collect();
+        while let Some(d) = stack.pop() {
+            let dir = &mut self.dirs[d.0 as usize];
+            dir.files = Vec::new();
+            stack.append(&mut dir.children);
+        }
     }
 
     fn add_dir(&mut self, name: OsString, parent: DirId) -> DirId {
@@ -449,6 +499,7 @@ fn log_rec(
             .unwrap_or_else(|| tree.add_dir(name, dir));
         children.push(id);
     }
+    tree.clear_detached(&old, &children);
     tree.dirs[dir.0 as usize].children = children.clone();
 
     if recursive {
