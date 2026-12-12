@@ -146,8 +146,9 @@ pub enum Command {
     /// File window Left / Right: scroll a page, highlight keeps its row.
     ScrollPageUp,
     ScrollPageDown,
-    /// Directory window Left: parent directory.
-    DirParent,
+    /// Directory window Left: parent directory, but stop at the first level
+    /// under the root (manual 2.2).
+    DirLeft,
     /// Directory window Right: next directory within the first-level branch.
     DirDown,
     /// Directory window Tab / Shift-Tab: next / previous at the same level.
@@ -192,7 +193,7 @@ pub enum Command {
     LogBranch,
     /// `\` or `;`.
     Treespec,
-    /// Ctrl-`\` or Ctrl-`;`: most recent Treespec.
+    /// Ctrl-`\` or Ctrl-`;`: toggle between the two most recent Treespecs.
     PreviousTreespec,
     /// `|`: prompted spell search.
     SpellSearch,
@@ -290,7 +291,7 @@ pub static BINDINGS: &[Binding] = &[
     b(D, Char('b'), C, Cmd::OpenFilesTagged(WindowKind::Branch)),
     b(D, Char('s'), C, Cmd::OpenFilesTagged(WindowKind::Showall)),
     b(D, Char('g'), C, Cmd::OpenFilesTagged(WindowKind::Global)),
-    b(D, Left, NO, Cmd::DirParent),
+    b(D, Left, NO, Cmd::DirLeft),
     b(D, Right, NO, Cmd::DirDown),
     b(D, Tab, NO, Cmd::NextSibling),
     b(D, Tab, S, Cmd::PrevSibling),

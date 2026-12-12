@@ -23,14 +23,14 @@ this document and that table must stay in sync.
 | Up / Down | Highlight up / down one line | 6 |
 | Space | Down one line (same as Down) | 6 |
 | Home / End | First / last entry | 6 |
-| PgUp / PgDn | Highlight to top / bottom of the window, then a page | 6 |
+| PgUp / PgDn | Directory Window: highlight to top / bottom of the window, then a page. File Windows (default): the highlighted file scrolls to the bottom (PgUp) / top (PgDn) of the window and the highlight moves to the top / bottom. The original option "File window paging like the Directory Window" is the constant `FILE_PAGING_LIKE_DIR` (default false) in `app/nav.rs` | 6 |
 | F | Filter prompt (empty Enter resets to `*.*`; F4 recalls the current filter; Up/Down/F3 history) | 6 |
 | Ctrl-F | Toggle between the two most recent filters (not `*.*`) | 6 |
 | Q | Quit, after confirmation with Y or Q (any other key cancels) | 6 |
 | Shift-A..Z, 0..9 | Jump to the next entry starting with that character (spell search, Active mode off) | 6 |
 | `\|` | Prompted spell search (`*` wildcard; `"` or PgDn next, PgUp previous, Ctrl-Home/End first/last, Enter or Esc ends) | 6 |
 | `\` or `;` | Treespec (see below) | 6 |
-| Ctrl-`\` or Ctrl-`;` | Go to the most recent Treespec | 6 |
+| Ctrl-`\` or Ctrl-`;` | Toggle between the two most recent Treespecs | 6 |
 | F8 | Split / unsplit | 13 |
 | Tab | Switch split sides (split mode only; see Directory Window) | 13 |
 | V | View file (File Window: highlighted file, emits `OpenViewer`) | 6 (effect), 12 (viewer) |
@@ -52,9 +52,11 @@ this document and that table must stay in sync.
 |---|---|---|
 | Enter | Enter the Normal File Window | 6 |
 | Ctrl-Enter | Normal File Window in Tags-Only mode (only if matching tagged files exist) | 6 |
+| Ctrl-Enter, "log the directory if not logged" half (2.3) | Needs a logged flag in the tree | later |
 | B / S / G | Branch / Showall / Global File Window | 6 |
 | Ctrl-B / Ctrl-S / Ctrl-G | Same in Tags-Only mode | 6 |
-| Left, Backspace | Parent directory | 6 |
+| Left | Parent directory, but stops at the first level under the root | 6 |
+| Backspace | Parent directory, can reach the root | 6 |
 | Right | Next directory down, within the current first-level branch | 6 |
 | Tab / Shift-Tab | Next / previous directory at the same level (Tab outside split mode) | 6 |
 | Ctrl-Tab / Ctrl-Shift-Tab | Same as Tab / Shift-Tab | 6 |
@@ -99,6 +101,7 @@ this document and that table must stay in sync.
 | Tab | Switch split sides | 13 |
 | Alt-T/U Attributes, Branch, Current dir, Name, Extension, Filter | Other tag menu entries | later |
 | Ctrl-S | Search in tagged files | later |
+| F, Tab in the filter prompt | Cycle filters built from the highlighted file (name.ext, name.\*, \*.ext, size, date; 2.5) | later |
 | Alt-F (display mode), Shift-Left/Right/Home (extension column) | Display format | later (renderer) |
 | Alt-F4, J, Ctrl-B, Alt-B, Ctrl-F6, Ctrl-F7, Ctrl-F8, Alt-G, Alt-`\` | Compare, JFC, Batch, Merge tags, Megaview, Partial untag, Goto, Ordinal | later |
 

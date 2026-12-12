@@ -212,7 +212,10 @@ fn right_goes_one_level_deeper_left_one_level_up() {
     assert_eq!(dir_name(&app), "y");
     press(&mut app, "Left");
     assert_eq!(dir_name(&app), "x");
+    // Left stops at the first level under the root (manual 2.2).
     press(&mut app, "Left");
+    assert_eq!(dir_name(&app), "x");
+    press(&mut app, "Home Left");
     assert_eq!(dir_name(&app), "/");
 }
 
@@ -223,6 +226,9 @@ fn backspace_goes_to_parent_directory() {
     assert_eq!(dir_name(&app), "y");
     press(&mut app, "Backspace");
     assert_eq!(dir_name(&app), "x");
+    // Unlike Left, Backspace can move to the root.
+    press(&mut app, "Backspace");
+    assert_eq!(dir_name(&app), "/");
 }
 
 #[test]
@@ -681,6 +687,23 @@ fn treespec_history_and_ctrl_backslash() {
 }
 
 #[test]
+fn ctrl_backslash_toggles_between_two_recent_treespecs() {
+    let (_t, mut app) = sample();
+    press(&mut app, "\\");
+    typ(&mut app, "x");
+    press(&mut app, "Enter \\");
+    typ(&mut app, "y");
+    press(&mut app, "Enter");
+    assert_eq!(dir_name(&app), "y");
+    press(&mut app, "C-\\");
+    assert_eq!(dir_name(&app), "x");
+    press(&mut app, "C-;");
+    assert_eq!(dir_name(&app), "y");
+    press(&mut app, "C-\\");
+    assert_eq!(dir_name(&app), "x");
+}
+
+#[test]
 fn treespec_in_normal_file_window_switches_to_directory_window() {
     let (_t, mut app) = sample();
     press(&mut app, "Enter \\");
@@ -737,21 +760,87 @@ fn non_utf8_names_do_not_panic() {
 }
 
 #[test]
-fn page_keys_respect_page_size() {
+fn file_window_paging_scrolls_highlight_to_top_then_pages() {
+    // Manual 2.5 PgDn/PgUp (default): the highlighted file scrolls to the
+    // top (PgDn) / bottom (PgUp) of the window, the highlight moves to the
+    // bottom / top.
+    let (_t, mut app) = sample();
+    app.set_page_rows(3);
+    press(&mut app, "s PgDn");
+    assert_eq!((app.cursor().row, app.pane().scroll), (2, 0));
+    press(&mut app, "PgDn");
+    assert_eq!((app.cursor().row, app.pane().scroll), (4, 2));
+    press(&mut app, "PgDn");
+    assert_eq!((app.cursor().row, app.pane().scroll), (6, 4));
+    press(&mut app, "PgUp");
+    assert_eq!((app.cursor().row, app.pane().scroll), (4, 4));
+    press(&mut app, "PgUp");
+    assert_eq!((app.cursor().row, app.pane().scroll), (2, 2));
+    press(&mut app, "PgUp PgUp");
+    assert_eq!((app.cursor().row, app.pane().scroll), (0, 0));
+}
+
+#[test]
+fn directory_window_paging_goes_to_window_edge_then_pages() {
     let (_t, mut app) = sample();
     app.set_page_rows(2);
-    press(&mut app, "s");
     press(&mut app, "PgDn");
-    assert_eq!(
-        app.cursor().row,
-        1,
-        "first PgDn goes to the bottom of the window"
-    );
+    assert_eq!(dir_name(&app), "x", "first PgDn: bottom of the window");
     press(&mut app, "PgDn");
-    assert_eq!(app.cursor().row, 3);
+    assert_eq!(dir_name(&app), "z");
+    press(&mut app, "PgUp");
+    assert_eq!(dir_name(&app), "y", "first PgUp: top of the window");
+    press(&mut app, "PgUp");
+    assert_eq!(dir_name(&app), "/");
+}
+
+#[test]
+fn file_window_left_right_scroll_a_page() {
+    let (_t, mut app) = sample();
+    app.set_page_rows(2);
+    press(&mut app, "s Down");
+    press(&mut app, "Right");
+    assert_eq!((app.cursor().row, app.pane().scroll), (3, 2));
     press(&mut app, "Right");
     assert_eq!(app.cursor().row, 5);
     press(&mut app, "Left Left Left");
     assert_eq!(app.cursor().row, 0);
     assert_eq!(app.pane().scroll, 0);
+}
+
+#[test]
+fn spell_search_after_relog_with_vanished_directory_does_not_panic() {
+    // A relog drops vanished children from the tree, but their ids stay in
+    // the arena: the directory list is shorter than dir_count().
+    let t = tempfile::tempdir().unwrap();
+    fs::create_dir(t.path().join("a")).unwrap();
+    fs::create_dir(t.path().join("b")).unwrap();
+    let mut tree = Tree::new(t.path().to_path_buf());
+    let root = tree.root();
+    let relog = |tree: &mut Tree| {
+        log_dir(
+            tree,
+            root,
+            true,
+            &LogOptions::default(),
+            &CancelToken::default(),
+            &mut |_| {},
+        )
+        .unwrap()
+    };
+    relog(&mut tree);
+    fs::remove_dir(t.path().join("b")).unwrap();
+    relog(&mut tree);
+    assert!(tree.dir_count() > tree.children(root).len() + 1);
+    let mut app = App::new(tree);
+    app.set_page_rows(1);
+    assert!(press(&mut app, "S-q").contains(&Effect::Beep));
+    press(&mut app, "End");
+    assert_eq!(dir_name(&app), "a");
+    assert_eq!(app.pane().scroll, 1);
+    press(&mut app, "|");
+    let fx = typ(&mut app, "q");
+    assert!(fx.contains(&Effect::Beep));
+    press(&mut app, "Enter PgDn Down");
+    assert_eq!(dir_name(&app), "a");
 }

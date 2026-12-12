@@ -289,7 +289,7 @@ impl App {
             Command::PageDown => self.page_down(),
             Command::ScrollPageUp => self.scroll_page(false),
             Command::ScrollPageDown => self.scroll_page(true),
-            Command::DirParent => self.dir_parent(),
+            Command::DirLeft => self.dir_left(),
             Command::DirDown => self.dir_down(),
             Command::NextSibling => self.sibling(true),
             Command::PrevSibling => self.sibling(false),

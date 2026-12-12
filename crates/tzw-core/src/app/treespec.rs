@@ -94,7 +94,7 @@ impl App {
         }
     }
 
-    /// Ctrl-`\`: go to the most recent Treespec.
+    /// Ctrl-`\`: toggle between the two most recent Treespecs.
     pub(super) fn previous_treespec(&mut self) -> Vec<Effect> {
         if !matches!(
             self.pane.window,
@@ -102,11 +102,18 @@ impl App {
         ) {
             return beep();
         }
+        // Toggle (manual 2.3): of the two most recent Treespecs, the newest
+        // one that leads somewhere else than the current directory.
+        let cur = self.pane.dir;
         let target = self
             .histories
             .treespec
-            .recent()
-            .and_then(|t| self.treespec_resolve(t));
+            .entries()
+            .iter()
+            .rev()
+            .take(2)
+            .filter_map(|t| self.treespec_resolve(t))
+            .find(|d| *d != cur);
         match target {
             Some(d) => {
                 self.set_dir(d);

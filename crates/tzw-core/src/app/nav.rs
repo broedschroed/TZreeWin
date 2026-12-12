@@ -8,6 +8,11 @@ use crate::keys::Window;
 use crate::tree::DirId;
 use crate::view::WindowKind;
 
+/// Original option "File window paging like the Directory Window" (default
+/// "No", manual 2.5 PgUp/PgDn). With `true`, PgUp/PgDn in file windows work
+/// as in the directory window.
+pub(super) const FILE_PAGING_LIKE_DIR: bool = false;
+
 impl App {
     /// Row of the current directory in [`App::dir_rows`].
     pub(super) fn dir_row(&self) -> usize {
@@ -26,7 +31,7 @@ impl App {
         if self.in_files() {
             (self.pane.files.len(), self.pane.file_row)
         } else {
-            (self.tree.dir_count(), self.dir_row())
+            (self.dir_rows().len(), self.dir_row())
         }
     }
 
@@ -92,12 +97,25 @@ impl App {
         redraw()
     }
 
-    /// PgDn: highlight to the bottom of the window, or one page further if
-    /// it is already there.
+    /// True if PgUp/PgDn use the File Window default paging (manual 2.5).
+    fn file_paging(&self) -> bool {
+        self.in_files() && !FILE_PAGING_LIKE_DIR
+    }
+
+    /// PgDn. Directory window (and file windows with
+    /// [`FILE_PAGING_LIKE_DIR`]): highlight to the bottom of the window, or
+    /// one page further if it is already there. File windows (default): the
+    /// highlighted file scrolls to the top and the highlight moves to the
+    /// bottom of the window.
     pub(super) fn page_down(&mut self) -> Vec<Effect> {
         let (len, row) = self.active();
         if len == 0 {
             return Vec::new();
+        }
+        if self.file_paging() {
+            let target = (row + (self.page_rows - 1).max(1)).min(len - 1);
+            let scroll = row.min(len.saturating_sub(self.page_rows));
+            return self.move_scrolled(target, scroll);
         }
         let bottom = (self.pane.scroll + self.page_rows - 1).min(len - 1);
         let target = if row < bottom {
@@ -108,11 +126,16 @@ impl App {
         self.move_to(target)
     }
 
-    /// PgUp: highlight to the top of the window, or one page further up.
+    /// PgUp: mirror image of [`App::page_down`] (file windows: the
+    /// highlighted file scrolls to the bottom, the highlight to the top).
     pub(super) fn page_up(&mut self) -> Vec<Effect> {
         let (len, row) = self.active();
         if len == 0 {
             return Vec::new();
+        }
+        if self.file_paging() {
+            let target = row.saturating_sub((self.page_rows - 1).max(1));
+            return self.move_scrolled(target, target);
         }
         let top = self.pane.scroll;
         let target = if row > top {
@@ -121,6 +144,17 @@ impl App {
             row.saturating_sub(self.page_rows)
         };
         self.move_to(target)
+    }
+
+    /// Highlights `target` with scroll offset `scroll` (then kept valid).
+    fn move_scrolled(&mut self, target: usize, scroll: usize) -> Vec<Effect> {
+        let row = self.active().1;
+        if target == row && scroll == self.pane.scroll {
+            return Vec::new();
+        }
+        self.pane.scroll = scroll;
+        self.set_row(target);
+        redraw()
     }
 
     /// File window Left/Right: scroll a page, keeping the highlight on the
@@ -151,7 +185,7 @@ impl App {
         redraw()
     }
 
-    /// Directory window Left: parent directory.
+    /// Parent directory (Backspace; may reach the root).
     pub(super) fn dir_parent(&mut self) -> Vec<Effect> {
         match self.tree.parent(self.pane.dir) {
             Some(p) => {
@@ -159,6 +193,18 @@ impl App {
                 redraw()
             }
             None => Vec::new(),
+        }
+    }
+
+    /// Directory window Left: parent directory, stopping at the first level
+    /// under the root (manual 2.2; only Backspace moves to the root).
+    pub(super) fn dir_left(&mut self) -> Vec<Effect> {
+        match self.tree.parent(self.pane.dir) {
+            Some(p) if p != self.tree.root() => {
+                self.set_dir(p);
+                redraw()
+            }
+            _ => Vec::new(),
         }
     }
 
