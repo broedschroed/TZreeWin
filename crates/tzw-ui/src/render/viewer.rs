@@ -54,7 +54,7 @@ pub(super) fn draw(g: &mut Grid, pal: &Palette, v: &Viewer) {
         return;
     }
     let (w, h) = viewer_text_size(cols, rows);
-    let path = crate::grid::display_name(v.path().as_os_str());
+    let path = crate::grid::display_name(v.shown_path().as_os_str());
     g.put_str(0, 0, cols, &keep_end(&path, cols), pal.title);
 
     let view_rows = v.rows_visible(w, h);

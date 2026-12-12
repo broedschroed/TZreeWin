@@ -189,7 +189,7 @@ pub fn page_rows_for(app: &App, cols: usize, rows: usize) -> usize {
 /// (path line, window title).
 pub fn current_path(app: &App) -> String {
     if let Some(v) = app.viewer() {
-        return display_name(v.path().as_os_str());
+        return display_name(v.shown_path().as_os_str());
     }
     let tree = app.tree();
     if app.is_busy() {

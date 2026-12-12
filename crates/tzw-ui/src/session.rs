@@ -31,7 +31,8 @@
 //!
 //! # File operation jobs
 //!
-//! [`Effect::StartOp`] (Copy, Move, Delete, Rename) changes the disk *and*
+//! [`Effect::StartOp`] (Copy, Move, Delete, Rename, Archive, Extract)
+//! changes the disk *and*
 //! the tree, file by file ([`tzw_core::ops::run`] keeps the tree in step
 //! with the disk). Ruling: the App's tree is moved to the worker for the
 //! duration ([`App::take_tree_for_job`]); the App keeps an empty
@@ -50,6 +51,11 @@
 //!   and the session quits as soon as the worker is back (the current file
 //!   is finished, never cut off): see [`Session::quit_requested`];
 //! - every other key beeps with an "in progress" message.
+//!
+//! Archive and Extract jobs (F5 / Alt-F5 family) check the cancel token
+//! between data chunks too: Esc or a confirmed quit stops them inside a
+//! large file; the partial archive or the partially written member is
+//! removed (never left half-written), members already extracted stay.
 //!
 //! An operation requested while a log runs is refused with a message, and
 //! logs cannot be requested while an operation runs (the App refuses the
@@ -143,6 +149,10 @@ impl OpJob {
             self.activity.to_string()
         };
         match p {
+            // Extraction does not know its total in advance.
+            Some(p) if p.total == 0 => {
+                format!("{what} {}: {} (Esc aborts)", p.done, p.path.display())
+            }
             Some(p) => format!(
                 "{what} {}/{}: {} (Esc aborts)",
                 p.done,

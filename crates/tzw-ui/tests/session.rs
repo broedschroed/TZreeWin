@@ -597,3 +597,65 @@ fn closing_the_window_during_an_operation_waits_for_it() {
     wait_idle(&mut s);
     assert!(s.quit_requested());
 }
+
+// ---------------------------------------------------------------------------
+// Archive jobs (Task 14)
+// ---------------------------------------------------------------------------
+
+#[test]
+fn archive_and_extract_run_through_the_session() {
+    let (tmp, mut s) = op_fixture();
+    // Ctrl-T, Ctrl-F5: both files into ab.zip.
+    s.handle_key(Key::ctrl(KeyCode::Char('t')));
+    s.handle_key(Key::ctrl(KeyCode::F(5)));
+    set_line(&mut s, &tmp.path().join("ab.zip").display().to_string());
+    s.handle_key(Key::plain(KeyCode::Enter));
+    wait_idle(&mut s);
+    assert_eq!(message(&s), "2 archived");
+    assert!(root_names(&s).contains(&"ab.zip".to_string()));
+    assert!(tagged_names(&s).is_empty());
+
+    // Highlight ab.zip (a.txt, ab.zip, b.txt), Alt-F5 into dst.
+    s.handle_key(Key::plain(KeyCode::Down));
+    s.handle_key(Key::alt(KeyCode::F(5)));
+    set_line(&mut s, "dst");
+    s.handle_key(Key::plain(KeyCode::Enter));
+    s.handle_key(Key::plain(KeyCode::Enter)); // replace menu: No
+    wait_idle(&mut s);
+    assert_eq!(message(&s), "2 extracted");
+    assert_eq!(
+        fs::read_to_string(tmp.path().join("dst/b.txt")).unwrap(),
+        "b"
+    );
+    let dst = s.app().tree().find_dir(&tmp.path().join("dst")).unwrap();
+    assert_eq!(s.app().tree().files(dst).len(), 2);
+}
+
+#[test]
+fn extraction_progress_shows_the_member_count_and_esc_cancels() {
+    let (_tmp, mut s) = op_fixture();
+    let started = Arc::new(AtomicBool::new(false));
+    let req = OpRequest::Unpack {
+        items: vec![s.app().visible_files()[0]],
+        archives: vec!["/x/a.zip".into()],
+        dest: "/x/dst".into(),
+        conflict: tzw_core::ops::Conflict::Ask,
+    };
+    // Extraction reports `total: 0` (members are not known in advance).
+    assert!(s.start_op_with(req, blocking_runner(7, 0, started.clone())));
+    wait_for(&mut s, |_| started.load(Ordering::SeqCst));
+    wait_for(&mut s, |s| {
+        s.app()
+            .busy_status()
+            .unwrap_or("")
+            .contains("Extracting 7:")
+    });
+    assert!(!s.app().busy_status().unwrap().contains("7/0"));
+    s.handle_key(Key::plain(KeyCode::Esc));
+    wait_idle(&mut s);
+    assert!(
+        message(&s).starts_with("Aborted: 7 extracted"),
+        "{}",
+        message(&s)
+    );
+}

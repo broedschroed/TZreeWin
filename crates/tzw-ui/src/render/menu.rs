@@ -77,6 +77,9 @@ impl Renderer<'_> {
                 Some(PromptKind::OpDest) => {
                     "Enter accept   Esc cancel   Up/Down/F3 history   Tab/Shift-Tab directories"
                 }
+                Some(PromptKind::PackName) => {
+                    "Enter accept   Esc cancel   Tab/Shift-Tab type: .zip .tar .tar.gz .tar.xz .tar.bz2 .7z"
+                }
                 Some(PromptKind::Rename) => {
                     "Enter accept   Esc cancel   Up/Down/F3 history   mask (* ? / <>) or \"old\"new\"codes"
                 }
@@ -90,7 +93,10 @@ impl Renderer<'_> {
             self.g.put_str(r1, 0, w, &p.label(), self.pal.title);
             let hint = match p.kind {
                 PromptKind::QuitConfirm => "Y or Q quits, any other key cancels",
-                PromptKind::MakePath | PromptKind::FileExists | PromptKind::DeleteConfirm => {
+                PromptKind::MakePath
+                | PromptKind::FileExists
+                | PromptKind::DeleteConfirm
+                | PromptKind::ArchiveExists => {
                     "Y yes   N or Esc cancel"
                 }
                 PromptKind::SourcePaths { .. } => {

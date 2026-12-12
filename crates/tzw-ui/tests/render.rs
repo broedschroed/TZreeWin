@@ -801,3 +801,14 @@ fn busy_app_renders_a_busy_screen_without_reading_the_placeholder_tree() {
     let g = render(&app, 100, 30);
     assert!(g.text_of_row(g.rows - 2).contains("0 deleted"));
 }
+
+#[test]
+fn archive_prompts_render_with_their_hints() {
+    let (_t, mut app) = sample();
+    app.handle_key(Key::plain(KeyCode::Enter));
+    app.handle_key(Key::plain(KeyCode::F(5)));
+    let g = render(&app, 120, 25);
+    let rows = rows_text(&g);
+    assert!(rows[23].contains("Archive a.txt as:"), "{}", rows[23]);
+    assert!(rows[24].contains("Tab/Shift-Tab type"), "{}", rows[24]);
+}
