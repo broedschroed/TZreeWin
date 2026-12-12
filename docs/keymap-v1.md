@@ -14,10 +14,11 @@ letters case-insensitively and only the Shift flag selects `Shift-A..Z`
 commands. With Caps Lock on, `T` still tags and `Shift-T` still spell-jumps.
 Status column:
 
-- **6** implemented in Task 6 (this table's first version); **11**, **11b**
-  implemented in those tasks
-- **8**, **9**, **12**, **13**, **14** planned for (or implemented in) that task
-- **later** deliberately deferred beyond v1 (or until somebody needs it)
+- A number (**6**, **11**, **11b**, **12**, **13**, **14**) names the
+  development task that implemented the key; all of them are in v0.1.0.
+- **later** not implemented in v0.1.0 (deliberately deferred)
+- **8b** directory operations and **9b** rename extras: not implemented in
+  v0.1.0 either, see `docs/behaviour-notes.md`
 
 The key table itself lives in `crates/tzw-core/src/keys.rs` (`BINDINGS`);
 this document and that table must stay in sync.
@@ -78,7 +79,7 @@ this document and that table must stay in sync.
 | Shift-Up / Shift-Down, Shift-PgUp / Shift-PgDn | Previous / next logged / unlogged directory | later |
 | Ctrl-Left / Ctrl-Right, `+` `-`, Ctrl-Backspace | Log / unlog while navigating | later |
 | F5 / F6 | Collapse / expand subdirectory levels | later |
-| Alt-C, Alt-M, Alt-G, Alt-P | Compare, Mirror, Graft, Prune branch (Alt-Mirror / Alt-Graft: Task 8b) | 8b / later |
+| Alt-C, Alt-M, Alt-G, Alt-P | Compare, Mirror, Graft, Prune branch (Alt-Mirror / Alt-Graft not in v0.1.0, directory operations) | 8b / later |
 | M, D, Del, R | Make / delete / rename directory | later |
 | Ctrl-F7 / Ctrl-F8 / Ctrl-F9 | Tag / untag / invert branch | later |
 | Alt-T / Alt-U | Tag / untag by attribute | later |
@@ -109,7 +110,7 @@ this document and that table must stay in sync.
 | `To:` prompt keys | Default on an unsplit screen: the previous destination, else the current directory. Default in a Split Screen: always the opposite side's current directory, or, if that side is in a Branch, Showall or Global File Window, the directory of its current file (1.8, 2.1.2). The text is used exactly as typed (not trimmed; an all-blank line beeps); relative paths are relative to the current directory, a leading `~/` (or `~` alone) is the home directory. An unchanged prefill, Tab or history entry keeps its exact (also non-UTF-8) path; history files store text only. Up/Down/F3 history, Tab / Shift-Tab cycle current directory, previous destination, the opposite side's current directory (Split Screen), directory of the highlighted file | 11b / 13 |
 | Relog during a prompt | A log that finishes while a Copy/Move/Delete/Rename prompt is open cancels the command with "Directory list changed - operation cancelled" (file references could be stale); every confirming step also re-checks the references | 11b |
 | After an operation | The result on the message line, e.g. `3 copied, 1 skipped, 2 failed, 1 conflict - <first error>`; `Aborted:` in front and `, N not done` if Esc stopped it. If the operation fails internally the whole tree is relogged at once. Failed, skipped, conflicting and unprocessed files stay tagged; the highlight stays on its file (its new name after Rename) or on the same row | 11b |
-| Copy/Move "As:" (rename while copying), F4 confirm each file, F5/F6 attributes, F2 force RSH, per-file "File exists" prompt with All/Older/neVer, JFC compare, Rename Src/Tgt, F8 opposite panel, Ctrl-Delete confirm each file, rename preview (F4), F5 previous name, Tab case change, colon pairs `:...:` in masks (Task 9b) | Deferred | later / 9b |
+| Copy/Move "As:" (rename while copying), F4 confirm each file, F5/F6 attributes, F2 force RSH, per-file "File exists" prompt with All/Older/neVer, JFC compare, Rename Src/Tgt, F8 opposite panel, Ctrl-Delete confirm each file, rename preview (F4), F5 previous name, Tab case change, colon pairs `:...:` in masks, sequential numbering | Deferred | later / 9b |
 | Ctrl-V, Alt-V, F7 | View tagged files (Next/Prev/Untag), alternate viewer, Autoview | later |
 | F5 | Archive the highlighted file (2.5): one line `Archive <name> as:` with path and name of the new archive, prefilled with `<current directory>/<name without extension>.zip` (in a Split Screen the opposite side's directory). The type follows the extension: `.zip`, `.tar`, `.tar.gz`/`.tgz`, `.tar.xz`/`.txz`, `.tar.bz2`/`.tbz2`, `.7z`; Tab / Shift-Tab cycle it (ruling: replaces the original "A"/Shift-A archiver keys, which would type into the line). An unknown type or `.rar` beeps with an error in the label; a missing directory ends the command with a message; an existing archive asks "Archive exists: Replace? (Y/N)" (replaced atomically at the end, never appended to). Runs as a background job like Copy (progress, Esc aborts and removes the partial archive); afterwards the archive is listed and the archived files are untagged | 14 |
 | Ctrl-F5 | Archive the tagged files listed in the window (2.6). Default name: the highlighted file's name if it is an archive name, else its name with `.zip`. Names in the archive are relative to the current directory (files of Branch/Showall/Global windows keep their subdirectories, files outside it are stored relative to the tree root). Symbolic links and special files are not stored (they stay tagged), nor are names that cannot be stored; the result message counts the reasons (e.g. `2 archived, 1 skipped (1 symbolic link not stored)`). Replacing an archive keeps its permission bits; packing into a source (also through a link) is refused | 14 |
@@ -198,7 +199,7 @@ Ctrl-Right (word), Ctrl-End or Ctrl-Del (delete to end), Ctrl-Home (delete to
 start), Ctrl-Backspace (clear), Insert (overwrite mode), Up / Down and F3
 (history), Enter (accept), Esc (cancel).
 
-## GUI key translation (Task 11)
+## GUI key translation
 
 `crates/tzw-ui/src/gtk/keymap.rs` maps GDK key events to core keys:
 Numpad-5 with NumLock off (`KP_Begin`) arrives as `KeyCode::Center`; with

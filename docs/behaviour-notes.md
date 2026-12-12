@@ -1,0 +1,113 @@
+# TZreeWin behaviour notes (v0.1.0)
+
+TZreeWin is a clean-room re-implementation of the behaviour of ZTreeWin. The
+manual of the original program is the specification. This file records the
+places where the manual left a gap, where it is ambiguous, or where TZreeWin
+deliberately does something different. It describes behaviour only. It does
+not quote the manual or the original program; everything is paraphrased, and
+manual references are section numbers only. No screenshots or program text of
+the original are used or included.
+
+## 1. Rulings (gaps and deliberate deviations)
+
+| Area | Manual says (paraphrase, section) | TZreeWin does | Why | Risk |
+|---|---|---|---|---|
+| Filter: trailing `*` | The option for a trailing star in a name spec defaults to "no" (options in the filter section, 2.x) | Same default as the original (`A*` is not read as `A*.*`); one constant, `parse_with_options` exists | Spec demands identical behaviour; the original plan hard-wired "yes" | Users may expect `A*` to match more; trivially flippable |
+| Filter: two-digit years | Silent | 70-99 mean 19xx, 00-69 mean 20xx | Needed some rule | Wrong century for odd dates |
+| Showall / Branch / Global (1.2.2) | Showall covers all logged directories; Branch is the current directory plus its descendants | Showall = every logged directory of the tree; Branch = current plus logged descendants; Global = same as Showall in v1 | Manual over the plan's summary | Global and Showall are indistinguishable until several disks exist |
+| Quit (2.2, 2.5) | Q asks for confirmation | Q opens a confirmation, Y or Q confirms, anything else cancels | Identical behaviour wanted | One extra keypress if wrong |
+| Treespec after Enter in a Normal File Window | Not described | Switches to the Directory Window and stays there | Guess | Differs from original if it behaves otherwise |
+| Copy/Move direction of Ctrl and Alt (3.1.x) | Ctrl variants copy flat; Alt variants keep the folder structure | Ctrl = flat, Alt = keep structure (Full/Current/Relative paths) | Manual authority (the plan had them reversed) | Low |
+| Conflict policies (3.1) | Includes a "diff" choice besides yes/no/older/never/rename | `Conflict::Diff` added; plain "Ask" never prompts inside the engine: such files stay tagged and are reported as conflicts | UI prompts per file are not built yet | Per-file prompts missing (see gaps) |
+| Rename-on-conflict naming | Sequence starts at 2 | `name(2).ext` (not `name (1).ext`) | Manual authority | One constant |
+| Move without replace | Move must not clobber a file that appears meanwhile | Atomic `renameat2(RENAME_NOREPLACE)` via a shared helper (new dependency `libc`, Linux/Unix only); hard link plus delete or copy plus delete only as fallback on EINVAL, ENOSYS, EXDEV | Atomic, keeps inode, owner and xattrs, avoids races and the hard-link protection of modern kernels | Unsafe-adjacent syscall code; fallback paths are less atomic |
+| Split screen tags (1.8) | Each side has its own tags; sort order common by default ("Same") | Tags per side, copied when splitting, the other side's lost when unsplitting; sort order shared; spell-search strings shared (manual keeps them per side) | Manual over the plan | Shared spell search differs slightly |
+| Tag storage | n/a | One tag bit per side on each file entry, selected by a tree-wide side marker | Tab is O(1) and tags follow a file through rename | A tag of the other side is lost when a file is overwritten |
+| Archive keys (2.5, 2.6, Alt-F5 text) | F5 archive, Ctrl-F5 archive tagged, Alt-F5 opens an archive as a tree, a non-archive opens in the viewer | F5 / Ctrl-F5 pack, Alt-F5 extracts instead of opening a tree, a non-archive highlighted file opens in the viewer; Ctrl-Shift-F5 extracts tagged archives (TZreeWin extension, Ctrl-Alt-Fn switches the Linux console) | Tree view of archives not built | Different from the original in a visible way |
+| Archive type choice | Archiver is picked with letter keys | Tab / Shift-Tab cycles the type in the name prompt (by extension) | Letters would type into the line | Different keys |
+| Archive formats | Several archivers | zip, tar (gz, xz, bz2), 7z; pure-Rust permissive libraries; no RAR | RAR code is non-free | RAR users cannot use it |
+| Viewer (3.8) | Many modes and editing | Read-only; five display modes per manual; case-insensitive search by default; 8 KiB line cap; searches and indexing run in 8 ms resumable slices; memory-mapped files | Large files must open at once | Long lines are cut; see gaps |
+| Archive listing in the viewer (3.8.7) | Member list is shown | Listing runs on the UI thread with a 2 s deadline, at most 100,000 entries and 16 MiB; names over 4096 bytes or 128 levels refused | Keep the UI responsive and bounded | Large archives show an incomplete listing |
+| Extraction free space | Not specified | Stops with a message before free space falls under max(5 %, 1 GiB) plus one block and one inode per entry, and free inodes under max(5 %, 10,000) | Protect the system disk | Extraction on a nearly empty small file system is refused |
+| TAR hard links, ZIP backslash names | Not specified | Hard link becomes a copy only if its target was written earlier in the run; ZIP names with `\` stay one file name | Safety and simplicity | Windows-made zips are flattened |
+| Key case | Letters in menus are upper case | Shift is authoritative; Caps Lock does not turn `T` into spell search | Prompts get exactly what was typed | Differs on keyboards with odd Shift behaviour |
+| Keypad | Numpad-5 centers | Only `KP_Begin` is Center; `KP_5` types `5` | NumLock semantics | Low |
+| Esc during a log | Not specified | Aborts the background log only in the Directory Window with no prompt open | Avoid cancelling by accident | Low |
+
+## 2. Known gaps and deferred features
+
+- Directory operations: Alt-Copy and Alt-Move of directories, Alt-Graft,
+  Alt-Mirror, and directory delete (task 8b). Files can be copied, moved and
+  deleted tree-wide; directories cannot.
+- Rename extras (task 9b): colon pairs in masks, the quoted old/new
+  find-and-replace string with its option letters in the colon form,
+  sequential numbering. Directory rename is not done. A case-only rename on
+  a case-insensitive file system (vfat) is reported as a conflict.
+- Copy and Move: the "As:" prompt (rename while copying) and per-file
+  "File exists" prompts (All/Older/neVer). Without them an existing target
+  stays tagged and is counted as a conflict.
+- Ctrl-V (view tagged files).
+- Viewer: editing, Gather, hex editing, Charset, auto-scroll, eXecute,
+  Autoview, F4/F5 clipboard copy covers only the current line chunk of very
+  long lines; a file replaced by rename while open is not noticed.
+- Split screen: Shift-F8 swap and statistics panels, Ctrl-F6 merge tags, the
+  "Same/Diff" sort and Tab-swap options.
+- Archives: viewing a member from a listing, archive tree view, RAR (no free
+  library), pre-1970 times, members over 8 GiB, truncated plain TAR files at a
+  member boundary are not detected.
+- Mouse is not supported. Windows-specific functions (drives, ZAAP,
+  shortcuts, printing and similar) are out of scope.
+- A destination-history entry that is not valid UTF-8 is saved as text only
+  and loses its exact bytes after a restart (within a session the exact path
+  is kept).
+- Performance notes: relogging is incremental, but sorting still costs about
+  190 ms per 200,000 files on a rebuild; per-key work in the Directory Window
+  grows with the number of directories.
+
+## 3. Design decisions with safety impact
+
+- No-replace move: `renameat2` with `RENAME_NOREPLACE` (see rulings); a file
+  that appears at the target between check and move is never overwritten.
+- Same-file detection: copy, move and archive packing compare device and
+  inode (also through symbolic links) so a file is never copied onto itself
+  or packed into itself.
+- FIFO and device files are refused as sources instead of blocking the
+  program; symbolic links are copied as links and a copy onto a link of its
+  own chain is guarded.
+- Stale drafts: a prompt is tied to the tree generation and to the file
+  names it was drawn from. When the confirming key is pressed the references
+  are checked again; a relog while a prompt is open cancels the command.
+- Tags are per-entry side bits, so a tag cannot point to the wrong file after
+  an insert or removal.
+- Archive extraction: every file is created relative to an opened directory
+  descriptor (`openat`) with `O_NOFOLLOW` and `O_EXCL` (or the chosen
+  no-replace policy); `..`, absolute names, drive prefixes and over-long
+  names are refused; symbolic links and special files are never created;
+  free-space and inode headroom is checked before and while writing.
+- Viewer SIGBUS handler: files are memory-mapped, so a file truncated by
+  another process would kill the program. A process-wide handler (unsafe
+  code, 256 slots, refuses to open a file when full, reacts only to
+  `BUS_ADRERR`) turns that into a message. Replacing the mapping by a
+  `pread`-based source, which would remove the unsafe code, is deferred.
+
+## 4. Open issues for the all-day test
+
+The GUI has never been checked by a human; all behaviour was verified through
+unit and headless tests only. Please try, in a real window:
+
+- Start with a directory (`cargo run -p tzreewin -- DIR`), log it, navigate
+  with the cursor keys, Left/Right/Tab/Backspace, and the window changes
+  (Enter, B, S, G, Esc). Check that fonts, scaling and redraw look right.
+- Tag with T/U, Ctrl-T/U, Alt-T/U, by filter (`F`), Tags-Only mode.
+- German keyboard: AltGr+ß for backslash (Treespec), `<` `>`, `;`, `|`, dead
+  keys, Caps Lock, NumLock on and off.
+- Tree-wide copy and move with Ctrl and Alt variants, the `To:` prompt, its
+  history and Tab list, conflicts, Esc to abort, delete, rename masks.
+- Pack (F5, Ctrl-F5) and extract (Alt-F5, Ctrl-Shift-F5) with zip, tar.gz,
+  7z; extraction into a nearly full file system.
+- Viewer: open a very large file, all five modes, search (also while
+  searching a huge file), bookmarks, Line mode, archive member list.
+- Split screen: F8, Tab, separate directories, filters and tags, copy to
+  the other side, unsplit.
+- Anything that feels slower than the original on a large tree, and any
+  deviation from the manual; note it here as an issue.

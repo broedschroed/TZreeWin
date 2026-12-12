@@ -1,6 +1,42 @@
 # TZreeWin
 
-TZreeWin is a free, GPL-licensed clone of ZTreeWin for Linux: a dual-pane, tree-based file manager written in Rust with GTK 4.
+TZreeWin ist ein freier Nachbau des Dateimanagers ZTreeWin für Linux: ein
+tastaturgesteuerter, baumbasierter Dateimanager mit Split-Screen, geschrieben
+in Rust mit GTK 4. Er soll sich wie das Original verhalten (das Handbuch ist
+die Spezifikation), ist aber kein Teil davon.
+
+**Status:** Kandidat für v0.1.0. Die Logik ist durch Tests abgedeckt, die
+grafische Oberfläche wurde noch nicht von einem Menschen im Alltag geprüft.
+
+## Bauen und starten
+
+Voraussetzungen: Rust-Toolchain (rustup) und die Systempakete
+`libgtk-4-dev libglib2.0-dev libpango1.0-dev libcairo2-dev`.
+
+```
+cargo run -p tzreewin -- VERZEICHNIS
+cargo build --release -p tzreewin
+cargo test --workspace
+```
+
+## Dokumentation
+
+- `docs/keymap-v1.md`: alle Tasten und ihr Stand.
+- `docs/behaviour-notes.md`: wo das Handbuch Lücken ließ oder TZreeWin
+  bewusst abweicht, bekannte Lücken, Sicherheitsentscheidungen und offene
+  Punkte für den Alltagstest (auf Englisch).
+
+## Lizenz und Herkunft
+
+TZreeWin steht unter der GPL-3.0-or-later (siehe `LICENSE`).
+
+Clean-Room: Entwickelt wurde nach dem Handbuch von ZTreeWin und durch reine
+Black-Box-Beobachtung. Die Hilfedatei `ZTW.HLP` ist nicht Teil des
+Repositorys und darf nicht eingecheckt werden (sie steht in `.gitignore`).
+Es werden weder Text noch Code noch Bildschirmfotos des Originals verwendet.
+
+„ZTreeWin“ ist der Name eines Produkts von ZEDTEK. TZreeWin ist weder mit
+ZEDTEK verbunden noch von ihr unterstützt oder autorisiert.
 
 ## Bekannte Lücken
 
@@ -23,3 +59,24 @@ TZreeWin is a free, GPL-licensed clone of ZTreeWin for Linux: a dual-pane, tree-
   nicht als beschädigt erkannt; Mitglieder über 8 GiB (pax-Größe) werden
   abgelehnt; Mitglieder aus der Liste ansehen und eine Baumansicht eines
   Archivs fehlen noch.
+- Verzeichnisoperationen fehlen: Alt-Copy/Alt-Move von Verzeichnissen,
+  Alt-Graft, Alt-Mirror und das Löschen von Verzeichnissen. Dateien lassen
+  sich baumweit kopieren, verschieben und löschen.
+- Umbenennen: Doppelpunkt-Paare, die `"alt"neu"`-Syntax mit Doppelpunkt-Form
+  und fortlaufende Nummerierung fehlen; Verzeichnisse lassen sich nicht
+  umbenennen.
+- Kopieren/Verschieben: kein „As:“ (Umbenennen beim Kopieren) und keine
+  Rückfrage je Datei bei vorhandenem Ziel; vorhandene Ziele bleiben getaggt
+  und werden als Konflikt gemeldet.
+- Ctrl-V (getaggte Dateien ansehen) fehlt.
+- Viewer: nur lesend. Bearbeiten, Gather, Hex-Editor, Zeichensatzwahl,
+  Auto-Scroll, eXecute und Autoview fehlen.
+- Split Screen: Shift-F8 (Tausch/Statistik), Ctrl-F6 (Tags zusammenführen)
+  und die Optionen Same/Diff und Tab-Tausch fehlen.
+- Archive: Mitglieder aus der Liste ansehen und die Baumansicht fehlen.
+- Die Maus wird nicht unterstützt. Windows-spezifische Funktionen
+  (Laufwerke, ZAAP, Drucken usw.) sind nicht vorgesehen.
+- Zieleingaben, die kein gültiges UTF-8 sind, werden im Verlauf nur als Text
+  gespeichert und verlieren nach einem Neustart ihre exakten Bytes.
+- Der Viewer nutzt Memory-Mapping mit einem process-weiten SIGBUS-Handler
+  (unsafe); eine pread-basierte Alternative ist zurückgestellt.
