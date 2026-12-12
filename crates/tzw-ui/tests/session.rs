@@ -395,7 +395,7 @@ fn progress_of_an_operation_appears_and_esc_cancels_it() {
     wait_idle(&mut s);
     assert!(matches!(s.app().window(), Window::File(_)));
     assert!(
-        message(&s).starts_with("Aborted: 1 deleted"),
+        message(&s).starts_with("Aborted: 1 deleted, 1 not done"),
         "{}",
         message(&s)
     );
@@ -449,19 +449,60 @@ fn start_op_while_logging_is_refused() {
 }
 
 #[test]
-fn a_panicking_runner_gives_the_tree_back() {
-    let (_tmp, mut s) = op_fixture();
+fn a_runner_panicking_midway_leaves_a_consistent_app_and_relogs() {
+    let (tmp, mut s) = op_fixture();
     let started = Arc::new(AtomicBool::new(false));
     let flag = started.clone();
-    let runner: OpRunner = Box::new(move |_tree, _req, _cancel, _progress| {
+    let runner: OpRunner = Box::new(move |tree, _req, _cancel, _progress| {
         flag.store(true, Ordering::SeqCst);
+        // Half an update: one entry gone from the tree (not from disk).
+        let root = tree.root();
+        tree.files_mut(root).remove(0);
         panic!("runner failure (expected by the test)");
     });
     start_blocking_delete(&mut s, &started, runner);
+    wait_for(&mut s, |s| !s.app().is_busy());
+    assert!(message(&s).contains("relog"), "{}", message(&s));
+    for (c, r) in [(100, 30), (80, 24), (40, 10)] {
+        let _ = tzw_ui::render::render(s.app(), c, r);
+    }
     wait_idle(&mut s);
-    assert!(!s.app().is_busy());
+    // The relog put the tree back in step with the disk.
+    assert!(tmp.path().join("a.txt").exists());
     assert_eq!(root_names(&s), vec!["a.txt", "b.txt"]);
-    assert!(message(&s).contains("failed"), "{}", message(&s));
+    assert_eq!(s.app().visible_files().len(), 2);
+    for (c, r) in [(100, 30), (80, 24), (40, 10)] {
+        let _ = tzw_ui::render::render(s.app(), c, r);
+    }
+    assert!(
+        message(&s).contains("failed"),
+        "the failure stays visible after the relog: {}",
+        message(&s)
+    );
+}
+
+#[test]
+fn relog_finishing_during_an_op_prompt_cancels_it_with_a_visible_message() {
+    let (tmp, mut s) = op_fixture();
+    let root = s.app().tree().root();
+    let started = Arc::new(AtomicBool::new(false));
+    // An initial-style log (a cancelled one is still installed).
+    s.start_job_with(root, true, blocking_logger(1, started.clone()));
+    wait_for(&mut s, |_| started.load(Ordering::SeqCst));
+    s.handle_key(Key::char('d'));
+    assert!(s.app().prompt().is_some());
+    // Let the log finish (cancel it; the partial tree is installed).
+    s.request_close();
+    wait_idle(&mut s);
+    assert!(s.app().prompt().is_none());
+    assert!(
+        message(&s).contains("operation cancelled"),
+        "{}",
+        message(&s)
+    );
+    s.handle_key(Key::char('y'));
+    assert!(!s.busy());
+    assert!(tmp.path().join("a.txt").exists());
 }
 
 #[test]

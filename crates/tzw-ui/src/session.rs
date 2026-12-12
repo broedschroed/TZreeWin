@@ -39,7 +39,9 @@
 //! is ever visible and the core operations stay unchanged. The worker sends
 //! progress and finally the tree and the [`OpReport`] back;
 //! [`App::finish_job`] reinstalls the tree, refreshes the lists and shows
-//! the result. A panicking runner still returns the tree (`catch_unwind`).
+//! the result. A panicking runner still returns the tree (`catch_unwind`);
+//! as it may be mid-update, the whole tree is then relogged at once (the
+//! message says so and stays in front of the log result).
 //!
 //! Keys while an operation runs:
 //! - Esc (no prompt open) aborts it: the worker stops before the next
@@ -153,6 +155,8 @@ pub struct Session {
     /// Quit confirmed while an operation runs: quit once it is back.
     quit_after_op: bool,
     quit: bool,
+    /// Shown in front of the next log result (failed operation recovery).
+    log_note: Option<String>,
 }
 
 impl Session {
@@ -163,6 +167,7 @@ impl Session {
             op: None,
             quit_after_op: false,
             quit: false,
+            log_note: None,
         }
     }
 
@@ -366,12 +371,12 @@ impl Session {
                     let cancelled = job.cancel.is_cancelled();
                     self.op = None;
                     self.app.finish_job(tree, &report, cancelled);
-                    if panicked {
-                        self.app.set_message(
-                            "File operation failed (internal error); relog the directory (*) to check the result",
-                        );
-                    }
                     self.quit = self.quit_after_op;
+                    if panicked {
+                        // The tree may have been left mid-update: relog the
+                        // whole tree so it matches the disk again.
+                        self.recover("File operation failed (internal error)");
+                    }
                     return true;
                 }
                 Err(TryRecvError::Empty) => return changed,
@@ -382,25 +387,43 @@ impl Session {
                     self.op = None;
                     self.app
                         .finish_job(Tree::new(root), &OpReport::default(), true);
-                    self.app.set_message("File operation failed; relogging");
                     self.quit = self.quit_after_op;
-                    if !self.quit {
-                        self.start_initial_log();
-                    }
+                    self.recover("File operation failed (worker lost)");
                     return true;
                 }
             }
         }
     }
 
+    /// After a failed operation: relog the whole tree (unless quitting)
+    /// and keep `what` visible in front of the log messages.
+    fn recover(&mut self, what: &str) {
+        if self.quit {
+            self.app.set_message(what);
+            return;
+        }
+        let root = self.app.tree().root();
+        self.log_note = Some(what.to_string());
+        self.start_job_with(root, false, Box::new(default_logger));
+        let status = self.job.as_ref().map(LogJob::status).unwrap_or_default();
+        self.app
+            .set_message(format!("{what}; relogging the tree: {status}"));
+    }
+
     fn finish(&mut self, tree: Tree) {
         let Some(job) = self.job.take() else {
             return;
         };
+        let note = self.log_note.take();
         let cancelled = job.cancel.is_cancelled();
         if cancelled && !job.keep_partial {
             self.app
                 .set_message(format!("Log of {} aborted", job.path.display()));
+            if let Some(n) = note {
+                self.app.set_message(format!(
+                    "{n}; relog aborted - the tree may not match the disk"
+                ));
+            }
             return;
         }
         let root_error = tree
@@ -411,6 +434,12 @@ impl Session {
         let unreadable = tree.errors().len();
         let files = count_files(&tree);
         self.app.install_log(job.dir, tree);
+        // install_log cancels an open file operation prompt; keep its reason.
+        let stale = self
+            .app
+            .message()
+            .filter(|m| m.contains("operation cancelled"))
+            .map(str::to_owned);
         let msg = if let Some(e) = root_error {
             format!("Cannot read {}: {e}", job.path.display())
         } else {
@@ -424,6 +453,13 @@ impl Session {
             }
             m
         };
+        let mut msg = msg;
+        if let Some(n) = note {
+            msg = format!("{n}; relogged: {msg}");
+        }
+        if let Some(st) = stale {
+            msg = format!("{msg} - {st}");
+        }
         self.app.set_message(msg);
     }
 
