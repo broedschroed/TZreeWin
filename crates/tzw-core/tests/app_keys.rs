@@ -583,8 +583,8 @@ fn shift_letter_and_digit_jump_to_next_matching_entry() {
     assert_eq!(dir_name(&app), "z");
     press(&mut app, "S-x");
     assert_eq!(dir_name(&app), "x", "search wraps around");
-    // Upper-case character without explicit Shift counts as shifted.
-    press(&mut app, "Y");
+    // Shift-y as the GUI delivers it: upper-case character plus Shift.
+    press(&mut app, "S-Y");
     assert_eq!(dir_name(&app), "y");
     assert!(press(&mut app, "S-q").contains(&Effect::Beep));
     press(&mut app, "Home Enter S-c");
@@ -892,4 +892,53 @@ fn scope_stats_follow_tags_filter_window_and_directory() {
     assert_eq!(total.files, 3, "branch of x");
     press(&mut app, "Esc C-t");
     check(&app);
+}
+
+// ---------------------------------------------------------------------------
+// Shift is authoritative on letter keys (Caps Lock)
+// ---------------------------------------------------------------------------
+
+#[test]
+fn caps_lock_letter_without_shift_runs_the_plain_command() {
+    let (_t, mut app) = sample();
+    press(&mut app, "Enter");
+    // Caps Lock on: the GUI delivers 'T' without Shift.
+    app.handle_key(Key::char('T'));
+    assert_eq!(tagged(&app), ["a.txt"]);
+    assert_eq!(file_name(&app).as_deref(), Some("b.txt"));
+}
+
+#[test]
+fn prompt_receives_letters_as_typed() {
+    let (_t, mut app) = sample();
+    press(&mut app, "f");
+    typ(&mut app, "README*");
+    app.handle_key(Key::shift(KeyCode::Char('X')));
+    app.handle_key(Key::shift(KeyCode::Char('y')));
+    assert_eq!(app.input().unwrap().1.text, "README*Xy");
+}
+
+#[test]
+fn shift_letter_commands_require_shift() {
+    let (_t, mut app) = sample();
+    // Upper-case without Shift (Caps Lock) is the plain letter: no jump.
+    press(&mut app, "Z");
+    assert_eq!(dir_name(&app), "/");
+    // Caps Lock + Shift delivers the lower-case letter with Shift: a jump.
+    press(&mut app, "S-z");
+    assert_eq!(dir_name(&app), "z");
+}
+
+#[test]
+fn normalized_lowercases_letters_and_keeps_shift() {
+    assert_eq!(Key::char('T').normalized(), Key::char('t'));
+    assert_eq!(
+        Key::shift(KeyCode::Char('T')).normalized(),
+        Key::shift(KeyCode::Char('t'))
+    );
+    assert_eq!(
+        Key::shift(KeyCode::Char('t')).normalized(),
+        Key::shift(KeyCode::Char('t'))
+    );
+    assert_eq!(Key::shift(KeyCode::Char('*')).normalized(), Key::char('*'));
 }

@@ -7,7 +7,12 @@ behaviour is reproduced, not the original text.
 
 Notation: `Ctrl-x`, `Alt-x`, `Shift-x`. Letters are written in upper case as
 in the manual's menus but mean the plain (unshifted) key; `Shift-A..Z` means
-the shifted letter. Status column:
+the shifted letter. Shift is authoritative on letters: a key event carries
+the character as typed (case preserved, so prompts get exactly what was
+typed, Caps Lock included) plus the Shift flag; the command table compares
+letters case-insensitively and only the Shift flag selects `Shift-A..Z`
+commands. With Caps Lock on, `T` still tags and `Shift-T` still spell-jumps.
+Status column:
 
 - **6** implemented in Task 6 (this table's first version)
 - **8**, **9**, **12**, **13**, **14** planned for that task

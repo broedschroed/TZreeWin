@@ -4,11 +4,15 @@
 //! Quick Command Table in section 4). `docs/keymap-v1.md` documents the same
 //! table for humans; keep both in sync.
 //!
-//! Letter convention: a plain letter is `KeyCode::Char` with the lower-case
-//! character; Shift+letter may arrive either as the upper-case character or
-//! with `mods.shift` set, both mean the shifted letter. With Ctrl or Alt the
-//! case of a letter is ignored. For non-letter characters (`|`, `\`, `"`,
-//! digits, ...) Shift is ignored, since it is part of how they are typed.
+//! Letter convention: `KeyCode::Char` carries the character exactly as typed
+//! (case preserved, so prompts insert it unchanged, Caps Lock included), and
+//! `mods.shift` alone says whether Shift was held. For the command table
+//! ([`Key::normalized`]) letters are lower-cased and Shift is NOT inferred
+//! from the case: with Caps Lock on, `T` without Shift is the plain `t`
+//! command; Shift-t arrives as `Char('T')` with Shift and Caps+Shift-t as
+//! `Char('t')` with Shift, both are Shift-T. For non-letter characters
+//! (`|`, `\`, `"`, digits, ...) Shift is ignored, since it is part of how
+//! they are typed.
 
 use crate::view::WindowKind;
 
@@ -101,12 +105,7 @@ impl Key {
         let mut k = self;
         if let KeyCode::Char(c) = k.code {
             if c.is_alphabetic() {
-                if k.mods.ctrl || k.mods.alt {
-                    k.code = KeyCode::Char(lower(c));
-                } else {
-                    k.mods.shift |= c.is_uppercase();
-                    k.code = KeyCode::Char(lower(c));
-                }
+                k.code = KeyCode::Char(lower(c));
             } else {
                 k.mods.shift = false;
             }
