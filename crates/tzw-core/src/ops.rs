@@ -342,8 +342,9 @@ pub fn run(
 /// The plan is validated first; if that fails nothing is done and the
 /// error is reported in `failed` under the destination path. `cancel` is
 /// checked before each file: files already handled stay handled, the rest
-/// keep their tags. `progress` is called after each file. The tree is
-/// updated as files finish: moved/deleted entries are removed, copied
+/// keep their tags. `progress` is called after each file. When the run
+/// ends (also when cancelled) the tree reflects every handled file, applied
+/// in one pass per directory: moved/deleted entries are removed, copied
 /// sources are untagged, and destination entries are added or replaced
 /// when the destination directory (or its nearest existing ancestor, for
 /// newly created directories) is part of the tree.
@@ -385,6 +386,8 @@ pub fn run_with(
     // earlier target replaced the entry.
     let mut open: HashSet<(DirId, OsString)> =
         items.iter().map(|it| (it.dir, it.name.clone())).collect();
+    // File list changes, applied once per directory after the loop.
+    let mut batch = Batch::default();
     for (i, it) in items.iter().enumerate() {
         if cancel.is_cancelled() {
             break;
@@ -421,12 +424,12 @@ pub fn run_with(
                     }
                 }
                 if plan.kind == OpKind::Copy {
-                    untag_entry(tree, it.dir, &it.name);
+                    batch.untag(tree, it.dir, &it.name);
                 } else {
-                    remove_entry(tree, it.dir, &it.name);
+                    batch.remove(tree, it.dir, &it.name);
                 }
                 if let Some(d) = dest {
-                    add_dest_entry(tree, &d, &open);
+                    batch.add_dest(tree, &d, &open);
                     written.insert(d);
                 }
             }
@@ -438,7 +441,7 @@ pub fn run_with(
             Outcome::Failed(e, dest) => {
                 report.failed.push((it.src.clone(), e));
                 if let Some(d) = dest {
-                    add_dest_entry(tree, &d, &open);
+                    batch.add_dest(tree, &d, &open);
                     written.insert(d);
                 }
             }
@@ -449,6 +452,7 @@ pub fn run_with(
             path: it.src.clone(),
         });
     }
+    batch.apply(tree);
     report
 }
 
@@ -942,9 +946,101 @@ pub(crate) fn untag_entry(tree: &mut Tree, dir: DirId, name: &OsStr) {
     }
 }
 
-fn remove_entry(tree: &mut Tree, dir: DirId, name: &OsStr) {
-    if let Some(i) = entry_pos(tree, dir, name) {
-        tree.files_mut(dir).remove(i);
+/// The file list changes of one [`run_with`], collected per directory and
+/// name and applied in one pass per directory at the end ([`Batch::apply`]):
+/// updating the sorted lists file by file costs O(files) per file, i.e.
+/// quadratic time for a directory with many files. Each change sees the
+/// state left by the earlier ones, exactly as immediate updates would.
+#[derive(Default)]
+struct Batch {
+    dirs: HashMap<DirId, BatchDir>,
+}
+
+/// Changes of one directory.
+#[derive(Default)]
+struct BatchDir {
+    /// Position of each name in the directory's file list before the run
+    /// (built on the first change).
+    index: HashMap<OsString, usize>,
+    /// New state of every touched name: `None` = removed.
+    changed: HashMap<OsString, Option<FileEntry>>,
+}
+
+impl Batch {
+    /// The current state of entry `name` of `dir` (with the changes so far).
+    fn current(&mut self, tree: &Tree, dir: DirId, name: &OsStr) -> &mut Option<FileEntry> {
+        let d = self.dirs.entry(dir).or_insert_with(|| BatchDir {
+            index: tree
+                .files(dir)
+                .iter()
+                .enumerate()
+                .map(|(i, f)| (f.name.clone(), i))
+                .collect(),
+            changed: HashMap::new(),
+        });
+        let index = &d.index;
+        d.changed
+            .entry(name.to_owned())
+            .or_insert_with(|| index.get(name).map(|&i| tree.files(dir)[i].clone()))
+    }
+
+    /// Like [`untag_entry`].
+    fn untag(&mut self, tree: &Tree, dir: DirId, name: &OsStr) {
+        let side = tree.tag_side();
+        if let Some(e) = self.current(tree, dir, name) {
+            e.set_tagged_on(side, false);
+        }
+    }
+
+    /// Removes the entry `name` of `dir`.
+    fn remove(&mut self, tree: &Tree, dir: DirId, name: &OsStr) {
+        *self.current(tree, dir, name) = None;
+    }
+
+    /// Like [`add_dest_entry`]; directories are added to the tree at once.
+    fn add_dest(&mut self, tree: &mut Tree, path: &Path, open: &HashSet<(DirId, OsString)>) {
+        let (Some(parent), Some(name)) = (path.parent(), path.file_name()) else {
+            return;
+        };
+        let Some(dir) = locate_dir(tree, parent) else {
+            return;
+        };
+        let Ok(meta) = fs::symlink_metadata(path) else {
+            return;
+        };
+        let mut entry = dest_entry(name, &meta);
+        let pending = open.contains(&(dir, name.to_owned()));
+        let side = tree.tag_side();
+        let cur = self.current(tree, dir, name);
+        if let Some(old) = cur.as_ref() {
+            entry.set_tagged_on(side, pending && old.tagged_on(side));
+        }
+        *cur = Some(entry);
+    }
+
+    /// Applies all changes: per directory one filter pass, the new entries
+    /// appended and one sort (the list is sorted by name again).
+    fn apply(self, tree: &mut Tree) {
+        for (dir, d) in self.dirs {
+            let files = tree.files_mut(dir);
+            let mut out: Vec<FileEntry> = std::mem::take(files)
+                .into_iter()
+                .filter(|f| !d.changed.contains_key(&f.name))
+                .collect();
+            out.extend(d.changed.into_values().flatten());
+            out.sort_by(|a, b| a.name.cmp(&b.name));
+            *files = out;
+        }
+    }
+}
+
+fn dest_entry(name: &OsStr, meta: &Metadata) -> FileEntry {
+    FileEntry {
+        name: name.to_owned(),
+        size: meta.len(),
+        mtime: meta.modified().unwrap_or(SystemTime::UNIX_EPOCH),
+        mode: meta.mode(),
+        tags: 0,
     }
 }
 
@@ -961,13 +1057,7 @@ pub(crate) fn add_dest_entry(tree: &mut Tree, path: &Path, open: &HashSet<(DirId
     let Ok(meta) = fs::symlink_metadata(path) else {
         return;
     };
-    let mut entry = FileEntry {
-        name: name.to_owned(),
-        size: meta.len(),
-        mtime: meta.modified().unwrap_or(SystemTime::UNIX_EPOCH),
-        mode: meta.mode(),
-        tags: 0,
-    };
+    let mut entry = dest_entry(name, &meta);
     let pending = open.contains(&(dir, name.to_owned()));
     let side = tree.tag_side();
     let files = tree.files_mut(dir);

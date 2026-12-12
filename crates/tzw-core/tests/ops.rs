@@ -1491,3 +1491,62 @@ fn copies_drop_setuid_and_setgid_bits() {
         .mode();
     assert_eq!(mode & 0o7777, 0o755);
 }
+
+// --- Final review F2: tree updates stay linear in files per directory ----
+
+fn many_files(n: usize) -> (tempfile::TempDir, PathBuf, PathBuf) {
+    let base = if Path::new("/dev/shm").is_dir() {
+        tempfile::tempdir_in("/dev/shm").unwrap()
+    } else {
+        tempfile::tempdir().unwrap()
+    };
+    let src = base.path().join("src");
+    let dst = base.path().join("src/dst");
+    fs::create_dir_all(&dst).unwrap();
+    for i in 0..n {
+        fs::write(src.join(format!("f{i:06}")), "").unwrap();
+    }
+    (base, src, dst)
+}
+
+#[test]
+fn deleting_and_moving_many_files_of_one_directory_is_fast() {
+    const N: usize = 50_000;
+    // Delete.
+    let (_b, src, _) = many_files(N);
+    let mut tree = logged(&src);
+    let root = tree.root();
+    let items: Vec<FileRef> = (0..N).rev().map(|idx| FileRef { dir: root, idx }).collect();
+    let p = plan(OpKind::Delete, items, &src, Conflict::Ask);
+    let t = std::time::Instant::now();
+    let r = go(&mut tree, &p);
+    let took = t.elapsed();
+    assert_eq!((r.done, r.failed.len()), (N, 0));
+    assert!(tree.files(root).is_empty());
+    eprintln!("Delete of {N} files: {took:?}");
+    assert!(
+        took < Duration::from_secs(5),
+        "Delete of {N} files took {took:?}"
+    );
+
+    // Move into a logged subdirectory: removals and sorted inserts.
+    let (_b, src, dst) = many_files(N);
+    let mut tree = logged(&src);
+    let root = tree.root();
+    let items: Vec<FileRef> = (0..N).rev().map(|idx| FileRef { dir: root, idx }).collect();
+    let p = plan(OpKind::Move, items, &dst, Conflict::Ask);
+    let t = std::time::Instant::now();
+    let r = go(&mut tree, &p);
+    let took = t.elapsed();
+    assert_eq!((r.done, r.failed.len()), (N, 0));
+    assert!(tree.files(root).is_empty());
+    let sub = dir(&tree, "dst");
+    let names: Vec<_> = tree.files(sub).iter().map(|f| f.name.clone()).collect();
+    assert_eq!(names.len(), N);
+    assert!(names.windows(2).all(|w| w[0] < w[1]), "not sorted");
+    eprintln!("Move of {N} files: {took:?}");
+    assert!(
+        took < Duration::from_secs(5),
+        "Move of {N} files took {took:?}"
+    );
+}
