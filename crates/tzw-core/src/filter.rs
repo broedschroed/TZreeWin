@@ -12,12 +12,17 @@
 use crate::tree::FileEntry;
 use std::time::SystemTime;
 
-/// Original option "Treat trailing '*' & no '.' as '*.*'". The original
-/// defaults to "No"; this implementation hard-wires "Yes" (project decision):
-/// a spec without a period that ends in `*` gets `.*` appended, so `abc*`
-/// matches `abc` and `abc.txt`. With `false`, `abc*` would only match files
-/// without extension.
-const TRAILING_STAR_IS_STAR_DOT_STAR: bool = true;
+/// Original option I "Treat trailing '*' & no '.' as '*.*'". The original
+/// default is "No" (manual, configuration options), which is used here: `abc*`
+/// only matches files without extension. With `true` a spec without a period
+/// that ends in `*` gets `.*` appended, so `abc*` also matches `abc.txt`.
+/// Available through [`Filter::parse_with_options`].
+const TRAILING_STAR_IS_STAR_DOT_STAR: bool = false;
+
+// Original option J '"<" & ">" include specified date/size' defaults to "No":
+// `<` and `>` are strict (implemented by the relation sets in `Rel`).
+// Original option K 'Trailing ? matches one character' defaults to "Or less":
+// a trailing run of `?` matches zero or one character each (`finish_section`).
 
 /// Two-digit years: the manual gives no pivot, so 70-99 -> 1970-1999 and
 /// 00-69 -> 2000-2069.
@@ -52,7 +57,17 @@ pub struct Filter {
 impl Filter {
     /// Parses a filter string. `today` resolves `TODAY` and `TODAY-n`.
     pub fn parse(s: &str, today: Date) -> Result<Filter, FilterError> {
-        parse_filter(s, today)
+        parse_filter(s, today, TRAILING_STAR_IS_STAR_DOT_STAR)
+    }
+
+    /// Like [`Filter::parse`] with option I ("Treat trailing '*' & no '.' as
+    /// '*.*'") chosen explicitly.
+    pub fn parse_with_options(
+        s: &str,
+        today: Date,
+        trailing_star_is_star_dot_star: bool,
+    ) -> Result<Filter, FilterError> {
+        parse_filter(s, today, trailing_star_is_star_dot_star)
     }
 
     /// The default filter `*.*`.
@@ -220,7 +235,7 @@ fn parse_date(s: &str) -> Result<Date, FilterError> {
 //   abc.          name `abc`, ext empty             only period at the end: no extension
 //   a.b.          name `a`, ext `b`                 trailing period ignored if not the only one
 //   .bashrc       name `.bashrc`, ext empty         leading period is an ordinary character
-//   abc*          name `abc*`, ext `*`              trailing '*' and no '.' (option above)
+//   abc*          name `abc*`, ext empty            option I off (default); on: ext `*`
 //   *.htm*        name `*`, ext `htm*`              period is the extension period
 //   ab???         `?` run at section end: 0..n      "exact number or fewer"
 //   ???           only `?`: 1..n characters         "fewer, not including zero"
@@ -319,7 +334,7 @@ fn dots_to_lits(toks: &mut [Tok]) {
     }
 }
 
-fn compile_name_spec(spec: &str) -> Result<NameSpec, FilterError> {
+fn compile_name_spec(spec: &str, trailing_star: bool) -> Result<NameSpec, FilterError> {
     let mut toks = tokenize(spec);
     if toks
         .windows(2)
@@ -339,9 +354,7 @@ fn compile_name_spec(spec: &str) -> Result<NameSpec, FilterError> {
             toks.pop(); // the separating period
             (toks, ext)
         }
-        None if TRAILING_STAR_IS_STAR_DOT_STAR && toks.last() == Some(&Tok::Star) => {
-            (toks, vec![Tok::Star])
-        }
+        None if trailing_star && toks.last() == Some(&Tok::Star) => (toks, vec![Tok::Star]),
         None => (toks, Vec::new()),
     };
     dots_to_lits(&mut name);
@@ -644,7 +657,7 @@ fn split_label(s: &str) -> (Option<String>, &str) {
     (Some(label.to_string()), rest)
 }
 
-fn parse_filter(s: &str, today: Date) -> Result<Filter, FilterError> {
+fn parse_filter(s: &str, today: Date, trailing_star: bool) -> Result<Filter, FilterError> {
     let (label, body) = split_label(s);
     let mut names = NameSet::default();
     let mut by_kind: [Vec<NumSpec>; NUM_KINDS] = Default::default();
@@ -657,7 +670,7 @@ fn parse_filter(s: &str, today: Date) -> Result<Filter, FilterError> {
             let (kind, n) = parse_num_spec(&sp.text, sp.neg, today)?;
             by_kind[kind as usize].push(n);
         } else {
-            let spec = compile_name_spec(&sp.text)?;
+            let spec = compile_name_spec(&sp.text, trailing_star)?;
             if sp.neg {
                 names.neg.push(spec);
             } else {

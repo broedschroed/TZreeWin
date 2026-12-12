@@ -119,13 +119,32 @@ fn star_in_name_part_spans_with_and_without_extension() {
 #[test]
 fn star_does_not_span_the_extension_period() {
     check("a*.txt", &["a.txt", "abc.txt"], &["a.b.c", "abc.doc"]);
-    check("a*", &["a.b.c", "abc"], &["b"]);
+    check("a*", &["abc", "a"], &["a.b.c", "b"]);
 }
 
 #[test]
-fn trailing_star_without_period_is_star_dot_star() {
-    check("abc*", &["abc", "abcd", "abc.txt", "abcd.txt"], &["ab"]);
-    check("*", &["a", "a.b", ".hidden"], &[]);
+fn trailing_star_without_period_does_not_span_extension_by_default() {
+    // Original default of option I is "No".
+    check("abc*", &["abc", "abcd"], &["abc.txt", "abcd.txt", "ab"]);
+    check("*", &["a", ".hidden"], &["a.b"]);
+}
+
+#[test]
+fn trailing_star_without_period_is_star_dot_star_when_option_on() {
+    let fl = Filter::parse_with_options("abc*", TODAY, true).unwrap();
+    for n in ["abc", "abcd", "abc.txt", "abcd.txt"] {
+        assert!(fl.matches(&entry(n)), "{n}");
+    }
+    assert!(!fl.matches(&entry("ab")));
+    let all = Filter::parse_with_options("*", TODAY, true).unwrap();
+    assert!(all.matches(&entry("a.b")) && all.is_default());
+}
+
+#[test]
+fn less_and_greater_are_strict_by_default() {
+    // Original default of option J is "No".
+    assert!(!f(">s5").matches(&sized(5)));
+    assert!(!f("<s5").matches(&sized(5)));
 }
 
 #[test]
@@ -142,7 +161,8 @@ fn trailing_period_after_another_period_is_ignored() {
 #[test]
 fn leading_period_belongs_to_name_part() {
     check(".bashrc", &[".bashrc", ".BASHRC"], &["bashrc", "x.bashrc"]);
-    check(".*", &[".bashrc", ".a.b"], &["a.b"]);
+    check(".*", &[".bashrc", ".a"], &["a.b", ".a.b"]);
+    check(".*.*", &[".bashrc", ".a.b"], &["a.b"]);
 }
 
 #[test]
@@ -229,7 +249,7 @@ fn invalid_utf8_names_do_not_panic() {
     );
     assert!(f("*.txt").matches(&e));
     assert!(!f("*.doc").matches(&e));
-    assert!(f("*").matches(&e));
+    assert!(f("*.*").matches(&e));
     assert!(f(">l3").matches(&e));
 }
 
@@ -251,7 +271,7 @@ fn label_is_extracted() {
 fn all_and_default() {
     assert!(Filter::all().is_default());
     assert!(Filter::all().matches(&entry("whatever")));
-    assert!(f("*").is_default());
+    assert!(!f("*").is_default());
     assert!(!f("*.txt").is_default());
     assert!(!f("*.*,-*.gif").is_default());
     assert!(!f("*.*,>s5").is_default());
