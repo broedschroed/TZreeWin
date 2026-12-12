@@ -89,10 +89,12 @@ fn resolve_dir(dir: &Path) -> Result<PathBuf, String> {
     }
 }
 
-/// `--font` if given, else a non-blank `TZREEWIN_FONT`, else the default.
+/// A non-blank `--font`, else a non-blank `TZREEWIN_FONT`, else the
+/// default.
 fn choose_font(flag: Option<String>, env: Option<String>) -> String {
-    flag.or(env)
-        .filter(|f| !f.trim().is_empty())
+    let given = |f: &String| !f.trim().is_empty();
+    flag.filter(given)
+        .or(env.filter(given))
         .unwrap_or_else(|| tzw_ui::gtk::DEFAULT_FONT.to_string())
 }
 
@@ -202,5 +204,8 @@ mod tests {
             "Flag 11"
         );
         assert_eq!(choose_font(None, Some("  ".into())), "Monospace 12");
+        // A blank --font= does not hide the environment.
+        assert_eq!(choose_font(Some("".into()), Some("Env 9".into())), "Env 9");
+        assert_eq!(choose_font(Some(" ".into()), None), "Monospace 12");
     }
 }

@@ -14,6 +14,11 @@ fn tr(k: G, m: M) -> Option<Key> {
     translate_key(k.into_glib(), m.bits())
 }
 
+/// X11 Mod2: NumLock on (GTK 4 does not name it).
+const NUMLOCK: u32 = 1 << 4;
+/// X11 Mod5: AltGr (ISO_Level3_Shift).
+const ALTGR: u32 = 1 << 7;
+
 fn mods(ctrl: bool, alt: bool, shift: bool) -> Mods {
     Mods { ctrl, alt, shift }
 }
@@ -88,12 +93,17 @@ fn ctrl_arrows_and_keypad_arrows() {
 }
 
 #[test]
-fn numpad_5_centers() {
+fn numpad_5_centers_only_with_numlock_off() {
+    // NumLock off: Numpad-5 is KP_Begin, the center command.
     assert_eq!(
         tr(G::KP_Begin, M::empty()),
         Some(Key::plain(KeyCode::Center))
     );
-    assert_eq!(tr(G::KP_5, M::empty()), Some(Key::plain(KeyCode::Center)));
+    // NumLock on: KP_5 types the digit.
+    assert_eq!(
+        translate_key(G::KP_5.into_glib(), NUMLOCK),
+        Some(Key::char('5'))
+    );
 }
 
 #[test]
@@ -141,12 +151,21 @@ fn letters_keep_case_and_shift_flag() {
 }
 
 #[test]
-fn caps_lock_does_not_turn_commands_into_shift_letters() {
-    // Caps Lock alone: GDK reports 'T' with the Lock bit; a plain letter.
-    assert_eq!(tr(G::T, M::LOCK_MASK), Some(Key::char('t')));
+fn caps_lock_keeps_the_typed_case_and_shift_flag() {
+    // Caps Lock alone: GDK reports 'T' with the Lock bit, no Shift.
+    let caps_t = tr(G::T, M::LOCK_MASK).unwrap();
+    assert_eq!(caps_t, Key::char('T'));
+    assert_eq!(caps_t.normalized(), Key::char('t'), "plain t command");
+    // Caps Lock + Shift: GDK reports 't' with Shift.
+    let caps_shift_t = tr(G::t, M::LOCK_MASK | M::SHIFT_MASK).unwrap();
+    assert_eq!(caps_shift_t, Key::shift(KeyCode::Char('t')));
+    assert_eq!(caps_shift_t.normalized(), Key::shift(KeyCode::Char('t')));
+    // Caps Lock with Ctrl: still Ctrl-t.
     assert_eq!(
-        tr(G::T, M::LOCK_MASK | M::SHIFT_MASK),
-        Some(Key::shift(KeyCode::Char('T')))
+        tr(G::T, M::LOCK_MASK | M::CONTROL_MASK)
+            .unwrap()
+            .normalized(),
+        Key::ctrl(KeyCode::Char('t'))
     );
 }
 
@@ -194,13 +213,31 @@ fn modifier_only_presses_are_ignored() {
 }
 
 #[test]
-fn dead_keys_are_ignored() {
+fn common_dead_keys_type_their_spacing_character() {
+    let cases = [
+        (G::dead_circumflex, '^'),
+        (G::dead_grave, '`'),
+        (G::dead_acute, '´'),
+        (G::dead_tilde, '~'),
+        (G::dead_diaeresis, '¨'),
+    ];
+    for (k, c) in cases {
+        assert_eq!(tr(k, M::empty()), Some(Key::char(c)), "{k:?}");
+    }
+    // German layout: Shift + the acute dead key gives dead_grave.
+    assert_eq!(
+        tr(G::dead_grave, M::SHIFT_MASK).unwrap().normalized(),
+        Key::char('`')
+    );
+}
+
+#[test]
+fn other_dead_keys_are_ignored() {
     for k in [
-        G::dead_acute,
-        G::dead_grave,
-        G::dead_circumflex,
-        G::dead_diaeresis,
-        G::dead_tilde,
+        G::dead_cedilla,
+        G::dead_ogonek,
+        G::dead_caron,
+        G::dead_abovedot,
     ] {
         assert_eq!(tr(k, M::empty()), None, "{k:?}");
     }
@@ -211,4 +248,70 @@ fn unknown_key_values_are_ignored() {
     assert_eq!(tr(G::F13, M::empty()), None);
     assert_eq!(translate_key(0, 0), None);
     assert_eq!(tr(G::VoidSymbol, M::empty()), None);
+}
+
+#[test]
+fn super_and_hyper_chords_are_dropped() {
+    assert_eq!(tr(G::t, M::SUPER_MASK), None);
+    assert_eq!(tr(G::F7, M::HYPER_MASK), None);
+    assert_eq!(tr(G::Left, M::SUPER_MASK | M::CONTROL_MASK), None);
+    // X11 sometimes reports Meta together with Alt: still Alt.
+    assert_eq!(
+        tr(G::s, M::ALT_MASK | M::META_MASK),
+        Some(Key::alt(KeyCode::Char('s')))
+    );
+}
+
+#[test]
+fn numpad_with_numlock_on_types_characters() {
+    let nl = |k: G, extra: u32| translate_key(k.into_glib(), NUMLOCK | extra);
+    assert_eq!(nl(G::KP_1, 0), Some(Key::char('1')));
+    assert_eq!(nl(G::KP_Add, 0), Some(Key::char('+')));
+    assert_eq!(nl(G::KP_Multiply, 0), Some(Key::char('*')));
+    assert_eq!(nl(G::KP_Separator, 0), Some(Key::char(',')));
+    assert_eq!(nl(G::KP_Decimal, 0), Some(Key::char('.')));
+    assert_eq!(nl(G::KP_Enter, 0), Some(Key::plain(KeyCode::Enter)));
+}
+
+#[test]
+fn numlock_does_not_break_ctrl_and_alt() {
+    let nl = |k: G, m: M| translate_key(k.into_glib(), NUMLOCK | m.bits());
+    assert_eq!(nl(G::Left, M::CONTROL_MASK), Some(Key::ctrl(KeyCode::Left)));
+    assert_eq!(nl(G::F7, M::CONTROL_MASK), Some(Key::ctrl(KeyCode::F(7))));
+    assert_eq!(
+        nl(G::t, M::CONTROL_MASK),
+        Some(Key::ctrl(KeyCode::Char('t')))
+    );
+    assert_eq!(nl(G::_3, M::ALT_MASK), Some(Key::alt(KeyCode::Char('3'))));
+    assert_eq!(nl(G::F10, M::ALT_MASK), Some(Key::alt(KeyCode::F(10))));
+    assert_eq!(
+        nl(G::ISO_Left_Tab, M::SHIFT_MASK),
+        Some(Key::shift(KeyCode::Tab))
+    );
+}
+
+#[test]
+fn german_layout_symbols_arrive_as_typed() {
+    let shift = M::SHIFT_MASK.bits();
+    // (key value, state as GDK reports it on a German keyboard, char)
+    let cases = [
+        (G::slash, shift, '/'),       // Shift-7
+        (G::question, shift, '?'),    // Shift-ß
+        (G::semicolon, shift, ';'),   // Shift-,
+        (G::greater, shift, '>'),     // Shift-<
+        (G::less, 0, '<'),            // <
+        (G::bar, ALTGR, '|'),         // AltGr-<
+        (G::backslash, ALTGR, '\\'),  // AltGr-ß
+        (G::asterisk, shift, '*'),    // Shift-+
+        (G::plus, 0, '+'),            // +
+        (G::numbersign, 0, '#'),      // #
+        (G::apostrophe, shift, '\''), // Shift-#
+        (G::quotedbl, shift, '"'),    // Shift-2
+    ];
+    for (k, state, c) in cases {
+        let key = translate_key(k.into_glib(), state).unwrap();
+        assert_eq!(key.code, KeyCode::Char(c), "{k:?}");
+        assert!(!key.mods.alt && !key.mods.ctrl, "{k:?}");
+        assert_eq!(key.normalized(), Key::char(c), "{k:?}");
+    }
 }

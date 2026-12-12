@@ -13,8 +13,10 @@
 //!
 //! While a job runs, keys go to the App and work on the old tree (moving,
 //! tagging, filtering, opening file windows). Exceptions:
-//! - Esc cancels the job (via its [`CancelToken`]) unless a prompt or menu
-//!   is open, in which case the prompt gets it first;
+//! - Esc cancels the job (via its [`CancelToken`]) only in the Directory
+//!   Window with no prompt, menu or dialog open, i.e. where Esc would
+//!   otherwise do nothing; in every other state (file windows, prompts,
+//!   menus) the key goes to the App as usual;
 //! - a second log request ([`Effect::StartLog`]) is refused with a message;
 //! - quitting cancels the job; the worker stops at its next check and is
 //!   not waited for.
@@ -30,7 +32,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use tzw_core::app::{App, Effect};
-use tzw_core::keys::{Key, KeyCode};
+use tzw_core::keys::{Key, KeyCode, Window};
 use tzw_core::tree::{log_dir, CancelToken, DirId, LogOptions, Tree};
 
 /// Logs a directory into a new tree: `(path, cancel, progress)`. The
@@ -215,7 +217,8 @@ impl Session {
     /// out: [`Effect::Redraw`], [`Effect::Beep`] and [`Effect::Quit`].
     pub fn handle_key(&mut self, k: Key) -> Vec<Effect> {
         let plain_esc = k.code == KeyCode::Esc && !k.mods.ctrl && !k.mods.alt && !k.mods.shift;
-        if plain_esc && self.app.prompt().is_none() {
+        let esc_is_free = *self.app.window() == Window::Dir && self.app.prompt().is_none();
+        if plain_esc && esc_is_free {
             if let Some(job) = &self.job {
                 job.cancel.cancel();
                 let status = job.status();

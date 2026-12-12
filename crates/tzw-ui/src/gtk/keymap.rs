@@ -10,18 +10,22 @@
 //! | `Return` `KP_Enter` `ISO_Enter`        | `Enter`                     |
 //! | `Tab` `KP_Tab`; `ISO_Left_Tab`         | `Tab`; `Tab` with Shift     |
 //! | `Escape` `BackSpace` `Delete` `Insert` (+ `KP_`) | same              |
-//! | `KP_Begin` `KP_5` (Numpad-5)           | `Center`                    |
+//! | `KP_Begin` (Numpad-5, NumLock off)     | `Center`                    |
+//! | `dead_circumflex` `dead_grave` `dead_acute` `dead_tilde` `dead_diaeresis` | `^` `` ` `` `´` `~` `¨` |
 //! | anything with a printable Unicode char | `Char(c)`                   |
-//! | modifiers, dead keys, unknown          | `None`                      |
+//! | modifiers, other dead keys, unknown    | `None`                      |
 //!
 //! Modifiers: Control = ctrl, Alt (GTK's `ALT_MASK`, X11 Mod1) = alt,
-//! Shift = shift. AltGr (ISO_Level3_Shift, X11 Mod5) is not Alt: the layout
-//! already produced the character (`\`, `[`, `@` on German keyboards), so it
-//! arrives as that plain character. Letters keep the case GDK reports and
-//! the Shift flag (see `tzw_core::keys` for how the key table reads them);
-//! Caps Lock without Shift gives the lower-case letter, so commands such as
-//! `T` (tag) keep working with Caps Lock on. Other Numpad keys with NumLock
-//! on arrive as their characters (`KP_1` gives `'1'`).
+//! Shift = shift. Any key with Super or Hyper held gives `None` (desktop
+//! shortcuts); Meta is ignored, since X11 may report it together with Alt.
+//! AltGr (ISO_Level3_Shift, X11 Mod5) is not Alt: the layout already
+//! produced the character (`\`, `[`, `@` on German keyboards), so it arrives
+//! as that plain character. NumLock (Mod2) is ignored; with NumLock on the
+//! Numpad keys arrive as their characters (`KP_5` gives `'5'`, `KP_Add`
+//! `'+'`). Letters keep the case GDK reports, which already reflects Caps
+//! Lock, and the Shift flag says whether Shift was held (see
+//! `tzw_core::keys`: Shift is authoritative, so Caps Lock `T` is the plain
+//! `t` command but types `T` into prompts).
 
 use gtk4::gdk::{Key as G, ModifierType as M};
 use gtk4::glib::translate::IntoGlib;
@@ -40,13 +44,20 @@ pub fn translate_key(keyval: u32, state: u32) -> Option<Key> {
 /// [`translate_key`] on typed GDK values (as the key controller passes
 /// them).
 pub fn translate(key: G, state: M) -> Option<Key> {
+    // Super/Hyper chords belong to the desktop, not to TZreeWin. (Not Meta:
+    // X11 may report Meta together with Alt.)
+    if state.intersects(M::SUPER_MASK | M::HYPER_MASK) {
+        return None;
+    }
     let mut mods = Mods {
         ctrl: state.contains(M::CONTROL_MASK),
         alt: state.contains(M::ALT_MASK),
         shift: state.contains(M::SHIFT_MASK),
     };
-    let raw = key.into_glib();
-    if is_dead_key(raw) {
+    if let Some(c) = dead_key_char(key) {
+        return Some(Key::new(KeyCode::Char(c), mods));
+    }
+    if is_dead_key(key.into_glib()) {
         return None;
     }
     if key == G::ISO_Left_Tab {
@@ -54,15 +65,24 @@ pub fn translate(key: G, state: M) -> Option<Key> {
         return Some(Key::new(KeyCode::Tab, mods));
     }
     let code = special(key).or_else(|| {
-        let c = key.to_unicode().filter(|c| !c.is_control())?;
-        let lock = state.contains(M::LOCK_MASK);
-        Some(KeyCode::Char(if lock && !mods.shift && c.is_uppercase() {
-            c.to_lowercase().next().unwrap_or(c)
-        } else {
-            c
-        }))
+        key.to_unicode()
+            .filter(|c| !c.is_control())
+            .map(KeyCode::Char)
     })?;
     Some(Key::new(code, mods))
+}
+
+/// Dead keys that type their spacing character (no compose support; on a
+/// German keyboard `^` and the accents are dead keys).
+fn dead_key_char(key: G) -> Option<char> {
+    const TABLE: &[(G, char)] = &[
+        (G::dead_circumflex, '^'),
+        (G::dead_grave, '`'),
+        (G::dead_acute, '´'),
+        (G::dead_tilde, '~'),
+        (G::dead_diaeresis, '¨'),
+    ];
+    TABLE.iter().find(|(g, _)| *g == key).map(|(_, c)| *c)
 }
 
 /// GDK dead key range (`dead_grave` 0xfe50 .. `dead_greek` and friends).
@@ -118,7 +138,6 @@ fn special(key: G) -> Option<KeyCode> {
         (G::Insert, KeyCode::Insert),
         (G::KP_Insert, KeyCode::Insert),
         (G::KP_Begin, KeyCode::Center),
-        (G::KP_5, KeyCode::Center),
     ];
     TABLE.iter().find(|(g, _)| *g == key).map(|(_, c)| *c)
 }

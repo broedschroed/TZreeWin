@@ -42,7 +42,7 @@ this document and that table must stay in sync.
 | R | Rename | 9 |
 | Ctrl-PgUp / Ctrl-PgDn, Ctrl-Up / Ctrl-Down | Scroll keeping the highlight | later |
 | Numpad-5, Shift-Numpad-1..9 | Center / jump to x/10 | later |
-| Esc while a log runs (no prompt open) | Abort the background log (`*` relog or the start-up log); other keys keep working on the tree as it was before the log | 11 |
+| Esc while a log runs (Directory Window, no prompt or menu open) | Abort the background log (`*` relog or the start-up log). Elsewhere Esc keeps its normal meaning (close a file window, cancel a prompt); other keys keep working on the tree as it was before the log | 11 |
 | `[` `]` Alt-Left Alt-Right, Ctrl-`[` Ctrl-`]`, F11 | Bookmarks (1.3.5) | later |
 | F1, Alt-F1 | Help, About | later |
 | F3, Alt-F3 | Refresh / relog | later |
@@ -141,9 +141,11 @@ start), Ctrl-Backspace (clear), Insert (overwrite mode), Up / Down and F3
 ## GUI key translation (Task 11)
 
 `crates/tzw-ui/src/gtk/keymap.rs` maps GDK key events to core keys:
-Numpad-5 (`KP_Begin`, and `KP_5` with NumLock on) arrives as
-`KeyCode::Center`; `ISO_Left_Tab` is Shift-Tab; AltGr is not Alt, so a
-character typed with AltGr (`\`, `[`, `@`) arrives as that character; with
-Caps Lock on and no Shift a letter arrives in lower case (so `T` still tags);
-modifier-only presses and dead keys are dropped. The window takes every key
+Numpad-5 with NumLock off (`KP_Begin`) arrives as `KeyCode::Center`; with
+NumLock on the Numpad keys type their characters (`KP_5` is `5`);
+`ISO_Left_Tab` is Shift-Tab; AltGr is not Alt, so a character typed with
+AltGr (`\`, `[`, `@`, `|`) arrives as that character; letters arrive as typed
+(Caps Lock included) with the Shift flag, see the notation section; the dead
+keys `^` `` ` `` `´` `~` `¨` type their spacing character, other dead keys,
+modifier-only presses and any key with Super or Hyper held are dropped. The window takes every key
 in the capture phase, so GTK keeps none (Tab, F10, Alt) for itself.

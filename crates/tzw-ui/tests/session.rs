@@ -9,7 +9,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use tzw_core::app::{App, Effect};
-use tzw_core::keys::{Key, KeyCode};
+use tzw_core::keys::{Key, KeyCode, Window};
 use tzw_core::tree::{log_dir, CancelToken, LogOptions, Tree};
 use tzw_ui::session::{Logger, Session};
 
@@ -219,4 +219,23 @@ fn viewer_is_not_available_yet() {
     s.handle_key(Key::plain(KeyCode::Enter));
     assert_eq!(s.handle_key(Key::char('v')), vec![Effect::Redraw]);
     assert!(message(&s).contains("not available yet"), "{}", message(&s));
+}
+
+#[test]
+fn esc_in_a_file_window_closes_it_and_leaves_the_log_running() {
+    let tmp = tempfile::tempdir().unwrap();
+    fs::write(tmp.path().join("a.txt"), "x").unwrap();
+    let mut s = Session::new(App::new(logged(tmp.path())));
+    let root = s.app().tree().root();
+    s.start_job_with(root, true, blocking_logger(1, Arc::default()));
+    s.handle_key(Key::plain(KeyCode::Enter));
+    assert!(matches!(s.app().window(), Window::File(_)));
+    s.handle_key(Key::plain(KeyCode::Esc));
+    assert_eq!(s.app().window(), &Window::Dir);
+    s.poll();
+    assert!(s.busy(), "the log keeps running");
+    // Now in the directory window, Esc has nothing else to do: it aborts.
+    s.handle_key(Key::plain(KeyCode::Esc));
+    wait_idle(&mut s);
+    assert!(message(&s).contains("aborted"), "{}", message(&s));
 }
