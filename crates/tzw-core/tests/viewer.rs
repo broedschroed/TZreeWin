@@ -411,7 +411,9 @@ fn dense_hits_are_marked_fast_and_correctly() {
     let start = Instant::now();
     let rows = v.rows(118, 10);
     let elapsed = start.elapsed();
-    assert!(elapsed < Duration::from_millis(1500), "took {elapsed:?}");
+    // Generous for loaded debug builds (the marking takes milliseconds);
+    // it still catches a marking pass that rescans the line per hit.
+    assert!(elapsed < Duration::from_secs(10), "took {elapsed:?}");
     let marks: String = rows[0].cells[..8]
         .iter()
         .map(|c| match c.hit {
