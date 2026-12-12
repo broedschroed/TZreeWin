@@ -204,6 +204,51 @@ impl Tree {
         id
     }
 
+    /// Replaces the content of `at` (files and the whole branch below it)
+    /// with `sub`, a tree logged separately whose root is the same
+    /// directory (e.g. by a background thread, so this tree is never seen
+    /// half-built). Like relogging with [`log_dir`]: known children keep
+    /// their ids (matched by name), children missing from `sub` are
+    /// detached (see [`Tree::is_attached`]), file lists are replaced (tags
+    /// in the branch are lost) and `sub`'s errors are appended.
+    pub fn graft(&mut self, at: DirId, mut sub: Tree) {
+        self.structure_generation += 1;
+        let mut stack = vec![(at, sub.root())];
+        while let Some((dst, src)) = stack.pop() {
+            let s = &mut sub.dirs[src.0 as usize];
+            self.dirs[dst.0 as usize].files = std::mem::take(&mut s.files);
+            let src_children = std::mem::take(&mut s.children);
+            let old = std::mem::take(&mut self.dirs[dst.0 as usize].children);
+            let mut children = Vec::with_capacity(src_children.len());
+            for sc in src_children {
+                let name = std::mem::take(&mut sub.dirs[sc.0 as usize].name);
+                let id = old
+                    .iter()
+                    .copied()
+                    .find(|c| self.dir_name(*c) == name)
+                    .unwrap_or_else(|| self.add_dir(name, dst));
+                children.push(id);
+                stack.push((id, sc));
+            }
+            self.dirs[dst.0 as usize].children = children;
+        }
+        self.errors.append(&mut sub.errors);
+        self.structure_generation += 1;
+    }
+
+    /// True if `d` is still reachable from the root, i.e. it was not
+    /// detached by a relog that no longer found it on disk.
+    pub fn is_attached(&self, d: DirId) -> bool {
+        let mut cur = d;
+        while let Some(p) = self.parent(cur) {
+            if !self.children(p).contains(&cur) {
+                return false;
+            }
+            cur = p;
+        }
+        cur == self.root()
+    }
+
     fn add_dir(&mut self, name: OsString, parent: DirId) -> DirId {
         self.structure_generation += 1;
         let id = DirId(self.dirs.len() as u32);

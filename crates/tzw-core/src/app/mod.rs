@@ -192,6 +192,19 @@ impl App {
         &mut self.tree
     }
 
+    /// Installs `sub`, a separately logged tree of directory `at`, into the
+    /// App's tree (see [`Tree::graft`]) and refreshes. If the current
+    /// directory vanished with the relog, the highlight moves to its nearest
+    /// ancestor that still exists.
+    pub fn install_log(&mut self, at: DirId, sub: Tree) {
+        self.tree.graft(at, sub);
+        let mut d = self.pane.dir;
+        while !self.tree.is_attached(d) {
+            d = self.tree.parent(d).unwrap_or(self.tree.root());
+        }
+        self.set_dir(d);
+    }
+
     /// Number of times the visible file list was recomputed (test hook for
     /// [`App::refresh`]'s cache; not part of the stable API).
     #[doc(hidden)]

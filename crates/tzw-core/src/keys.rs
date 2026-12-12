@@ -40,6 +40,8 @@ pub enum KeyCode {
     Backspace,
     Delete,
     Insert,
+    /// Numpad-5 (centers the highlight, manual 2.2; not bound in v1).
+    Center,
 }
 
 /// A key press.
