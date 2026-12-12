@@ -463,6 +463,7 @@ fn a_runner_panicking_midway_leaves_a_consistent_app_and_relogs() {
     start_blocking_delete(&mut s, &started, runner);
     wait_for(&mut s, |s| !s.app().is_busy());
     assert!(message(&s).contains("relog"), "{}", message(&s));
+    assert!(message(&s).contains("tags cleared"), "{}", message(&s));
     for (c, r) in [(100, 30), (80, 24), (40, 10)] {
         let _ = tzw_ui::render::render(s.app(), c, r);
     }

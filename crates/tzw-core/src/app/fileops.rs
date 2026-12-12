@@ -223,7 +223,23 @@ pub(super) struct JobState {
     total: usize,
 }
 
-const STALE_MSG: &str = "Directory list changed - operation cancelled";
+/// Events the front end may want to report besides the message line.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Notice {
+    /// [`App::install_log`] cancelled an open Copy/Move/Delete/Rename
+    /// prompt (its file references could be stale).
+    OpCancelledByRelog,
+}
+
+/// True if `text` is exactly the (lossy) display form of the absolute
+/// path `raw` and does not parse back to `raw` (a non-UTF-8 path): the
+/// only case where the raw path is remembered for the text. Relative texts
+/// and texts that round-trip are never lossy.
+fn is_lossy(text: &str, raw: &std::path::Path) -> bool {
+    raw.is_absolute() && raw.display().to_string() == text && std::path::Path::new(text) != raw
+}
+
+pub const STALE_MSG: &str = "Directory list changed - operation cancelled";
 
 fn is_char(k: Key, c: char) -> bool {
     menu_char(k) == Some(c)
@@ -442,15 +458,25 @@ impl App {
         if self.op_draft.take().is_some() {
             self.close_prompt();
             self.set_message(STALE_MSG);
+            self.notice = Some(Notice::OpCancelledByRelog);
         }
     }
 
-    /// Raw path for a destination text: a prefill/Tab candidate or a
-    /// history entry whose displayed text is exactly `text` (so non-UTF-8
-    /// paths survive an unchanged line), else the parsed text.
+    /// Takes the pending [`Notice`], if any (for the front end, e.g. to
+    /// keep the reason visible next to a log result).
+    pub fn take_notice(&mut self) -> Option<Notice> {
+        self.notice.take()
+    }
+
+    /// Raw path for a destination text. Only a *lossy* text (the display
+    /// form of an absolute path that does not parse back to that path,
+    /// e.g. a non-UTF-8 directory) is mapped back to its raw path, from a
+    /// prefill/Tab candidate or a remembered destination with exactly that
+    /// text. Every other text, in particular every relative one, is
+    /// resolved now, against the current directory ([`App::resolve_dest`]).
     fn dest_for_text(&self, text: &str) -> PathBuf {
         if let Some(d) = self.op_draft.as_ref() {
-            if let Some((_, raw)) = d.tabs.iter().find(|(t, _)| t == text) {
+            if let Some((_, raw)) = d.tabs.iter().find(|(t, raw)| t == text && is_lossy(t, raw)) {
                 return raw.clone();
             }
         }
@@ -646,7 +672,11 @@ impl App {
             }
             let dest = self.dest_for_text(&text);
             self.histories.dest.push(&text);
-            self.raw_dests.insert(text.clone(), dest.clone());
+            // Only lossy texts are remembered (so the lookup in
+            // `dest_for_text` never sees a relative text).
+            if is_lossy(&text, &dest) {
+                self.raw_dests.insert(text.clone(), dest.clone());
+            }
             if let Some(d) = self.op_draft.as_mut() {
                 d.dest = dest.clone();
             }

@@ -62,7 +62,7 @@ use std::time::{Duration, Instant};
 
 use std::panic::{catch_unwind, AssertUnwindSafe};
 
-use tzw_core::app::{run_request, App, Effect, OpRequest};
+use tzw_core::app::{run_request, App, Effect, Notice, OpRequest, STALE_MSG};
 use tzw_core::keys::{Key, KeyCode, Window};
 use tzw_core::ops::{OpProgress, OpReport};
 use tzw_core::tree::{log_dir, CancelToken, DirId, LogOptions, Tree};
@@ -406,8 +406,9 @@ impl Session {
         self.log_note = Some(what.to_string());
         self.start_job_with(root, false, Box::new(default_logger));
         let status = self.job.as_ref().map(LogJob::status).unwrap_or_default();
-        self.app
-            .set_message(format!("{what}; relogging the tree: {status}"));
+        self.app.set_message(format!(
+            "{what}; relogging the tree (tags cleared): {status}"
+        ));
     }
 
     fn finish(&mut self, tree: Tree) {
@@ -435,11 +436,8 @@ impl Session {
         let files = count_files(&tree);
         self.app.install_log(job.dir, tree);
         // install_log cancels an open file operation prompt; keep its reason.
-        let stale = self
-            .app
-            .message()
-            .filter(|m| m.contains("operation cancelled"))
-            .map(str::to_owned);
+        let stale =
+            (self.app.take_notice() == Some(Notice::OpCancelledByRelog)).then_some(STALE_MSG);
         let msg = if let Some(e) = root_error {
             format!("Cannot read {}: {e}", job.path.display())
         } else {
@@ -455,7 +453,7 @@ impl Session {
         };
         let mut msg = msg;
         if let Some(n) = note {
-            msg = format!("{n}; relogged: {msg}");
+            msg = format!("{n}; relogged (tags cleared): {msg}");
         }
         if let Some(st) = stale {
             msg = format!("{msg} - {st}");

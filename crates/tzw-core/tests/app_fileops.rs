@@ -1196,3 +1196,68 @@ fn finish_job_with_a_fresh_tree_resets_a_vanished_directory() {
     let _ = app.stats();
     let _ = app.scope_stats();
 }
+
+// ---------------------------------------------------------------------------
+// Fix round 2: relative destinations resolve against the current directory
+// ---------------------------------------------------------------------------
+
+/// Opens the File Window of `x` (Directory rows: root, dst, x).
+fn into_x(app: &mut App) {
+    press(app, "Esc End Enter");
+    assert_eq!(app.tree().dir_name(app.cursor().dir), "x");
+}
+
+/// Presses Enter on the open `To:` line and returns the MakePath label.
+fn make_path_label(app: &mut App) -> String {
+    press(app, "Enter");
+    assert_eq!(prompt_kind(app), Some(PromptKind::MakePath));
+    let l = label(app);
+    press(app, "n");
+    l
+}
+
+#[test]
+fn same_relative_text_in_two_directories_resolves_differently() {
+    let (t, mut app) = sample();
+    let in_root = t.path().join("backup").display().to_string();
+    let in_x = t.path().join("x/backup").display().to_string();
+    // C: typed in the root, then typed again in x.
+    press(&mut app, "c");
+    set_line(&mut app, "backup");
+    assert!(make_path_label(&mut app).contains(&in_root));
+    into_x(&mut app);
+    press(&mut app, "c");
+    set_line(&mut app, "backup");
+    let l = make_path_label(&mut app);
+    assert!(l.contains(&in_x), "{l}");
+    // The default (previous destination text) in x also means x/backup.
+    press(&mut app, "c");
+    assert_eq!(line(&app), "backup");
+    let l = make_path_label(&mut app);
+    assert!(l.contains(&in_x), "{l}");
+    // Tab cycle: current dir, then the previous destination.
+    press(&mut app, "c Tab Tab");
+    assert_eq!(line(&app), "backup");
+    let l = make_path_label(&mut app);
+    assert!(l.contains(&in_x), "{l}");
+}
+
+#[test]
+fn ctrl_move_relative_text_follows_the_current_directory() {
+    let (t, mut app) = sample();
+    press(&mut app, "t C-m");
+    set_line(&mut app, "../dst2");
+    let l = make_path_label(&mut app);
+    assert!(
+        l.contains(&t.path().join("../dst2").display().to_string()),
+        "{l}"
+    );
+    into_x(&mut app);
+    press(&mut app, "t C-m");
+    set_line(&mut app, "../dst2");
+    let l = make_path_label(&mut app);
+    assert!(
+        l.contains(&t.path().join("x/../dst2").display().to_string()),
+        "{l}"
+    );
+}

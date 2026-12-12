@@ -30,7 +30,7 @@ use crate::ops::OpKind;
 use crate::tree::{DirId, Tree};
 use crate::view::{collect_files, stats, stats_for, FileRef, Sort, SortKey, Stats, WindowKind};
 
-pub use fileops::{op_summary, run_request, OpRequest, RenameSpec};
+pub use fileops::{op_summary, run_request, Notice, OpRequest, RenameSpec, STALE_MSG};
 pub use prompt::{PathMode, Prompt, PromptKind};
 
 /// What the caller (GUI) has to do after a key.
@@ -134,6 +134,8 @@ pub struct App {
     /// history entry of a non-UTF-8 path still means that path (in memory
     /// only; persisted history is text).
     raw_dests: HashMap<String, PathBuf>,
+    /// See [`App::take_notice`].
+    notice: Option<Notice>,
 }
 
 /// Everything [`Pane::files`] depends on. The tag generation only matters
@@ -190,6 +192,7 @@ impl App {
             op_draft: None,
             job: None,
             raw_dests: HashMap::new(),
+            notice: None,
         };
         app.refresh();
         app
