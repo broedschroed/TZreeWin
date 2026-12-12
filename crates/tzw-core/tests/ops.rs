@@ -1072,18 +1072,39 @@ fn a_file_written_in_this_run_is_never_overwritten_by_the_same_run() {
 }
 
 #[test]
-fn a_pending_source_replaced_by_an_earlier_target_keeps_its_tag() {
-    let f = fixture();
-    write(&f.src.join("x/a.txt"), b"from x");
-    write(&f.src.join("a.txt"), b"root");
-    let mut tree = logged(&f.src);
-    let items = tag(&mut tree, &[("x", "a.txt"), ("", "a.txt")]);
-    let p = plan(OpKind::Copy, items, &f.src, Conflict::Overwrite);
-    let r = go(&mut tree, &p);
-    assert_eq!(r.done, 1);
-    assert_eq!(r.failed.len(), 1, "second file is now the first's target");
-    assert!(!is_tagged(&tree, "x", "a.txt"));
-    assert!(is_tagged(&tree, "", "a.txt"), "failed files keep their tag");
+fn a_pending_source_is_never_replaced_by_another_file_of_the_run() {
+    // `x/a.txt` would replace `a.txt`, which is itself a source of the run
+    // that is not done (later in the order, or earlier but failed).
+    let orders: [&[(&str, &str)]; 2] = [
+        &[("x", "a.txt"), ("", "a.txt")],
+        &[("", "a.txt"), ("x", "a.txt")],
+    ];
+    for kind in [OpKind::Copy, OpKind::Move] {
+        for conflict in [Conflict::Overwrite, Conflict::Diff] {
+            for (n, order) in orders.iter().enumerate() {
+                let f = fixture();
+                write(&f.src.join("x/a.txt"), b"from x");
+                write(&f.src.join("a.txt"), b"root");
+                let mut tree = logged(&f.src);
+                let items = tag(&mut tree, order);
+                let r = go(&mut tree, &plan(kind, items, &f.src, conflict));
+                let case = format!("{kind:?} {conflict:?} order {n}");
+                assert_eq!(r.done, 0, "{case}");
+                assert_eq!(
+                    r.conflicts,
+                    vec![(f.src.join("x/a.txt"), f.src.join("a.txt"))],
+                    "{case}"
+                );
+                // `a.txt` onto itself fails, as before.
+                assert_eq!(r.failed.len(), 1, "{case}");
+                assert_eq!(r.failed[0].0, f.src.join("a.txt"), "{case}");
+                assert_eq!(fs::read(f.src.join("a.txt")).unwrap(), b"root", "{case}");
+                assert_eq!(fs::read(f.src.join("x/a.txt")).unwrap(), b"from x");
+                assert!(is_tagged(&tree, "x", "a.txt"), "{case}");
+                assert!(is_tagged(&tree, "", "a.txt"), "{case}");
+            }
+        }
+    }
 }
 
 #[test]

@@ -21,7 +21,9 @@
 //!   "Cannot copy/move file into itself" (manual 3.1.1). Only Copy with
 //!   [`Conflict::Rename`] makes a numbered copy then.
 //! - One run never replaces a file it wrote itself (two sources with the
-//!   same name into one directory): the later one becomes a conflict.
+//!   same name into one directory), nor a source of the same run that is
+//!   not done yet (still to come, or failed/skipped earlier): the file that
+//!   would replace it becomes a conflict.
 //! - Move with replacement uses `rename`; without replacement it uses
 //!   `link` + `unlink`, which never replaces a target that appeared in the
 //!   meantime. Across filesystems (`EXDEV`) or without hard link support it
@@ -37,7 +39,7 @@
 //! Copies keep the modification and access times (best effort) and the
 //! permission bits. Symlinks are copied as symlinks.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::ffi::{OsStr, OsString};
 use std::fmt;
 use std::fs::{self, File, FileTimes, Metadata, OpenOptions};
@@ -314,6 +316,21 @@ pub fn run_with(
     let total = items.len();
     // Targets written by this run: never replaced again by the same run.
     let mut written: HashSet<PathBuf> = HashSet::new();
+    // (dev, inode) of sources not done yet, with a count for hard links
+    // tagged under several names: never replaced by another file of the
+    // run, because that would destroy them before they are processed.
+    let mut pending: Pending = HashMap::new();
+    let ids: Vec<Option<FileId>> = items
+        .iter()
+        .map(|it| {
+            fs::symlink_metadata(&it.src)
+                .ok()
+                .map(|m| (m.dev(), m.ino()))
+        })
+        .collect();
+    for id in ids.iter().flatten() {
+        *pending.entry(*id).or_default() += 1;
+    }
     // Sources not (yet) done: their tree entries keep their tag even if an
     // earlier target replaced the entry.
     let mut open: HashSet<(DirId, OsString)> =
@@ -334,13 +351,24 @@ pub fn run_with(
                 &it.src,
                 &it.dest_dir,
                 &it.name,
-                &written,
+                &Protected {
+                    written: &written,
+                    pending: &pending,
+                },
             ),
         };
         match outcome {
             Outcome::Done(dest) => {
                 report.done += 1;
                 open.remove(&(it.dir, it.name.clone()));
+                if let Some(id) = ids[i] {
+                    if let Some(n) = pending.get_mut(&id) {
+                        *n -= 1;
+                        if *n == 0 {
+                            pending.remove(&id);
+                        }
+                    }
+                }
                 if plan.kind == OpKind::Copy {
                     untag_entry(tree, it.dir, &it.name);
                 } else {
@@ -470,6 +498,20 @@ fn resolve(p: &Path) -> PathBuf {
     }
 }
 
+/// Device and inode number of a file.
+type FileId = (u64, u64);
+
+/// Sources of a run that are not done yet, by [`FileId`], with a count.
+type Pending = HashMap<FileId, usize>;
+
+/// Paths and files one run must never replace.
+struct Protected<'a> {
+    /// Targets written by this run.
+    written: &'a HashSet<PathBuf>,
+    /// Sources of this run not done yet.
+    pending: &'a Pending,
+}
+
 enum Outcome {
     /// Finished; the destination file if one was created.
     Done(Option<PathBuf>),
@@ -502,7 +544,7 @@ fn transfer(
     src: &Path,
     dest_dir: &Path,
     name: &OsStr,
-    written: &HashSet<PathBuf>,
+    protected: &Protected,
 ) -> Outcome {
     let meta = match fs::symlink_metadata(src) {
         Ok(m) if m.is_dir() => {
@@ -534,7 +576,12 @@ fn transfer(
                 Decision::Skip => return Outcome::Skipped,
                 // Never replace what this run itself wrote (e.g. two
                 // sources with the same name into a flat destination).
-                Decision::Replace if written.contains(&target) => return Outcome::Conflict(target),
+                Decision::Replace
+                    if protected.written.contains(&target)
+                        || protected.pending.contains_key(&(dm.dev(), dm.ino())) =>
+                {
+                    return Outcome::Conflict(target)
+                }
                 Decision::Replace if dm.is_dir() => {
                     return Outcome::Failed(io::Error::other("destination is a directory"), None)
                 }
