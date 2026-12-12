@@ -861,3 +861,35 @@ fn status_message_is_shown_until_the_next_key() {
     app.clear_message();
     assert_eq!(app.message(), None);
 }
+
+#[test]
+fn scope_stats_follow_tags_filter_window_and_directory() {
+    use tzw_core::view::stats_for;
+    let (_t, mut app) = sample();
+    let check = |app: &App| {
+        let kind = match *app.window() {
+            Window::File(k) => k,
+            _ => WindowKind::Showall,
+        };
+        let want = stats_for(app.tree(), kind, app.pane().dir, app.filter(), false);
+        assert_eq!(app.scope_stats(), want);
+        assert_eq!(app.scope_stats(), want, "cached value");
+        want
+    };
+    let (total, matching) = check(&app);
+    assert_eq!((total.files, matching.files, matching.tagged), (7, 7, 0));
+    press(&mut app, "Enter t");
+    assert_eq!(check(&app).1.tagged, 1);
+    assert_eq!(check(&app).0.files, 3, "directory scope in the file window");
+    press(&mut app, "Esc f");
+    typ(&mut app, "*.txt");
+    press(&mut app, "Enter");
+    assert_eq!(check(&app).1.files, 5);
+    press(&mut app, "i f");
+    assert_eq!(check(&app).1.files, 2, "inverted filter");
+    press(&mut app, "Down b");
+    let (total, _) = check(&app);
+    assert_eq!(total.files, 3, "branch of x");
+    press(&mut app, "Esc C-t");
+    check(&app);
+}

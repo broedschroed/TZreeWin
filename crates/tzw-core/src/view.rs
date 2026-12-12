@@ -96,14 +96,7 @@ fn dir_infos(tree: &Tree, dirs: &[DirId]) -> Vec<DirInfo> {
     let mut infos: Vec<DirInfo> = Vec::with_capacity(dirs.len());
     for (i, &d) in dirs.iter().enumerate() {
         let path = tree.path(d);
-        let s = path.to_string_lossy();
-        let full_prefix = s.chars().count() + usize::from(!s.ends_with('/'));
-        let mut rel_prefix = 0;
-        let mut cur = d;
-        while let Some(p) = tree.parent(cur) {
-            rel_prefix += tree.dir_name(cur).to_string_lossy().chars().count() + 1;
-            cur = p;
-        }
+        let (full_prefix, rel_prefix) = path_prefixes(tree, d);
         let comps = path
             .components()
             .map(|c| c.as_os_str().to_string_lossy().to_lowercase())
@@ -121,6 +114,21 @@ fn dir_infos(tree: &Tree, dirs: &[DirId]) -> Vec<DirInfo> {
         infos[i].rank = rank as u32;
     }
     infos
+}
+
+/// Full and root-relative path prefix lengths of `d` in characters,
+/// including the trailing separator (for `F` and `R` length specs).
+fn path_prefixes(tree: &Tree, d: DirId) -> (usize, usize) {
+    let path = tree.path(d);
+    let s = path.to_string_lossy();
+    let full_prefix = s.chars().count() + usize::from(!s.ends_with('/'));
+    let mut rel_prefix = 0;
+    let mut cur = d;
+    while let Some(p) = tree.parent(cur) {
+        rel_prefix += tree.dir_name(cur).to_string_lossy().chars().count() + 1;
+        cur = p;
+    }
+    (full_prefix, rel_prefix)
 }
 
 /// Splits a file name at its last dot (a leading dot does not start an
@@ -166,13 +174,18 @@ pub fn collect_files(
 ) -> Vec<FileRef> {
     let dirs = visit_dirs(tree, kind, cur);
     let infos = dir_infos(tree, &dirs);
+    let needs_len = f.needs_path_lengths();
     let mut items: Vec<(u32, FileRef)> = Vec::new();
     for info in &infos {
         for (idx, e) in tree.files(info.id).iter().enumerate() {
             if tags_only && !e.tagged {
                 continue;
             }
-            let n = e.name.to_string_lossy().chars().count();
+            let n = if needs_len {
+                e.name.to_string_lossy().chars().count()
+            } else {
+                0
+            };
             if f.matches_with(e, info.full_prefix + n, info.rel_prefix + n) {
                 items.push((info.rank, FileRef { dir: info.id, idx }));
             }
@@ -218,4 +231,73 @@ pub fn stats(tree: &Tree, refs: &[FileRef]) -> Stats {
         }
     }
     s
+}
+
+/// Totals of a window's scope in one pass without collecting or sorting:
+/// `(all files, files matching f)`, both limited to tagged files if
+/// `tags_only`. Equal to [`stats`] over [`collect_files`] with
+/// [`Filter::all`] and with `f`.
+pub fn stats_for(
+    tree: &Tree,
+    kind: WindowKind,
+    cur: DirId,
+    f: &Filter,
+    tags_only: bool,
+) -> (Stats, Stats) {
+    let mut total = Stats::default();
+    let mut matching = Stats::default();
+    let match_all = f.is_default();
+    let needs_len = f.needs_path_lengths();
+    let mut visit = |d: DirId| {
+        let (full_prefix, rel_prefix) = if needs_len {
+            path_prefixes(tree, d)
+        } else {
+            (0, 0)
+        };
+        let (mut any_total, mut any_match) = (false, false);
+        for e in tree.files(d) {
+            if tags_only && !e.tagged {
+                continue;
+            }
+            add(&mut total, e);
+            any_total = true;
+            let ok = match_all || {
+                let n = if needs_len {
+                    e.name.to_string_lossy().chars().count()
+                } else {
+                    0
+                };
+                f.matches_with(e, full_prefix + n, rel_prefix + n)
+            };
+            if ok {
+                add(&mut matching, e);
+                any_match = true;
+            }
+        }
+        total.dirs += usize::from(any_total);
+        matching.dirs += usize::from(any_match);
+    };
+    match kind {
+        WindowKind::Normal => visit(cur),
+        WindowKind::Showall | WindowKind::Global => {
+            (0..tree.dir_count() as u32).map(DirId).for_each(&mut visit);
+        }
+        WindowKind::Branch => {
+            let mut stack = vec![cur];
+            while let Some(d) = stack.pop() {
+                visit(d);
+                stack.extend_from_slice(tree.children(d));
+            }
+        }
+    }
+    (total, matching)
+}
+
+fn add(s: &mut Stats, e: &FileEntry) {
+    s.files += 1;
+    s.bytes = s.bytes.saturating_add(e.size);
+    if e.tagged {
+        s.tagged += 1;
+        s.tagged_bytes = s.tagged_bytes.saturating_add(e.size);
+    }
 }

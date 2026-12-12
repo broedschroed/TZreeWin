@@ -168,3 +168,33 @@ fn relog_clears_tags() {
     log(&mut tree, false);
     assert!(!tree.files(root)[0].tagged);
 }
+
+#[test]
+fn generation_counts_every_mutable_access() {
+    let t = tempfile::tempdir().unwrap();
+    std::fs::write(t.path().join("a"), "a").unwrap();
+    let mut tree = Tree::new(t.path().to_path_buf());
+    let root = tree.root();
+    let g0 = tree.generation();
+    let _ = (tree.files(root), tree.children(root), tree.path(root));
+    assert_eq!(tree.generation(), g0, "reads do not count");
+    log_dir(
+        &mut tree,
+        root,
+        true,
+        &LogOptions::default(),
+        &CancelToken::default(),
+        &mut |_| {},
+    )
+    .unwrap();
+    let g1 = tree.generation();
+    assert!(g1 > g0);
+    tree.set_tag(root, 0, true);
+    let g2 = tree.generation();
+    assert!(g2 > g1);
+    tree.add_child(root, std::ffi::OsStr::new("new"));
+    let g3 = tree.generation();
+    assert!(g3 > g2);
+    let _ = tree.files_mut(root);
+    assert!(tree.generation() > g3);
+}

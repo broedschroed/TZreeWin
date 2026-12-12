@@ -479,6 +479,15 @@ fn path_length_specs_use_matches_with() {
 }
 
 #[test]
+fn needs_path_lengths_only_for_f_and_r_specs() {
+    assert!(!Filter::all().needs_path_lengths());
+    assert!(!f("*.txt,>s10,>l3").needs_path_lengths());
+    assert!(f(">f250").needs_path_lengths());
+    assert!(f("*.txt <r10").needs_path_lengths());
+    assert!(f(">f250").inverted().needs_path_lengths());
+}
+
+#[test]
 fn types_combine_with_and() {
     let fl = f("*.TXT,=5-10-06,<s1000");
     let e = |name: &str, size: u64, date: Date| entry_full(name.into(), size, date);

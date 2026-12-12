@@ -371,3 +371,54 @@ fn non_utf8_names_do_not_panic() {
         assert_eq!(r.len(), 8);
     }
 }
+
+// ---------------------------------------------------------------------------
+// stats_for: totals and matching totals in one pass (renderer, Task 10)
+// ---------------------------------------------------------------------------
+
+#[test]
+fn stats_for_equals_stats_over_collected_files() {
+    use tzw_core::view::stats_for;
+    let (_t, mut tree) = sample();
+    // Tag a few files in different directories.
+    let x = dir(&tree, "x");
+    let y = dir(&tree, "y");
+    let root = tree.root();
+    tree.files_mut(root)[0].tagged = true;
+    tree.files_mut(x)[1].tagged = true;
+    tree.files_mut(y)[0].tagged = true;
+    let filters = [
+        all(),
+        Filter::parse("*.txt", today()).unwrap(),
+        Filter::parse("*.txt", today()).unwrap().inverted(),
+        Filter::parse(">s5", today()).unwrap(),
+        // Path length specs need the prefix lengths.
+        Filter::parse(">r6", today()).unwrap(),
+        Filter::parse("<f1000 *.bin", today()).unwrap(),
+    ];
+    let sort = by(SortKey::Name, true);
+    for kind in [
+        WindowKind::Normal,
+        WindowKind::Branch,
+        WindowKind::Showall,
+        WindowKind::Global,
+    ] {
+        for cur in [root, x, y] {
+            for f in &filters {
+                for tags_only in [false, true] {
+                    let want_total = stats(
+                        &tree,
+                        &collect_files(&tree, kind, cur, &all(), tags_only, sort),
+                    );
+                    let want_match =
+                        stats(&tree, &collect_files(&tree, kind, cur, f, tags_only, sort));
+                    assert_eq!(
+                        stats_for(&tree, kind, cur, f, tags_only),
+                        (want_total, want_match),
+                        "{kind:?} {cur:?} tags_only={tags_only}"
+                    );
+                }
+            }
+        }
+    }
+}

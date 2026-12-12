@@ -46,7 +46,8 @@ pub enum FilterError {
 }
 
 /// A parsed file filter.
-#[derive(Debug, Clone)]
+/// Equality compares the parsed specs (and the label), used by caches.
+#[derive(Debug, Clone, PartialEq)]
 pub struct Filter {
     label: Option<String>,
     inverted: bool,
@@ -104,6 +105,14 @@ impl Filter {
             && self.nums.iter().all(NumSet::is_empty)
     }
 
+    /// True if the filter has `F` or `R` path length specs, i.e. callers
+    /// must pass real path lengths to [`Filter::matches_with`]. Otherwise
+    /// any lengths (e.g. 0) give the same result.
+    pub fn needs_path_lengths(&self) -> bool {
+        !self.nums[Kind::FullLen as usize].is_empty()
+            || !self.nums[Kind::RelLen as usize].is_empty()
+    }
+
     /// Matches without path context: `F` and `R` length specs both see the
     /// bare file name length.
     pub fn matches(&self, e: &FileEntry) -> bool {
@@ -115,13 +124,19 @@ impl Filter {
     /// of the entry, both in characters.
     pub fn matches_with(&self, e: &FileEntry, full_path_len: usize, rel_path_len: usize) -> bool {
         // Invalid UTF-8 must not panic: match against the lossy string.
+        // Number specs are tested only if present (the date conversion and
+        // the character count cost more than the comparison).
+        let num = |k: Kind, v: &dyn Fn() -> i128| {
+            let set = &self.nums[k as usize];
+            set.is_empty() || set.matches(v())
+        };
         let name = e.name.to_string_lossy();
-        let name_len = name.chars().count();
         let ok = self.names.matches(&name)
-            && self.nums[Kind::Date as usize]
-                .matches(Date::from_system_time(e.mtime).days_since_epoch() as i128)
+            && num(Kind::Date, &|| {
+                Date::from_system_time(e.mtime).days_since_epoch() as i128
+            })
             && self.nums[Kind::Size as usize].matches(e.size as i128)
-            && self.nums[Kind::NameLen as usize].matches(name_len as i128)
+            && num(Kind::NameLen, &|| name.chars().count() as i128)
             && self.nums[Kind::FullLen as usize].matches(full_path_len as i128)
             && self.nums[Kind::RelLen as usize].matches(rel_path_len as i128);
         ok != self.inverted
@@ -308,7 +323,7 @@ fn tokenize(spec: &str) -> Vec<Tok> {
     out
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 struct NameSpec {
     name: Vec<Tok>,
     ext: Vec<Tok>,
@@ -403,7 +418,7 @@ fn split_file_name(name: &[char]) -> (&[char], &[char]) {
 
 /// Positive specs are OR-ed, negative specs are AND NOT; with only negative
 /// specs `*.*` is assumed. No name specs at all matches everything.
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, PartialEq)]
 struct NameSet {
     pos: Vec<NameSpec>,
     neg: Vec<NameSpec>,
@@ -457,7 +472,7 @@ impl Rel {
     }
 }
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 struct NumSpec {
     rel: Rel,
     value: i128,
@@ -467,7 +482,7 @@ struct NumSpec {
 /// `<`-type spec with a not smaller value: those two form an AND range.
 /// ("Immediately" is evaluated among the specs of one kind.) Negative specs
 /// (not equal) are AND NOT. A kind without specs accepts everything.
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, PartialEq)]
 struct NumSet {
     groups: Vec<Vec<NumSpec>>,
     not_equal: Vec<i128>,

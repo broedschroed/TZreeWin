@@ -16,6 +16,7 @@ mod prompt;
 mod tagging;
 mod treespec;
 
+use std::cell::RefCell;
 use std::path::PathBuf;
 use std::time::SystemTime;
 
@@ -23,7 +24,7 @@ use crate::filter::{Date, Filter};
 use crate::input::{History, InputLine};
 use crate::keys::{Command, Key, KeyMap, Window};
 use crate::tree::{DirId, Tree};
-use crate::view::{collect_files, stats, FileRef, Sort, SortKey, Stats, WindowKind};
+use crate::view::{collect_files, stats, stats_for, FileRef, Sort, SortKey, Stats, WindowKind};
 
 pub use prompt::{Prompt, PromptKind};
 
@@ -110,6 +111,18 @@ pub struct App {
     recent_filters: Vec<String>,
     /// One-line status message for the renderer, cleared by the next key.
     message: Option<String>,
+    /// Last [`App::scope_stats`] result with the inputs it was computed
+    /// from.
+    stats_cache: RefCell<Option<StatsCache>>,
+}
+
+#[derive(Debug)]
+struct StatsCache {
+    tree_generation: u64,
+    kind: WindowKind,
+    dir: DirId,
+    filter: Filter,
+    stats: (Stats, Stats),
 }
 
 impl App {
@@ -138,6 +151,7 @@ impl App {
             histories: Histories::default(),
             recent_filters: Vec::new(),
             message: None,
+            stats_cache: RefCell::new(None),
         };
         app.refresh();
         app
@@ -177,6 +191,44 @@ impl App {
             .copied()
             .collect();
         stats(&self.tree, &valid)
+    }
+
+    /// Statistics of the current window's scope (manual 1.6.1):
+    /// `(all files, files matching the filter)`. The Directory Window uses
+    /// the whole tree (DISK statistics), a file window its own scope; Tags-
+    /// Only does not apply. Cached until the tree (see
+    /// [`Tree::generation`]), the window kind, the directory or the filter
+    /// changes, so repaints and scrolling cost nothing.
+    pub fn scope_stats(&self) -> (Stats, Stats) {
+        let kind = match self.pane.window {
+            Window::File(k) => k,
+            _ => WindowKind::Showall,
+        };
+        // Normal and Branch depend on the directory; Showall/Global do not.
+        let dir = match kind {
+            WindowKind::Normal | WindowKind::Branch => self.pane.dir,
+            _ => self.tree.root(),
+        };
+        let gen = self.tree.generation();
+        let mut cache = self.stats_cache.borrow_mut();
+        if let Some(c) = cache.as_ref() {
+            if c.tree_generation == gen
+                && c.kind == kind
+                && c.dir == dir
+                && c.filter == self.pane.filter
+            {
+                return c.stats;
+            }
+        }
+        let stats = stats_for(&self.tree, kind, dir, &self.pane.filter, false);
+        *cache = Some(StatsCache {
+            tree_generation: gen,
+            kind,
+            dir,
+            filter: self.pane.filter.clone(),
+            stats,
+        });
+        stats
     }
 
     /// Open text prompt: its label and input line.
