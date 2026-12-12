@@ -1,0 +1,8 @@
+[workspace]
+resolver = "2"
+members = ["crates/tzw-core", "crates/tzw-archive", "crates/tzw-ui", "crates/tzreewin"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+license = "GPL-3.0-or-later"

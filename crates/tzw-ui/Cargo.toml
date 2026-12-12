@@ -1,0 +1,13 @@
+[package]
+name = "tzw-ui"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[features]
+default = ["gtk"]
+gtk = ["dep:gtk4"]
+
+[dependencies]
+tzw-core = { path = "../tzw-core" }
+gtk4 = { version = "0.9", optional = true }

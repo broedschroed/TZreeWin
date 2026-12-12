@@ -1,0 +1,16 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+//! TZreeWin core logic (no GUI dependencies).
+
+/// Returns the crate version.
+pub fn version() -> &'static str {
+    env!("CARGO_PKG_VERSION")
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn version_matches_package() {
+        assert_eq!(super::version(), env!("CARGO_PKG_VERSION"));
+    }
+}

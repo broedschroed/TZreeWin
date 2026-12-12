@@ -1,0 +1,14 @@
+[package]
+name = "tzreewin"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "tzreewin"
+path = "src/main.rs"
+
+[dependencies]
+tzw-core = { path = "../tzw-core" }
+tzw-archive = { path = "../tzw-archive" }
+tzw-ui = { path = "../tzw-ui" }
