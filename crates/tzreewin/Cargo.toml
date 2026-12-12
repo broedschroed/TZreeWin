@@ -10,5 +10,4 @@ path = "src/main.rs"
 
 [dependencies]
 tzw-core = { path = "../tzw-core" }
-tzw-archive = { path = "../tzw-archive" }
 tzw-ui = { path = "../tzw-ui" }

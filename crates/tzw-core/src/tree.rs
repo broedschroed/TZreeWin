@@ -337,6 +337,14 @@ impl CancelToken {
     }
 }
 
+/// Archive operations check the same token (tzw-archive does not depend
+/// on tzw-core; it defines the small [`tzw_archive::Cancel`] trait).
+impl tzw_archive::Cancel for CancelToken {
+    fn is_cancelled(&self) -> bool {
+        CancelToken::is_cancelled(self)
+    }
+}
+
 /// Options for [`log_dir`].
 #[derive(Debug, Clone, Default)]
 pub struct LogOptions {

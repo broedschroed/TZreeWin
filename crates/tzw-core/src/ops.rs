@@ -825,7 +825,7 @@ fn entry_pos(tree: &Tree, dir: DirId, name: &OsStr) -> Option<usize> {
     tree.files(dir).iter().position(|f| f.name == name)
 }
 
-fn untag_entry(tree: &mut Tree, dir: DirId, name: &OsStr) {
+pub(crate) fn untag_entry(tree: &mut Tree, dir: DirId, name: &OsStr) {
     if let Some(i) = entry_pos(tree, dir, name) {
         let side = tree.tag_side();
         tree.files_mut(dir)[i].set_tagged_on(side, false);
@@ -841,7 +841,7 @@ fn remove_entry(tree: &mut Tree, dir: DirId, name: &OsStr) {
 /// Adds (or refreshes) the entry of a newly written destination file if
 /// its directory belongs to the tree. Directories created below a known
 /// directory are added as children.
-fn add_dest_entry(tree: &mut Tree, path: &Path, open: &HashSet<(DirId, OsString)>) {
+pub(crate) fn add_dest_entry(tree: &mut Tree, path: &Path, open: &HashSet<(DirId, OsString)>) {
     let (Some(parent), Some(name)) = (path.parent(), path.file_name()) else {
         return;
     };
@@ -875,7 +875,7 @@ fn add_dest_entry(tree: &mut Tree, path: &Path, open: &HashSet<(DirId, OsString)
 
 /// The tree directory for `path`, adding missing trailing components below
 /// the nearest known ancestor. `None` if no ancestor is in the tree.
-fn locate_dir(tree: &mut Tree, path: &Path) -> Option<DirId> {
+pub(crate) fn locate_dir(tree: &mut Tree, path: &Path) -> Option<DirId> {
     let mut missing = Vec::new();
     let mut cur = path;
     let mut dir = loop {

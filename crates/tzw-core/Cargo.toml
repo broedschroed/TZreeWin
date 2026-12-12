@@ -6,6 +6,7 @@ license.workspace = true
 
 [dependencies]
 memmap2 = "0.9"
+tzw-archive = { path = "../tzw-archive" }
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"

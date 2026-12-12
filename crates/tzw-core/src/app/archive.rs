@@ -1,0 +1,843 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+//! Archive commands of the File Windows and the archive listing of the
+//! viewer, on top of `tzw-archive`.
+//!
+//! - F5 / Ctrl-F5 (manual 2.5 l.3237, 2.6 l.3645): archive the highlighted
+//!   / the tagged files. One input line with the path and name of the new
+//!   archive; the type follows the extension (Tab / Shift-Tab cycle it,
+//!   ruling instead of the original "A" archiver key, which would type a
+//!   letter into the line). Default directory: the current directory, in a
+//!   Split Screen the opposite side's; default name: the highlighted file's
+//!   name with `.zip`, for Ctrl-F5 the highlighted name itself if it is an
+//!   archive name (l.3647-3650). An existing archive asks "Replace?".
+//!   Names in the archive are relative to the current directory (files of
+//!   a Branch, Showall or Global window keep their subdirectories; files
+//!   outside it are stored relative to the tree root).
+//! - Alt-F5 / Alt-Shift-F5 (manual "Alt-F5 Extract", l.5020, l.6170; the
+//!   original opens the archive as a tree, deferred): extract the
+//!   highlighted archive. Ctrl-Shift-F5 (TZreeWin extension): extract the
+//!   tagged archives. Prompts like Ctrl-Copy: `To:` (default: the current
+//!   directory, in a Split Screen the opposite side's), "Make new path?",
+//!   "Automatically replace existing files?".
+//! - V on an archive (manual 3.8.7): the viewer shows a generated listing
+//!   from a private temporary file; A, D, H, J or W switch to the archive
+//!   file itself in that mode. The temporary file and its directory are
+//!   removed when the viewer closes or switches.
+//!
+//! The commands use the same draft protections as Copy/Move (generation and
+//! names checked at every confirming step) and run as jobs like them.
+
+use std::collections::{HashMap, HashSet};
+use std::ffi::OsStr;
+use std::fmt::Write as _;
+use std::fs;
+use std::io::Write as _;
+use std::os::unix::ffi::OsStrExt;
+use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU32, Ordering};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
+use tzw_archive::{ArchiveEntry, CreateOptions, EntryKind, ExtractOptions, Format};
+
+use super::fileops::{is_char, plural};
+use super::prompt::is;
+use super::{beep, redraw, App, Effect, OpRequest, PromptKind};
+use crate::keys::{Key, KeyCode, OpScope};
+use crate::ops::{add_dest_entry, locate_dir, untag_entry, Conflict, OpProgress, OpReport};
+use crate::tree::{log_dir, CancelToken, DirId, LogOptions, Tree};
+use crate::view::FileRef;
+use crate::viewer::{Mode, Viewer};
+
+/// What an archive command keeps between its prompts.
+#[derive(Debug, Clone)]
+pub(crate) enum ArchiveDraft {
+    Pack {
+        /// Directory of the prefilled name (raw, for non-UTF-8 paths).
+        raw_dir: PathBuf,
+        sources: Vec<(PathBuf, PathBuf)>,
+        /// The checked target, once known.
+        out: Option<(PathBuf, Format)>,
+    },
+    Unpack {
+        archives: Vec<PathBuf>,
+    },
+}
+
+/// Longest time V spends listing an archive (a big compressed TAR has to
+/// be decompressed completely); the listing then says it is incomplete.
+const LIST_TIME: Duration = Duration::from_secs(2);
+
+fn to_archive_conflict(c: Conflict) -> tzw_archive::Conflict {
+    match c {
+        Conflict::Ask => tzw_archive::Conflict::Ask,
+        Conflict::Overwrite => tzw_archive::Conflict::Overwrite,
+        Conflict::Skip => tzw_archive::Conflict::Skip,
+        Conflict::Newer => tzw_archive::Conflict::Newer,
+        Conflict::Diff => tzw_archive::Conflict::Diff,
+        Conflict::Rename => tzw_archive::Conflict::Rename,
+    }
+}
+
+/// Name without its extension (a leading dot does not start one).
+fn stem(name: &OsStr) -> &[u8] {
+    let b = name.as_bytes();
+    match b.iter().rposition(|&c| c == b'.') {
+        Some(i) if i > 0 => &b[..i],
+        _ => b,
+    }
+}
+
+/// Recognised archive suffixes, longest first, with their format.
+const SUFFIXES: [(&str, Format); 10] = [
+    (".tar.bz2", Format::TarBz2),
+    (".tar.gz", Format::TarGz),
+    (".tar.xz", Format::TarXz),
+    (".tbz2", Format::TarBz2),
+    (".tbz", Format::TarBz2),
+    (".tgz", Format::TarGz),
+    (".txz", Format::TarXz),
+    (".tar", Format::Tar),
+    (".zip", Format::Zip),
+    (".7z", Format::SevenZ),
+];
+
+/// `text` with its archive extension replaced by the next (or previous)
+/// writable type's; `.zip` added if it has none.
+fn cycle_extension(text: &str, forward: bool) -> String {
+    let lower = text.to_ascii_lowercase();
+    let found = SUFFIXES
+        .iter()
+        .find(|(s, _)| lower.ends_with(s) && lower.len() > s.len());
+    let all = Format::WRITABLE;
+    let (base, next) = match found {
+        Some((s, f)) => {
+            let i = all.iter().position(|x| x == f).unwrap_or(0);
+            let n = all.len();
+            let j = if forward {
+                (i + 1) % n
+            } else {
+                (i + n - 1) % n
+            };
+            (&text[..text.len() - s.len()], all[j])
+        }
+        None => (text, Format::Zip),
+    };
+    format!("{base}.{}", next.extension())
+}
+
+/// Lossy text for messages and listings (controls as `?`).
+fn shown(name: &OsStr) -> String {
+    name.to_string_lossy()
+        .chars()
+        .map(|c| if c.is_control() { '?' } else { c })
+        .collect()
+}
+
+impl App {
+    // -- Pack -----------------------------------------------------------------
+
+    /// F5 / Ctrl-F5: opens the archive name prompt.
+    pub(super) fn pack_cmd(&mut self, tagged: bool) -> Vec<Effect> {
+        let Some(items) = self.op_items(tagged) else {
+            return beep();
+        };
+        let dir = match self.opposite_dirs() {
+            Some((_, containing)) => containing,
+            None => self.tree.path(self.pane.dir),
+        };
+        let highlighted = self
+            .current_file()
+            .map(|r| self.tree.files(r.dir)[r.idx].name.clone());
+        let first = self.tree.files(items[0].dir)[items[0].idx].name.clone();
+        let basis = if tagged {
+            highlighted.unwrap_or(first)
+        } else {
+            first
+        };
+        let name = match Format::from_name(&basis) {
+            Some(f) if tagged && f.is_supported() => basis.as_bytes().to_vec(),
+            _ => {
+                let mut n = stem(&basis).to_vec();
+                n.extend_from_slice(b".zip");
+                n
+            }
+        };
+        let base = self.tree.path(self.pane.dir);
+        let root = self.tree.path(self.tree.root());
+        let sources = items
+            .iter()
+            .map(|r| {
+                let p = self.file_path(*r);
+                let rel = p
+                    .strip_prefix(&base)
+                    .or_else(|_| p.strip_prefix(&root))
+                    .map(Path::to_path_buf)
+                    .unwrap_or_else(|_| PathBuf::from(p.file_name().unwrap_or_default()));
+                (p, rel)
+            })
+            .collect();
+        let what = if tagged {
+            plural(items.len(), "tagged file")
+        } else {
+            self.file_name(items[0])
+        };
+        let label = format!("Archive {what} as:");
+        let scope = if tagged {
+            OpScope::Tagged
+        } else {
+            OpScope::One
+        };
+        let text = dir.join(OsStr::from_bytes(&name)).display().to_string();
+        let mut draft = self.new_draft(None, scope, items, label.clone());
+        draft.archive = Some(ArchiveDraft::Pack {
+            raw_dir: dir,
+            sources,
+            out: None,
+        });
+        self.op_draft = Some(draft);
+        self.open_info(PromptKind::PackName, &text, label);
+        redraw()
+    }
+
+    /// The archive path for the typed text: the prefilled (possibly
+    /// non-UTF-8) directory is kept as raw bytes if the text still starts
+    /// with its displayed form; otherwise like a destination.
+    fn pack_path(&self, text: &str) -> PathBuf {
+        if let Some(super::fileops::OpDraft {
+            archive: Some(ArchiveDraft::Pack { raw_dir, .. }),
+            ..
+        }) = self.op_draft.as_ref()
+        {
+            let prefix = format!("{}/", raw_dir.display());
+            if let Some(rest) = text.strip_prefix(&prefix) {
+                if !rest.is_empty() {
+                    return raw_dir.join(rest);
+                }
+            }
+        }
+        self.resolve_dest(text)
+    }
+
+    /// Shows an error in front of the prompt label; the prompt stays.
+    fn pack_error(&mut self, msg: &str) -> Vec<Effect> {
+        let label = self
+            .op_draft
+            .as_ref()
+            .map(|d| d.label.clone())
+            .unwrap_or_default();
+        if let Some(p) = self.pane.prompt.as_mut() {
+            p.info = format!("Error: {msg}.  {label}");
+        }
+        beep()
+    }
+
+    pub(super) fn pack_name_key(&mut self, k: Key) -> Vec<Effect> {
+        if is(k, KeyCode::Esc) {
+            return self.cancel_op();
+        }
+        if k.code == KeyCode::Tab && !k.mods.ctrl && !k.mods.alt {
+            let t = cycle_extension(&self.line_text(), !k.mods.shift);
+            self.set_line(&t);
+            return redraw();
+        }
+        if !is(k, KeyCode::Enter) {
+            return if self.edit(k) { redraw() } else { Vec::new() };
+        }
+        let text = self.line_text();
+        if text.trim().is_empty() {
+            return beep();
+        }
+        let out = self.pack_path(&text);
+        let format = match out.file_name().and_then(Format::from_name) {
+            Some(Format::Rar) => {
+                return self.pack_error("RAR archives cannot be created (not supported)")
+            }
+            Some(f) => f,
+            None => {
+                return self
+                    .pack_error("Unknown archive type (.zip .tar .tar.gz .tar.xz .tar.bz2 .7z)")
+            }
+        };
+        if let Err(fx) = self.check_fresh() {
+            return fx;
+        }
+        if out.is_dir() {
+            return self.pack_error("that is a directory");
+        }
+        let parent = out.parent().map(Path::to_path_buf).unwrap_or_default();
+        if !parent.is_dir() {
+            return self.fail_op(format!(
+                "Cannot archive: directory {} does not exist",
+                parent.display()
+            ));
+        }
+        let into_itself = match self.op_draft.as_ref().and_then(|d| d.archive.as_ref()) {
+            Some(ArchiveDraft::Pack { sources, .. }) => sources.iter().any(|(s, _)| *s == out),
+            _ => false,
+        };
+        if into_itself {
+            return self.fail_op(format!(
+                "Cannot archive {} into itself",
+                shown(out.as_os_str())
+            ));
+        }
+        if let Some(Some(ArchiveDraft::Pack { out: o, .. })) =
+            self.op_draft.as_mut().map(|d| d.archive.as_mut())
+        {
+            *o = Some((out.clone(), format));
+        }
+        if fs::symlink_metadata(&out).is_ok() {
+            self.open_info(PromptKind::ArchiveExists, "", out.display().to_string());
+            return redraw();
+        }
+        self.finish_pack(false)
+    }
+
+    pub(super) fn archive_exists_key(&mut self, k: Key) -> Vec<Effect> {
+        if is(k, KeyCode::Esc) || is_char(k, 'n') {
+            return self.cancel_op();
+        }
+        if is_char(k, 'y') {
+            return self.finish_pack(true);
+        }
+        beep()
+    }
+
+    fn finish_pack(&mut self, overwrite: bool) -> Vec<Effect> {
+        if let Err(fx) = self.check_fresh() {
+            return fx;
+        }
+        let Some(d) = self.op_draft.take() else {
+            return self.cancel_op();
+        };
+        self.close_prompt();
+        match d.archive {
+            Some(ArchiveDraft::Pack {
+                sources,
+                out: Some((out, format)),
+                ..
+            }) => vec![Effect::StartOp(OpRequest::Pack {
+                items: d.items,
+                sources,
+                out,
+                format,
+                overwrite,
+            })],
+            _ => redraw(),
+        }
+    }
+
+    // -- Unpack ---------------------------------------------------------------
+
+    /// Alt-F5 / Alt-Shift-F5 / Ctrl-Shift-F5: checks that the files are
+    /// supported archives and opens the `To:` prompt.
+    pub(super) fn unpack_cmd(&mut self, tagged: bool) -> Vec<Effect> {
+        let Some(items) = self.op_items(tagged) else {
+            return beep();
+        };
+        let mut archives = Vec::with_capacity(items.len());
+        for r in &items {
+            let p = self.file_path(*r);
+            match tzw_archive::detect(&p) {
+                Some(Format::Rar) => {
+                    self.set_message(format!(
+                        "Cannot extract {}: RAR archives are not supported (no free RAR library)",
+                        self.file_name(*r)
+                    ));
+                    return beep();
+                }
+                Some(_) => archives.push(p),
+                None => {
+                    self.set_message(format!("Not an archive: {}", self.file_name(*r)));
+                    return beep();
+                }
+            }
+        }
+        let (default, tabs) = self.dest_candidates(false);
+        let label = if tagged {
+            format!("Extract {} to:", plural(items.len(), "tagged archive"))
+        } else {
+            format!("Extract {} to:", self.file_name(items[0]))
+        };
+        let scope = if tagged {
+            OpScope::Tagged
+        } else {
+            OpScope::One
+        };
+        self.histories.dest.end_browse();
+        let mut draft = self.new_draft(None, scope, items, label.clone());
+        draft.tabs = tabs;
+        draft.archive = Some(ArchiveDraft::Unpack { archives });
+        self.op_draft = Some(draft);
+        self.open_info(PromptKind::OpDest, &default.0, label);
+        redraw()
+    }
+
+    /// Last step of an extraction (after the replace menu).
+    pub(super) fn finish_unpack(&mut self, conflict: Conflict) -> Vec<Effect> {
+        let Some(d) = self.op_draft.take() else {
+            return self.cancel_op();
+        };
+        if fs::metadata(&d.dest).is_ok_and(|m| !m.is_dir()) {
+            return self.fail_op("Cannot extract: destination is not a directory".into());
+        }
+        self.close_prompt();
+        match d.archive {
+            Some(ArchiveDraft::Unpack { archives }) => vec![Effect::StartOp(OpRequest::Unpack {
+                items: d.items,
+                archives,
+                dest: d.dest,
+                conflict,
+            })],
+            _ => redraw(),
+        }
+    }
+
+    // -- Viewer listing (manual 3.8.7) -----------------------------------------
+
+    /// If `path` is a supported archive, the listing to view instead.
+    pub(super) fn archive_listing(path: &Path) -> Option<Listing> {
+        let format = tzw_archive::detect(path).filter(|f| f.is_supported())?;
+        let text = listing_text(path, format);
+        Listing::create(path, &text).ok()
+    }
+
+    /// While a listing is shown: A, D, H, J, W view the archive itself in
+    /// that mode. `None` if the key is not such a switch.
+    pub(super) fn listing_key(&mut self, k: Key) -> Option<Vec<Effect>> {
+        let archive = self.listing.as_ref()?.archive.clone();
+        if self.viewer.as_ref().is_some_and(|v| v.prompt().is_some()) {
+            return None;
+        }
+        let KeyCode::Char(c) = k.code else {
+            return None;
+        };
+        if k.mods.ctrl || k.mods.alt {
+            return None;
+        }
+        let mode = match c.to_ascii_lowercase() {
+            'a' => Mode::Alpha,
+            'd' => Mode::Dump,
+            'h' => Mode::Hex,
+            'j' => Mode::Junk,
+            'w' => Mode::Wrap,
+            _ => return None,
+        };
+        match Viewer::open(&archive) {
+            Ok(mut v) => {
+                if let Some(old) = self.viewer.take() {
+                    v.set_search_state(old.search_state().clone());
+                }
+                v.set_mode(mode);
+                self.viewer = Some(Box::new(v));
+                self.listing = None;
+                Some(redraw())
+            }
+            Err(e) => {
+                self.set_message(format!("Cannot view {}: {e}", shown(archive.as_os_str())));
+                Some(vec![Effect::Beep, Effect::Redraw])
+            }
+        }
+    }
+}
+
+/// A generated archive listing in a private temporary directory
+/// (`$XDG_RUNTIME_DIR` or the temp directory, mode 0700, file 0600),
+/// removed on drop.
+#[derive(Debug)]
+pub(crate) struct Listing {
+    pub(super) archive: PathBuf,
+    pub(super) file: PathBuf,
+    dir: PathBuf,
+}
+
+static LISTING_SEQ: AtomicU32 = AtomicU32::new(0);
+
+impl Listing {
+    fn create(archive: &Path, text: &str) -> std::io::Result<Listing> {
+        let base = std::env::var_os("XDG_RUNTIME_DIR")
+            .map(PathBuf::from)
+            .filter(|p| p.is_absolute() && p.is_dir())
+            .unwrap_or_else(std::env::temp_dir);
+        let pid = std::process::id();
+        let dir = loop {
+            let n = LISTING_SEQ.fetch_add(1, Ordering::Relaxed);
+            let d = base.join(format!("tzreewin-{pid}-{n}"));
+            match fs::DirBuilder::new().mode(0o700).create(&d) {
+                Ok(()) => break d,
+                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists && n < 10_000 => {}
+                Err(e) => return Err(e),
+            }
+        };
+        let file = dir.join("listing.txt");
+        let listing = Listing {
+            archive: archive.to_path_buf(),
+            file: file.clone(),
+            dir,
+        };
+        let mut f = fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o600)
+            .open(&file)?;
+        f.write_all(text.as_bytes())?;
+        Ok(listing)
+    }
+}
+
+impl Drop for Listing {
+    fn drop(&mut self) {
+        let _ = fs::remove_file(&self.file);
+        let _ = fs::remove_dir(&self.dir);
+    }
+}
+
+/// Local time `YYYY-MM-DD HH:MM:SS`.
+fn local_time(t: SystemTime) -> String {
+    let secs = match t.duration_since(UNIX_EPOCH) {
+        Ok(d) => d.as_secs() as libc::time_t,
+        Err(e) => -(e.duration().as_secs() as libc::time_t),
+    };
+    let mut tm: libc::tm = unsafe { std::mem::zeroed() };
+    if unsafe { libc::localtime_r(&secs, &mut tm) }.is_null() {
+        return "????-??-?? ??:??:??".into();
+    }
+    format!(
+        "{:04}-{:02}-{:02} {:02}:{:02}:{:02}",
+        tm.tm_year + 1900,
+        tm.tm_mon + 1,
+        tm.tm_mday,
+        tm.tm_hour,
+        tm.tm_min,
+        tm.tm_sec
+    )
+}
+
+/// The list output for V (like an archiver's list command).
+fn listing_text(path: &Path, format: Format) -> String {
+    let start = Instant::now();
+    let deadline = move || start.elapsed() > LIST_TIME;
+    let (entries, res) = tzw_archive::list_partial(path, &deadline);
+    let mut s = String::new();
+    let _ = writeln!(
+        s,
+        "Archive: {}  ({format}, {} entries)",
+        shown(path.as_os_str()),
+        entries.len()
+    );
+    let _ = writeln!(
+        s,
+        "(A, D, H, J or W: view the archive file itself in that mode)"
+    );
+    let _ = writeln!(s);
+    let _ = writeln!(s, "        Size  Date       Time      Name");
+    let _ = writeln!(s, "------------  ---------- --------  ----");
+    let (mut files, mut dirs, mut bytes) = (0u64, 0u64, 0u64);
+    for e in &entries {
+        let ArchiveEntry {
+            path: p,
+            size,
+            mtime,
+            kind,
+            ..
+        } = e;
+        let size_col = match kind {
+            EntryKind::File => {
+                files += 1;
+                bytes += size;
+                size.to_string()
+            }
+            EntryKind::Dir => {
+                dirs += 1;
+                "<DIR>".into()
+            }
+            EntryKind::Symlink => "<LINK>".into(),
+            EntryKind::Hardlink => "<HLINK>".into(),
+            EntryKind::Other => "<SPEC>".into(),
+        };
+        let mut name = shown(p.as_os_str());
+        if *kind == EntryKind::Dir {
+            name.push('/');
+        }
+        let _ = writeln!(s, "{size_col:>12}  {}  {name}", local_time(*mtime));
+    }
+    let _ = writeln!(s, "------------");
+    let _ = writeln!(
+        s,
+        "{bytes:>12}  {}, {}",
+        plural(files as usize, "file"),
+        if dirs == 1 {
+            "1 directory".to_string()
+        } else {
+            format!("{dirs} directories")
+        }
+    );
+    if let Err(e) = res {
+        let why = if tzw_archive::ArchiveError::is_cancelled(&e) {
+            format!("stopped after {} s", LIST_TIME.as_secs())
+        } else {
+            e.to_string()
+        };
+        let _ = writeln!(s);
+        let _ = writeln!(s, "Listing incomplete: {why}");
+    }
+    s
+}
+
+// -- running the jobs ---------------------------------------------------------
+
+/// Runs [`OpRequest::Pack`] / [`OpRequest::Unpack`] (see
+/// [`super::run_request`]).
+pub(super) fn run_archive(
+    tree: &mut Tree,
+    req: &OpRequest,
+    cancel: &CancelToken,
+    progress: &mut dyn FnMut(OpProgress),
+) -> OpReport {
+    match req {
+        OpRequest::Pack {
+            items,
+            sources,
+            out,
+            format,
+            overwrite,
+        } => run_pack(
+            tree, items, sources, out, *format, *overwrite, cancel, progress,
+        ),
+        OpRequest::Unpack {
+            items,
+            archives,
+            dest,
+            conflict,
+        } => run_unpack(tree, items, archives, dest, *conflict, cancel, progress),
+        _ => OpReport::default(),
+    }
+}
+
+/// The entry `r` if it still names the file at `path`.
+fn entry_at(tree: &Tree, r: FileRef, path: &Path) -> Option<(DirId, std::ffi::OsString)> {
+    let f = tree.files(r.dir).get(r.idx)?;
+    (tree.path(r.dir).join(&f.name) == path).then(|| (r.dir, f.name.clone()))
+}
+
+#[allow(clippy::too_many_arguments)]
+fn run_pack(
+    tree: &mut Tree,
+    items: &[FileRef],
+    sources: &[(PathBuf, PathBuf)],
+    out: &Path,
+    format: Format,
+    overwrite: bool,
+    cancel: &CancelToken,
+    progress: &mut dyn FnMut(OpProgress),
+) -> OpReport {
+    let mut report = OpReport::default();
+    let total = sources.len();
+    let res = tzw_archive::create_with(
+        format,
+        out,
+        sources,
+        &CreateOptions { overwrite },
+        cancel,
+        &mut |p| {
+            progress(OpProgress {
+                done: p.entries as usize,
+                total,
+                path: p.path.clone(),
+            })
+        },
+    );
+    match res {
+        Ok(rep) => {
+            report.done = rep.added.len();
+            report.skipped = rep.skipped.len();
+            let added: HashSet<&PathBuf> = rep.added.iter().collect();
+            for (r, (src, _)) in items.iter().zip(sources) {
+                if added.contains(src) {
+                    if let Some((dir, name)) = entry_at(tree, *r, src) {
+                        untag_entry(tree, dir, &name);
+                    }
+                }
+            }
+            add_dest_entry(tree, out, &HashSet::new());
+        }
+        Err(e) => {
+            if !cancel.is_cancelled() {
+                report.failed.push((out.to_path_buf(), e));
+            }
+        }
+    }
+    report
+}
+
+fn run_unpack(
+    tree: &mut Tree,
+    items: &[FileRef],
+    archives: &[PathBuf],
+    dest: &Path,
+    conflict: Conflict,
+    cancel: &CancelToken,
+    progress: &mut dyn FnMut(OpProgress),
+) -> OpReport {
+    let mut report = OpReport::default();
+    if !dest.is_dir() {
+        if let Err(e) = fs::create_dir_all(dest) {
+            report.failed.push((dest.to_path_buf(), e));
+            return report;
+        }
+    }
+    let opts = ExtractOptions {
+        conflict: to_archive_conflict(conflict),
+        max_bytes: None,
+    };
+    let mut tops: Vec<PathBuf> = Vec::new();
+    let mut entries_before = 0usize;
+    for (r, archive) in items.iter().zip(archives) {
+        if cancel.is_cancelled() {
+            break;
+        }
+        let mut seen = 0usize;
+        let res = tzw_archive::extract_with(archive, None, dest, &opts, cancel, &mut |p| {
+            seen = p.entries as usize;
+            progress(OpProgress {
+                done: entries_before + seen,
+                total: 0,
+                path: archive.join(&p.path),
+            })
+        });
+        entries_before += seen;
+        match res {
+            Ok(rep) => {
+                let clean = rep.failed.is_empty() && rep.conflicts.is_empty();
+                report.done += rep.files.len();
+                report.skipped += rep.skipped.len();
+                report.conflicts.extend(
+                    rep.conflicts
+                        .iter()
+                        .map(|p| (archive.join(p), dest.join(p))),
+                );
+                report
+                    .failed
+                    .extend(rep.failed.into_iter().map(|(p, e)| (dest.join(p), e)));
+                for t in rep.top_level {
+                    if !tops.contains(&t) {
+                        tops.push(t);
+                    }
+                }
+                if clean {
+                    if let Some((dir, name)) = entry_at(tree, *r, archive) {
+                        untag_entry(tree, dir, &name);
+                    }
+                }
+            }
+            Err(e) => {
+                if !cancel.is_cancelled() {
+                    report.failed.push((archive.clone(), e));
+                }
+                // Top-level names are unknown after an error: refresh the
+                // whole destination below.
+                tops.push(PathBuf::from("*"));
+            }
+        }
+    }
+    refresh_dest(tree, dest, &tops);
+    report
+}
+
+/// Brings the tree up to date with the destination: relogs `dest` itself
+/// and, recursively, the directories the extraction wrote to (all of them
+/// after an error), keeping every tag.
+fn refresh_dest(tree: &mut Tree, dest: &Path, tops: &[PathBuf]) {
+    let Some(d) = locate_dir(tree, dest) else {
+        return;
+    };
+    if tops.iter().any(|t| t == Path::new("*")) {
+        relog_keep_tags(tree, d, true);
+        return;
+    }
+    relog_keep_tags(tree, d, false);
+    for t in tops {
+        let child = tree
+            .children(d)
+            .iter()
+            .copied()
+            .find(|c| tree.dir_name(*c) == t.as_os_str());
+        if let Some(c) = child {
+            relog_keep_tags(tree, c, true);
+        }
+    }
+}
+
+/// [`log_dir`] that keeps the tags of files that are still there.
+fn relog_keep_tags(tree: &mut Tree, dir: DirId, recursive: bool) {
+    fn walk(tree: &Tree, d: DirId, recursive: bool, out: &mut Vec<DirId>) {
+        out.push(d);
+        if recursive {
+            for c in tree.children(d) {
+                walk(tree, *c, true, out);
+            }
+        }
+    }
+    let mut dirs = Vec::new();
+    walk(tree, dir, recursive, &mut dirs);
+    let mut tags: HashMap<PathBuf, u8> = HashMap::new();
+    for d in dirs {
+        let base = tree.path(d);
+        for f in tree.files(d) {
+            if f.tags != 0 {
+                tags.insert(base.join(&f.name), f.tags);
+            }
+        }
+    }
+    let _ = log_dir(
+        tree,
+        dir,
+        recursive,
+        &LogOptions::default(),
+        &CancelToken::default(),
+        &mut |_| {},
+    );
+    if tags.is_empty() {
+        return;
+    }
+    let mut dirs = Vec::new();
+    walk(tree, dir, recursive, &mut dirs);
+    for d in dirs {
+        let base = tree.path(d);
+        let hits: Vec<(usize, u8)> = tree
+            .files(d)
+            .iter()
+            .enumerate()
+            .filter_map(|(i, f)| tags.get(&base.join(&f.name)).map(|t| (i, *t)))
+            .collect();
+        if hits.is_empty() {
+            continue;
+        }
+        let files = tree.files_mut(d);
+        for (i, t) in hits {
+            files[i].tags = t;
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn extension_cycling() {
+        assert_eq!(cycle_extension("/a/x.zip", true), "/a/x.tar");
+        assert_eq!(cycle_extension("/a/x.TGZ", true), "/a/x.tar.xz");
+        assert_eq!(cycle_extension("/a/x.zip", false), "/a/x.7z");
+        assert_eq!(cycle_extension("/a/x", true), "/a/x.zip");
+    }
+
+    #[test]
+    fn stems() {
+        assert_eq!(stem(OsStr::new("a.txt")), b"a");
+        assert_eq!(stem(OsStr::new(".bashrc")), b".bashrc");
+        assert_eq!(stem(OsStr::new("a.tar.gz")), b"a.tar");
+    }
+}

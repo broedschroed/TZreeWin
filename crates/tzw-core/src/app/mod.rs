@@ -14,6 +14,7 @@
 //! `viewer` (the internal viewer window), `split` (Split Screen, the
 //! inactive side).
 
+mod archive;
 mod fileops;
 mod nav;
 pub(crate) mod prompt;
@@ -156,6 +157,8 @@ pub struct App {
     clipboard: String,
     /// The inactive side while the screen is split (manual 1.8).
     split: Option<Box<split::Split>>,
+    /// The temporary archive listing shown in the viewer (manual 3.8.7).
+    listing: Option<archive::Listing>,
 }
 
 /// Everything [`Pane::files`] depends on. The tag generation only matters
@@ -217,6 +220,7 @@ impl App {
             viewer_search: None,
             clipboard: String::new(),
             split: None,
+            listing: None,
         };
         app.refresh();
         app
@@ -582,6 +586,8 @@ impl App {
             Command::Rename(tagged) => self.rename_cmd(tagged),
             Command::Split => self.toggle_split(),
             Command::SwitchSide => self.switch_side(),
+            Command::Pack(tagged) => self.pack_cmd(tagged),
+            Command::Unpack(tagged) => self.unpack_cmd(tagged),
         }
     }
 

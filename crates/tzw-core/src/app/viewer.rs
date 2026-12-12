@@ -31,8 +31,15 @@ impl App {
             self.set_message("File operation in progress (Esc aborts)");
             return vec![Effect::Beep, Effect::Redraw];
         }
-        match Viewer::open(path) {
+        // Manual 3.8.7: an archive is shown as its list output.
+        let listing = App::archive_listing(path);
+        let target = listing.as_ref().map_or(path, |l| l.file.as_path());
+        match Viewer::open(target) {
             Ok(mut v) => {
+                if listing.is_some() {
+                    v.set_shown_path(path.to_path_buf());
+                }
+                self.listing = listing;
                 if let Some(st) = self.viewer_search.clone() {
                     v.set_search_state(st);
                 }
@@ -62,9 +69,13 @@ impl App {
             v.stop();
             self.viewer_search = Some(v.search_state().clone());
         }
+        self.listing = None;
     }
 
     pub(super) fn viewer_key(&mut self, k: Key) -> Vec<Effect> {
+        if let Some(fx) = self.listing_key(k) {
+            return fx;
+        }
         let Some(v) = self.viewer.as_deref_mut() else {
             return Vec::new();
         };

@@ -51,6 +51,10 @@ pub enum PromptKind {
     DeleteConfirm,
     /// Rename / Ctrl-Rename input: rename mask or `"old"new"O` (3.3).
     Rename,
+    /// F5 / Ctrl-F5: path and name of the archive to create (2.5, 2.6).
+    PackName,
+    /// The archive to create exists: "Replace? (Y/N)".
+    ArchiveExists,
 }
 
 /// Alt-Copy/Move source path mode (manual 3.1.3).
@@ -95,9 +99,10 @@ impl Prompt {
             PromptKind::TagMenu { tag: false } => "Untag: Up  Down".into(),
             PromptKind::Sort { .. } => "Sort: Name  Ext  Date  Size  Path  Order".into(),
             PromptKind::QuitConfirm => "Quit TZreeWin? (Y/N)".into(),
-            PromptKind::OpDest | PromptKind::Rename | PromptKind::DeleteConfirm => {
-                self.info.clone()
-            }
+            PromptKind::OpDest
+            | PromptKind::Rename
+            | PromptKind::DeleteConfirm
+            | PromptKind::PackName => self.info.clone(),
             PromptKind::MakePath => {
                 format!(
                     "Directory does not exist: {}  Make new path? (Y/N)",
@@ -117,6 +122,9 @@ impl Prompt {
                     .into()
             }
             PromptKind::FileExists => format!("File exists: {}  Replace? (Y/N)", self.info),
+            PromptKind::ArchiveExists => {
+                format!("Archive exists: {}  Replace? (Y/N)", self.info)
+            }
             PromptKind::IntoItself => {
                 format!("Cannot copy {} into itself.  Rename seq  Esc", self.info)
             }
@@ -132,6 +140,7 @@ impl Prompt {
                 | PromptKind::SpellSearch
                 | PromptKind::OpDest
                 | PromptKind::Rename
+                | PromptKind::PackName
         )
     }
 }
@@ -280,6 +289,8 @@ impl App {
             PromptKind::IntoItself => self.itself_key(k),
             PromptKind::DeleteConfirm => self.delete_key(k),
             PromptKind::Rename => self.rename_key(k),
+            PromptKind::PackName => self.pack_name_key(k),
+            PromptKind::ArchiveExists => self.archive_exists_key(k),
         }
     }
 

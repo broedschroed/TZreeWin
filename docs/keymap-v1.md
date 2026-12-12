@@ -16,7 +16,7 @@ Status column:
 
 - **6** implemented in Task 6 (this table's first version); **11**, **11b**
   implemented in those tasks
-- **8**, **9**, **12**, **13**, **14** planned for that task
+- **8**, **9**, **12**, **13**, **14** planned for (or implemented in) that task
 - **later** deliberately deferred beyond v1 (or until somebody needs it)
 
 The key table itself lives in `crates/tzw-core/src/keys.rs` (`BINDINGS`);
@@ -100,7 +100,7 @@ this document and that table must stay in sync.
 | Ctrl-Enter, Ctrl-F4 | Tags-Only mode toggle / reduce (rule 1.7.1) | 6 |
 | Alt-S | Sort menu: N name, E ext, D or T date, S size, P path, O toggles order (also Up = ascending, Down = descending) | 6 |
 | `\` | Normal: Treespec; Branch/Showall/Global: Normal File Window of the highlighted file's directory | 6 |
-| V | View the highlighted file in the internal viewer (`OpenViewer(path)`, see Internal Viewer) | 12 |
+| V | View the highlighted file in the internal viewer (`OpenViewer(path)`, see Internal Viewer). A supported archive (detected by signature, else by extension) is shown as its member list (3.8.7: size, date, time, name, totals; generated into a private temporary file, mode 0700 directory under `$XDG_RUNTIME_DIR`, removed when the viewer closes; listing a big compressed TAR stops after 2 s and says so); A, D, H, J or W then show the archive file itself in that mode | 12 / 14 |
 | C / M | Copy / Move the highlighted file (3.1.1): `To:` prompt, then "Make new path?" (Y/N) if the directory is missing, "File exists, replace?" (Y/N) if a file of that name exists, and for Copy onto the file itself "Rename seq" (R makes `name(2).ext`; Move refuses with a message) | 11b |
 | Ctrl-C / Ctrl-M | Copy / Move the tagged files listed in the window (i.e. matching the filter) into one directory (3.1.2): `To:`, Make new path?, then "Automatically replace existing files?": Y yes, N or Enter no (existing targets are left alone, stay tagged and are counted as conflicts), D diff, O older, V never, R rename seq, Esc cancels | 11b |
 | Alt-C / Alt-M | Same keeping the directory structure (3.1.3): after `To:` "Source: Paths are full/current/relative" (F, C, R choose, P cycles, Enter accepts, default Full); always Full from Showall/Global or at `/` | 11b |
@@ -111,7 +111,12 @@ this document and that table must stay in sync.
 | After an operation | The result on the message line, e.g. `3 copied, 1 skipped, 2 failed, 1 conflict - <first error>`; `Aborted:` in front and `, N not done` if Esc stopped it. If the operation fails internally the whole tree is relogged at once. Failed, skipped, conflicting and unprocessed files stay tagged; the highlight stays on its file (its new name after Rename) or on the same row | 11b |
 | Copy/Move "As:" (rename while copying), F4 confirm each file, F5/F6 attributes, F2 force RSH, per-file "File exists" prompt with All/Older/neVer, JFC compare, Rename Src/Tgt, F8 opposite panel, Ctrl-Delete confirm each file, rename preview (F4), F5 previous name, Tab case change, colon pairs `:...:` in masks (Task 9b) | Deferred | later / 9b |
 | Ctrl-V, Alt-V, F7 | View tagged files (Next/Prev/Untag), alternate viewer, Autoview | later |
-| F5 / Ctrl-F5 / Alt-F5 | Archive file / tagged, open archive | 14 |
+| F5 | Archive the highlighted file (2.5): one line `Archive <name> as:` with path and name of the new archive, prefilled with `<current directory>/<name without extension>.zip` (in a Split Screen the opposite side's directory). The type follows the extension: `.zip`, `.tar`, `.tar.gz`/`.tgz`, `.tar.xz`/`.txz`, `.tar.bz2`/`.tbz2`, `.7z`; Tab / Shift-Tab cycle it (ruling: replaces the original "A"/Shift-A archiver keys, which would type into the line). An unknown type or `.rar` beeps with an error in the label; a missing directory ends the command with a message; an existing archive asks "Archive exists: Replace? (Y/N)" (replaced atomically at the end, never appended to). Runs as a background job like Copy (progress, Esc aborts and removes the partial archive); afterwards the archive is listed and the archived files are untagged | 14 |
+| Ctrl-F5 | Archive the tagged files listed in the window (2.6). Default name: the highlighted file's name if it is an archive name, else its name with `.zip`. Names in the archive are relative to the current directory (files of Branch/Showall/Global windows keep their subdirectories, files outside it are stored relative to the tree root). Symbolic links and special files are not stored (they stay tagged) | 14 |
+| Alt-F5, Alt-Shift-F5 | Extract the highlighted archive (manual "Alt-F5 Extract"; ruling: the original Alt-F5 *opens* the archive as a tree, deferred). `Extract <name> to:` (default: the current directory, in a Split Screen the opposite side's; Tab/history as for Copy), "Make new path?", then "Automatically replace existing files?" (Y, N/Enter, D, O, V, R as for Ctrl-Copy). Background job; the destination is relogged keeping all tags; a fully extracted archive is untagged. A non-archive or a RAR archive beeps with a message | 14 |
+| Ctrl-Shift-F5 | **TZreeWin extension** (the manual has no tagged extract): extract all tagged archives listed in the window into one directory, same prompts. Ctrl-Alt-F5 is not used because Ctrl-Alt-Fn switches the Linux console | 14 |
+| RAR | Not supported in v1 (no free RAR library): recognised by name and signature, refused with "RAR archives are not supported" | 14 |
+| Alt-F5 archive browser (Directory/File Window inside an archive), archiver choice A/Shift-A, path options P/R/C/F/N, B background, D display output, E encryption, appending to an existing archive, view a member from the listing | Archive extras | later |
 | Tab | Switch split sides (Split Screen only; otherwise unbound in file windows) | 13 |
 | Alt-T/U Attributes, Branch, Current dir, Name, Extension, Filter | Other tag menu entries | later |
 | Ctrl-S | Search in tagged files | later |

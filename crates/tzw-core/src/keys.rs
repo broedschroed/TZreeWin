@@ -212,6 +212,13 @@ pub enum Command {
     Split,
     /// Tab in a Split Screen: move the highlight to the opposite side.
     SwitchSide,
+    /// F5 / Ctrl-F5 in a file window: archive the highlighted / the tagged
+    /// files (manual 2.5, 2.6). `true` = tagged files.
+    Pack(bool),
+    /// Alt-F5, Alt-Shift-F5: extract the highlighted archive (manual 2.7,
+    /// "Alt-F5 Extract"); Ctrl-Shift-F5 (TZreeWin extension): extract the
+    /// tagged archives. `true` = tagged files.
+    Unpack(bool),
 }
 
 /// Which files a Copy or Move command works on.
@@ -265,6 +272,11 @@ const S: Mods = Mods {
 const CS: Mods = Mods {
     ctrl: true,
     alt: false,
+    shift: true,
+};
+const AS: Mods = Mods {
+    ctrl: false,
+    alt: true,
     shift: true,
 };
 
@@ -348,6 +360,11 @@ pub static BINDINGS: &[Binding] = &[
     b(Fw, Delete, C, Cmd::Delete(true)),
     b(Fw, Char('r'), NO, Cmd::Rename(false)),
     b(Fw, Char('r'), C, Cmd::Rename(true)),
+    b(Fw, F(5), NO, Cmd::Pack(false)),
+    b(Fw, F(5), C, Cmd::Pack(true)),
+    b(Fw, F(5), A, Cmd::Unpack(false)),
+    b(Fw, F(5), AS, Cmd::Unpack(false)),
+    b(Fw, F(5), CS, Cmd::Unpack(true)),
 ];
 
 /// Key table lookup.

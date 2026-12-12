@@ -98,6 +98,23 @@ pub enum OpRequest {
         items: Vec<FileRef>,
         spec: RenameSpec,
     },
+    /// Create the archive `out` from `sources` (`(file, name in the
+    /// archive)`); `items` are the files' entries (untagged when done).
+    Pack {
+        items: Vec<FileRef>,
+        sources: Vec<(PathBuf, PathBuf)>,
+        out: PathBuf,
+        format: tzw_archive::Format,
+        overwrite: bool,
+    },
+    /// Extract `archives` (the files of `items`) into `dest` (created if
+    /// missing).
+    Unpack {
+        items: Vec<FileRef>,
+        archives: Vec<PathBuf>,
+        dest: PathBuf,
+        conflict: Conflict,
+    },
 }
 
 impl OpRequest {
@@ -110,6 +127,8 @@ impl OpRequest {
                 OpKind::Delete => "deleted",
             },
             OpRequest::Rename { .. } => "renamed",
+            OpRequest::Pack { .. } => "archived",
+            OpRequest::Unpack { .. } => "extracted",
         }
     }
 
@@ -122,6 +141,8 @@ impl OpRequest {
                 OpKind::Delete => "Deleting",
             },
             OpRequest::Rename { .. } => "Renaming",
+            OpRequest::Pack { .. } => "Archiving",
+            OpRequest::Unpack { .. } => "Extracting",
         }
     }
 
@@ -130,6 +151,7 @@ impl OpRequest {
         match self {
             OpRequest::Files(p) => p.items.len(),
             OpRequest::Rename { items, .. } => items.len(),
+            OpRequest::Pack { items, .. } | OpRequest::Unpack { items, .. } => items.len(),
         }
     }
 
@@ -150,6 +172,9 @@ pub fn run_request(
     match req {
         OpRequest::Files(plan) => ops::run(tree, plan, cancel, progress),
         OpRequest::Rename { items, spec } => rename_tagged(tree, items, |n| spec.apply(n), cancel),
+        OpRequest::Pack { .. } | OpRequest::Unpack { .. } => {
+            super::archive::run_archive(tree, req, cancel, progress)
+        }
     }
 }
 
@@ -192,23 +217,25 @@ pub fn op_summary(verb: &str, report: &OpReport, total: Option<usize>, cancelled
 /// request.
 #[derive(Debug, Clone)]
 pub(super) struct OpDraft {
-    kind: Option<OpKind>,
-    scope: OpScope,
-    items: Vec<FileRef>,
-    dest: PathBuf,
-    layout: DestLayout,
+    pub(super) kind: Option<OpKind>,
+    pub(super) scope: OpScope,
+    pub(super) items: Vec<FileRef>,
+    pub(super) dest: PathBuf,
+    pub(super) layout: DestLayout,
     /// Destination prompt: Tab candidates (displayed text, raw path) and
     /// the current position.
-    tabs: Vec<(String, PathBuf)>,
-    tab: Option<usize>,
+    pub(super) tabs: Vec<(String, PathBuf)>,
+    pub(super) tab: Option<usize>,
     /// Label of the prompt (Rename shows errors in front of it).
-    label: String,
+    pub(super) label: String,
     /// [`Tree::structure_generation`] when the items were taken: any
     /// structural change (a relog) makes the file references stale.
-    generation: u64,
+    pub(super) generation: u64,
     /// `(dir, name)` of every item when it was taken, checked again before
     /// the request (belt and braces with `generation`).
-    names: Vec<(DirId, OsString)>,
+    pub(super) names: Vec<(DirId, OsString)>,
+    /// Set for the archive commands (F5 / Alt-F5 family).
+    pub(super) archive: Option<super::archive::ArchiveDraft>,
 }
 
 /// State of the App while a request runs on a worker.
@@ -243,7 +270,7 @@ fn is_lossy(text: &str, raw: &std::path::Path) -> bool {
 
 pub const STALE_MSG: &str = "Directory list changed - operation cancelled";
 
-fn is_char(k: Key, c: char) -> bool {
+pub(super) fn is_char(k: Key, c: char) -> bool {
     menu_char(k) == Some(c)
 }
 
@@ -361,7 +388,7 @@ impl App {
     /// The files of a command: the highlighted file, or the tagged files
     /// listed in the window (i.e. matching the filter). `None` (with a
     /// message for the tagged case) if there are none.
-    fn op_items(&mut self, tagged: bool) -> Option<Vec<FileRef>> {
+    pub(super) fn op_items(&mut self, tagged: bool) -> Option<Vec<FileRef>> {
         if !tagged {
             return self.current_file().map(|r| vec![r]);
         }
@@ -384,14 +411,14 @@ impl App {
         Some(items)
     }
 
-    fn file_name(&self, r: FileRef) -> String {
+    pub(super) fn file_name(&self, r: FileRef) -> String {
         self.tree.files(r.dir)[r.idx]
             .name
             .to_string_lossy()
             .into_owned()
     }
 
-    fn file_path(&self, r: FileRef) -> PathBuf {
+    pub(super) fn file_path(&self, r: FileRef) -> PathBuf {
         self.tree
             .path(r.dir)
             .join(&self.tree.files(r.dir)[r.idx].name)
@@ -405,7 +432,7 @@ impl App {
         }
     }
 
-    fn new_draft(
+    pub(super) fn new_draft(
         &self,
         kind: Option<OpKind>,
         scope: OpScope,
@@ -427,6 +454,7 @@ impl App {
             label,
             generation: self.tree.structure_generation(),
             names,
+            archive: None,
         }
     }
 
@@ -452,7 +480,7 @@ impl App {
 
     /// Refuses a draft whose file references went stale (a relog finished
     /// while the prompt was open): cancels it with a message.
-    fn check_fresh(&mut self) -> Result<(), Vec<Effect>> {
+    pub(super) fn check_fresh(&mut self) -> Result<(), Vec<Effect>> {
         let fresh = self
             .op_draft
             .as_ref()
@@ -503,6 +531,23 @@ impl App {
         let Some(items) = self.op_items(scope != OpScope::One) else {
             return beep();
         };
+        let (default, tabs) = self.dest_candidates(true);
+        let verb = if kind == OpKind::Copy { "Copy" } else { "Move" };
+        let label = format!("{verb} {} to:", self.what(&items, scope));
+        self.histories.dest.end_browse();
+        let mut draft = self.new_draft(Some(kind), scope, items, label.clone());
+        draft.tabs = tabs;
+        self.op_draft = Some(draft);
+        self.open_info(PromptKind::OpDest, &default.0, label);
+        redraw()
+    }
+
+    /// Default and Tab candidates `(displayed text, raw path)` of a
+    /// destination directory prompt.
+    pub(super) fn dest_candidates(
+        &self,
+        prefer_previous: bool,
+    ) -> ((String, PathBuf), Vec<(String, PathBuf)>) {
         let raw_entry = |p: PathBuf| (p.display().to_string(), p);
         let current = raw_entry(self.tree.path(self.pane.dir));
         let previous = self
@@ -517,7 +562,8 @@ impl App {
         let opposite = self.opposite_dirs();
         let default = match &opposite {
             Some((_, containing)) => raw_entry(containing.clone()),
-            None => previous.clone().unwrap_or_else(|| current.clone()),
+            None if prefer_previous => previous.clone().unwrap_or_else(|| current.clone()),
+            None => current.clone(),
         };
         // Tab cycle (2.1.2): current directory, previous target, the
         // opposite side's current directory, directory of the current file,
@@ -537,14 +583,7 @@ impl App {
                 tabs.push(t);
             }
         }
-        let verb = if kind == OpKind::Copy { "Copy" } else { "Move" };
-        let label = format!("{verb} {} to:", self.what(&items, scope));
-        self.histories.dest.end_browse();
-        let mut draft = self.new_draft(Some(kind), scope, items, label.clone());
-        draft.tabs = tabs;
-        self.op_draft = Some(draft);
-        self.open_info(PromptKind::OpDest, &default.0, label);
-        redraw()
+        (default, tabs)
     }
 
     /// D, Del / Ctrl-D, Ctrl-Del: opens the confirmation.
@@ -605,14 +644,14 @@ impl App {
 
     // -- prompt steps -----------------------------------------------------------
 
-    fn cancel_op(&mut self) -> Vec<Effect> {
+    pub(super) fn cancel_op(&mut self) -> Vec<Effect> {
         self.close_prompt();
         self.op_draft = None;
         redraw()
     }
 
     /// Ends the command with an error message; nothing was changed.
-    fn fail_op(&mut self, msg: String) -> Vec<Effect> {
+    pub(super) fn fail_op(&mut self, msg: String) -> Vec<Effect> {
         self.close_prompt();
         self.op_draft = None;
         self.set_message(msg);
@@ -633,6 +672,9 @@ impl App {
     /// Validates the draft; on error ends the command with a message.
     fn check_draft(&mut self) -> Result<(), Vec<Effect>> {
         self.check_fresh()?;
+        if self.op_draft.as_ref().is_some_and(|d| d.archive.is_some()) {
+            return Ok(());
+        }
         let Some(plan) = self.draft_plan(Conflict::Ask) else {
             return Err(self.cancel_op());
         };
@@ -654,6 +696,9 @@ impl App {
         if let Err(fx) = self.check_draft() {
             return fx;
         }
+        if self.op_draft.as_ref().is_some_and(|d| d.archive.is_some()) {
+            return self.finish_unpack(conflict);
+        }
         let Some(plan) = self.draft_plan(conflict) else {
             return self.cancel_op();
         };
@@ -664,7 +709,7 @@ impl App {
 
     /// Absolute destination for the typed text: `~` is the home directory,
     /// relative paths are relative to the current directory.
-    fn resolve_dest(&self, text: &str) -> PathBuf {
+    pub(super) fn resolve_dest(&self, text: &str) -> PathBuf {
         let home = std::env::var_os("HOME").map(PathBuf::from);
         let p = match (text, home) {
             ("~", Some(h)) => h,
@@ -752,6 +797,11 @@ impl App {
         let Some(d) = self.op_draft.as_ref() else {
             return self.cancel_op();
         };
+        if d.archive.is_some() {
+            // Extract: the members are not known here; always ask.
+            self.open(PromptKind::ReplaceMenu, "");
+            return redraw();
+        }
         match d.scope {
             OpScope::One => self.single_target_check(existed),
             OpScope::Tagged => {
@@ -970,7 +1020,7 @@ impl App {
     }
 }
 
-fn plural(n: usize, what: &str) -> String {
+pub(super) fn plural(n: usize, what: &str) -> String {
     if n == 1 {
         format!("1 {what}")
     } else {

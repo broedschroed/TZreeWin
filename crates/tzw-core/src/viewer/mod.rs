@@ -197,6 +197,9 @@ pub const KEY_TIME: Duration = Duration::from_millis(8);
 /// The viewer of one file.
 pub struct Viewer {
     path: PathBuf,
+    /// The path shown to the user if it differs from `path` (an archive
+    /// whose listing is viewed from a temporary file, manual 3.8.7).
+    shown: Option<PathBuf>,
     src: Source,
     index: RefCell<LineIndex>,
     mode: Mode,
@@ -239,6 +242,7 @@ impl Viewer {
         let len = src.len();
         let mut v = Viewer {
             path: path.to_path_buf(),
+            shown: None,
             src,
             index: RefCell::new(LineIndex::new(len)),
             mode: Mode::Alpha,
@@ -281,6 +285,17 @@ impl Viewer {
 
     pub fn path(&self) -> &Path {
         &self.path
+    }
+
+    /// The path to show in the title: [`Viewer::path`] unless set with
+    /// [`Viewer::set_shown_path`].
+    pub fn shown_path(&self) -> &Path {
+        self.shown.as_deref().unwrap_or(&self.path)
+    }
+
+    /// Shows `p` instead of the viewed file's path.
+    pub fn set_shown_path(&mut self, p: PathBuf) {
+        self.shown = Some(p);
     }
 
     /// File size as mapped.
