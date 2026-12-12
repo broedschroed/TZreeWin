@@ -217,9 +217,11 @@ pub struct OpEnv {
     /// Renames a file (`std::fs::rename`). Errors with `EXDEV` make Move
     /// fall back to copy and delete.
     pub rename: fn(&Path, &Path) -> io::Result<()>,
-    /// Copies the contents and permissions of a regular file into the
-    /// already created, empty file `to` (`std::fs::copy`).
-    pub copy_file: fn(&Path, &Path) -> io::Result<u64>,
+    /// Copies the contents of the opened source `from` into the already
+    /// created, empty file `to` (`std::io::copy` in chunks, which uses
+    /// `copy_file_range` where it can). Stops with an `Interrupted` error
+    /// between chunks once `cancel` is set.
+    pub copy_file: fn(&File, &File, &CancelToken) -> io::Result<u64>,
     /// Creates a hard link (`std::fs::hard_link`). Used by Move without
     /// replacement because it never replaces an existing target.
     pub hard_link: fn(&Path, &Path) -> io::Result<()>,
@@ -236,8 +238,25 @@ fn real_rename(from: &Path, to: &Path) -> io::Result<()> {
     fs::rename(from, to)
 }
 
-fn real_copy(from: &Path, to: &Path) -> io::Result<u64> {
-    fs::copy(from, to)
+fn real_copy(from: &File, to: &File, cancel: &CancelToken) -> io::Result<u64> {
+    use std::io::Read;
+    const CHUNK: u64 = 8 << 20;
+    let mut to = to;
+    let mut total = 0;
+    loop {
+        if cancel.is_cancelled() {
+            return Err(cancelled());
+        }
+        let n = io::copy(&mut from.take(CHUNK), &mut to)?;
+        if n == 0 {
+            return Ok(total);
+        }
+        total += n;
+    }
+}
+
+fn cancelled() -> io::Error {
+    io::Error::new(io::ErrorKind::Interrupted, "cancelled")
 }
 
 impl Default for OpEnv {
@@ -815,8 +834,10 @@ fn create_temp(
 /// Copies the contents into the created file `work`, keeps the timestamps
 /// (best effort) and verifies the size.
 fn fill(env: &OpEnv, src: &Path, meta: &Metadata, work: &Path) -> io::Result<()> {
-    (env.copy_file)(src, work)?;
-    let f = File::open(work)?;
+    let from = File::open(src)?;
+    let f = OpenOptions::new().write(true).open(work)?;
+    (env.copy_file)(&from, &f, &CancelToken::default())?;
+    f.set_permissions(from.metadata()?.permissions())?;
     let mut times = FileTimes::new();
     if let Ok(m) = meta.modified() {
         times = times.set_modified(m);

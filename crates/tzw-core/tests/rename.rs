@@ -503,7 +503,7 @@ fn rename_is_atomic_when_hard_links_are_refused() {
     let items = [fref(&tree, "a")];
     let env = OpEnv {
         hard_link: eperm,
-        copy_file: |_, _| Err(std::io::Error::other("copy must not be used")),
+        copy_file: |_, _, _| Err(std::io::Error::other("copy must not be used")),
         ..OpEnv::default()
     };
     let rep = rename_tagged_with(&mut tree, &items, upper, &CancelToken::default(), &env);

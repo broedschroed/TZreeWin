@@ -375,13 +375,13 @@ fn exdev_rename(_: &Path, _: &Path) -> io::Result<()> {
     Err(io::Error::from_raw_os_error(18)) // EXDEV
 }
 
-fn failing_copy(_: &Path, to: &Path) -> io::Result<u64> {
-    fs::write(to, b"par")?;
+fn failing_copy(_: &fs::File, mut to: &fs::File, _: &CancelToken) -> io::Result<u64> {
+    io::Write::write_all(&mut to, b"par")?;
     Err(io::Error::other("simulated disk full"))
 }
 
-fn short_copy(_: &Path, to: &Path) -> io::Result<u64> {
-    fs::write(to, b"s")?;
+fn short_copy(_: &fs::File, mut to: &fs::File, _: &CancelToken) -> io::Result<u64> {
+    io::Write::write_all(&mut to, b"s")?;
     Ok(1)
 }
 
