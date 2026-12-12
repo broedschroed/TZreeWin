@@ -341,17 +341,18 @@ fn stale_pack_draft_is_refused() {
 
 // -- Unpack --------------------------------------------------------------------
 
+/// Manual l.4229-4230: a file not recognised as an archive is opened in
+/// the viewer (review M7).
 #[test]
-fn alt_f5_on_a_non_archive_is_refused() {
-    let (_t, mut app) = setup(true);
+fn alt_f5_on_a_non_archive_opens_the_viewer() {
+    let (t, mut app) = setup(true);
     let fx = press(&mut app, "A-F5");
-    assert!(fx.contains(&Effect::Beep));
-    assert!(app.prompt().is_none());
     assert!(
-        app.message().unwrap().contains("Not an archive"),
-        "{:?}",
-        app.message()
+        fx.contains(&Effect::OpenViewer(t.path().join("a.txt"))),
+        "{fx:?}"
     );
+    assert!(app.prompt().is_none());
+    assert!(start_op(&fx).is_none());
 }
 
 #[test]
@@ -629,4 +630,48 @@ fn cancelled_pack_leaves_no_archive_and_keeps_tags() {
         "{:?}",
         app.message()
     );
+}
+
+// -- review fix round 1 -------------------------------------------------------
+
+/// "Into itself" is decided by identity: a symlink spelling of a source
+/// is caught too (review M6).
+#[test]
+fn packing_into_a_link_to_a_source_is_refused() {
+    let (t, mut app) = setup(true);
+    std::os::unix::fs::symlink(t.path().join("a.txt"), t.path().join("alias.zip")).unwrap();
+    press(&mut app, "F5"); // a.txt
+    set_line(&mut app, &t.path().join("alias.zip").display().to_string());
+    let fx = press(&mut app, "Enter");
+    assert!(start_op(&fx).is_none(), "{fx:?}");
+    assert!(
+        app.message().unwrap_or("").contains("into itself"),
+        "{:?}",
+        app.message()
+    );
+    assert_eq!(fs::read(t.path().join("a.txt")).unwrap(), b"aaa");
+}
+
+/// The result message says why files were skipped (review M8).
+#[test]
+fn pack_result_names_the_skip_reasons() {
+    let (t, mut app) = setup(true);
+    std::os::unix::fs::symlink(t.path().join("a.txt"), t.path().join("ln")).unwrap();
+    let items = app.visible_files()[..3].to_vec();
+    let req = OpRequest::Pack {
+        items,
+        sources: vec![
+            (t.path().join("a.txt"), PathBuf::from("a.txt")),
+            (t.path().join("ln"), PathBuf::from("ln")),
+            (t.path().join("b.txt"), PathBuf::from("../b.txt")),
+        ],
+        out: t.path().join("out.zip"),
+        format: Format::Zip,
+        overwrite: false,
+    };
+    run_job(&mut app, &req);
+    let msg = app.message().unwrap_or("").to_string();
+    assert!(msg.starts_with("1 archived, 2 skipped ("), "{msg}");
+    assert!(msg.contains("1 symbolic link not stored"), "{msg}");
+    assert!(msg.contains("1 name not storable"), "{msg}");
 }

@@ -19,11 +19,22 @@
 //!   highlighted archive. Ctrl-Shift-F5 (TZreeWin extension): extract the
 //!   tagged archives. Prompts like Ctrl-Copy: `To:` (default: the current
 //!   directory, in a Split Screen the opposite side's), "Make new path?",
-//!   "Automatically replace existing files?".
+//!   "Automatically replace existing files?". A highlighted file that is
+//!   not recognised as an archive is opened in the viewer instead (manual
+//!   l.4229-4230); among tagged files it is refused with a message.
+//!   "Into itself" (F5/Ctrl-F5) is decided by device and inode, so a link
+//!   to a source is caught too.
 //! - V on an archive (manual 3.8.7): the viewer shows a generated listing
 //!   from a private temporary file; A, D, H, J or W switch to the archive
 //!   file itself in that mode. The temporary file and its directory are
-//!   removed when the viewer closes or switches.
+//!   removed when the viewer closes or switches. Ruling (review C2): the
+//!   listing stays on the UI thread but is bounded: it stops after
+//!   `LIST_TIME` (2 s), checked between members *and on every read* of the
+//!   archive and of the decompressed stream, so one huge compressed member
+//!   cannot hold it longer (the zip and 7z header parsers are bounded by
+//!   the same reads); at most `LIST_MAX_ENTRIES` (100,000) lines and
+//!   `LIST_MAX_BYTES` (16 MiB) of lines are shown, further entries are
+//!   counted and the listing says it is incomplete.
 //!
 //! The commands use the same draft protections as Copy/Move (generation and
 //! names checked at every confirming step) and run as jobs like them.
@@ -34,7 +45,7 @@ use std::fmt::Write as _;
 use std::fs;
 use std::io::Write as _;
 use std::os::unix::ffi::OsStrExt;
-use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
+use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -273,8 +284,15 @@ impl App {
                 parent.display()
             ));
         }
+        // By identity, so a link or another spelling of a source is caught.
+        let target = fs::metadata(&out).ok().map(|m| (m.dev(), m.ino()));
         let into_itself = match self.op_draft.as_ref().and_then(|d| d.archive.as_ref()) {
-            Some(ArchiveDraft::Pack { sources, .. }) => sources.iter().any(|(s, _)| *s == out),
+            Some(ArchiveDraft::Pack { sources, .. }) => sources.iter().any(|(s, _)| {
+                *s == out
+                    || target.is_some_and(|t| {
+                        fs::symlink_metadata(s).is_ok_and(|m| (m.dev(), m.ino()) == t)
+                    })
+            }),
             _ => false,
         };
         if into_itself {
@@ -349,6 +367,9 @@ impl App {
                     return beep();
                 }
                 Some(_) => archives.push(p),
+                // Manual l.4229-4230: a file not recognised as an archive
+                // is opened in the viewer (the highlighted-file command).
+                None if !tagged => return vec![Effect::OpenViewer(p)],
                 None => {
                     self.set_message(format!("Not an archive: {}", self.file_name(*r)));
                     return beep();
@@ -494,11 +515,13 @@ impl Drop for Listing {
     }
 }
 
-/// Local time `YYYY-MM-DD HH:MM:SS`.
+/// Local time `YYYY-MM-DD HH:MM:SS` (question marks if out of range).
 fn local_time(t: SystemTime) -> String {
-    let secs = match t.duration_since(UNIX_EPOCH) {
-        Ok(d) => d.as_secs() as libc::time_t,
-        Err(e) => -(e.duration().as_secs() as libc::time_t),
+    let secs: libc::time_t = match t.duration_since(UNIX_EPOCH) {
+        Ok(d) => i64::try_from(d.as_secs()).unwrap_or(i64::MAX),
+        Err(e) => i64::try_from(e.duration().as_secs())
+            .unwrap_or(i64::MAX)
+            .saturating_neg(),
     };
     let mut tm: libc::tm = unsafe { std::mem::zeroed() };
     if unsafe { libc::localtime_r(&secs, &mut tm) }.is_null() {
@@ -506,7 +529,7 @@ fn local_time(t: SystemTime) -> String {
     }
     format!(
         "{:04}-{:02}-{:02} {:02}:{:02}:{:02}",
-        tm.tm_year + 1900,
+        i64::from(tm.tm_year) + 1900,
         tm.tm_mon + 1,
         tm.tm_mday,
         tm.tm_hour,
@@ -515,75 +538,142 @@ fn local_time(t: SystemTime) -> String {
     )
 }
 
-/// The list output for V (like an archiver's list command).
-fn listing_text(path: &Path, format: Format) -> String {
-    let start = Instant::now();
-    let deadline = move || start.elapsed() > LIST_TIME;
-    let (entries, res) = tzw_archive::list_partial(path, &deadline);
-    let mut s = String::new();
-    let _ = writeln!(
-        s,
-        "Archive: {}  ({format}, {} entries)",
-        shown(path.as_os_str()),
-        entries.len()
-    );
-    let _ = writeln!(
-        s,
-        "(A, D, H, J or W: view the archive file itself in that mode)"
-    );
-    let _ = writeln!(s);
-    let _ = writeln!(s, "        Size  Date       Time      Name");
-    let _ = writeln!(s, "------------  ---------- --------  ----");
-    let (mut files, mut dirs, mut bytes) = (0u64, 0u64, 0u64);
-    for e in &entries {
-        let ArchiveEntry {
-            path: p,
-            size,
-            mtime,
-            kind,
-            ..
-        } = e;
-        let size_col = match kind {
+/// Most entries the V listing shows; further ones are only counted.
+const LIST_MAX_ENTRIES: usize = 100_000;
+/// Most bytes of entry lines in the V listing; further entries are only
+/// counted.
+const LIST_MAX_BYTES: usize = 16 * 1024 * 1024;
+
+/// The V listing being built: entry lines up to the caps, totals over
+/// every entry seen.
+struct ListingText {
+    body: String,
+    max_entries: usize,
+    max_bytes: usize,
+    shown: usize,
+    not_shown: u64,
+    files: u64,
+    dirs: u64,
+    bytes: u64,
+}
+
+impl ListingText {
+    fn new(max_entries: usize, max_bytes: usize) -> Self {
+        ListingText {
+            body: String::new(),
+            max_entries,
+            max_bytes,
+            shown: 0,
+            not_shown: 0,
+            files: 0,
+            dirs: 0,
+            bytes: 0,
+        }
+    }
+
+    fn add(&mut self, e: &ArchiveEntry) {
+        let size_col = match e.kind {
             EntryKind::File => {
-                files += 1;
-                bytes += size;
-                size.to_string()
+                self.files += 1;
+                self.bytes = self.bytes.saturating_add(e.size);
+                e.size.to_string()
             }
             EntryKind::Dir => {
-                dirs += 1;
+                self.dirs += 1;
                 "<DIR>".into()
             }
             EntryKind::Symlink => "<LINK>".into(),
             EntryKind::Hardlink => "<HLINK>".into(),
             EntryKind::Other => "<SPEC>".into(),
         };
-        let mut name = shown(p.as_os_str());
-        if *kind == EntryKind::Dir {
+        if self.not_shown > 0 || self.shown >= self.max_entries {
+            self.not_shown += 1;
+            return;
+        }
+        let mut name = shown(e.path.as_os_str());
+        if e.kind == EntryKind::Dir {
             name.push('/');
         }
-        let _ = writeln!(s, "{size_col:>12}  {}  {name}", local_time(*mtime));
-    }
-    let _ = writeln!(s, "------------");
-    let _ = writeln!(
-        s,
-        "{bytes:>12}  {}, {}",
-        plural(files as usize, "file"),
-        if dirs == 1 {
-            "1 directory".to_string()
-        } else {
-            format!("{dirs} directories")
+        let line = format!("{size_col:>12}  {}  {name}\n", local_time(e.mtime));
+        if self.body.len().saturating_add(line.len()) > self.max_bytes {
+            self.not_shown += 1;
+            return;
         }
-    );
-    if let Err(e) = res {
-        let why = if tzw_archive::ArchiveError::is_cancelled(&e) {
-            format!("stopped after {} s", LIST_TIME.as_secs())
+        self.body.push_str(&line);
+        self.shown += 1;
+    }
+
+    /// The whole text; `stopped` says why the listing ended early.
+    fn finish(self, path: &Path, format: Format, stopped: Option<String>) -> String {
+        let mut s = String::new();
+        let total = self.shown as u64 + self.not_shown;
+        let _ = writeln!(
+            s,
+            "Archive: {}  ({format}, {total} entries)",
+            shown(path.as_os_str())
+        );
+        let _ = writeln!(
+            s,
+            "(A, D, H, J or W: view the archive file itself in that mode)"
+        );
+        let _ = writeln!(s);
+        let _ = writeln!(s, "        Size  Date       Time      Name");
+        let _ = writeln!(s, "------------  ---------- --------  ----");
+        s.push_str(&self.body);
+        let _ = writeln!(s, "------------");
+        let _ = writeln!(
+            s,
+            "{:>12}  {}, {}",
+            self.bytes,
+            plural(self.files as usize, "file"),
+            if self.dirs == 1 {
+                "1 directory".to_string()
+            } else {
+                format!("{} directories", self.dirs)
+            }
+        );
+        if self.not_shown > 0 {
+            let _ = writeln!(s);
+            let _ = writeln!(
+                s,
+                "Listing incomplete: {} more entries not shown (at most {} entries, {} MiB)",
+                self.not_shown,
+                self.max_entries,
+                self.max_bytes / (1024 * 1024)
+            );
+        }
+        if let Some(why) = stopped {
+            let _ = writeln!(s);
+            let _ = writeln!(s, "Listing incomplete: {why}");
+        }
+        s
+    }
+}
+
+/// The list output for V (like an archiver's list command).
+fn listing_text(path: &Path, format: Format) -> String {
+    listing_text_within(path, format, LIST_TIME)
+}
+
+/// [`listing_text`] that stops after `limit`. The time is checked between
+/// members and on every read of the archive (inside a member too), so V
+/// returns after about `limit` even for a huge compressed member.
+fn listing_text_within(path: &Path, format: Format, limit: Duration) -> String {
+    let start = Instant::now();
+    let deadline = move || start.elapsed() > limit;
+    let mut text = ListingText::new(LIST_MAX_ENTRIES, LIST_MAX_BYTES);
+    let res = tzw_archive::for_each_entry(path, &deadline, &mut |e| {
+        text.add(&e);
+        Ok(tzw_archive::Flow::Continue)
+    });
+    let stopped = res.err().map(|e| {
+        if tzw_archive::ArchiveError::is_cancelled(&e) {
+            format!("stopped after {} s", limit.as_secs_f64())
         } else {
             e.to_string()
-        };
-        let _ = writeln!(s);
-        let _ = writeln!(s, "Listing incomplete: {why}");
-    }
-    s
+        }
+    });
+    text.finish(path, format, stopped)
 }
 
 // -- running the jobs ---------------------------------------------------------
@@ -653,6 +743,7 @@ fn run_pack(
         Ok(rep) => {
             report.done = rep.added.len();
             report.skipped = rep.skipped.len();
+            report.note_skips(rep.skipped.iter().map(|(_, why)| why.as_str()));
             let added: HashSet<&PathBuf> = rep.added.iter().collect();
             for (r, (src, _)) in items.iter().zip(sources) {
                 if added.contains(src) {
@@ -690,9 +781,10 @@ fn run_unpack(
     }
     let opts = ExtractOptions {
         conflict: to_archive_conflict(conflict),
-        max_bytes: None,
+        ..ExtractOptions::default()
     };
     let mut tops: Vec<PathBuf> = Vec::new();
+    let mut seen_tops: HashSet<PathBuf> = HashSet::new();
     let mut entries_before = 0usize;
     for (r, archive) in items.iter().zip(archives) {
         if cancel.is_cancelled() {
@@ -713,6 +805,7 @@ fn run_unpack(
                 let clean = rep.failed.is_empty() && rep.conflicts.is_empty();
                 report.done += rep.files.len();
                 report.skipped += rep.skipped.len();
+                report.note_skips(rep.skipped.iter().map(|(_, why)| why.as_str()));
                 report.conflicts.extend(
                     rep.conflicts
                         .iter()
@@ -722,7 +815,7 @@ fn run_unpack(
                     .failed
                     .extend(rep.failed.into_iter().map(|(p, e)| (dest.join(p), e)));
                 for t in rep.top_level {
-                    if !tops.contains(&t) {
+                    if seen_tops.insert(t.clone()) {
                         tops.push(t);
                     }
                 }
@@ -758,14 +851,14 @@ fn refresh_dest(tree: &mut Tree, dest: &Path, tops: &[PathBuf]) {
         return;
     }
     relog_keep_tags(tree, d, false);
+    let children: HashMap<std::ffi::OsString, DirId> = tree
+        .children(d)
+        .iter()
+        .map(|c| (tree.dir_name(*c).to_os_string(), *c))
+        .collect();
     for t in tops {
-        let child = tree
-            .children(d)
-            .iter()
-            .copied()
-            .find(|c| tree.dir_name(*c) == t.as_os_str());
-        if let Some(c) = child {
-            relog_keep_tags(tree, c, true);
+        if let Some(c) = children.get(t.as_os_str()) {
+            relog_keep_tags(tree, *c, true);
         }
     }
 }
@@ -839,5 +932,105 @@ mod tests {
         assert_eq!(stem(OsStr::new("a.txt")), b"a");
         assert_eq!(stem(OsStr::new(".bashrc")), b".bashrc");
         assert_eq!(stem(OsStr::new("a.tar.gz")), b"a.tar");
+    }
+
+    fn entry(name: &str, size: u64, mtime: SystemTime) -> ArchiveEntry {
+        ArchiveEntry {
+            path: PathBuf::from(name),
+            size,
+            mtime,
+            is_dir: false,
+            kind: EntryKind::File,
+        }
+    }
+
+    /// The listing shows at most the entry cap and counts the rest
+    /// (review C1).
+    #[test]
+    fn listing_caps_entries_and_counts_the_rest() {
+        let mut t = ListingText::new(3, LIST_MAX_BYTES);
+        for i in 0..5 {
+            t.add(&entry(&format!("f{i}"), 1, UNIX_EPOCH));
+        }
+        let s = t.finish(Path::new("x.zip"), Format::Zip, None);
+        assert!(s.contains("f2") && !s.contains("f3"), "{s}");
+        assert!(s.contains("5 entries"), "{s}");
+        assert!(s.contains("2 more entries not shown"), "{s}");
+        // The totals count every entry.
+        assert!(s.contains("5 files"), "{s}");
+    }
+
+    #[test]
+    fn listing_caps_bytes() {
+        let mut t = ListingText::new(LIST_MAX_ENTRIES, 4096);
+        let long = "n".repeat(1500);
+        for _ in 0..4 {
+            t.add(&entry(&long, 1, UNIX_EPOCH));
+        }
+        assert_eq!(t.shown, 2);
+        assert_eq!(t.not_shown, 2);
+        assert!(t.body.len() <= 4096);
+        let s = t.finish(Path::new("x.zip"), Format::Zip, None);
+        assert!(s.contains("2 more entries not shown"), "{s}");
+    }
+
+    #[test]
+    fn real_caps_are_the_reviewed_ones() {
+        assert_eq!(LIST_MAX_ENTRIES, 100_000);
+        assert_eq!(LIST_MAX_BYTES, 16 * 1024 * 1024);
+    }
+
+    /// Extreme sizes and times do not overflow (review M1).
+    #[test]
+    fn extreme_sizes_and_times() {
+        let mut t = ListingText::new(10, LIST_MAX_BYTES);
+        let far = UNIX_EPOCH.checked_add(Duration::from_secs(i64::MAX as u64));
+        let past = UNIX_EPOCH.checked_sub(Duration::from_secs(i64::MAX as u64));
+        for m in [far, past].into_iter().flatten() {
+            t.add(&entry("big", u64::MAX, m));
+            let _ = local_time(m);
+        }
+        t.add(&entry("big", u64::MAX, UNIX_EPOCH));
+        let s = t.finish(Path::new("x.tar"), Format::Tar, None);
+        assert!(s.contains(&u64::MAX.to_string()), "{s}");
+    }
+
+    /// V on a TAR.GZ with one huge member returns after the time limit,
+    /// not after decompressing the member (review C2).
+    #[test]
+    fn listing_time_limit_applies_inside_a_member() {
+        use std::io::Write as _;
+        let tmp = tempfile::tempdir().unwrap();
+        let p = tmp.path().join("huge.tar.gz");
+        let mut enc = flate2::write::GzEncoder::new(
+            fs::File::create(&p).unwrap(),
+            flate2::Compression::fast(),
+        );
+        let size: u64 = 1 << 30;
+        let mut h = [0u8; 512];
+        h[..5].copy_from_slice(b"zeros");
+        h[100..108].copy_from_slice(b"0000644\0");
+        h[124..136].copy_from_slice(format!("{size:011o}\0").as_bytes());
+        h[136..148].copy_from_slice(b"00000000000\0");
+        h[156] = b'0';
+        h[257..263].copy_from_slice(b"ustar\0");
+        h[263..265].copy_from_slice(b"00");
+        h[148..156].copy_from_slice(b"        ");
+        let sum: u32 = h.iter().map(|&b| u32::from(b)).sum();
+        h[148..156].copy_from_slice(format!("{sum:06o}\0 ").as_bytes());
+        enc.write_all(&h).unwrap();
+        let chunk = vec![0u8; 1 << 20];
+        for _ in 0..1024 {
+            enc.write_all(&chunk).unwrap();
+        }
+        enc.write_all(&[0u8; 1024]).unwrap();
+        enc.finish().unwrap();
+
+        let start = Instant::now();
+        let s = listing_text_within(&p, Format::TarGz, Duration::from_millis(10));
+        let took = start.elapsed();
+        assert!(took < Duration::from_millis(800), "took {took:?}");
+        assert!(s.contains("Listing incomplete: stopped"), "{took:?} {s}");
+        assert!(s.contains("zeros"), "{s}");
     }
 }

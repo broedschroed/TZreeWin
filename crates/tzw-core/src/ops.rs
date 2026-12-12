@@ -163,6 +163,23 @@ pub struct OpReport {
     /// `(source, existing destination)` pairs left alone under
     /// [`Conflict::Ask`].
     pub conflicts: Vec<(PathBuf, PathBuf)>,
+    /// Why files were skipped, `(reason, count)` in first-seen order
+    /// (only where the operation knows reasons, e.g. archives).
+    pub skip_reasons: Vec<(String, usize)>,
+}
+
+impl OpReport {
+    /// Counts skip reasons; text after a `:` (a name) is not part of the
+    /// reason.
+    pub fn note_skips<'a>(&mut self, reasons: impl IntoIterator<Item = &'a str>) {
+        for why in reasons {
+            let why = why.split(':').next().unwrap_or(why).trim();
+            match self.skip_reasons.iter_mut().find(|(r, _)| r == why) {
+                Some((_, n)) => *n += 1,
+                None => self.skip_reasons.push((why.to_string(), 1)),
+            }
+        }
+    }
 }
 
 /// Why a plan cannot run.

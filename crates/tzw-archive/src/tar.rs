@@ -6,7 +6,8 @@
 //! Reading uses the library's *raw* entries: GNU long names, long link
 //! names and pax headers are handled here, so their size is capped
 //! (`MAX_META`) instead of being read into memory whatever the header
-//! claims. Only the pax `path` and `mtime` keys are used. A member whose
+//! claims. Only the pax `path` and `mtime` keys are used; the link name of a hard
+//! link (header or GNU long link) is passed on. A member whose
 //! data ends early is a damaged archive. (A plain TAR cut off exactly at a
 //! member boundary cannot be told from a complete one.)
 
@@ -19,8 +20,8 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use ::tar::{Archive, Builder, EntryType, Header};
 
 use crate::{
-    corrupt, ArchiveBackend, ArchiveError, EntryKind, Flow, Format, Member, Source, SourceOpen,
-    MEMORY_LIMIT,
+    corrupt, ArchiveBackend, ArchiveError, Cancel, EntryKind, Flow, Format, Guarded, Member,
+    Source, SourceOpen, MEMORY_LIMIT,
 };
 
 /// Largest GNU long name / pax header accepted.
@@ -138,7 +139,7 @@ fn parse_pax(data: &[u8]) -> io::Result<(Option<Vec<u8>>, Option<SystemTime>)> {
                     .ok()
                     .and_then(|s| s.split('.').next())
                     .and_then(|s| s.parse::<i64>().ok());
-                mtime = secs.map(secs_to_time);
+                mtime = secs.and_then(secs_to_time);
             }
             _ => {}
         }
@@ -147,11 +148,13 @@ fn parse_pax(data: &[u8]) -> io::Result<(Option<Vec<u8>>, Option<SystemTime>)> {
     Ok((path, mtime))
 }
 
-fn secs_to_time(s: i64) -> SystemTime {
+/// Seconds since 1970 as a time; `None` if out of the representable range.
+fn secs_to_time(s: i64) -> Option<SystemTime> {
+    let d = Duration::from_secs(s.unsigned_abs());
     if s >= 0 {
-        UNIX_EPOCH + Duration::from_secs(s as u64)
+        UNIX_EPOCH.checked_add(d)
     } else {
-        UNIX_EPOCH - Duration::from_secs(s.unsigned_abs())
+        UNIX_EPOCH.checked_sub(d)
     }
 }
 
@@ -180,12 +183,16 @@ impl ArchiveBackend for TarBackend {
     fn read(
         &self,
         archive: &Path,
+        cancel: &dyn Cancel,
         visit: &mut dyn FnMut(&Member, &mut dyn Read) -> io::Result<Flow>,
     ) -> io::Result<()> {
-        let f = BufReader::new(File::open(archive)?);
-        let mut ar = Archive::new(decoder(self.0, f)?);
+        // Both the compressed input and the decompressed stream check
+        // `cancel` on every read: a long member is interruptible.
+        let f = BufReader::new(Guarded::new(File::open(archive)?, cancel));
+        let mut ar = Archive::new(Guarded::new(decoder(self.0, f)?, cancel));
         let entries = ar.entries().map_err(damaged)?.raw(true);
         let mut long_name: Option<Vec<u8>> = None;
+        let mut long_link: Option<Vec<u8>> = None;
         let mut pax: Option<(Option<Vec<u8>>, Option<SystemTime>)> = None;
         for entry in entries {
             let mut entry = entry.map_err(damaged)?;
@@ -196,7 +203,7 @@ impl ArchiveBackend for TarBackend {
                     continue;
                 }
                 EntryType::GNULongLink => {
-                    read_capped(&mut entry, "long link name")?;
+                    long_link = Some(trim_nul(read_capped(&mut entry, "long link name")?));
                     continue;
                 }
                 EntryType::XHeader => {
@@ -227,7 +234,15 @@ impl ArchiveBackend for TarBackend {
                 kind = EntryKind::Dir;
             }
             let size = header.entry_size().map_err(damaged)?;
-            let mtime = pax_mtime.or_else(|| header.mtime().ok().map(|s| secs_to_time(s as i64)));
+            let mtime = pax_mtime.or_else(|| {
+                header
+                    .mtime()
+                    .ok()
+                    .and_then(|s| secs_to_time(i64::try_from(s).ok()?))
+            });
+            let link = long_link
+                .take()
+                .or_else(|| entry.link_name_bytes().map(|l| l.into_owned()));
             let mode = header.mode().ok().map(|m| m & 0o777);
             let member = Member {
                 name,
@@ -236,6 +251,11 @@ impl ArchiveBackend for TarBackend {
                 mtime,
                 mode,
                 encrypted: false,
+                link: if kind == EntryKind::Hardlink {
+                    link
+                } else {
+                    None
+                },
             };
             let flow = if kind == EntryKind::File {
                 let mut data = Exact {

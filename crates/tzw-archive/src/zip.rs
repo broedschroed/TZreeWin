@@ -16,7 +16,9 @@ use ::zip::result::ZipError;
 use ::zip::write::{FileOptions, SimpleFileOptions};
 use ::zip::{CompressionMethod, DateTime, ExtraField, ZipArchive, ZipWriter};
 
-use crate::{corrupt, ArchiveBackend, EntryKind, Flow, Member, Source, SourceOpen};
+use crate::{
+    corrupt, ArchiveBackend, Cancel, EntryKind, Flow, Guarded, Member, Source, SourceOpen,
+};
 
 pub(crate) struct ZipBackend;
 
@@ -79,9 +81,12 @@ impl ArchiveBackend for ZipBackend {
     fn read(
         &self,
         archive: &Path,
+        cancel: &dyn Cancel,
         visit: &mut dyn FnMut(&Member, &mut dyn Read) -> io::Result<Flow>,
     ) -> io::Result<()> {
-        let f = BufReader::new(File::open(archive)?);
+        // Every read of the file checks `cancel` (central directory and
+        // member data alike).
+        let f = BufReader::new(Guarded::new(File::open(archive)?, cancel));
         let mut z = ZipArchive::new(f).map_err(zip_err)?;
         for i in 0..z.len() {
             let member = {
@@ -111,6 +116,7 @@ impl ArchiveBackend for ZipBackend {
                     mtime,
                     mode: mode.map(|m| m & 0o777),
                     encrypted: raw.encrypted(),
+                    link: None,
                 }
             };
             let flow = if member.kind == EntryKind::File && !member.encrypted {

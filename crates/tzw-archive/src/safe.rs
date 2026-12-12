@@ -13,28 +13,57 @@ use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use std::path::{Component, Path, PathBuf};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+use std::collections::{HashMap, HashSet};
+
 use crate::{
-    cancelled, ArchiveError, Cancel, Conflict, EntryKind, ExtractOptions, ExtractReport, Member,
-    CHUNK,
+    cancelled, space_limit, ArchiveError, Cancel, Conflict, EntryKind, ExtractOptions,
+    ExtractReport, Member, NoCancel, CHUNK, MAX_NAME_DEPTH, MAX_NAME_LEN,
 };
+
+/// Refuses ([`ArchiveError::UnsafePath`]) a name longer than
+/// [`MAX_NAME_LEN`] bytes or with more than [`MAX_NAME_DEPTH`] components
+/// (`/`-separated, empty and `.` parts not counted).
+pub(crate) fn check_name_bounds(raw: &[u8]) -> Result<(), ArchiveError> {
+    let too_deep = || {
+        raw.split(|&b| b == b'/')
+            .filter(|p| !p.is_empty() && *p != b".")
+            .nth(MAX_NAME_DEPTH)
+            .is_some()
+    };
+    if raw.len() > MAX_NAME_LEN || too_deep() {
+        let shown = &raw[..raw.len().min(256)];
+        let mut p = PathBuf::from(OsStr::from_bytes(shown));
+        if shown.len() < raw.len() {
+            p.as_mut_os_string().push("...");
+        }
+        return Err(ArchiveError::UnsafePath(p));
+    }
+    Ok(())
+}
 
 /// Checks a member name (raw bytes) and returns it as a relative path of
 /// normal components. Refused ([`ArchiveError::UnsafePath`]): an empty
-/// name, a NUL byte, an absolute path (`/x`, `\x`), a drive prefix
-/// (`C:`), and any `..` component, with both `/` and `\` read as
+/// name, a NUL byte, a name over the bounds of [`check_name_bounds`], an
+/// absolute path (`/x`, `\x`), a drive prefix (`C:` alone or followed
+/// by `/` or `\`; `a:b.txt` is a plain name), and any `..` component, with both `/` and `\` read as
 /// separators (so `a\..\..\x` is refused like `a/../../x`; a backslash in
 /// an otherwise safe name stays part of the file name). `.` components
 /// and repeated or trailing separators are dropped; a name of only those
 /// (`./`) gives an empty path, meaning the destination itself.
 pub fn safe_member_path(raw: &[u8]) -> Result<PathBuf, ArchiveError> {
     let bad = || ArchiveError::UnsafePath(PathBuf::from(OsStr::from_bytes(raw)));
+    check_name_bounds(raw)?;
     if raw.is_empty() || raw.contains(&0) {
         return Err(bad());
     }
     if raw[0] == b'/' || raw[0] == b'\\' {
         return Err(bad());
     }
-    if raw.len() >= 2 && raw[1] == b':' && raw[0].is_ascii_alphabetic() {
+    if raw.len() >= 2
+        && raw[0].is_ascii_alphabetic()
+        && raw[1] == b':'
+        && matches!(raw.get(2), None | Some(b'/') | Some(b'\\'))
+    {
         return Err(bad());
     }
     // Any `..` between separators of either kind.
@@ -194,7 +223,9 @@ fn timespec(t: SystemTime) -> libc::timespec {
         Err(e) => {
             let d = e.duration();
             // Before 1970: whole seconds towards the past.
-            let s = d.as_secs() as i64 + i64::from(d.subsec_nanos() > 0);
+            let s = i64::try_from(d.as_secs())
+                .unwrap_or(i64::MAX)
+                .saturating_add(i64::from(d.subsec_nanos() > 0));
             let n = if d.subsec_nanos() > 0 {
                 1_000_000_000 - d.subsec_nanos()
             } else {
@@ -220,7 +251,9 @@ fn mtime_of(st: &libc::stat) -> SystemTime {
     if st.st_mtime >= 0 {
         UNIX_EPOCH + Duration::new(st.st_mtime as u64, st.st_mtime_nsec as u32)
     } else {
-        UNIX_EPOCH - Duration::from_secs(st.st_mtime.unsigned_abs())
+        UNIX_EPOCH
+            .checked_sub(Duration::from_secs(st.st_mtime.unsigned_abs()))
+            .unwrap_or(UNIX_EPOCH)
     }
 }
 
@@ -228,13 +261,41 @@ fn is_dir(st: &libc::stat) -> bool {
     st.st_mode & libc::S_IFMT == libc::S_IFDIR
 }
 
-/// Free bytes for an unprivileged user on the file system of `fd`.
-fn free_space(fd: RawFd) -> Option<u64> {
+/// `(available to an unprivileged user, total)` bytes of the file system
+/// of `fd`.
+fn free_space(fd: RawFd) -> Option<(u64, u64)> {
     let mut s: libc::statvfs = unsafe { std::mem::zeroed() };
     if unsafe { libc::fstatvfs(fd, &mut s) } != 0 {
         return None;
     }
-    Some((s.f_bavail as u64).saturating_mul(s.f_frsize as u64))
+    let frsize = s.f_frsize as u64;
+    Some((
+        (s.f_bavail as u64).saturating_mul(frsize),
+        (s.f_blocks as u64).saturating_mul(frsize),
+    ))
+}
+
+/// True if `e` is our cancellation.
+fn is_cancel(e: &io::Error) -> bool {
+    ArchiveError::is_cancelled(e)
+}
+
+/// Opens the regular file `name` in `dir` for reading (no link followed,
+/// no blocking on special files).
+fn openat_file(dir: RawFd, name: &OsStr) -> io::Result<File> {
+    let c = cstr(name)?;
+    let fd = cvt(unsafe {
+        libc::openat(
+            dir,
+            c.as_ptr(),
+            libc::O_RDONLY | libc::O_NOFOLLOW | libc::O_NONBLOCK | libc::O_CLOEXEC,
+        )
+    })?;
+    let f = unsafe { File::from_raw_fd(fd) };
+    if !f.metadata()?.is_file() {
+        return Err(io::Error::other("not a regular file"));
+    }
+    Ok(f)
 }
 
 /// `name(n).ext` (the Rename Seq pattern of the file operations).
@@ -254,8 +315,17 @@ fn rename_seq(name: &OsStr, n: u32) -> OsString {
 pub(crate) struct Sink {
     root: OwnedFd,
     conflict: Conflict,
+    /// Most bytes to write in total.
     limit: u64,
+    /// The limit comes from the free space (headroom kept): exceeding it
+    /// is [`ArchiveError::NoSpace`], else [`ArchiveError::TooLarge`].
+    space_limited: bool,
     pub(crate) report: ExtractReport,
+    /// The first components already in `report.top_level`.
+    tops: HashSet<PathBuf>,
+    /// Regular file members written in this run: member path -> path as
+    /// written (after a Rename Seq), the sources of hard link copies.
+    written: HashMap<PathBuf, PathBuf>,
     /// Directory members and their times, applied at the end (writing
     /// files into a directory changes its time).
     dir_times: Vec<(PathBuf, SystemTime)>,
@@ -273,23 +343,39 @@ impl Sink {
         })
         .map_err(|e| io::Error::new(e.kind(), format!("{}: {e}", dest.display())))?;
         let root = unsafe { OwnedFd::from_raw_fd(fd) };
-        let limit = opts
-            .max_bytes
-            .or_else(|| free_space(root.as_raw_fd()))
-            .unwrap_or(u64::MAX);
+        let (limit, space_limited) = match opts.max_bytes {
+            Some(max) => (max, false),
+            None => {
+                let space = match opts.space_probe {
+                    Some(probe) => probe(dest),
+                    None => free_space(root.as_raw_fd()),
+                };
+                match space {
+                    Some((avail, total)) => (space_limit(avail, total), true),
+                    None => (u64::MAX, false),
+                }
+            }
+        };
         Ok(Sink {
             root,
             conflict: opts.conflict,
             limit,
+            space_limited,
             report: ExtractReport::default(),
+            tops: HashSet::new(),
+            written: HashMap::new(),
             dir_times: Vec::new(),
         })
     }
 
-    /// Opens (creating as needed) the directory `rel` below the root.
-    fn dir_fd(&self, rel: &Path, create: bool) -> io::Result<OwnedFd> {
+    /// Opens (creating as needed) the directory `rel` below the root;
+    /// `cancel` is checked at every level.
+    fn dir_fd(&self, rel: &Path, create: bool, cancel: &dyn Cancel) -> io::Result<OwnedFd> {
         let mut cur = openat_dir(self.root.as_raw_fd(), OsStr::new("."))?;
         for c in rel.components() {
+            if cancel.is_cancelled() {
+                return Err(cancelled());
+            }
             let Component::Normal(name) = c else {
                 return Err(io::Error::from(io::ErrorKind::InvalidInput));
             };
@@ -304,7 +390,7 @@ impl Sink {
     fn note_top(&mut self, rel: &Path) {
         if let Some(Component::Normal(first)) = rel.components().next() {
             let p = PathBuf::from(first);
-            if !self.report.top_level.contains(&p) {
+            if self.tops.insert(p.clone()) {
                 self.report.top_level.push(p);
             }
         }
@@ -328,7 +414,7 @@ impl Sink {
         }
         match m.kind {
             EntryKind::Dir => {
-                match self.dir_fd(rel, true) {
+                match self.dir_fd(rel, true, cancel) {
                     Ok(_) => {
                         self.note_top(rel);
                         self.report.dirs.push(rel.to_path_buf());
@@ -336,6 +422,7 @@ impl Sink {
                             self.dir_times.push((rel.to_path_buf(), t));
                         }
                     }
+                    Err(e) if is_cancel(&e) => return Err(e),
                     Err(e) => self.report.failed.push((rel.to_path_buf(), e)),
                 }
                 Ok(())
@@ -345,15 +432,55 @@ impl Sink {
                 self.skip(rel, "symbolic link not extracted");
                 Ok(())
             }
-            EntryKind::Hardlink => {
-                self.skip(rel, "hard link not extracted");
-                Ok(())
-            }
+            EntryKind::Hardlink => self.hard_link(rel, m, cancel),
             EntryKind::Other => {
                 self.skip(rel, "special file not extracted");
                 Ok(())
             }
         }
+    }
+
+    /// A hard link member becomes a regular copy of its target if that
+    /// target was written as a regular file in this run (and its name is
+    /// safe); anything else is skipped with the reason.
+    fn hard_link(&mut self, rel: &Path, m: &Member, cancel: &dyn Cancel) -> io::Result<()> {
+        let target = m.link.as_deref().map(safe_member_path);
+        let target = match target {
+            Some(Ok(t)) if !t.as_os_str().is_empty() => t,
+            _ => {
+                self.skip(rel, "hard link to an unsafe or missing name not extracted");
+                return Ok(());
+            }
+        };
+        let Some(written) = self.written.get(&target).cloned() else {
+            self.skip(
+                rel,
+                "hard link to a member not extracted here not extracted",
+            );
+            return Ok(());
+        };
+        let (Some(parent), Some(name)) = (written.parent(), written.file_name()) else {
+            return Ok(());
+        };
+        let src = match self
+            .dir_fd(parent, false, cancel)
+            .and_then(|d| openat_file(d.as_raw_fd(), name))
+        {
+            Ok(f) => f,
+            Err(e) if is_cancel(&e) => return Err(e),
+            Err(e) => {
+                self.report.failed.push((rel.to_path_buf(), e));
+                return Ok(());
+            }
+        };
+        let size = src.metadata()?.len();
+        let copy = Member {
+            kind: EntryKind::File,
+            size,
+            link: None,
+            ..m.clone()
+        };
+        self.file(rel, &copy, &mut (&src).take(size), cancel)
     }
 
     fn skip(&mut self, rel: &Path, why: &str) {
@@ -370,8 +497,9 @@ impl Sink {
         let (Some(parent_rel), Some(name)) = (rel.parent(), rel.file_name()) else {
             return Ok(());
         };
-        let parent = match self.dir_fd(parent_rel, true) {
+        let parent = match self.dir_fd(parent_rel, true, cancel) {
             Ok(fd) => fd,
+            Err(e) if is_cancel(&e) => return Err(e),
             Err(e) => {
                 self.report.failed.push((rel.to_path_buf(), e));
                 return Ok(());
@@ -468,6 +596,7 @@ impl Sink {
             Ok(final_name) => {
                 let p = parent_rel.join(final_name);
                 self.note_top(&p);
+                self.written.insert(rel.to_path_buf(), p.clone());
                 self.report.files.push(p);
             }
             Err(e) => {
@@ -500,9 +629,14 @@ impl Sink {
                 Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
                 Err(e) => return Err(e),
             };
-            let total = self.report.bytes + n as u64;
+            let total = self.report.bytes.saturating_add(n as u64);
             if total > self.limit {
-                return Err(ArchiveError::TooLarge(self.limit).into());
+                return Err(if self.space_limited {
+                    ArchiveError::NoSpace(self.limit)
+                } else {
+                    ArchiveError::TooLarge(self.limit)
+                }
+                .into());
             }
             file.write_all(&buf[..n])?;
             self.report.bytes = total;
@@ -512,7 +646,7 @@ impl Sink {
     /// Applies the directory members' times (best effort).
     pub(crate) fn finish(&mut self) {
         for (rel, t) in std::mem::take(&mut self.dir_times).into_iter().rev() {
-            if let Ok(fd) = self.dir_fd(&rel, false) {
+            if let Ok(fd) = self.dir_fd(&rel, false, &NoCancel) {
                 set_times(fd.as_raw_fd(), t);
             }
         }
@@ -566,6 +700,34 @@ pub(crate) fn create_temp_beside(out: &Path) -> io::Result<(PathBuf, File)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Top-level tracking is linear: 200k flat members stay fast
+    /// (review I3).
+    #[test]
+    fn top_level_tracking_is_linear() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut sink = Sink::open(tmp.path(), &ExtractOptions::default()).unwrap();
+        let start = std::time::Instant::now();
+        for i in 0..200_000 {
+            sink.note_top(Path::new(&format!("f{i}")));
+            sink.note_top(Path::new(&format!("f{i}")));
+        }
+        assert_eq!(sink.report.top_level.len(), 200_000);
+        let took = start.elapsed();
+        assert!(took < Duration::from_secs(2), "took {took:?}");
+    }
+
+    #[test]
+    fn timespec_extremes_saturate() {
+        let min = UNIX_EPOCH.checked_sub(Duration::from_secs(i64::MAX as u64));
+        if let Some(t) = min {
+            assert_eq!(timespec(t).tv_sec, -i64::MAX);
+        }
+        let max = UNIX_EPOCH.checked_add(Duration::from_secs(u64::MAX / 2));
+        if let Some(t) = max {
+            assert_eq!(timespec(t).tv_sec, i64::MAX);
+        }
+    }
 
     #[test]
     fn rename_seq_pattern() {

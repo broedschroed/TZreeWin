@@ -190,6 +190,14 @@ pub fn op_summary(verb: &str, report: &OpReport, total: Option<usize>, cancelled
     s.push_str(&format!("{} {verb}", report.done));
     if report.skipped > 0 {
         s.push_str(&format!(", {} skipped", report.skipped));
+        if !report.skip_reasons.is_empty() {
+            let why: Vec<String> = report
+                .skip_reasons
+                .iter()
+                .map(|(r, n)| format!("{n} {r}"))
+                .collect();
+            s.push_str(&format!(" ({})", why.join(", ")));
+        }
     }
     if !report.failed.is_empty() {
         s.push_str(&format!(", {} failed", report.failed.len()));

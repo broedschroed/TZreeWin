@@ -13,14 +13,21 @@
 //!
 //! # Safety model of [`extract_with`]
 //! - Member names are raw bytes and are checked by [`safe_member_path`]:
-//!   empty names, NUL bytes, absolute paths, drive prefixes and any `..`
-//!   component (with `/` *or* `\` read as a separator) are refused with
-//!   [`ArchiveError::UnsafePath`]; the whole extraction stops. For ZIP and
-//!   7z all names are checked before anything is written.
-//! - Symbolic links, hard links, devices, FIFOs and other special members
-//!   are never created; they are skipped and listed in
-//!   [`ExtractReport::skipped`]. So no member can make a later member
-//!   escape the destination.
+//!   empty names, NUL bytes, names over [`MAX_NAME_LEN`] bytes or
+//!   [`MAX_NAME_DEPTH`] components, absolute paths, drive prefixes (`C:`
+//!   alone or before `/` or `\`) and any `..` component (with `/` *or* `\`
+//!   read as a separator) are refused with [`ArchiveError::UnsafePath`];
+//!   the whole extraction stops. For ZIP and 7z all names are checked
+//!   before anything is written. A backslash in an otherwise safe name is
+//!   part of the file name (a ZIP made on Windows with `a\b.txt` names
+//!   gives one file `a\b.txt`).
+//! - Symbolic links, devices, FIFOs and other special members are never
+//!   created; they are skipped and listed in [`ExtractReport::skipped`].
+//!   A hard link member is never created as a link either: if its target
+//!   (a safe name) was written as a regular file earlier in the same run,
+//!   it becomes an independent copy of that file (subject to the same
+//!   conflict policy and size cap); otherwise it is skipped with the
+//!   reason. So no member can make a later member escape the destination.
 //! - The destination is opened once; every directory below it is entered
 //!   with `openat(O_NOFOLLOW | O_DIRECTORY)`, so a symlink that already
 //!   exists inside the destination is never followed (the member fails).
@@ -33,11 +40,18 @@
 //!   setgid or sticky bit) and the umask applies; directories are created
 //!   with `0o755` (minus the umask).
 //! - Resource use is bounded: data is copied in 64 KiB chunks with the
-//!   [`Cancel`] check between chunks; the total size written is capped by
-//!   [`ExtractOptions::max_bytes`] (default: the free space of the
-//!   destination's file system when extraction starts), which stops
-//!   decompression bombs; no buffer is ever sized from a length read from
-//!   the archive; decoder memory is limited (`MEMORY_LIMIT`).
+//!   [`Cancel`] check between chunks, and every read of the archive file
+//!   and of a decompressed stream checks it too (a stop or deadline takes
+//!   effect inside a member, also while only listing); the total size
+//!   written is capped by [`ExtractOptions::max_bytes`] or, by default, by
+//!   the free space of the destination's file system at the start minus a
+//!   headroom of max(5 %, 1 GiB) ([`space_limit`]; exceeding it is
+//!   [`ArchiveError::NoSpace`], "not enough free space left for
+//!   extraction, stopped": the members completed so far stay, the partial
+//!   one is removed), which stops decompression bombs; no buffer is ever
+//!   sized from a length read from the archive; decoder memory is limited
+//!   (`MEMORY_LIMIT`); creating directories checks [`Cancel`] at every
+//!   level.
 //!
 //! # Names
 //! Member names are bytes (Unix file names). ZIP: names with the UTF-8
@@ -57,9 +71,9 @@ use std::collections::HashSet;
 use std::ffi::OsStr;
 use std::fmt;
 use std::fs::{self, File};
-use std::io::{self, Read};
+use std::io::{self, Read, Seek, SeekFrom};
 use std::os::unix::ffi::OsStrExt;
-use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
+use std::os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::SystemTime;
@@ -74,6 +88,18 @@ pub const MAX_ENTRIES: usize = 2_000_000;
 
 /// Size of the copy buffer; the cancel check runs between chunks.
 pub const CHUNK: usize = 64 * 1024;
+
+/// Longest member name accepted (bytes); longer ones are
+/// [`ArchiveError::UnsafePath`] when listing, extracting and creating.
+pub const MAX_NAME_LEN: usize = 4096;
+
+/// Most path components in a member name; deeper ones are
+/// [`ArchiveError::UnsafePath`] like overlong names.
+pub const MAX_NAME_DEPTH: usize = 128;
+
+/// Most name bytes [`list`] collects in total (all members together)
+/// before giving [`ArchiveError::TooManyEntries`].
+pub const MAX_LIST_NAME_BYTES: usize = 256 * 1024 * 1024;
 
 /// Archive formats.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -206,6 +232,9 @@ pub enum ArchiveError {
     TooLarge(u64),
     /// Too many members (see [`MAX_ENTRIES`]).
     TooManyEntries,
+    /// Extraction stopped to keep free space on the destination's file
+    /// system (see [`space_limit`]). Holds the limit in bytes.
+    NoSpace(u64),
     /// The [`Cancel`] check said stop.
     Cancelled,
     Io(io::Error),
@@ -239,6 +268,9 @@ impl fmt::Display for ArchiveError {
                 )
             }
             ArchiveError::TooManyEntries => write!(f, "too many members"),
+            ArchiveError::NoSpace(_) => {
+                write!(f, "not enough free space left for extraction, stopped")
+            }
             ArchiveError::Cancelled => write!(f, "cancelled"),
             ArchiveError::Io(e) => write!(f, "{e}"),
         }
@@ -263,7 +295,7 @@ impl From<ArchiveError> for io::Error {
             ArchiveError::UnsafePath(_) | ArchiveError::Corrupt(_) => io::ErrorKind::InvalidData,
             ArchiveError::Unsupported(_) => io::ErrorKind::Unsupported,
             ArchiveError::Exists(_) => io::ErrorKind::AlreadyExists,
-            ArchiveError::TooLarge(_) => io::ErrorKind::StorageFull,
+            ArchiveError::TooLarge(_) | ArchiveError::NoSpace(_) => io::ErrorKind::StorageFull,
             ArchiveError::TooManyEntries => io::ErrorKind::InvalidData,
             ArchiveError::Cancelled => io::ErrorKind::Other,
         };
@@ -340,6 +372,28 @@ pub struct ExtractOptions {
     /// Most bytes to write in total. `None`: the free space of the
     /// destination file system at the start (statvfs).
     pub max_bytes: Option<u64>,
+    /// Free space provider `(available, total)` bytes for the destination
+    /// (default: `statvfs`); a test hook.
+    pub space_probe: Option<SpaceProbe>,
+}
+
+/// Free space provider: `(available, total)` bytes of the file system of
+/// a path, `None` if unknown.
+pub type SpaceProbe = fn(&Path) -> Option<(u64, u64)>;
+
+/// Free space always left on the destination's file system: at least
+/// this many bytes ...
+pub const HEADROOM_MIN: u64 = 1 << 30;
+/// ... or this percentage of the file system, whichever is more.
+pub const HEADROOM_PERCENT: u64 = 5;
+
+/// Most bytes an extraction may write given the free space: `available`
+/// minus the headroom (never below zero).
+pub fn space_limit(available: u64, total: u64) -> u64 {
+    let headroom = (total / 100)
+        .saturating_mul(HEADROOM_PERCENT)
+        .max(HEADROOM_MIN);
+    available.saturating_sub(headroom)
 }
 
 /// Progress of a running extraction or creation.
@@ -402,6 +456,8 @@ pub struct Member {
     pub mode: Option<u32>,
     /// Encrypted data the backend cannot read.
     pub encrypted: bool,
+    /// The target name of a hard link member (raw, may be unsafe).
+    pub link: Option<Vec<u8>>,
 }
 
 /// Visitor decision for [`ArchiveBackend::read`].
@@ -433,9 +489,14 @@ pub trait ArchiveBackend {
     /// Calls `visit` with every member in archive order. `data` reads the
     /// member's content (nothing for non-files); a visitor may leave it
     /// unread.
+    ///
+    /// `cancel` is checked on every read of the archive file (and of the
+    /// decompressed stream), so a stop or deadline takes effect inside a
+    /// member too, not only between members.
     fn read(
         &self,
         archive: &Path,
+        cancel: &dyn Cancel,
         visit: &mut dyn FnMut(&Member, &mut dyn Read) -> io::Result<Flow>,
     ) -> io::Result<()>;
 
@@ -444,9 +505,10 @@ pub trait ArchiveBackend {
     fn list(
         &self,
         archive: &Path,
+        cancel: &dyn Cancel,
         visit: &mut dyn FnMut(&Member) -> io::Result<Flow>,
     ) -> io::Result<()> {
-        self.read(archive, &mut |m, _| visit(m))
+        self.read(archive, cancel, &mut |m, _| visit(m))
     }
 
     /// True if [`ArchiveBackend::list`] is cheap
@@ -457,6 +519,35 @@ pub trait ArchiveBackend {
     /// `open` opens a source for reading (checked, cancellable).
     fn write<'a>(&self, out: File, sources: &[Source], open: &mut SourceOpen<'a>)
         -> io::Result<()>;
+}
+
+/// A reader that checks a [`Cancel`] before every read: wraps the archive
+/// file and decompressed streams so a deadline or stop also ends a long
+/// read inside one member.
+pub(crate) struct Guarded<'c, R> {
+    pub(crate) inner: R,
+    pub(crate) cancel: &'c dyn Cancel,
+}
+
+impl<'c, R> Guarded<'c, R> {
+    pub(crate) fn new(inner: R, cancel: &'c dyn Cancel) -> Self {
+        Guarded { inner, cancel }
+    }
+}
+
+impl<R: Read> Read for Guarded<'_, R> {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        if self.cancel.is_cancelled() {
+            return Err(cancelled());
+        }
+        self.inner.read(buf)
+    }
+}
+
+impl<R: Seek> Seek for Guarded<'_, R> {
+    fn seek(&mut self, pos: SeekFrom) -> io::Result<u64> {
+        self.inner.seek(pos)
+    }
 }
 
 /// The backend of `format`.
@@ -579,21 +670,47 @@ pub fn list_with(path: &Path, cancel: &dyn Cancel) -> io::Result<Vec<ArchiveEntr
 /// damaged tail or a cancellation still yields the members before it).
 pub fn list_partial(path: &Path, cancel: &dyn Cancel) -> (Vec<ArchiveEntry>, io::Result<()>) {
     let mut out = Vec::new();
+    let mut name_bytes = 0usize;
+    let res = for_each_entry(path, cancel, &mut |e| {
+        if out.len() >= MAX_ENTRIES {
+            return Err(ArchiveError::TooManyEntries.into());
+        }
+        name_bytes = name_bytes.saturating_add(e.path.as_os_str().len());
+        if name_bytes > MAX_LIST_NAME_BYTES {
+            return Err(ArchiveError::TooManyEntries.into());
+        }
+        out.push(e);
+        Ok(Flow::Continue)
+    });
+    (out, res)
+}
+
+/// Calls `visit` with each member of the archive in order, without
+/// collecting them (the caller decides what to keep). Names longer than
+/// [`MAX_NAME_LEN`] or deeper than [`MAX_NAME_DEPTH`] stop the listing
+/// with [`ArchiveError::UnsafePath`]; `cancel` is checked between members
+/// and on every read of the archive (see [`ArchiveBackend::read`]), and
+/// a stop gives [`ArchiveError::Cancelled`].
+pub fn for_each_entry(
+    path: &Path,
+    cancel: &dyn Cancel,
+    visit: &mut dyn FnMut(ArchiveEntry) -> io::Result<Flow>,
+) -> io::Result<()> {
     let res = (|| {
         let format = supported_format(path)?;
         let be = backend(format)?;
-        be.list(path, &mut |m| {
+        be.list(path, cancel, &mut |m| {
             if cancel.is_cancelled() {
                 return Err(cancelled());
             }
-            if out.len() >= MAX_ENTRIES {
-                return Err(ArchiveError::TooManyEntries.into());
-            }
-            out.push(entry_of(m));
-            Ok(Flow::Continue)
+            safe::check_name_bounds(&m.name)?;
+            visit(entry_of(m))
         })
     })();
-    (out, res)
+    match res {
+        Err(_) if cancel.is_cancelled() => Err(cancelled()),
+        r => r,
+    }
 }
 
 fn entry_of(m: &Member) -> ArchiveEntry {
@@ -661,7 +778,7 @@ pub fn extract_with(
     if be.cheap_listing() {
         // Refuse a malicious archive before writing anything.
         let mut count = 0usize;
-        be.list(path, &mut |m| {
+        be.list(path, cancel, &mut |m| {
             if cancel.is_cancelled() {
                 return Err(cancelled());
             }
@@ -676,7 +793,7 @@ pub fn extract_with(
     let mut sink = safe::Sink::open(dest, opts)?;
     let mut count = 0usize;
     let mut bytes = 0u64;
-    let res = be.read(path, &mut |m, data| {
+    let res = be.read(path, cancel, &mut |m, data| {
         if cancel.is_cancelled() {
             return Err(cancelled());
         }
@@ -703,7 +820,7 @@ pub fn extract_with(
     sink.finish();
     match res {
         Ok(()) => Ok(sink.report),
-        Err(e) if cancel.is_cancelled() => Err(keep_ours(e, ArchiveError::Cancelled)),
+        Err(_) if cancel.is_cancelled() => Err(cancelled()),
         Err(e) => Err(e),
     }
 }
@@ -759,11 +876,23 @@ pub fn create_with(
     if !opts.overwrite && fs::symlink_metadata(out).is_ok() {
         return Err(ArchiveError::Exists(out.to_path_buf()).into());
     }
+    // An existing archive (followed if a link): its identity, so no
+    // source is the archive itself, and its mode, kept on replace.
+    let existing = fs::metadata(out).ok();
     let mut report = CreateReport::default();
     let mut sources = Vec::new();
     let mut names = HashSet::new();
     for (src, name) in files {
-        let name_bytes = archive_name(name)?;
+        let name_bytes = match archive_name(name) {
+            Ok(n) => n,
+            Err(_) => {
+                report.skipped.push((
+                    src.clone(),
+                    format!("name not storable: {}", name.display()),
+                ));
+                continue;
+            }
+        };
         if format == Format::SevenZ && std::str::from_utf8(&name_bytes).is_err() {
             report
                 .skipped
@@ -775,6 +904,15 @@ pub fn create_with(
             Err(e) => return Err(io::Error::new(e.kind(), format!("{}: {e}", src.display()))),
         };
         let ft = meta.file_type();
+        if existing
+            .as_ref()
+            .is_some_and(|o| o.dev() == meta.dev() && o.ino() == meta.ino())
+        {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                format!("cannot pack {} into itself", src.display()),
+            ));
+        }
         if !(ft.is_file() || ft.is_dir()) {
             let why = if ft.is_symlink() {
                 "symbolic link not stored"
@@ -802,6 +940,13 @@ pub fn create_with(
         });
     }
     let (tmp, file) = safe::create_temp_beside(out)?;
+    if let Some(o) = existing.as_ref().filter(|_| opts.overwrite) {
+        // Replace keeps the archive's permission bits.
+        if let Err(e) = file.set_permissions(fs::Permissions::from_mode(o.mode() & 0o777)) {
+            let _ = fs::remove_file(&tmp);
+            return Err(e);
+        }
+    }
     let mut done = 0u64;
     let mut bytes = 0u64;
     let res = be.write(file, &sources, &mut |s| {
@@ -809,7 +954,7 @@ pub fn create_with(
             return Err(cancelled());
         }
         done += 1;
-        bytes += s.size;
+        bytes = bytes.saturating_add(s.size);
         progress(&Progress {
             entries: done,
             bytes,

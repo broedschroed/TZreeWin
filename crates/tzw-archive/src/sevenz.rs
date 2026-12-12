@@ -16,8 +16,8 @@ use sevenz_rust2::{
 };
 
 use crate::{
-    corrupt, ArchiveBackend, ArchiveError, EntryKind, Flow, Member, Source, SourceOpen,
-    MEMORY_LIMIT,
+    corrupt, ArchiveBackend, ArchiveError, Cancel, EntryKind, Flow, Guarded, Member, Source,
+    SourceOpen, MEMORY_LIMIT,
 };
 
 pub(crate) struct SevenZBackend;
@@ -81,6 +81,7 @@ fn member_of(e: &ArchiveEntry, encrypted: bool) -> Member {
             .then(|| nt_to_time(e.last_modified_date)),
         mode: mode.map(|m| m & 0o777),
         encrypted,
+        link: None,
     }
 }
 
@@ -88,9 +89,11 @@ impl ArchiveBackend for SevenZBackend {
     fn read(
         &self,
         archive: &Path,
+        cancel: &dyn Cancel,
         visit: &mut dyn FnMut(&Member, &mut dyn Read) -> io::Result<Flow>,
     ) -> io::Result<()> {
-        let f = BufReader::new(File::open(archive)?);
+        // Every read of the file checks `cancel` (headers and packed data).
+        let f = BufReader::new(Guarded::new(File::open(archive)?, cancel));
         let mut r = ArchiveReader::new_with_memory_limit(f, Password::empty(), MEMORY_LIMIT / 1024)
             .map_err(err)?;
         if (0..r.archive().files.len()).any(|i| r.archive().is_file_encrypted(i)) {
@@ -121,9 +124,10 @@ impl ArchiveBackend for SevenZBackend {
     fn list(
         &self,
         archive: &Path,
+        cancel: &dyn Cancel,
         visit: &mut dyn FnMut(&Member) -> io::Result<Flow>,
     ) -> io::Result<()> {
-        let mut f = BufReader::new(File::open(archive)?);
+        let mut f = BufReader::new(Guarded::new(File::open(archive)?, cancel));
         let a = Archive::read_with_memory_limit(&mut f, &Password::empty(), MEMORY_LIMIT / 1024)
             .map_err(err)?;
         for (i, e) in a.files.iter().enumerate() {

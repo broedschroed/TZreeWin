@@ -217,20 +217,27 @@ fn create_skips_symlinks_and_specials_and_refuses_unsafe_names() {
         assert_eq!(r.skipped.len(), 2, "{format}");
         assert_eq!(names(&list(&out).unwrap()).len(), 1);
     }
+    // Unstorable in-archive names are skipped with a reason; the rest of
+    // the archive is still written (review M2).
     for bad in ["../x", "/abs", "a/../../x", ""] {
         let out = tmp.path().join("bad.tar");
-        let e = create(
+        let _ = fs::remove_file(&out);
+        let r = create_with(
             Format::Tar,
             &out,
-            &[(src.join("real.txt"), bad.into())],
+            &[
+                (src.join("real.txt"), bad.into()),
+                (src.join("real.txt"), "ok.txt".into()),
+            ],
+            &CreateOptions::default(),
             &NoCancel,
+            &mut |_| {},
         )
-        .unwrap_err();
-        assert!(
-            matches!(ArchiveError::of(&e), Some(ArchiveError::UnsafePath(_))),
-            "{bad}"
-        );
-        assert!(!out.exists());
+        .unwrap();
+        assert_eq!(r.added.len(), 1, "{bad}");
+        assert_eq!(r.skipped.len(), 1, "{bad}");
+        assert!(r.skipped[0].1.contains("name"), "{:?}", r.skipped);
+        assert_eq!(list(&out).unwrap().len(), 1);
     }
 }
 
@@ -581,6 +588,7 @@ fn existing_symlink_in_dest_is_not_followed() {
         &ExtractOptions {
             conflict: Conflict::Overwrite,
             max_bytes: None,
+            ..Default::default()
         },
         &NoCancel,
         &mut |_| {},
@@ -625,6 +633,7 @@ fn size_cap_stops_a_bomb_without_partial_file() {
         &ExtractOptions {
             conflict: Conflict::Ask,
             max_bytes: Some(1000),
+            ..Default::default()
         },
         &NoCancel,
         &mut |_| {},
@@ -775,6 +784,7 @@ fn conflict_run(policy: Conflict) -> (tempfile::TempDir, tzw_archive::ExtractRep
         &ExtractOptions {
             conflict: policy,
             max_bytes: None,
+            ..Default::default()
         },
         &NoCancel,
         &mut |_| {},
@@ -910,6 +920,14 @@ fn safe_member_path_rules() {
     ok(b"a..b/c", "a..b/c");
     ok(b"a\\b", "a\\b");
     ok(b"xy:z", "xy:z");
+    // Only a real drive prefix is refused (review M2).
+    ok(b"a:b.txt", "a:b.txt");
+    ok(b"C:x", "C:x");
+    // Length and depth bounds (review C1/I2).
+    let long = vec![b'n'; 4096];
+    ok(&long, std::str::from_utf8(&long).unwrap());
+    let deep = vec!["d"; 128].join("/");
+    ok(deep.as_bytes(), &deep);
     let bad = |raw: &[u8]| {
         assert!(
             matches!(safe_member_path(raw), Err(ArchiveError::UnsafePath(_))),
@@ -921,8 +939,11 @@ fn safe_member_path_rules() {
     bad(b"a\0b");
     bad(b"/etc/passwd");
     bad(b"\\server\\x");
-    bad(b"C:x");
+    bad(b"C:");
+    bad(b"C:\\x");
     bad(b"c:/windows");
+    bad(&[b'n'; 4097]);
+    bad(vec!["d"; 129].join("/").as_bytes());
     bad(b"..");
     bad(b"../x");
     bad(b"a/..");
@@ -931,4 +952,228 @@ fn safe_member_path_rules() {
     bad(b"..\\x");
     bad(b"a\\..\\..\\x");
     bad(b"a/b\\..\\..\\..\\x");
+}
+
+// ---------------------------------------------------------------------------
+// Review fix round 1: resource bounds
+// ---------------------------------------------------------------------------
+
+/// A pax header member setting `key=value` for the next member.
+fn pax(key: &str, value: &[u8]) -> Vec<u8> {
+    let mut rec = format!(" {key}=").into_bytes();
+    rec.extend_from_slice(value);
+    rec.push(b'\n');
+    // The length counts itself.
+    let mut len = rec.len() + 1;
+    while format!("{len}").len() + rec.len() != len {
+        len += 1;
+    }
+    let mut data = format!("{len}").into_bytes();
+    data.extend_from_slice(&rec);
+    tar_member(b"PaxHeader", b'x', &data, b"", 0o644)
+}
+
+#[test]
+fn overlong_and_too_deep_names_are_refused_everywhere() {
+    let a = Arena::new();
+    let long = vec![b'x'; 5000];
+    let deep = vec!["d"; 129].join("/").into_bytes();
+    for name in [long, deep] {
+        let bytes = tar_of(&[
+            pax("path", &name),
+            tar_member(b"short", b'0', b"data", b"", 0o644),
+        ]);
+        let p = a.archive("evil.tar", &bytes);
+        let e = list(&p).unwrap_err();
+        assert!(is_unsafe(&e), "list: {e}");
+        let e = extract(&p, None, &a.dest(), &NoCancel).unwrap_err();
+        assert!(is_unsafe(&e), "extract: {e}");
+        assert!(dir_names(&a.dest()).is_empty());
+    }
+    // ZIP: refused by the listing too.
+    let deep = vec!["d"; 129].join("/").into_bytes();
+    let p = a.archive("evil.zip", &zip_of(&[(&deep, b"x", None)]));
+    assert!(is_unsafe(&list(&p).unwrap_err()));
+}
+
+#[test]
+fn listing_deadline_applies_inside_a_huge_member() {
+    // One 1 GiB member of zeros: ~1 MiB of gzip, seconds to decompress.
+    let tmp = tempfile::tempdir().unwrap();
+    let p = tmp.path().join("huge.tar.gz");
+    let mut enc =
+        flate2::write::GzEncoder::new(File::create(&p).unwrap(), flate2::Compression::fast());
+    let size: u64 = 1 << 30;
+    let mut h = tar_member(b"zeros", b'0', b"", b"", 0o644);
+    octal(&mut h[124..136], size);
+    h[148..156].copy_from_slice(b"        ");
+    let sum: u32 = h[..512].iter().map(|&b| u32::from(b)).sum();
+    h[148..156].copy_from_slice(format!("{sum:06o}\0 ").as_bytes());
+    enc.write_all(&h[..512]).unwrap();
+    let chunk = vec![0u8; 1 << 20];
+    for _ in 0..1024 {
+        enc.write_all(&chunk).unwrap();
+    }
+    enc.write_all(&[0u8; 1024]).unwrap();
+    enc.finish().unwrap();
+
+    let start = std::time::Instant::now();
+    let deadline = move || start.elapsed() > Duration::from_millis(10);
+    let (entries, res) = tzw_archive::list_partial(&p, &deadline);
+    let took = start.elapsed();
+    let e = res.unwrap_err();
+    assert!(ArchiveError::is_cancelled(&e), "{e}");
+    assert_eq!(entries.len(), 1);
+    assert!(took < Duration::from_millis(500), "took {took:?}");
+}
+
+#[test]
+fn free_space_headroom() {
+    use tzw_archive::{space_limit, HEADROOM_MIN};
+    const G: u64 = 1 << 30;
+    // 5 % of a 100 GiB file system is 5 GiB.
+    assert_eq!(space_limit(20 * G, 100 * G), 15 * G);
+    // At least 1 GiB of headroom.
+    assert_eq!(space_limit(3 * G, 4 * G), 2 * G);
+    assert_eq!(HEADROOM_MIN, G);
+    // Never below zero.
+    assert_eq!(space_limit(G / 2, 4 * G), 0);
+
+    // Extraction with an injected probe: 100 bytes above the headroom.
+    let a = Arena::new();
+    let bytes = tar_of(&[
+        tar_member(b"small", b'0', &[1u8; 60], b"", 0o644),
+        tar_member(b"big", b'0', &[2u8; 60], b"", 0o644),
+    ]);
+    let p = a.archive("fill.tar", &bytes);
+    fn probe(_: &Path) -> Option<(u64, u64)> {
+        Some(((1 << 30) + 100, 2 << 30))
+    }
+    let e = extract_with(
+        &p,
+        None,
+        &a.dest(),
+        &ExtractOptions {
+            space_probe: Some(probe),
+            ..Default::default()
+        },
+        &NoCancel,
+        &mut |_| {},
+    )
+    .unwrap_err();
+    assert!(
+        matches!(ArchiveError::of(&e), Some(ArchiveError::NoSpace(_))),
+        "{e}"
+    );
+    assert!(e.to_string().contains("not enough free space"), "{e}");
+    // The completed member stays, the partial one is gone.
+    assert_eq!(dir_names(&a.dest()), ["small"]);
+}
+
+#[test]
+fn cancel_is_checked_while_creating_deep_directories() {
+    let a = Arena::new();
+    let deep = format!("{}/f.txt", vec!["d"; 100].join("/"));
+    let bytes = tar_of(&[tar_member(deep.as_bytes(), b'0', b"x", b"", 0o644)]);
+    let p = a.archive("deep.tar", &bytes);
+    let e = extract(&p, None, &a.dest(), &cancel_after(10)).unwrap_err();
+    assert!(ArchiveError::is_cancelled(&e), "{e}");
+    // Stopped well before the whole chain was made.
+    let mut depth = 0;
+    let mut cur = a.dest();
+    while cur.join("d").is_dir() {
+        cur = cur.join("d");
+        depth += 1;
+    }
+    assert!(depth < 20, "depth {depth}");
+}
+
+#[test]
+fn extreme_times_do_not_panic() {
+    let a = Arena::new();
+    for v in [i64::MIN.to_string(), i64::MAX.to_string(), "-1".into()] {
+        let bytes = tar_of(&[
+            pax("mtime", v.as_bytes()),
+            tar_member(b"t.txt", b'0', b"x", b"", 0o644),
+        ]);
+        let p = a.archive("time.tar", &bytes);
+        let entries = list(&p).unwrap();
+        assert_eq!(entries.len(), 1);
+        let _ = fs::remove_file(a.dest().join("t.txt"));
+        extract(&p, None, &a.dest(), &NoCancel).unwrap();
+        assert!(a.dest().join("t.txt").is_file(), "{v}");
+    }
+}
+
+#[test]
+fn replacing_an_archive_keeps_its_mode() {
+    let tmp = tempfile::tempdir().unwrap();
+    let pairs = sample(&tmp.path().join("src"));
+    let out = tmp.path().join("x.zip");
+    fs::write(&out, b"old").unwrap();
+    fs::set_permissions(&out, fs::Permissions::from_mode(0o640)).unwrap();
+    create_with(
+        Format::Zip,
+        &out,
+        &pairs,
+        &CreateOptions { overwrite: true },
+        &NoCancel,
+        &mut |_| {},
+    )
+    .unwrap();
+    let mode = fs::metadata(&out).unwrap().permissions().mode();
+    assert_eq!(mode & 0o777, 0o640, "{mode:o}");
+}
+
+#[test]
+fn create_refuses_to_write_into_a_source() {
+    let tmp = tempfile::tempdir().unwrap();
+    let src = tmp.path().join("a.zip");
+    fs::write(&src, b"data").unwrap();
+    symlink(&src, tmp.path().join("alias.zip")).unwrap();
+    let e = create_with(
+        Format::Zip,
+        &tmp.path().join("alias.zip"),
+        &[(src.clone(), "a.zip".into())],
+        &CreateOptions { overwrite: true },
+        &NoCancel,
+        &mut |_| {},
+    )
+    .unwrap_err();
+    assert!(e.to_string().contains("itself"), "{e}");
+    assert_eq!(fs::read(&src).unwrap(), b"data");
+}
+
+#[test]
+fn tar_hard_links_become_copies_of_extracted_members() {
+    let a = Arena::new();
+    let bytes = tar_of(&[
+        tar_member(b"dir/a.txt", b'0', b"shared", b"", 0o644),
+        tar_member(b"b.txt", b'1', b"", b"dir/a.txt", 0o644),
+        tar_member(b"c.txt", b'1', b"", b"/etc/passwd", 0o644),
+        tar_member(b"d.txt", b'1', b"", b"missing.txt", 0o644),
+        tar_member(b"e.txt", b'1', b"", b"../outside/x", 0o644),
+    ]);
+    let p = a.archive("evil.links.tar", &bytes);
+    let r = extract_with(
+        &p,
+        None,
+        &a.dest(),
+        &ExtractOptions::default(),
+        &NoCancel,
+        &mut |_| {},
+    )
+    .unwrap();
+    use std::os::unix::fs::MetadataExt;
+    assert_eq!(fs::read(a.dest().join("b.txt")).unwrap(), b"shared");
+    // A copy, not a link.
+    assert_eq!(fs::metadata(a.dest().join("b.txt")).unwrap().nlink(), 1);
+    assert_eq!(fs::metadata(a.dest().join("dir/a.txt")).unwrap().nlink(), 1);
+    let skipped: Vec<&Path> = r.skipped.iter().map(|(p, _)| p.as_path()).collect();
+    assert_eq!(
+        skipped,
+        [Path::new("c.txt"), Path::new("d.txt"), Path::new("e.txt")]
+    );
+    assert!(r.skipped.iter().all(|(_, why)| why.contains("hard link")));
+    a.assert_nothing_outside();
 }
