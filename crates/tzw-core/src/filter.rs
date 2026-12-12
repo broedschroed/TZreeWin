@@ -392,12 +392,22 @@ impl NameSpec {
 
 /// True if the pattern `p` matches all of `s`.
 ///
-/// A simulation of the pattern as a nondeterministic automaton: `reach[j]`
+/// Without optional `?` the greedy [`match_greedy`]; otherwise a
+/// simulation of the pattern as a nondeterministic automaton: `reach[j]`
 /// says that the first `j` tokens can match the characters read so far.
 /// O(|p| * |s|) time whatever the number of `*` (a backtracking matcher is
 /// exponential in it). `*` matches any run, `?` exactly one character, an
 /// optional `?` (see `finish_section`) zero or one, `Dot` never matches.
 fn match_toks(p: &[Tok], s: &[char]) -> bool {
+    if p.contains(&Tok::OptOne) {
+        match_nfa(p, s)
+    } else {
+        match_greedy(p, s)
+    }
+}
+
+/// The automaton simulation of [`match_toks`] (any pattern).
+fn match_nfa(p: &[Tok], s: &[char]) -> bool {
     let n = p.len();
     // Adds what is reachable without reading a character: `*` and an
     // optional `?` may match nothing. Increasing `j` propagates chains.
@@ -419,13 +429,8 @@ fn match_toks(p: &[Tok], s: &[char]) -> bool {
             if !reach[j] {
                 continue;
             }
-            let (stay, advance) = match &p[j] {
-                Tok::Star => (true, false),
-                Tok::One | Tok::OptOne => (false, true),
-                Tok::Lit(l) => (false, l == c),
-                Tok::Class(r) => (false, r.iter().any(|&(a, b)| a <= *c && *c <= b)),
-                Tok::Dot => (false, false),
-            };
+            let stay = p[j] == Tok::Star;
+            let advance = one_matches(&p[j], *c);
             next[j] |= stay;
             next[j + 1] |= advance;
             any |= stay || advance;
@@ -437,6 +442,46 @@ fn match_toks(p: &[Tok], s: &[char]) -> bool {
         std::mem::swap(&mut reach, &mut next);
     }
     reach[n]
+}
+
+/// True if the single-character token `t` (not `*`) matches `c`.
+fn one_matches(t: &Tok, c: char) -> bool {
+    match t {
+        Tok::One | Tok::OptOne => true,
+        Tok::Lit(l) => *l == c,
+        Tok::Class(r) => r.iter().any(|&(a, b)| a <= c && c <= b),
+        Tok::Star | Tok::Dot => false,
+    }
+}
+
+/// [`match_toks`] for patterns without optional `?`: the classic greedy
+/// wildcard match that, on a mismatch, lets the most recent `*` absorb one
+/// more character (O(|p| * |s|) at worst, no allocation).
+fn match_greedy(p: &[Tok], s: &[char]) -> bool {
+    let (mut pi, mut si) = (0, 0);
+    // Position after the last `*` and the text position it was tried at.
+    let mut star: Option<(usize, usize)> = None;
+    while si < s.len() {
+        match p.get(pi) {
+            Some(Tok::Star) => {
+                pi += 1;
+                star = Some((pi, si));
+            }
+            Some(t) if one_matches(t, s[si]) => {
+                pi += 1;
+                si += 1;
+            }
+            _ => match star {
+                Some((sp, ss)) => {
+                    pi = sp;
+                    si = ss + 1;
+                    star = Some((sp, ss + 1));
+                }
+                None => return false,
+            },
+        }
+    }
+    p[pi..].iter().all(|t| *t == Tok::Star)
 }
 
 /// Splits a file name at its last period; a leading period never splits.
@@ -730,4 +775,63 @@ fn parse_filter(s: &str, today: Date, trailing_star: bool) -> Result<Filter, Fil
         names,
         nums: by_kind.map(|v| NumSet::build(&v)),
     })
+}
+
+#[cfg(test)]
+mod match_tests {
+    use super::*;
+
+    /// The former backtracking matcher (exponential, but obviously right).
+    fn reference(p: &[Tok], s: &[char]) -> bool {
+        let Some((first, rest)) = p.split_first() else {
+            return s.is_empty();
+        };
+        match first {
+            Tok::Star => (0..=s.len()).any(|k| reference(rest, &s[k..])),
+            Tok::OptOne => reference(rest, s) || (!s.is_empty() && reference(rest, &s[1..])),
+            t => s.first().is_some_and(|c| one_matches(t, *c)) && reference(rest, &s[1..]),
+        }
+    }
+
+    fn all<T: Clone>(alphabet: &[T], max: usize) -> Vec<Vec<T>> {
+        let mut out = vec![Vec::new()];
+        let mut level = vec![Vec::new()];
+        for _ in 0..max {
+            let mut next = Vec::new();
+            for v in &level {
+                for a in alphabet {
+                    let mut w: Vec<T> = v.clone();
+                    w.push(a.clone());
+                    next.push(w);
+                }
+            }
+            out.extend(next.iter().cloned());
+            level = next;
+        }
+        out
+    }
+
+    #[test]
+    fn greedy_and_automaton_agree_with_backtracking() {
+        let toks = [
+            Tok::Star,
+            Tok::One,
+            Tok::OptOne,
+            Tok::Lit('a'),
+            Tok::Lit('b'),
+            Tok::Class(vec![('a', 'a')]),
+            Tok::Dot,
+        ];
+        let texts = all(&['a', 'b', 'c'], 5);
+        for p in all(&toks, 4) {
+            for s in &texts {
+                let want = reference(&p, s);
+                assert_eq!(match_nfa(&p, s), want, "nfa {p:?} {s:?}");
+                if !p.contains(&Tok::OptOne) {
+                    assert_eq!(match_greedy(&p, s), want, "greedy {p:?} {s:?}");
+                }
+                assert_eq!(match_toks(&p, s), want);
+            }
+        }
+    }
 }
