@@ -219,6 +219,12 @@ impl History {
         Some(&self.entries[i + 1])
     }
 
+    /// Stop browsing: the next [`History::prev`] yields the newest entry
+    /// again (used when a new prompt opens).
+    pub fn end_browse(&mut self) {
+        self.pos = None;
+    }
+
     /// Load from `path`. A missing or unreadable (non-UTF-8) file yields an
     /// empty history; blank lines are skipped, duplicates and overflow are
     /// handled as in [`History::push`].

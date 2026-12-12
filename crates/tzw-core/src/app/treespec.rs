@@ -1,0 +1,210 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+//! Treespec navigation (manual 1.3.3) without drive letters, `%VAR%`, the F5
+//! edit mode and the F6 directory list. The line holds a Linux path; every
+//! edit navigates to the matching directory, edits leading nowhere are
+//! rejected with a beep.
+
+use super::prompt::{history_key, is, plain_char, Prompt, PromptKind};
+use super::{beep, redraw, App, Effect};
+use crate::keys::{Key, KeyCode, Window};
+use crate::tree::DirId;
+use crate::view::WindowKind;
+
+impl App {
+    /// Path of `d` as text (lossy UTF-8).
+    fn path_text(&self, d: DirId) -> String {
+        self.tree.path(d).to_string_lossy().into_owned()
+    }
+
+    /// Path of `d` with a trailing `/`.
+    fn path_slash(&self, d: DirId) -> String {
+        let mut s = self.path_text(d);
+        if !s.ends_with('/') {
+            s.push('/');
+        }
+        s
+    }
+
+    /// Child of `d` matching `part`: exact name, else the first name starting
+    /// with `part`, else the first starting with it case-insensitively.
+    fn child_matching(&self, d: DirId, part: &str) -> Option<DirId> {
+        let kids = self.tree.children(d);
+        let name = |c: &DirId| self.tree.dir_name(*c).to_string_lossy().into_owned();
+        let lower = part.to_lowercase();
+        kids.iter()
+            .find(|c| name(c) == part)
+            .or_else(|| kids.iter().find(|c| name(c).starts_with(part)))
+            .or_else(|| {
+                kids.iter()
+                    .find(|c| name(c).to_lowercase().starts_with(&lower))
+            })
+            .copied()
+    }
+
+    /// The directory a Treespec line leads to, if any.
+    fn treespec_resolve(&self, text: &str) -> Option<DirId> {
+        let root = self.tree.root();
+        let root_text = self.path_text(root);
+        let r = root_text.trim_end_matches('/');
+        if text.len() <= r.len() {
+            return r.starts_with(text).then_some(root);
+        }
+        let rest = text.strip_prefix(r)?.strip_prefix('/')?;
+        let mut cur = root;
+        for part in rest.split('/').filter(|p| !p.is_empty()) {
+            cur = self.child_matching(cur, part)?;
+        }
+        Some(cur)
+    }
+
+    /// `\` / `;`. Directory window and Normal File Window: Treespec prompt
+    /// (switching to the directory window). Branch/Showall/Global: Normal
+    /// File Window of the highlighted file's directory.
+    pub(super) fn treespec(&mut self) -> Vec<Effect> {
+        match self.pane.window {
+            Window::File(WindowKind::Normal) | Window::Dir => {
+                let kind = PromptKind::Treespec {
+                    origin: self.pane.dir,
+                    origin_window: self.pane.window,
+                    completed: false,
+                };
+                if self.pane.window != Window::Dir {
+                    self.pane.window = Window::Dir;
+                    self.refresh();
+                }
+                self.histories.treespec.end_browse();
+                let text = self.path_slash(self.pane.dir);
+                self.open(kind, &text);
+                redraw()
+            }
+            Window::File(_) => {
+                let Some(f) = self.current_file() else {
+                    return beep();
+                };
+                self.pane.window = Window::File(WindowKind::Normal);
+                self.pane.tags_only = false;
+                self.set_dir(f.dir);
+                if let Some(i) = self.pane.files.iter().position(|r| *r == f) {
+                    self.set_row(i);
+                }
+                redraw()
+            }
+            _ => Vec::new(),
+        }
+    }
+
+    /// Ctrl-`\`: go to the most recent Treespec.
+    pub(super) fn previous_treespec(&mut self) -> Vec<Effect> {
+        if !matches!(
+            self.pane.window,
+            Window::Dir | Window::File(WindowKind::Normal)
+        ) {
+            return beep();
+        }
+        let target = self
+            .histories
+            .treespec
+            .recent()
+            .and_then(|t| self.treespec_resolve(t));
+        match target {
+            Some(d) => {
+                self.set_dir(d);
+                redraw()
+            }
+            None => beep(),
+        }
+    }
+
+    fn set_completed(&mut self, completed: bool) {
+        if let Some(Prompt {
+            kind: PromptKind::Treespec { completed: c, .. },
+            ..
+        }) = self.pane.prompt.as_mut()
+        {
+            *c = completed;
+        }
+    }
+
+    pub(super) fn treespec_key(&mut self, k: Key) -> Vec<Effect> {
+        let Some(PromptKind::Treespec {
+            origin,
+            origin_window,
+            completed,
+        }) = self.pane.prompt.as_ref().map(|p| p.kind)
+        else {
+            return Vec::new();
+        };
+        let text = self.line_text();
+        // Esc: back to where Treespec started.
+        if is(k, KeyCode::Esc) {
+            self.close_prompt();
+            self.pane.window = origin_window;
+            self.set_dir(origin);
+            return redraw();
+        }
+        // Enter / Shift-Esc: stay on the directory reached.
+        if is(k, KeyCode::Enter) || (k.code == KeyCode::Esc && k.mods.shift) {
+            self.histories.treespec.push(&text);
+            self.close_prompt();
+            return redraw();
+        }
+        let cur = self.pane.dir;
+        // `\` or `/`: complete the name and add a separator.
+        if matches!(plain_char(k), Some('\\' | '/')) {
+            if !text.ends_with('/') {
+                let t = self.path_slash(cur);
+                self.set_line(&t);
+                self.set_completed(false);
+            }
+            return redraw();
+        }
+        // Tab / Shift-Tab: complete, then cycle through siblings.
+        if k.code == KeyCode::Tab && !k.mods.ctrl && !k.mods.alt {
+            let next = !k.mods.shift;
+            let target = if text.ends_with('/') {
+                let kids = self.tree.children(cur);
+                if next { kids.first() } else { kids.last() }.copied()
+            } else if !completed {
+                Some(cur)
+            } else {
+                self.sibling_of(cur, next)
+            };
+            let Some(d) = target else {
+                return beep();
+            };
+            let t = self.path_text(d);
+            self.set_line(&t);
+            self.set_completed(true);
+            self.set_dir(d);
+            return redraw();
+        }
+        // Editing or history: navigate along, reject lines leading nowhere.
+        let before = self.pane.prompt.as_ref().map(|p| p.line.clone());
+        if let Some(entry) = history_key(&mut self.histories.treespec, k) {
+            match entry {
+                Some(e) => self.set_line(&e),
+                None => return Vec::new(),
+            }
+        } else if !self.edit(k) {
+            return Vec::new();
+        }
+        let new_text = self.line_text();
+        if new_text == text {
+            return redraw();
+        }
+        match self.treespec_resolve(&new_text) {
+            Some(d) => {
+                self.set_completed(false);
+                self.set_dir(d);
+                redraw()
+            }
+            None => {
+                if let (Some(p), Some(b)) = (self.pane.prompt.as_mut(), before) {
+                    p.line = b;
+                }
+                beep()
+            }
+        }
+    }
+}

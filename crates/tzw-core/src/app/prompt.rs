@@ -1,0 +1,476 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+//! Prompts and one-key menus: filter (1.4, 2.2, 2.5), prompted spell search
+//! (1.3.4), the Invert, Alt-Tag/Untag and Alt-Sort menus and the quit
+//! confirmation. Treespec key handling lives in `treespec.rs`.
+
+use super::{beep, redraw, App, Effect};
+use crate::filter::Filter;
+use crate::input::{History, InputLine};
+use crate::keys::{Key, KeyCode, Window};
+use crate::tree::DirId;
+use crate::view::{Sort, SortKey};
+
+/// What an open prompt is for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PromptKind {
+    /// F: filter input.
+    Filter,
+    /// `\`: Treespec input. `origin`/`origin_window` are restored by Esc;
+    /// `completed` is set after Tab completed a name (further Tabs move to
+    /// siblings).
+    Treespec {
+        origin: DirId,
+        origin_window: Window,
+        completed: bool,
+    },
+    /// `|`: prompted spell search.
+    SpellSearch,
+    /// I / Ctrl-I menu: T or I = tags, F = filter.
+    Invert { all: bool },
+    /// Alt-T / Alt-U menu: U or Up, D or Down.
+    TagMenu { tag: bool },
+    /// Alt-S menu with the pending sort order.
+    Sort { ascending: bool },
+    /// Q: Y or Q confirms.
+    QuitConfirm,
+}
+
+/// An open prompt or menu. Menus have an unused, empty `line`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Prompt {
+    pub kind: PromptKind,
+    pub line: InputLine,
+}
+
+impl Prompt {
+    /// Short label for the prompt line.
+    pub fn label(&self) -> &'static str {
+        match self.kind {
+            PromptKind::Filter => "Filter:",
+            PromptKind::Treespec { .. } => "Treespec:",
+            PromptKind::SpellSearch => "Spell search:",
+            PromptKind::Invert { .. } => "Invert: Tags  Filespec",
+            PromptKind::TagMenu { tag: true } => "Tag: Up  Down",
+            PromptKind::TagMenu { tag: false } => "Untag: Up  Down",
+            PromptKind::Sort { .. } => "Sort: Name  Ext  Date  Size  Path  Order",
+            PromptKind::QuitConfirm => "Quit TZreeWin? (Y/N)",
+        }
+    }
+
+    /// True for prompts with an input line (not one-key menus).
+    pub fn is_text(&self) -> bool {
+        matches!(
+            self.kind,
+            PromptKind::Filter | PromptKind::Treespec { .. } | PromptKind::SpellSearch
+        )
+    }
+}
+
+/// Plain character of a key (Shift allowed, no Ctrl/Alt).
+pub(super) fn plain_char(k: Key) -> Option<char> {
+    match k.code {
+        KeyCode::Char(c) if !k.mods.ctrl && !k.mods.alt => Some(c),
+        _ => None,
+    }
+}
+
+/// Lower-case menu letter of a key.
+fn menu_char(k: Key) -> Option<char> {
+    plain_char(k).and_then(|c| c.to_lowercase().next())
+}
+
+pub(super) fn is(k: Key, code: KeyCode) -> bool {
+    k.code == code && !k.mods.ctrl && !k.mods.alt && !k.mods.shift
+}
+
+/// Standard input line editing (manual 2.1.3). Returns false if `k` is not
+/// an editing key.
+fn edit_line(line: &mut InputLine, k: Key) -> bool {
+    let ctrl = k.mods.ctrl;
+    match k.code {
+        KeyCode::Char(c) if !ctrl && !k.mods.alt => line.insert(c),
+        KeyCode::Backspace if ctrl => line.clear(),
+        KeyCode::Backspace => line.backspace(),
+        KeyCode::Delete if ctrl => line.kill_to_end(),
+        KeyCode::Delete => line.delete(),
+        KeyCode::Left if ctrl => line.word_left(),
+        KeyCode::Left => line.left(),
+        KeyCode::Right if ctrl => line.word_right(),
+        KeyCode::Right => line.right(),
+        KeyCode::Home if ctrl => line.kill_to_start(),
+        KeyCode::Home => line.home(),
+        KeyCode::End if ctrl => line.kill_to_end(),
+        KeyCode::End => line.end(),
+        KeyCode::Insert => line.toggle_overwrite(),
+        _ => return false,
+    }
+    true
+}
+
+/// Up / Down / F3: a history entry for the line, if any.
+pub(super) fn history_key(h: &mut History, k: Key) -> Option<Option<String>> {
+    if is(k, KeyCode::Up) {
+        Some(h.prev().map(str::to_owned))
+    } else if is(k, KeyCode::Down) {
+        Some(h.next().map(str::to_owned))
+    } else if is(k, KeyCode::F(3)) {
+        Some(h.recent().map(str::to_owned))
+    } else {
+        None
+    }
+}
+
+/// Spell search pattern match (1.3.4): case-insensitive, anchored at the
+/// start of the name, `*` matches any run of characters.
+fn spell_match(pattern: &str, name: &str) -> bool {
+    let p: Vec<char> = pattern.to_lowercase().chars().collect();
+    let n: Vec<char> = name.to_lowercase().chars().collect();
+    // Iterative glob with an implicit trailing `*` (prefix match).
+    let (mut pi, mut ni) = (0, 0);
+    let mut star: Option<(usize, usize)> = None;
+    while pi < p.len() {
+        if p[pi] == '*' {
+            star = Some((pi, ni));
+            pi += 1;
+        } else if ni < n.len() && p[pi] == n[ni] {
+            pi += 1;
+            ni += 1;
+        } else if let Some((sp, sn)) = star {
+            if sn >= n.len() {
+                return false;
+            }
+            pi = sp + 1;
+            ni = sn + 1;
+            star = Some((sp, sn + 1));
+        } else {
+            return false;
+        }
+    }
+    true
+}
+
+impl App {
+    pub(super) fn open(&mut self, kind: PromptKind, text: &str) {
+        let mut line = InputLine::default();
+        line.set(text);
+        self.pane.prompt = Some(Prompt { kind, line });
+    }
+
+    pub(super) fn close_prompt(&mut self) {
+        self.pane.prompt = None;
+    }
+
+    pub(super) fn line_text(&self) -> String {
+        self.pane
+            .prompt
+            .as_ref()
+            .map(|p| p.line.text.clone())
+            .unwrap_or_default()
+    }
+
+    pub(super) fn set_line(&mut self, text: &str) {
+        if let Some(p) = self.pane.prompt.as_mut() {
+            p.line.set(text);
+        }
+    }
+
+    pub(super) fn open_menu(&mut self, kind: PromptKind) -> Vec<Effect> {
+        self.open(kind, "");
+        redraw()
+    }
+
+    pub(super) fn prompt_key(&mut self, k: Key) -> Vec<Effect> {
+        let Some(kind) = self.pane.prompt.as_ref().map(|p| p.kind) else {
+            return Vec::new();
+        };
+        match kind {
+            PromptKind::Filter => self.filter_key(k),
+            PromptKind::Treespec { .. } => self.treespec_key(k),
+            PromptKind::SpellSearch => self.spell_key(k),
+            PromptKind::Invert { all } => self.invert_key(k, all),
+            PromptKind::TagMenu { tag } => self.tag_menu_key(k, tag),
+            PromptKind::Sort { ascending } => self.sort_key(k, ascending),
+            PromptKind::QuitConfirm => {
+                self.close_prompt();
+                match menu_char(k) {
+                    Some('y' | 'q') => vec![Effect::Quit],
+                    _ => redraw(),
+                }
+            }
+        }
+    }
+
+    /// Applies an editing key to the open line; false if `k` is not one.
+    pub(super) fn edit(&mut self, k: Key) -> bool {
+        self.pane
+            .prompt
+            .as_mut()
+            .is_some_and(|p| edit_line(&mut p.line, k))
+    }
+
+    // -- menus --------------------------------------------------------------
+
+    fn invert_key(&mut self, k: Key, all: bool) -> Vec<Effect> {
+        if is(k, KeyCode::Esc) {
+            self.close_prompt();
+            return redraw();
+        }
+        match menu_char(k) {
+            Some('t' | 'i') => {
+                self.close_prompt();
+                self.invert_tags(all)
+            }
+            Some('f') => {
+                self.close_prompt();
+                self.pane.filter = self.pane.filter.clone().inverted();
+                self.refresh();
+                redraw()
+            }
+            _ => beep(),
+        }
+    }
+
+    fn tag_menu_key(&mut self, k: Key, tag: bool) -> Vec<Effect> {
+        if is(k, KeyCode::Esc) {
+            self.close_prompt();
+            return redraw();
+        }
+        let up = if is(k, KeyCode::Up) || menu_char(k) == Some('u') {
+            true
+        } else if is(k, KeyCode::Down) || menu_char(k) == Some('d') {
+            false
+        } else {
+            return beep();
+        };
+        self.close_prompt();
+        self.tag_range(up, tag);
+        redraw()
+    }
+
+    fn sort_key(&mut self, k: Key, ascending: bool) -> Vec<Effect> {
+        let set_order = |app: &mut App, asc: bool| {
+            if let Some(p) = app.pane.prompt.as_mut() {
+                p.kind = PromptKind::Sort { ascending: asc };
+            }
+            redraw()
+        };
+        if is(k, KeyCode::Esc) {
+            self.close_prompt();
+            return redraw();
+        }
+        if is(k, KeyCode::Up) || menu_char(k) == Some('>') {
+            return set_order(self, true);
+        }
+        if is(k, KeyCode::Down) || menu_char(k) == Some('<') {
+            return set_order(self, false);
+        }
+        let key = if is(k, KeyCode::Enter) {
+            self.pane.sort.key
+        } else {
+            match menu_char(k) {
+                Some('o') => return set_order(self, !ascending),
+                Some('n') => SortKey::Name,
+                Some('e') => SortKey::Extension,
+                Some('d' | 't') => SortKey::Date,
+                Some('s') => SortKey::Size,
+                Some('p') => SortKey::Dir,
+                _ => return beep(),
+            }
+        };
+        self.close_prompt();
+        self.pane.sort = Sort { key, ascending };
+        self.refresh();
+        redraw()
+    }
+
+    // -- filter ---------------------------------------------------------------
+
+    pub(super) fn open_filter(&mut self) -> Vec<Effect> {
+        self.histories.filter.end_browse();
+        self.open(PromptKind::Filter, "");
+        redraw()
+    }
+
+    fn filter_key(&mut self, k: Key) -> Vec<Effect> {
+        if is(k, KeyCode::Esc) {
+            self.close_prompt();
+            return redraw();
+        }
+        if is(k, KeyCode::Enter) {
+            let text = self.line_text();
+            return if self.apply_filter(&text) {
+                self.close_prompt();
+                redraw()
+            } else {
+                beep()
+            };
+        }
+        if is(k, KeyCode::F(4)) {
+            let cur = self.pane.filter_text.clone();
+            self.set_line(&cur);
+            return redraw();
+        }
+        if let Some(entry) = history_key(&mut self.histories.filter, k) {
+            if let Some(e) = entry {
+                self.set_line(&e);
+            }
+            return redraw();
+        }
+        if self.edit(k) {
+            redraw()
+        } else {
+            Vec::new()
+        }
+    }
+
+    /// Parses and applies a filter (empty = `*.*`); false if invalid.
+    fn apply_filter(&mut self, text: &str) -> bool {
+        let text = text.trim();
+        let (filter, text) = if text.is_empty() {
+            (Filter::all(), "*.*")
+        } else {
+            match Filter::parse(text, self.today) {
+                Ok(f) => (f, text),
+                Err(_) => return false,
+            }
+        };
+        self.histories.filter.push(text);
+        if !filter.is_default() {
+            self.recent_filters.retain(|t| t != text);
+            self.recent_filters.insert(0, text.to_owned());
+            self.recent_filters.truncate(2);
+        }
+        self.pane.filter = filter;
+        self.pane.filter_text = text.to_owned();
+        self.refresh();
+        true
+    }
+
+    /// Ctrl-F: switch to the other of the two most recent filters.
+    pub(super) fn previous_filter(&mut self) -> Vec<Effect> {
+        let other = self
+            .recent_filters
+            .iter()
+            .find(|t| **t != self.pane.filter_text)
+            .cloned();
+        match other {
+            Some(t) if self.apply_filter(&t) => redraw(),
+            _ => beep(),
+        }
+    }
+
+    // -- spell search ---------------------------------------------------------
+
+    pub(super) fn open_spell(&mut self) -> Vec<Effect> {
+        self.histories.spell.end_browse();
+        self.open(PromptKind::SpellSearch, "");
+        redraw()
+    }
+
+    /// Row of the next match of `pattern`, starting at `row + start` and
+    /// stepping forward or backward (wrapping).
+    fn spell_find(&self, pattern: &str, start: usize, forward: bool) -> Option<usize> {
+        let names = self.active_names();
+        let (len, row) = self.active();
+        (0..len)
+            .map(|off| {
+                let off = (start + off) % len;
+                if forward {
+                    (row + off) % len
+                } else {
+                    (row + len - off) % len
+                }
+            })
+            .find(|&i| spell_match(pattern, &names[i]))
+    }
+
+    fn spell_key(&mut self, k: Key) -> Vec<Effect> {
+        if is(k, KeyCode::Esc) || is(k, KeyCode::Enter) {
+            let text = self.line_text();
+            self.histories.spell.push(&text);
+            self.close_prompt();
+            return redraw();
+        }
+        let pattern = self.line_text();
+        let first_last = match k.code {
+            KeyCode::Home if k.mods.ctrl => Some(true),
+            KeyCode::End if k.mods.ctrl => Some(false),
+            _ => None,
+        };
+        if let Some(first) = first_last {
+            let names = self.active_names();
+            let mut hits = (0..names.len()).filter(|&i| spell_match(&pattern, &names[i]));
+            let hit = if first { hits.next() } else { hits.next_back() };
+            return match hit {
+                Some(i) => {
+                    self.set_row(i);
+                    redraw()
+                }
+                None => beep(),
+            };
+        }
+        let step = if plain_char(k) == Some('"') || is(k, KeyCode::PgDn) {
+            Some(true)
+        } else if is(k, KeyCode::PgUp) {
+            Some(false)
+        } else {
+            None
+        };
+        if let Some(forward) = step {
+            return match self.spell_find(&pattern, 1, forward) {
+                Some(i) => {
+                    self.set_row(i);
+                    redraw()
+                }
+                None => beep(),
+            };
+        }
+        let before = self.pane.prompt.as_ref().map(|p| p.line.clone());
+        if let Some(entry) = history_key(&mut self.histories.spell, k) {
+            match entry {
+                Some(e) => self.set_line(&e),
+                None => return Vec::new(),
+            }
+        } else if !self.edit(k) {
+            return Vec::new();
+        }
+        let text = self.line_text();
+        if text == pattern {
+            return redraw(); // cursor movement only
+        }
+        if text.is_empty() {
+            return redraw();
+        }
+        match self.spell_find(&text, 0, true) {
+            Some(i) => {
+                self.set_row(i);
+                redraw()
+            }
+            None => {
+                if let (Some(p), Some(b)) = (self.pane.prompt.as_mut(), before) {
+                    p.line = b;
+                }
+                beep()
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::spell_match;
+
+    #[test]
+    fn spell_match_is_prefix_glob_ignoring_case() {
+        assert!(spell_match("ab", "ABC.txt"));
+        assert!(!spell_match("bc", "abc"));
+        assert!(spell_match("*bc", "abc"));
+        assert!(spell_match("*.b", "c.bin"));
+        assert!(spell_match("a*t", "abc.txt"));
+        assert!(!spell_match("*.b", "a.txt"));
+        assert!(spell_match("", "x"));
+        assert!(spell_match("*", ""));
+        assert!(!spell_match("x", ""));
+    }
+}

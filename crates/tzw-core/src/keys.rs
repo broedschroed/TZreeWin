@@ -1,0 +1,356 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+//! Keys, commands and the static key table (manual 1.3, 2.2 to 2.7 and the
+//! Quick Command Table in section 4). `docs/keymap-v1.md` documents the same
+//! table for humans; keep both in sync.
+//!
+//! Letter convention: a plain letter is `KeyCode::Char` with the lower-case
+//! character; Shift+letter may arrive either as the upper-case character or
+//! with `mods.shift` set, both mean the shifted letter. With Ctrl or Alt the
+//! case of a letter is ignored. For non-letter characters (`|`, `\`, `"`,
+//! digits, ...) Shift is ignored, since it is part of how they are typed.
+
+use crate::view::WindowKind;
+
+/// Modifier keys.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub struct Mods {
+    pub ctrl: bool,
+    pub alt: bool,
+    pub shift: bool,
+}
+
+/// A key without modifiers.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum KeyCode {
+    Char(char),
+    /// Function key F1..F12.
+    F(u8),
+    Up,
+    Down,
+    Left,
+    Right,
+    Home,
+    End,
+    PgUp,
+    PgDn,
+    Enter,
+    Esc,
+    Tab,
+    Backspace,
+    Delete,
+    Insert,
+}
+
+/// A key press.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct Key {
+    pub code: KeyCode,
+    pub mods: Mods,
+}
+
+impl Key {
+    pub fn new(code: KeyCode, mods: Mods) -> Key {
+        Key { code, mods }
+    }
+
+    /// Key without modifiers.
+    pub fn plain(code: KeyCode) -> Key {
+        Key::new(code, Mods::default())
+    }
+
+    /// A typed character without modifiers.
+    pub fn char(c: char) -> Key {
+        Key::plain(KeyCode::Char(c))
+    }
+
+    pub fn ctrl(code: KeyCode) -> Key {
+        Key::new(
+            code,
+            Mods {
+                ctrl: true,
+                ..Mods::default()
+            },
+        )
+    }
+
+    pub fn alt(code: KeyCode) -> Key {
+        Key::new(
+            code,
+            Mods {
+                alt: true,
+                ..Mods::default()
+            },
+        )
+    }
+
+    pub fn shift(code: KeyCode) -> Key {
+        Key::new(
+            code,
+            Mods {
+                shift: true,
+                ..Mods::default()
+            },
+        )
+    }
+
+    /// Canonical form used for table lookup (see the module docs).
+    pub fn normalized(self) -> Key {
+        let mut k = self;
+        if let KeyCode::Char(c) = k.code {
+            if c.is_alphabetic() {
+                if k.mods.ctrl || k.mods.alt {
+                    k.code = KeyCode::Char(lower(c));
+                } else {
+                    k.mods.shift |= c.is_uppercase();
+                    k.code = KeyCode::Char(lower(c));
+                }
+            } else {
+                k.mods.shift = false;
+            }
+        }
+        k
+    }
+}
+
+/// Lower-case form of a single character (first char of the lowercase
+/// mapping; never panics).
+fn lower(c: char) -> char {
+    c.to_lowercase().next().unwrap_or(c)
+}
+
+/// The window that receives keys.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Window {
+    Dir,
+    File(WindowKind),
+    /// Internal viewer (Task 12).
+    Viewer,
+    /// Modal dialog such as a replace confirmation (Task 8).
+    Dialog,
+}
+
+/// Commands bound to keys. Variants are added by the tasks that implement
+/// them; see `docs/keymap-v1.md`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Command {
+    /// Up / Down / Space: one line.
+    Up,
+    Down,
+    /// First / last entry.
+    Home,
+    End,
+    /// PgUp / PgDn: highlight to the top / bottom of the window, then a page.
+    PageUp,
+    PageDown,
+    /// File window Left / Right: scroll a page, highlight keeps its row.
+    ScrollPageUp,
+    ScrollPageDown,
+    /// Directory window Left: parent directory.
+    DirParent,
+    /// Directory window Right: next directory within the first-level branch.
+    DirDown,
+    /// Directory window Tab / Shift-Tab: next / previous at the same level.
+    NextSibling,
+    PrevSibling,
+    /// Directory window Ctrl-Home / Ctrl-End.
+    FirstSibling,
+    LastSibling,
+    /// Backspace: parent directory (file window: Normal only).
+    Backspace,
+    /// Enter / B / S / G in the directory window.
+    OpenFiles(WindowKind),
+    /// Ctrl-Enter / Ctrl-B / Ctrl-S / Ctrl-G in the directory window.
+    OpenFilesTagged(WindowKind),
+    /// Enter / Esc in a file window.
+    CloseFiles,
+    /// T / U: file window = current file, directory window = current dir.
+    Tag,
+    Untag,
+    /// Ctrl-T / Ctrl-U: file window = listed files, directory window = tree.
+    TagAll,
+    UntagAll,
+    /// I / Ctrl-I: invert menu (tags or filter).
+    InvertMenu,
+    InvertAllMenu,
+    /// Alt-T / Alt-U menus (file window).
+    TagMenu,
+    UntagMenu,
+    /// Ctrl-Enter / Ctrl-F4 in a file window (rule 1.7.1).
+    TagsOnly,
+    /// F: filter prompt.
+    Filter,
+    /// Ctrl-F: toggle the two most recent filters.
+    PreviousFilter,
+    /// Alt-S: sort menu.
+    SortMenu,
+    /// Q: quit (with confirmation).
+    Quit,
+    /// V: view the highlighted file.
+    View,
+    /// `*`: log the entire branch.
+    LogBranch,
+    /// `\` or `;`.
+    Treespec,
+    /// Ctrl-`\` or Ctrl-`;`: most recent Treespec.
+    PreviousTreespec,
+    /// `|`: prompted spell search.
+    SpellSearch,
+    /// Shift-letter or digit: jump to the next entry starting with it.
+    SpellJump(char),
+}
+
+/// Where a binding applies.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Scope {
+    Dir,
+    File,
+    /// Directory and file windows.
+    Both,
+}
+
+/// One row of the key table.
+#[derive(Debug, Clone, Copy)]
+pub struct Binding {
+    pub scope: Scope,
+    pub key: Key,
+    pub cmd: Command,
+}
+
+const NO: Mods = Mods {
+    ctrl: false,
+    alt: false,
+    shift: false,
+};
+const C: Mods = Mods {
+    ctrl: true,
+    alt: false,
+    shift: false,
+};
+const A: Mods = Mods {
+    ctrl: false,
+    alt: true,
+    shift: false,
+};
+const S: Mods = Mods {
+    ctrl: false,
+    alt: false,
+    shift: true,
+};
+const CS: Mods = Mods {
+    ctrl: true,
+    alt: false,
+    shift: true,
+};
+
+const fn b(scope: Scope, code: KeyCode, mods: Mods, cmd: Command) -> Binding {
+    Binding {
+        scope,
+        key: Key { code, mods },
+        cmd,
+    }
+}
+
+use Command as Cmd;
+use KeyCode::*;
+use Scope::{Both, Dir as D, File as Fw};
+
+/// The v1 key table. Shift-letters and digits (spell search) are handled in
+/// [`KeyMap::lookup`] rather than listed here.
+pub static BINDINGS: &[Binding] = &[
+    // Both windows
+    b(Both, Up, NO, Cmd::Up),
+    b(Both, Down, NO, Cmd::Down),
+    b(Both, Char(' '), NO, Cmd::Down),
+    b(Both, Home, NO, Cmd::Home),
+    b(Both, End, NO, Cmd::End),
+    b(Both, PgUp, NO, Cmd::PageUp),
+    b(Both, PgDn, NO, Cmd::PageDown),
+    b(Both, Backspace, NO, Cmd::Backspace),
+    b(Both, Char('f'), NO, Cmd::Filter),
+    b(Both, Char('f'), C, Cmd::PreviousFilter),
+    b(Both, Char('q'), NO, Cmd::Quit),
+    b(Both, Char('i'), NO, Cmd::InvertMenu),
+    b(Both, Char('i'), C, Cmd::InvertAllMenu),
+    b(Both, Char('t'), NO, Cmd::Tag),
+    b(Both, Char('u'), NO, Cmd::Untag),
+    b(Both, Char('t'), C, Cmd::TagAll),
+    b(Both, Char('u'), C, Cmd::UntagAll),
+    b(Both, Char('\\'), NO, Cmd::Treespec),
+    b(Both, Char(';'), NO, Cmd::Treespec),
+    b(Both, Char('\\'), C, Cmd::PreviousTreespec),
+    b(Both, Char(';'), C, Cmd::PreviousTreespec),
+    b(Both, Char('|'), NO, Cmd::SpellSearch),
+    // Directory window
+    b(D, Enter, NO, Cmd::OpenFiles(WindowKind::Normal)),
+    b(D, Char('b'), NO, Cmd::OpenFiles(WindowKind::Branch)),
+    b(D, Char('s'), NO, Cmd::OpenFiles(WindowKind::Showall)),
+    b(D, Char('g'), NO, Cmd::OpenFiles(WindowKind::Global)),
+    b(D, Enter, C, Cmd::OpenFilesTagged(WindowKind::Normal)),
+    b(D, Char('b'), C, Cmd::OpenFilesTagged(WindowKind::Branch)),
+    b(D, Char('s'), C, Cmd::OpenFilesTagged(WindowKind::Showall)),
+    b(D, Char('g'), C, Cmd::OpenFilesTagged(WindowKind::Global)),
+    b(D, Left, NO, Cmd::DirParent),
+    b(D, Right, NO, Cmd::DirDown),
+    b(D, Tab, NO, Cmd::NextSibling),
+    b(D, Tab, S, Cmd::PrevSibling),
+    b(D, Tab, C, Cmd::NextSibling),
+    b(D, Tab, CS, Cmd::PrevSibling),
+    b(D, Home, C, Cmd::FirstSibling),
+    b(D, End, C, Cmd::LastSibling),
+    b(D, Char('*'), NO, Cmd::LogBranch),
+    // File windows
+    b(Fw, Enter, NO, Cmd::CloseFiles),
+    b(Fw, Esc, NO, Cmd::CloseFiles),
+    b(Fw, Left, NO, Cmd::ScrollPageUp),
+    b(Fw, Right, NO, Cmd::ScrollPageDown),
+    b(Fw, Enter, C, Cmd::TagsOnly),
+    b(Fw, F(4), C, Cmd::TagsOnly),
+    b(Fw, Char('t'), A, Cmd::TagMenu),
+    b(Fw, Char('u'), A, Cmd::UntagMenu),
+    b(Both, Char('s'), A, Cmd::SortMenu),
+    b(Fw, Char('v'), NO, Cmd::View),
+];
+
+/// Key table lookup.
+#[derive(Debug, Clone, Copy)]
+pub struct KeyMap {
+    bindings: &'static [Binding],
+}
+
+impl Default for KeyMap {
+    fn default() -> KeyMap {
+        KeyMap { bindings: BINDINGS }
+    }
+}
+
+impl KeyMap {
+    /// The command bound to `k` in window `w`, if any.
+    pub fn lookup(&self, w: &Window, k: Key) -> Option<Command> {
+        let scope_ok = |s: Scope| {
+            matches!(
+                (s, w),
+                (Scope::Both, Window::Dir | Window::File(_))
+                    | (Scope::Dir, Window::Dir)
+                    | (Scope::File, Window::File(_))
+            )
+        };
+        let k = k.normalized();
+        if let Some(found) = self
+            .bindings
+            .iter()
+            .find(|bd| scope_ok(bd.scope) && bd.key == k)
+        {
+            return Some(found.cmd);
+        }
+        // Spell search jumps (1.3.4, Active mode disabled): Shift-letter and
+        // digits in the directory and file windows.
+        if let (KeyCode::Char(c), Window::Dir | Window::File(_)) = (k.code, w) {
+            let plain = !k.mods.ctrl && !k.mods.alt;
+            if plain && ((k.mods.shift && c.is_alphabetic()) || c.is_ascii_digit()) {
+                return Some(Command::SpellJump(c));
+            }
+        }
+        None
+    }
+}

@@ -2,8 +2,10 @@
 
 //! TZreeWin core logic (no GUI dependencies).
 
+pub mod app;
 pub mod filter;
 pub mod input;
+pub mod keys;
 pub mod tags;
 pub mod tree;
 pub mod view;

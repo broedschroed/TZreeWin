@@ -1,0 +1,130 @@
+# TZreeWin v1 keymap
+
+Reference for all v1 tasks. Source of behaviour: the original manual,
+sections 1.3 (control keys and navigation), 1.7.1 (Tags-Only), 2.2 to 2.7
+(Directory and File Window commands) and 4 (Quick Command Table). Only the
+behaviour is reproduced, not the original text.
+
+Notation: `Ctrl-x`, `Alt-x`, `Shift-x`. Letters are written in upper case as
+in the manual's menus but mean the plain (unshifted) key; `Shift-A..Z` means
+the shifted letter. Status column:
+
+- **6** implemented in Task 6 (this table's first version)
+- **8**, **9**, **12**, **13**, **14** planned for that task
+- **later** deliberately deferred beyond v1 (or until somebody needs it)
+
+The key table itself lives in `crates/tzw-core/src/keys.rs` (`BINDINGS`);
+this document and that table must stay in sync.
+
+## Both Directory and File Windows
+
+| Key | Command | Status |
+|---|---|---|
+| Up / Down | Highlight up / down one line | 6 |
+| Space | Down one line (same as Down) | 6 |
+| Home / End | First / last entry | 6 |
+| PgUp / PgDn | Highlight to top / bottom of the window, then a page | 6 |
+| F | Filter prompt (empty Enter resets to `*.*`; F4 recalls the current filter; Up/Down/F3 history) | 6 |
+| Ctrl-F | Toggle between the two most recent filters (not `*.*`) | 6 |
+| Q | Quit, after confirmation with Y or Q (any other key cancels) | 6 |
+| Shift-A..Z, 0..9 | Jump to the next entry starting with that character (spell search, Active mode off) | 6 |
+| `\|` | Prompted spell search (`*` wildcard; `"` or PgDn next, PgUp previous, Ctrl-Home/End first/last, Enter or Esc ends) | 6 |
+| `\` or `;` | Treespec (see below) | 6 |
+| Ctrl-`\` or Ctrl-`;` | Go to the most recent Treespec | 6 |
+| F8 | Split / unsplit | 13 |
+| Tab | Switch split sides (split mode only; see Directory Window) | 13 |
+| V | View file (File Window: highlighted file, emits `OpenViewer`) | 6 (effect), 12 (viewer) |
+| R | Rename | 9 |
+| Ctrl-PgUp / Ctrl-PgDn, Ctrl-Up / Ctrl-Down | Scroll keeping the highlight | later |
+| Numpad-5, Shift-Numpad-1..9 | Center / jump to x/10 | later |
+| `[` `]` Alt-Left Alt-Right, Ctrl-`[` Ctrl-`]`, F11 | Bookmarks (1.3.5) | later |
+| F1, Alt-F1 | Help, About | later |
+| F3, Alt-F3 | Refresh / relog | later |
+| F4 | Cycle menus (GUI concern) | later |
+| `/` `?` | Extended statistics | later |
+| `<` `>` `L` Ctrl-L Alt-L | Disks / log drive | later |
+| E, X, O, P, Y, H, W, A, N, Z, Alt-Z, F7, F9, F12, Alt-F10 | Edit, eXecute, Open, Print, ZAAP, sHortcut, sWitch, Attributes, New date, Zlist, Autoview, Menu, Macros, Configuration | later |
+| Shift-Esc | Clear spell search display | later |
+
+## Directory Window
+
+| Key | Command | Status |
+|---|---|---|
+| Enter | Enter the Normal File Window | 6 |
+| Ctrl-Enter | Normal File Window in Tags-Only mode (only if matching tagged files exist) | 6 |
+| B / S / G | Branch / Showall / Global File Window | 6 |
+| Ctrl-B / Ctrl-S / Ctrl-G | Same in Tags-Only mode | 6 |
+| Left, Backspace | Parent directory | 6 |
+| Right | Next directory down, within the current first-level branch | 6 |
+| Tab / Shift-Tab | Next / previous directory at the same level (Tab outside split mode) | 6 |
+| Ctrl-Tab / Ctrl-Shift-Tab | Same as Tab / Shift-Tab | 6 |
+| Ctrl-Home / Ctrl-End | First / last directory at the same level | 6 |
+| T / U | Tag / untag matching files of the current directory, then next directory | 6 |
+| Ctrl-T / Ctrl-U | Tag / untag all matching files of the whole tree ("disk") | 6 |
+| I | Invert menu: T or I = tags of matching files in the directory, F = filter | 6 |
+| Ctrl-I | Invert menu: tags of all matching files of the tree, or filter | 6 |
+| `*` | Log the entire branch (emits `StartLog(dir)`) | 6 |
+| Shift-Up / Shift-Down, Shift-PgUp / Shift-PgDn | Previous / next logged / unlogged directory | later |
+| Ctrl-Left / Ctrl-Right, `+` `-`, Ctrl-Backspace | Log / unlog while navigating | later |
+| F5 / F6 | Collapse / expand subdirectory levels | later |
+| Alt-C, Alt-M, Alt-G, Alt-P | Compare, Mirror, Graft, Prune branch | 8 (if time) / later |
+| M, D, Del | Make / delete directory | later |
+| Ctrl-F7 / Ctrl-F8 / Ctrl-F9 | Tag / untag / invert branch | later |
+| Alt-T / Alt-U | Tag / untag by attribute | later |
+| Alt-S | Sort menu as in the File Window (sorts the small file window) | 6 |
+| C (Compare), Alt-K, Alt-I, Alt-R, Alt-F | Other directory commands | later |
+
+## File Window (Normal, Branch, Showall, Global)
+
+| Key | Command | Status |
+|---|---|---|
+| Enter, Esc | Back to the Directory Window | 6 |
+| Left / Right | Scroll one page up / down, the highlight keeps its screen row | 6 |
+| Backspace | Normal File Window of the parent directory (inactive in Branch/Showall/Global) | 6 |
+| T / U | Tag / untag the highlighted file, then next file | 6 |
+| Ctrl-T / Ctrl-U | Tag / untag all files listed in the window | 6 |
+| I | Invert menu: T or I = tag of the highlighted file, F = filter | 6 |
+| Ctrl-I | Invert menu: tags of all listed files, or filter | 6 |
+| Alt-T / Alt-U | Tag / untag menu: U or Up = this file and all above, D or Down = this file and all below | 6 (Up/Down only) |
+| Ctrl-Enter, Ctrl-F4 | Tags-Only mode toggle / reduce (rule 1.7.1) | 6 |
+| Alt-S | Sort menu: N name, E ext, D or T date, S size, P path, O toggles order (also Up = ascending, Down = descending) | 6 |
+| `\` | Normal: Treespec; Branch/Showall/Global: Normal File Window of the highlighted file's directory | 6 |
+| V | View highlighted file (`OpenViewer(path)`) | 6 / 12 |
+| C / Ctrl-C / Alt-C | Copy file / tagged / tagged with paths | 8 |
+| M / Ctrl-M / Alt-M | Move file / tagged / tagged with paths | 8 |
+| D, Del / Ctrl-D, Ctrl-Del | Delete file / tagged | 8 |
+| R / Ctrl-R | Rename file / tagged | 9 |
+| Ctrl-V | View tagged files | 12 |
+| F5 / Ctrl-F5 / Alt-F5 | Archive file / tagged, open archive | 14 |
+| Tab | Switch split sides | 13 |
+| Alt-T/U Attributes, Branch, Current dir, Name, Extension, Filter | Other tag menu entries | later |
+| Ctrl-S | Search in tagged files | later |
+| Alt-F (display mode), Shift-Left/Right/Home (extension column) | Display format | later (renderer) |
+| Alt-F4, J, Ctrl-B, Alt-B, Ctrl-F6, Ctrl-F7, Ctrl-F8, Alt-G, Alt-`\` | Compare, JFC, Batch, Merge tags, Megaview, Partial untag, Goto, Ordinal | later |
+
+## Treespec (`\`, manual 1.3.3)
+
+The input line starts with the current path plus `/`. Every edit navigates
+immediately to the directory matching the line; an edit that matches no
+logged directory is rejected with a beep. Linux paths use `/`; both `\` and
+`/` typed in the line complete the current name and append `/`.
+
+| Key | Action | Status |
+|---|---|---|
+| characters, Backspace, Del, Left/Right, Home/End | Edit and navigate | 6 |
+| `\` or `/` | Complete the name, add `/` | 6 |
+| Tab / Shift-Tab | First press completes the name, further presses go to the next / previous directory at that level | 6 |
+| Up / Down, F3 | History | 6 |
+| Enter, Shift-Esc | Stay on the directory reached | 6 |
+| Esc | Cancel, back to the previous directory and window | 6 |
+| Drive letters, `%VAR%`, F5 edit mode with wildcards, F6 profile list, F4 last copy target | Windows specific or deferred | later |
+
+In the Normal File Window, Treespec switches to the Directory Window and
+stays there after Enter (not verified against the original).
+
+## Input prompts (all text prompts, manual 2.1.3)
+
+Characters insert, Backspace, Del, Left, Right, Home, End, Ctrl-Left /
+Ctrl-Right (word), Ctrl-End or Ctrl-Del (delete to end), Ctrl-Home (delete to
+start), Ctrl-Backspace (clear), Insert (overwrite mode), Up / Down and F3
+(history), Enter (accept), Esc (cancel).

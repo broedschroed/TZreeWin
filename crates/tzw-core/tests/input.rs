@@ -237,3 +237,14 @@ fn history_load_missing_or_garbage_is_tolerant() {
     std::fs::write(&dup, "a\n\nb\na\nc\r\n").unwrap();
     assert_eq!(History::load(&dup).entries(), ["b", "a", "c"]);
 }
+
+#[test]
+fn end_browse_restarts_at_newest() {
+    let mut h = History::default();
+    h.push("a");
+    h.push("b");
+    assert_eq!(h.prev(), Some("b"));
+    assert_eq!(h.prev(), Some("a"));
+    h.end_browse();
+    assert_eq!(h.prev(), Some("b"));
+}

@@ -1,0 +1,376 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+//! Application state and key handling (manual 1.3, 1.7.1, 2.2 to 2.7).
+//!
+//! [`App::handle_key`] looks the key up in the static [`KeyMap`] and runs the
+//! [`Command`]; while a prompt or menu is open, keys go to the prompt
+//! instead. Side effects the core cannot perform itself (quitting, logging,
+//! file operations, opening the viewer) are returned as [`Effect`]s.
+//!
+//! Submodules: `nav` (highlight movement, spell search jumps), `tagging`
+//! (tags, Tags-Only), `prompt` (filter, spell search prompt and the one-key
+//! menus), `treespec` (Treespec navigation).
+
+mod nav;
+mod prompt;
+mod tagging;
+mod treespec;
+
+use std::path::PathBuf;
+use std::time::SystemTime;
+
+use crate::filter::{Date, Filter};
+use crate::input::{History, InputLine};
+use crate::keys::{Command, Key, KeyMap, Window};
+use crate::tree::{DirId, Tree};
+use crate::view::{collect_files, stats, FileRef, Sort, SortKey, Stats, WindowKind};
+
+pub use prompt::{Prompt, PromptKind};
+
+/// Placeholder for a file operation request. Filled in by Task 8 (copy,
+/// move, delete); no key produces it yet.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct OpRequest {}
+
+/// What the caller (GUI) has to do after a key.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Effect {
+    /// State changed; repaint.
+    Redraw,
+    /// Leave the program.
+    Quit,
+    /// Invalid key or input.
+    Beep,
+    /// Log this directory and its whole branch (in the background).
+    StartLog(DirId),
+    /// Run a file operation (Task 8).
+    StartOp(OpRequest),
+    /// Open the viewer on this file (Task 12).
+    OpenViewer(PathBuf),
+}
+
+/// The highlight of the current pane.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Cursor {
+    /// Row in the active list: directory rows ([`App::dir_rows`]) in the
+    /// directory window, [`App::visible_files`] in a file window.
+    pub row: usize,
+    /// The current directory (the highlighted one in the directory window).
+    pub dir: DirId,
+    /// The highlighted file (file windows only).
+    pub file: Option<FileRef>,
+}
+
+/// One side of the screen. v1 has a single pane; Task 13 adds the second.
+#[derive(Debug, Clone)]
+pub struct Pane {
+    /// Current directory (highlighted in the directory window).
+    pub dir: DirId,
+    pub window: Window,
+    /// Cached file list of the window (the small file window of `dir` while
+    /// in the directory window). Recomputed on window, directory, filter,
+    /// sort and Tags-Only changes, not on tagging (manual 1.7.1: untagged
+    /// files stay listed in Tags-Only mode until a refresh).
+    pub files: Vec<FileRef>,
+    /// Highlighted row in `files` (file windows).
+    pub file_row: usize,
+    pub filter: Filter,
+    /// Source text of `filter` (for F4 recall), `*.*` by default.
+    pub filter_text: String,
+    pub sort: Sort,
+    pub tags_only: bool,
+    /// First visible row of the active list.
+    pub scroll: usize,
+    /// Open prompt or menu, if any.
+    pub prompt: Option<Prompt>,
+}
+
+/// History lists kept by the app (persistence is the caller's concern).
+#[derive(Debug, Clone, Default)]
+pub struct Histories {
+    pub filter: History,
+    pub treespec: History,
+    pub spell: History,
+}
+
+/// Default number of visible rows until the GUI reports the real size.
+const DEFAULT_PAGE_ROWS: usize = 20;
+
+/// The application state.
+#[derive(Debug)]
+pub struct App {
+    tree: Tree,
+    keymap: KeyMap,
+    pane: Pane,
+    today: Date,
+    page_rows: usize,
+    histories: Histories,
+    /// The two most recently used filters other than `*.*`, newest first
+    /// (Ctrl-F).
+    recent_filters: Vec<String>,
+}
+
+impl App {
+    pub fn new(tree: Tree) -> App {
+        let root = tree.root();
+        let mut app = App {
+            tree,
+            keymap: KeyMap::default(),
+            pane: Pane {
+                dir: root,
+                window: Window::Dir,
+                files: Vec::new(),
+                file_row: 0,
+                filter: Filter::all(),
+                filter_text: "*.*".into(),
+                sort: Sort {
+                    key: SortKey::Name,
+                    ascending: true,
+                },
+                tags_only: false,
+                scroll: 0,
+                prompt: None,
+            },
+            today: Date::from_system_time(SystemTime::now()),
+            page_rows: DEFAULT_PAGE_ROWS,
+            histories: Histories::default(),
+            recent_filters: Vec::new(),
+        };
+        app.refresh();
+        app
+    }
+
+    // -- plain getters for the renderer ------------------------------------
+
+    pub fn tree(&self) -> &Tree {
+        &self.tree
+    }
+
+    pub fn pane(&self) -> &Pane {
+        &self.pane
+    }
+
+    pub fn window(&self) -> &Window {
+        &self.pane.window
+    }
+
+    pub fn filter(&self) -> &Filter {
+        &self.pane.filter
+    }
+
+    /// Files listed in the current window (see [`Pane::files`]).
+    pub fn visible_files(&self) -> &[FileRef] {
+        &self.pane.files
+    }
+
+    /// Totals of [`App::visible_files`]. Entries made stale by a relog
+    /// before the next [`App::refresh`] are skipped.
+    pub fn stats(&self) -> Stats {
+        let valid: Vec<FileRef> = self
+            .pane
+            .files
+            .iter()
+            .filter(|r| r.idx < self.tree.files(r.dir).len())
+            .copied()
+            .collect();
+        stats(&self.tree, &valid)
+    }
+
+    /// Open text prompt: its label and input line.
+    pub fn input(&self) -> Option<(&'static str, &InputLine)> {
+        self.pane
+            .prompt
+            .as_ref()
+            .filter(|p| p.is_text())
+            .map(|p| (p.label(), &p.line))
+    }
+
+    /// Open prompt or one-key menu.
+    pub fn prompt(&self) -> Option<&Prompt> {
+        self.pane.prompt.as_ref()
+    }
+
+    pub fn cursor(&self) -> Cursor {
+        match self.pane.window {
+            Window::File(_) => Cursor {
+                row: self.pane.file_row,
+                dir: self.pane.dir,
+                file: self.pane.files.get(self.pane.file_row).copied(),
+            },
+            _ => Cursor {
+                row: self.dir_row(),
+                dir: self.pane.dir,
+                file: None,
+            },
+        }
+    }
+
+    /// All directories in display order (depth first, children sorted).
+    pub fn dir_rows(&self) -> Vec<DirId> {
+        let mut out = Vec::with_capacity(self.tree.dir_count());
+        let mut stack = vec![self.tree.root()];
+        while let Some(d) = stack.pop() {
+            out.push(d);
+            stack.extend(self.tree.children(d).iter().rev().copied());
+        }
+        out
+    }
+
+    pub fn histories(&self) -> &Histories {
+        &self.histories
+    }
+
+    pub fn histories_mut(&mut self) -> &mut Histories {
+        &mut self.histories
+    }
+
+    pub fn today(&self) -> Date {
+        self.today
+    }
+
+    /// Date used for `TODAY` in filters (default: the system clock at
+    /// [`App::new`]).
+    pub fn set_today(&mut self, today: Date) {
+        self.today = today;
+    }
+
+    pub fn page_rows(&self) -> usize {
+        self.page_rows
+    }
+
+    /// Number of visible rows of the active list (for paging and scrolling).
+    pub fn set_page_rows(&mut self, rows: usize) {
+        self.page_rows = rows.max(1);
+        self.ensure_visible();
+    }
+
+    /// Recomputes the file list (e.g. after the tree changed), keeping the
+    /// highlighted file if it is still listed.
+    pub fn refresh(&mut self) {
+        let keep = self.pane.files.get(self.pane.file_row).copied();
+        let (kind, tags_only) = match self.pane.window {
+            Window::File(k) => (k, self.pane.tags_only),
+            _ => (WindowKind::Normal, false),
+        };
+        self.pane.files = collect_files(
+            &self.tree,
+            kind,
+            self.pane.dir,
+            &self.pane.filter,
+            tags_only,
+            self.pane.sort,
+        );
+        let len = self.pane.files.len();
+        self.pane.file_row = keep
+            .and_then(|k| self.pane.files.iter().position(|r| *r == k))
+            .unwrap_or_else(|| self.pane.file_row.min(len.saturating_sub(1)));
+        self.ensure_visible();
+    }
+
+    // -- key handling -------------------------------------------------------
+
+    pub fn handle_key(&mut self, k: Key) -> Vec<Effect> {
+        if self.pane.prompt.is_some() {
+            return self.prompt_key(k);
+        }
+        match self.keymap.lookup(&self.pane.window, k) {
+            Some(cmd) => self.run(cmd),
+            None => Vec::new(),
+        }
+    }
+
+    fn run(&mut self, cmd: Command) -> Vec<Effect> {
+        match cmd {
+            Command::Up => self.move_by(-1),
+            Command::Down => self.move_by(1),
+            Command::Home => self.move_to(0),
+            Command::End => self.move_to(usize::MAX),
+            Command::PageUp => self.page_up(),
+            Command::PageDown => self.page_down(),
+            Command::ScrollPageUp => self.scroll_page(false),
+            Command::ScrollPageDown => self.scroll_page(true),
+            Command::DirParent => self.dir_parent(),
+            Command::DirDown => self.dir_down(),
+            Command::NextSibling => self.sibling(true),
+            Command::PrevSibling => self.sibling(false),
+            Command::FirstSibling => self.sibling_edge(true),
+            Command::LastSibling => self.sibling_edge(false),
+            Command::Backspace => self.backspace(),
+            Command::OpenFiles(kind) => self.open_files(kind),
+            Command::OpenFilesTagged(kind) => self.open_files_tagged(kind),
+            Command::CloseFiles => self.close_files(),
+            Command::Tag => self.tag_current(true),
+            Command::Untag => self.tag_current(false),
+            Command::TagAll => self.tag_all(true),
+            Command::UntagAll => self.tag_all(false),
+            Command::InvertMenu => self.open_menu(PromptKind::Invert { all: false }),
+            Command::InvertAllMenu => self.open_menu(PromptKind::Invert { all: true }),
+            Command::TagMenu => self.open_menu(PromptKind::TagMenu { tag: true }),
+            Command::UntagMenu => self.open_menu(PromptKind::TagMenu { tag: false }),
+            Command::TagsOnly => self.tags_only(),
+            Command::Filter => self.open_filter(),
+            Command::PreviousFilter => self.previous_filter(),
+            Command::SortMenu => {
+                let ascending = self.pane.sort.ascending;
+                self.open_menu(PromptKind::Sort { ascending })
+            }
+            Command::Quit => self.open_menu(PromptKind::QuitConfirm),
+            Command::View => self.view(),
+            Command::LogBranch => vec![Effect::StartLog(self.pane.dir)],
+            Command::Treespec => self.treespec(),
+            Command::PreviousTreespec => self.previous_treespec(),
+            Command::SpellSearch => self.open_spell(),
+            Command::SpellJump(c) => self.spell_jump(c),
+        }
+    }
+
+    // -- window changes -----------------------------------------------------
+
+    fn open_files(&mut self, kind: WindowKind) -> Vec<Effect> {
+        self.pane.window = Window::File(kind);
+        self.pane.tags_only = false;
+        self.pane.file_row = 0;
+        self.pane.scroll = 0;
+        self.refresh();
+        redraw()
+    }
+
+    fn close_files(&mut self) -> Vec<Effect> {
+        self.pane.window = Window::Dir;
+        self.pane.tags_only = false;
+        self.pane.file_row = 0;
+        self.pane.scroll = 0;
+        self.refresh();
+        redraw()
+    }
+
+    fn view(&mut self) -> Vec<Effect> {
+        match self.current_file() {
+            Some(r) => {
+                let name = &self.tree.files(r.dir)[r.idx].name;
+                vec![Effect::OpenViewer(self.tree.path(r.dir).join(name))]
+            }
+            None => beep(),
+        }
+    }
+
+    /// The highlighted file in a file window, if it is still valid.
+    fn current_file(&self) -> Option<FileRef> {
+        if !matches!(self.pane.window, Window::File(_)) {
+            return None;
+        }
+        self.pane
+            .files
+            .get(self.pane.file_row)
+            .copied()
+            .filter(|r| r.idx < self.tree.files(r.dir).len())
+    }
+}
+
+fn redraw() -> Vec<Effect> {
+    vec![Effect::Redraw]
+}
+
+fn beep() -> Vec<Effect> {
+    vec![Effect::Beep]
+}
