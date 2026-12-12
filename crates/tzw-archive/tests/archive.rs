@@ -1035,13 +1035,18 @@ fn free_space_headroom() {
     const G: u64 = 1 << 30;
     // 5 % of a 100 GiB file system is 5 GiB.
     assert_eq!(space_limit(20 * G, 100 * G), 15 * G);
-    // At least 1 GiB of headroom.
-    assert_eq!(space_limit(3 * G, 4 * G), 2 * G);
+    // At least 1 GiB of headroom (on a file system of 10 GiB or more).
+    assert_eq!(space_limit(3 * G, 20 * G), 2 * G);
     assert_eq!(HEADROOM_MIN, G);
+    // ... but never more than 10 % of the file system: small media (a
+    // 2 GiB stick) keep 10 %, not half of their size.
+    assert_eq!(space_limit(2 * G, 2 * G), 2 * G - (2 * G / 100) * 10);
+    assert_eq!(space_limit(3 * G, 4 * G), 3 * G - (4 * G / 100) * 10);
     // Never below zero.
-    assert_eq!(space_limit(G / 2, 4 * G), 0);
+    assert_eq!(space_limit(G / 2, 20 * G), 0);
 
-    // Extraction with an injected probe: 100 bytes above the headroom.
+    // Extraction with an injected probe: 100 bytes above the headroom
+    // (10 % of a 2 GiB file system).
     let a = Arena::new();
     let bytes = tar_of(&[
         tar_member(b"small", b'0', &[1u8; 60], b"", 0o644),
@@ -1050,7 +1055,7 @@ fn free_space_headroom() {
     let p = a.archive("fill.tar", &bytes);
     fn probe(_: &Path) -> Option<Space> {
         Some(Space {
-            avail: (1 << 30) + 100,
+            avail: (2u64 << 30) / 100 * 10 + 100,
             total: 2 << 30,
             block: 1,
             ..Space::default()
@@ -1217,11 +1222,11 @@ fn many_empty_files(n: usize) -> Vec<u8> {
 fn empty_files_and_directories_are_charged_a_block() {
     let a = Arena::new();
     let p = a.archive("empties.tar", &many_empty_files(500));
-    // Room for 100 blocks above the headroom.
+    // Room for 100 blocks above the headroom (1 GiB on 20 GiB).
     fn probe(_: &Path) -> Option<Space> {
         Some(Space {
             avail: (1 << 30) + 100 * 4096,
-            total: 2 << 30,
+            total: 20 << 30,
             block: 4096,
             ..Space::default()
         })

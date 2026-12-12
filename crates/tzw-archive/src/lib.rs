@@ -45,7 +45,7 @@
 //!   effect inside a member, also while only listing); the total size
 //!   written is capped by [`ExtractOptions::max_bytes`] or, by default, by
 //!   the free space of the destination's file system at the start minus a
-//!   headroom of max(5 %, 1 GiB) ([`space_limit`]), where every created
+//!   headroom of min(max(5 %, 1 GiB), 10 %) ([`space_limit`]), where every created
 //!   file and directory costs at least one block (`f_frsize`) besides its
 //!   data, and the free inodes minus max(5 %, [`INODE_HEADROOM_MIN`])
 //!   ([`inode_limit`]) bound how many files and directories are created
@@ -430,15 +430,20 @@ pub const LIST_MEMORY_LIMIT: usize = 64 * 1024 * 1024;
 /// Free space always left on the destination's file system: at least
 /// this many bytes ...
 pub const HEADROOM_MIN: u64 = 1 << 30;
-/// ... or this percentage of the file system, whichever is more.
+/// ... or this percentage of the file system, whichever is more ...
 pub const HEADROOM_PERCENT: u64 = 5;
+/// ... but never more than this percentage of the file system (small
+/// media would otherwise keep half of their size or more free).
+pub const HEADROOM_MAX_PERCENT: u64 = 10;
 
 /// Most bytes an extraction may write given the free space: `available`
-/// minus the headroom (never below zero).
+/// minus the headroom min(max(5 %, 1 GiB), 10 %) of the file system
+/// (never below zero).
 pub fn space_limit(available: u64, total: u64) -> u64 {
     let headroom = (total / 100)
         .saturating_mul(HEADROOM_PERCENT)
-        .max(HEADROOM_MIN);
+        .max(HEADROOM_MIN)
+        .min((total / 100).saturating_mul(HEADROOM_MAX_PERCENT));
     available.saturating_sub(headroom)
 }
 
