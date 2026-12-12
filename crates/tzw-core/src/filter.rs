@@ -1,0 +1,674 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+//! File filters (spec 1.4): name, date, size and length specs.
+//!
+//! Layout of this file:
+//! 1. public API (`Filter`, `FilterError`)
+//! 2. `Date` and civil-calendar arithmetic (UTC, no external crates)
+//! 3. name-spec compilation and matching
+//! 4. numeric specs (date / size / length) and their combination logic
+//! 5. parsing of the whole filter string
+
+use crate::tree::FileEntry;
+use std::time::SystemTime;
+
+/// Original option "Treat trailing '*' & no '.' as '*.*'". The original
+/// defaults to "No"; this implementation hard-wires "Yes" (project decision):
+/// a spec without a period that ends in `*` gets `.*` appended, so `abc*`
+/// matches `abc` and `abc.txt`. With `false`, `abc*` would only match files
+/// without extension.
+const TRAILING_STAR_IS_STAR_DOT_STAR: bool = true;
+
+/// Two-digit years: the manual gives no pivot, so 70-99 -> 1970-1999 and
+/// 00-69 -> 2000-2069.
+const YEAR_PIVOT: i32 = 70;
+
+// ---------------------------------------------------------------------------
+// 1. Public API
+// ---------------------------------------------------------------------------
+
+/// Why a filter string was rejected.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FilterError {
+    /// An asterisk immediately followed by a question mark (`*?`).
+    StarQuestion,
+    /// Malformed date spec.
+    BadDate,
+    /// Malformed size or length spec.
+    BadSize,
+    /// No spec at all.
+    Empty,
+}
+
+/// A parsed file filter.
+#[derive(Debug, Clone)]
+pub struct Filter {
+    label: Option<String>,
+    inverted: bool,
+    names: NameSet,
+    nums: [NumSet; NUM_KINDS],
+}
+
+impl Filter {
+    /// Parses a filter string. `today` resolves `TODAY` and `TODAY-n`.
+    pub fn parse(s: &str, today: Date) -> Result<Filter, FilterError> {
+        parse_filter(s, today)
+    }
+
+    /// The default filter `*.*`.
+    pub fn all() -> Filter {
+        Filter::parse(
+            "*.*",
+            Date {
+                y: 1970,
+                m: 1,
+                d: 1,
+            },
+        )
+        .expect("*.* is valid")
+    }
+
+    /// Returns the filter with its overall result reversed (toggles).
+    pub fn inverted(mut self) -> Filter {
+        self.inverted = !self.inverted;
+        self
+    }
+
+    /// The label given as `Label: specs`, if any.
+    pub fn label(&self) -> Option<&str> {
+        self.label.as_deref()
+    }
+
+    /// True for the plain `*.*` filter (not inverted, no other specs). A
+    /// label does not matter, it has no effect on matching.
+    pub fn is_default(&self) -> bool {
+        !self.inverted
+            && self.names.neg.is_empty()
+            && self.names.pos.len() == 1
+            && self.names.pos[0].is_match_all()
+            && self.nums.iter().all(NumSet::is_empty)
+    }
+
+    /// Matches without path context: `F` and `R` length specs both see the
+    /// bare file name length.
+    pub fn matches(&self, e: &FileEntry) -> bool {
+        let n = e.name.to_string_lossy().chars().count();
+        self.matches_with(e, n, n)
+    }
+
+    /// Matches with the full path length (`F`) and relative path length (`R`)
+    /// of the entry, both in characters.
+    pub fn matches_with(&self, e: &FileEntry, full_path_len: usize, rel_path_len: usize) -> bool {
+        // Invalid UTF-8 must not panic: match against the lossy string.
+        let name = e.name.to_string_lossy();
+        let name_len = name.chars().count();
+        let ok = self.names.matches(&name)
+            && self.nums[Kind::Date as usize]
+                .matches(Date::from_system_time(e.mtime).days_since_epoch() as i128)
+            && self.nums[Kind::Size as usize].matches(e.size as i128)
+            && self.nums[Kind::NameLen as usize].matches(name_len as i128)
+            && self.nums[Kind::FullLen as usize].matches(full_path_len as i128)
+            && self.nums[Kind::RelLen as usize].matches(rel_path_len as i128);
+        ok != self.inverted
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 2. Date
+// ---------------------------------------------------------------------------
+
+/// A calendar date. Fields are ordered so the derived `Ord` is chronological.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct Date {
+    pub y: i32,
+    pub m: u8,
+    pub d: u8,
+}
+
+impl Date {
+    /// Calendar date of a file time. File times are converted in UTC (no
+    /// time-zone database, deterministic tests).
+    pub fn from_system_time(t: SystemTime) -> Date {
+        let secs = match t.duration_since(SystemTime::UNIX_EPOCH) {
+            Ok(d) => d.as_secs() as i64,
+            Err(e) => -(e.duration().as_secs() as i64) - i64::from(e.duration().subsec_nanos() > 0),
+        };
+        Date::from_days(secs.div_euclid(86_400))
+    }
+
+    /// Days since 1970-01-01 (negative before).
+    pub fn days_since_epoch(&self) -> i64 {
+        // Howard Hinnant's days_from_civil.
+        let y = i64::from(self.y) - i64::from(self.m <= 2);
+        let era = y.div_euclid(400);
+        let yoe = y - era * 400;
+        let m = i64::from(self.m);
+        let doy = (153 * (if m > 2 { m - 3 } else { m + 9 }) + 2) / 5 + i64::from(self.d) - 1;
+        let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+        era * 146_097 + doe - 719_468
+    }
+
+    /// Inverse of [`Date::days_since_epoch`].
+    pub fn from_days(days: i64) -> Date {
+        let z = days + 719_468;
+        let era = z.div_euclid(146_097);
+        let doe = z - era * 146_097;
+        let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+        let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+        let mp = (5 * doy + 2) / 153;
+        let d = (doy - (153 * mp + 2) / 5 + 1) as u8;
+        let m = if mp < 10 { mp + 3 } else { mp - 9 } as u8;
+        let y = (yoe + era * 400 + i64::from(m <= 2)) as i32;
+        Date { y, m, d }
+    }
+}
+
+fn days_in_month(y: i32, m: u8) -> u8 {
+    match m {
+        1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
+        4 | 6 | 9 | 11 => 30,
+        _ if (y % 4 == 0 && y % 100 != 0) || y % 400 == 0 => 29,
+        _ => 28,
+    }
+}
+
+/// Parses `M-D-Y` with separators `/`, `.` or `-`; year has 2 or 4 digits.
+fn parse_date(s: &str) -> Result<Date, FilterError> {
+    let parts: Vec<&str> = s.split(['/', '.', '-']).collect();
+    if parts.len() != 3
+        || parts
+            .iter()
+            .any(|p| p.is_empty() || !p.bytes().all(|b| b.is_ascii_digit()))
+    {
+        return Err(FilterError::BadDate);
+    }
+    let num = |p: &str| p.parse::<i32>().map_err(|_| FilterError::BadDate);
+    let (m, d, ys) = (num(parts[0])?, num(parts[1])?, parts[2]);
+    let y = match ys.len() {
+        2 => {
+            let yy = num(ys)?;
+            if yy >= YEAR_PIVOT {
+                1900 + yy
+            } else {
+                2000 + yy
+            }
+        }
+        4 => num(ys)?,
+        _ => return Err(FilterError::BadDate),
+    };
+    if !(1..=12).contains(&m) || d < 1 || d > i32::from(days_in_month(y, m as u8)) {
+        return Err(FilterError::BadDate);
+    }
+    Ok(Date {
+        y,
+        m: m as u8,
+        d: d as u8,
+    })
+}
+
+// ---------------------------------------------------------------------------
+// 3. Name specs
+// ---------------------------------------------------------------------------
+//
+// A name spec is compiled into two token lists (name section, extension
+// section) which are matched separately against the file name split at its
+// last period (a leading period never splits).
+//
+// Rules, each covered by a test in tests/filter.rs:
+//   spec          compiled as                       notes
+//   abc           name `abc`, ext empty             no period: trailing period added
+//   abc.          name `abc`, ext empty             only period at the end: no extension
+//   a.b.          name `a`, ext `b`                 trailing period ignored if not the only one
+//   .bashrc       name `.bashrc`, ext empty         leading period is an ordinary character
+//   abc*          name `abc*`, ext `*`              trailing '*' and no '.' (option above)
+//   *.htm*        name `*`, ext `htm*`              period is the extension period
+//   ab???         `?` run at section end: 0..n      "exact number or fewer"
+//   ???           only `?`: 1..n characters         "fewer, not including zero"
+//   ???ab, a?b    `?` elsewhere: exactly one each
+//   ???*          `?` then `*`: n or more           naturally from the above
+//   *?            error StarQuestion                anywhere in a name spec
+//   [a-j] [123]   character group / range           unclosed `[` is a literal
+// Matching is case-insensitive: both sides are lowercased per character with
+// the Unicode simple mapping (characters whose lowercase is not a single
+// character stay unchanged).
+
+#[derive(Debug, Clone, PartialEq)]
+enum Tok {
+    Lit(char),
+    /// `?`: exactly one character.
+    One,
+    /// `?` in a trailing run: zero or one character.
+    OptOne,
+    Star,
+    Class(Vec<(char, char)>),
+    /// Period outside a class; only used while splitting the sections.
+    Dot,
+}
+
+fn lower(c: char) -> char {
+    let mut it = c.to_lowercase();
+    match (it.next(), it.next()) {
+        (Some(l), None) => l,
+        _ => c,
+    }
+}
+
+fn tokenize(spec: &str) -> Vec<Tok> {
+    let cs: Vec<char> = spec.chars().collect();
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i < cs.len() {
+        match cs[i] {
+            '*' => {
+                if out.last() != Some(&Tok::Star) {
+                    out.push(Tok::Star);
+                }
+            }
+            '?' => out.push(Tok::One),
+            '.' => out.push(Tok::Dot),
+            '[' => match cs[i + 1..].iter().position(|&c| c == ']') {
+                Some(0) | None => out.push(Tok::Lit('[')),
+                Some(len) => {
+                    let body: Vec<char> =
+                        cs[i + 1..i + 1 + len].iter().map(|&c| lower(c)).collect();
+                    let mut ranges = Vec::new();
+                    let mut j = 0;
+                    while j < body.len() {
+                        if j + 2 < body.len() && body[j + 1] == '-' {
+                            ranges.push((body[j], body[j + 2]));
+                            j += 3;
+                        } else {
+                            ranges.push((body[j], body[j]));
+                            j += 1;
+                        }
+                    }
+                    out.push(Tok::Class(ranges));
+                    i += len + 1;
+                }
+            },
+            c => out.push(Tok::Lit(lower(c))),
+        }
+        i += 1;
+    }
+    out
+}
+
+#[derive(Debug, Clone)]
+struct NameSpec {
+    name: Vec<Tok>,
+    ext: Vec<Tok>,
+}
+
+/// Turns the trailing run of `?` into optional characters; a section made of
+/// `?` only keeps its first one mandatory.
+fn finish_section(mut toks: Vec<Tok>) -> Vec<Tok> {
+    let run = toks.iter().rev().take_while(|t| **t == Tok::One).count();
+    let start = toks.len() - run;
+    let skip = usize::from(run == toks.len() && run > 0);
+    for t in &mut toks[start + skip..] {
+        *t = Tok::OptOne;
+    }
+    toks
+}
+
+fn dots_to_lits(toks: &mut [Tok]) {
+    for t in toks {
+        if *t == Tok::Dot {
+            *t = Tok::Lit('.');
+        }
+    }
+}
+
+fn compile_name_spec(spec: &str) -> Result<NameSpec, FilterError> {
+    let mut toks = tokenize(spec);
+    if toks
+        .windows(2)
+        .any(|w| w[0] == Tok::Star && w[1] == Tok::One)
+    {
+        return Err(FilterError::StarQuestion);
+    }
+    // Last period that is not the leading character.
+    let last_dot = |t: &[Tok]| t.iter().rposition(|x| *x == Tok::Dot).filter(|&p| p > 0);
+    let dot_count = toks.iter().skip(1).filter(|t| **t == Tok::Dot).count();
+    if dot_count > 1 && toks.last() == Some(&Tok::Dot) {
+        toks.pop(); // trailing period, not the only one: ignored
+    }
+    let (mut name, mut ext) = match last_dot(&toks) {
+        Some(p) => {
+            let ext = toks.split_off(p + 1);
+            toks.pop(); // the separating period
+            (toks, ext)
+        }
+        None if TRAILING_STAR_IS_STAR_DOT_STAR && toks.last() == Some(&Tok::Star) => {
+            (toks, vec![Tok::Star])
+        }
+        None => (toks, Vec::new()),
+    };
+    dots_to_lits(&mut name);
+    dots_to_lits(&mut ext);
+    Ok(NameSpec {
+        name: finish_section(name),
+        ext: finish_section(ext),
+    })
+}
+
+impl NameSpec {
+    fn is_match_all(&self) -> bool {
+        self.name == [Tok::Star] && self.ext == [Tok::Star]
+    }
+
+    fn matches(&self, name: &[char], ext: &[char]) -> bool {
+        match_toks(&self.name, name) && match_toks(&self.ext, ext)
+    }
+}
+
+fn match_toks(p: &[Tok], s: &[char]) -> bool {
+    let Some((first, rest)) = p.split_first() else {
+        return s.is_empty();
+    };
+    match first {
+        Tok::Star => (0..=s.len()).any(|k| match_toks(rest, &s[k..])),
+        Tok::One => !s.is_empty() && match_toks(rest, &s[1..]),
+        Tok::OptOne => match_toks(rest, s) || (!s.is_empty() && match_toks(rest, &s[1..])),
+        Tok::Lit(c) => s.first() == Some(c) && match_toks(rest, &s[1..]),
+        Tok::Class(r) => {
+            s.first()
+                .is_some_and(|c| r.iter().any(|&(a, b)| a <= *c && *c <= b))
+                && match_toks(rest, &s[1..])
+        }
+        Tok::Dot => false,
+    }
+}
+
+/// Splits a file name at its last period; a leading period never splits.
+fn split_file_name(name: &[char]) -> (&[char], &[char]) {
+    match name.iter().rposition(|&c| c == '.').filter(|&p| p > 0) {
+        Some(p) => (&name[..p], &name[p + 1..]),
+        None => (name, &[]),
+    }
+}
+
+/// Positive specs are OR-ed, negative specs are AND NOT; with only negative
+/// specs `*.*` is assumed. No name specs at all matches everything.
+#[derive(Debug, Clone, Default)]
+struct NameSet {
+    pos: Vec<NameSpec>,
+    neg: Vec<NameSpec>,
+}
+
+impl NameSet {
+    fn matches(&self, file_name: &str) -> bool {
+        let chars: Vec<char> = file_name.chars().map(lower).collect();
+        let (n, x) = split_file_name(&chars);
+        (self.pos.is_empty() || self.pos.iter().any(|s| s.matches(n, x)))
+            && !self.neg.iter().any(|s| s.matches(n, x))
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 4. Numeric specs (date, size, lengths)
+// ---------------------------------------------------------------------------
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Kind {
+    Date,
+    Size,
+    NameLen,
+    FullLen,
+    RelLen,
+}
+const NUM_KINDS: usize = 5;
+
+/// Set of accepted orderings of file value versus spec value.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Rel {
+    lt: bool,
+    eq: bool,
+    gt: bool,
+}
+
+impl Rel {
+    fn test(self, v: i128, spec: i128) -> bool {
+        (self.lt && v < spec) || (self.eq && v == spec) || (self.gt && v > spec)
+    }
+    fn negated(self) -> Rel {
+        Rel {
+            lt: !self.lt,
+            eq: !self.eq,
+            gt: !self.gt,
+        }
+    }
+    /// "-=" and "<>" are the only negative specs.
+    fn is_not_equal(self) -> bool {
+        self.lt && self.gt && !self.eq
+    }
+}
+
+#[derive(Debug, Clone, Copy)]
+struct NumSpec {
+    rel: Rel,
+    value: i128,
+}
+
+/// Positive specs are OR-ed, except a `>`-type spec immediately followed by a
+/// `<`-type spec with a not smaller value: those two form an AND range.
+/// ("Immediately" is evaluated among the specs of one kind.) Negative specs
+/// (not equal) are AND NOT. A kind without specs accepts everything.
+#[derive(Debug, Clone, Default)]
+struct NumSet {
+    groups: Vec<Vec<NumSpec>>,
+    not_equal: Vec<i128>,
+}
+
+impl NumSet {
+    fn is_empty(&self) -> bool {
+        self.groups.is_empty() && self.not_equal.is_empty()
+    }
+
+    fn matches(&self, v: i128) -> bool {
+        (self.groups.is_empty()
+            || self
+                .groups
+                .iter()
+                .any(|g| g.iter().all(|s| s.rel.test(v, s.value))))
+            && !self.not_equal.contains(&v)
+    }
+
+    fn build(specs: &[NumSpec]) -> NumSet {
+        let mut set = NumSet::default();
+        let mut i = 0;
+        while i < specs.len() {
+            let s = specs[i];
+            if s.rel.is_not_equal() {
+                set.not_equal.push(s.value);
+            } else if let Some(next) = specs
+                .get(i + 1)
+                .filter(|n| s.rel.gt && !s.rel.lt && n.rel.lt && !n.rel.gt && s.value <= n.value)
+            {
+                set.groups.push(vec![s, *next]);
+                i += 1;
+            } else {
+                set.groups.push(vec![s]);
+            }
+            i += 1;
+        }
+        set
+    }
+}
+
+fn parse_num_spec(text: &str, neg: bool, today: Date) -> Result<(Kind, NumSpec), FilterError> {
+    let op_len = text
+        .chars()
+        .take_while(|c| matches!(c, '<' | '=' | '>'))
+        .count();
+    let (op, operand) = text.split_at(op_len);
+    let kind_char = operand.chars().next().map(|c| c.to_ascii_lowercase());
+    let (kind, digits) = match kind_char {
+        Some('s') => (Kind::Size, &operand[1..]),
+        Some('l') => (Kind::NameLen, &operand[1..]),
+        Some('f') => (Kind::FullLen, &operand[1..]),
+        Some('r') => (Kind::RelLen, &operand[1..]),
+        _ => (Kind::Date, operand),
+    };
+    let err = if kind == Kind::Date {
+        FilterError::BadDate
+    } else {
+        FilterError::BadSize
+    };
+    let rel = match op {
+        "<" => Rel {
+            lt: true,
+            eq: false,
+            gt: false,
+        },
+        "=" => Rel {
+            lt: false,
+            eq: true,
+            gt: false,
+        },
+        ">" => Rel {
+            lt: false,
+            eq: false,
+            gt: true,
+        },
+        "<>" | "><" => Rel {
+            lt: true,
+            eq: false,
+            gt: true,
+        },
+        "=>" | ">=" => Rel {
+            lt: false,
+            eq: true,
+            gt: true,
+        },
+        "=<" | "<=" => Rel {
+            lt: true,
+            eq: true,
+            gt: false,
+        },
+        _ => return Err(err),
+    };
+    let rel = if neg { rel.negated() } else { rel };
+    let value = if kind == Kind::Date {
+        let up = digits.to_ascii_uppercase();
+        let date = if up == "TODAY" {
+            today.days_since_epoch()
+        } else if let Some(n) = up.strip_prefix("TODAY-") {
+            if n.is_empty() || !n.bytes().all(|b| b.is_ascii_digit()) {
+                return Err(err);
+            }
+            today.days_since_epoch() - n.parse::<i64>().map_err(|_| err)?
+        } else {
+            parse_date(digits)?.days_since_epoch()
+        };
+        i128::from(date)
+    } else {
+        if digits.is_empty() || !digits.bytes().all(|b| b.is_ascii_digit()) {
+            return Err(err);
+        }
+        digits.parse::<u64>().map_err(|_| err)?.into()
+    };
+    Ok((kind, NumSpec { rel, value }))
+}
+
+// ---------------------------------------------------------------------------
+// 5. Parsing the filter string
+// ---------------------------------------------------------------------------
+
+struct RawSpec {
+    neg: bool,
+    /// Started with a double quote: always a name spec, never `<`, `=`, `>`.
+    quoted: bool,
+    text: String,
+}
+
+fn is_sep(c: char) -> bool {
+    c == ',' || c == ';' || c.is_whitespace()
+}
+
+/// Splits on `,` `;` and whitespace outside double quotes. A leading unquoted
+/// `-` negates the spec; the quotes themselves are dropped.
+fn split_specs(s: &str) -> Vec<RawSpec> {
+    let mut out = Vec::new();
+    let mut it = s.chars().peekable();
+    loop {
+        while it.next_if(|&c| is_sep(c)).is_some() {}
+        if it.peek().is_none() {
+            break;
+        }
+        let neg = it.next_if_eq(&'-').is_some();
+        let quoted = it.peek() == Some(&'"');
+        let (mut text, mut in_q) = (String::new(), false);
+        while let Some(&c) = it.peek() {
+            if c == '"' {
+                in_q = !in_q;
+            } else if !in_q && is_sep(c) {
+                break;
+            } else {
+                text.push(c);
+            }
+            it.next();
+        }
+        if !text.is_empty() {
+            out.push(RawSpec { neg, quoted, text });
+        }
+    }
+    out
+}
+
+/// `Label: specs`, optionally with the whole filter in quotes. The label is
+/// the text before the first colon if it holds no filter characters. (An
+/// unquoted name spec containing a colon is therefore read as a label.)
+fn split_label(s: &str) -> (Option<String>, &str) {
+    let Some(idx) = s.find(':') else {
+        return (None, s);
+    };
+    let head = s[..idx].trim_start();
+    let (head, quoted) = match head.strip_prefix('"') {
+        Some(h) => (h, true),
+        None => (head, false),
+    };
+    let label = head.trim();
+    if label.is_empty()
+        || label.starts_with('-')
+        || label.contains(['*', '?', '[', ']', '<', '=', '>', ',', ';', '"'])
+    {
+        return (None, s);
+    }
+    let rest = s[idx + 1..].trim();
+    let rest = if quoted {
+        rest.strip_suffix('"').unwrap_or(rest)
+    } else {
+        rest
+    };
+    (Some(label.to_string()), rest)
+}
+
+fn parse_filter(s: &str, today: Date) -> Result<Filter, FilterError> {
+    let (label, body) = split_label(s);
+    let mut names = NameSet::default();
+    let mut by_kind: [Vec<NumSpec>; NUM_KINDS] = Default::default();
+    let specs = split_specs(body);
+    if specs.is_empty() {
+        return Err(FilterError::Empty);
+    }
+    for sp in specs {
+        if !sp.quoted && sp.text.starts_with(['<', '=', '>']) {
+            let (kind, n) = parse_num_spec(&sp.text, sp.neg, today)?;
+            by_kind[kind as usize].push(n);
+        } else {
+            let spec = compile_name_spec(&sp.text)?;
+            if sp.neg {
+                names.neg.push(spec);
+            } else {
+                names.pos.push(spec);
+            }
+        }
+    }
+    Ok(Filter {
+        label,
+        inverted: false,
+        names,
+        nums: by_kind.map(|v| NumSet::build(&v)),
+    })
+}

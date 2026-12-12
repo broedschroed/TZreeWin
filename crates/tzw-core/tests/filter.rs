@@ -1,0 +1,488 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+use std::ffi::OsString;
+use std::os::unix::ffi::OsStringExt;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use tzw_core::filter::{Date, Filter, FilterError};
+use tzw_core::tree::FileEntry;
+
+const TODAY: Date = Date {
+    y: 2006,
+    m: 6,
+    d: 15,
+};
+
+fn d(y: i32, m: u8, dd: u8) -> Date {
+    Date { y, m, d: dd }
+}
+
+fn time_of(date: Date) -> SystemTime {
+    // Noon UTC of the given day.
+    let secs = date.days_since_epoch() * 86_400 + 12 * 3600;
+    UNIX_EPOCH + Duration::from_secs(secs as u64)
+}
+
+fn entry_full(name: OsString, size: u64, date: Date) -> FileEntry {
+    FileEntry {
+        name,
+        size,
+        mtime: time_of(date),
+        mode: 0o644,
+        tagged: false,
+    }
+}
+
+fn entry(name: &str) -> FileEntry {
+    entry_full(name.into(), 0, d(2006, 1, 1))
+}
+
+fn f(s: &str) -> Filter {
+    Filter::parse(s, TODAY).unwrap_or_else(|e| panic!("parse {s:?}: {e:?}"))
+}
+
+fn check(filter: &str, yes: &[&str], no: &[&str]) {
+    let fl = f(filter);
+    for n in yes {
+        assert!(fl.matches(&entry(n)), "{filter} should match {n}");
+    }
+    for n in no {
+        assert!(!fl.matches(&entry(n)), "{filter} should not match {n}");
+    }
+}
+
+fn on(date: Date) -> FileEntry {
+    entry_full("x.txt".into(), 0, date)
+}
+
+// ---- name specs (1.4.1 / 1.4.2) ----
+
+#[test]
+fn question_mark_embedded() {
+    check("A?C*.*", &["abc.txt", "ABCD.x"], &["ab.txt"]);
+}
+
+#[test]
+fn leading_question_marks_are_exact() {
+    check("???AB.*", &["123ab.x", "123AB"], &["12ab.x", "1234ab.x"]);
+}
+
+#[test]
+fn trailing_question_marks_are_exact_or_fewer() {
+    check("AB???.*", &["ab.x", "ab123.x"], &["abcdef.x"]);
+    check("A*.??", &["a.1", "a.12"], &["a.123"]);
+}
+
+#[test]
+fn only_question_marks_exclude_zero() {
+    // Extension of only '?': at least one character, so no-extension files fail.
+    check("A*.??", &["a.1"], &["a"]);
+    check("????.JPG", &["a.jpg", "abcd.jpg"], &["abcde.jpg"]);
+}
+
+#[test]
+fn question_marks_with_negated_filter_give_exact_count() {
+    check(
+        "????.JPG,-???.JPG",
+        &["abcd.jpg"],
+        &["abc.jpg", "abcde.jpg"],
+    );
+}
+
+#[test]
+fn question_marks_followed_by_star_mean_or_more() {
+    check("A*.????*", &["a.html", "a.htmlx"], &["a.htm"]);
+    check("A??*G*.*", &["abcg.x", "abcdgz.x"], &["abg.x", "abc.x"]);
+}
+
+#[test]
+fn star_question_is_invalid() {
+    assert_eq!(
+        Filter::parse("*?", TODAY).err(),
+        Some(FilterError::StarQuestion)
+    );
+    assert_eq!(
+        Filter::parse("*.GIF,a*?.txt", TODAY).err(),
+        Some(FilterError::StarQuestion)
+    );
+}
+
+#[test]
+fn star_with_dot_means_extension_period() {
+    check("*.HTM*", &["x.html", "x.htm"], &[".htm", "x.xhtm"]);
+}
+
+#[test]
+fn star_in_name_part_spans_with_and_without_extension() {
+    check("*ZT*.*", &["xztx", "xzt.y", "ZT"], &["abc", "abc.zt"]);
+}
+
+#[test]
+fn star_does_not_span_the_extension_period() {
+    check("a*.txt", &["a.txt", "abc.txt"], &["a.b.c", "abc.doc"]);
+    check("a*", &["a.b.c", "abc"], &["b"]);
+}
+
+#[test]
+fn trailing_star_without_period_is_star_dot_star() {
+    check("abc*", &["abc", "abcd", "abc.txt", "abcd.txt"], &["ab"]);
+    check("*", &["a", "a.b", ".hidden"], &[]);
+}
+
+#[test]
+fn spec_without_period_means_no_extension() {
+    check("abc", &["abc", "ABC"], &["abc.txt"]);
+    check("abc.", &["abc"], &["abc.txt"]);
+}
+
+#[test]
+fn trailing_period_after_another_period_is_ignored() {
+    check("a.b.", &["a.b"], &["a.b.c", "a"]);
+}
+
+#[test]
+fn leading_period_belongs_to_name_part() {
+    check(".bashrc", &[".bashrc", ".BASHRC"], &["bashrc", "x.bashrc"]);
+    check(".*", &[".bashrc", ".a.b"], &["a.b"]);
+}
+
+#[test]
+fn file_with_leading_period_has_no_extension() {
+    check("*.htm", &["x.htm"], &[".htm"]);
+    check(".htm", &[".htm"], &["x.htm"]);
+    check("*", &[".htm"], &[]);
+}
+
+#[test]
+fn comma_semicolon_space_separate_specs() {
+    check(
+        "*.GIF,*.JPG;*.BMP *.PNG",
+        &["a.gif", "a.jpg", "a.bmp", "a.png"],
+        &["a.txt"],
+    );
+}
+
+#[test]
+fn quoted_spec_keeps_separators() {
+    check(
+        "\"ABC *XYZ.DOC\"",
+        &["abc 1xyz.doc", "ABC XYZ.DOC"],
+        &["abc1xyz.doc"],
+    );
+}
+
+#[test]
+fn quoted_leading_dash_is_literal() {
+    check("\"-*.TXT\"", &["-a.txt"], &["a.txt"]);
+}
+
+#[test]
+fn negated_quoted_spec() {
+    check(
+        "*.*,-\"ABC *XYZ.*\"",
+        &["abc.x", "abc1xyz.x"],
+        &["abc 1xyz.x"],
+    );
+}
+
+#[test]
+fn character_groups() {
+    check(
+        "ABC[123].TXT",
+        &["abc2.txt", "ABC1.TXT", "abc3.txt"],
+        &["abc4.txt"],
+    );
+    check(
+        "??[A-J]*.TXT",
+        &["xxc.txt", "xxJ1.txt"],
+        &["xxk.txt", "xx.txt"],
+    );
+}
+
+#[test]
+fn unclosed_bracket_is_literal() {
+    check("a[b.txt", &["a[b.txt"], &["ab.txt"]);
+}
+
+#[test]
+fn negative_and_positive_names() {
+    check("*.GIF,-A*.*", &["b.gif"], &["a.gif", "b.jpg"]);
+}
+
+#[test]
+fn only_negative_names_assume_star_dot_star() {
+    check("-*.GIF,-*.JPG", &["x.txt", "noext"], &["a.gif", "a.jpg"]);
+}
+
+#[test]
+fn matching_is_case_insensitive() {
+    check("*.TXT", &["a.txt", "A.TxT"], &[]);
+    check("*.txt", &["A.TXT"], &[]);
+    check("ÄB*.*", &["äbc.x"], &[]);
+}
+
+#[test]
+fn invalid_utf8_names_do_not_panic() {
+    let e = entry_full(
+        OsString::from_vec(b"\xff\xfe.txt".to_vec()),
+        1,
+        d(2006, 1, 1),
+    );
+    assert!(f("*.txt").matches(&e));
+    assert!(!f("*.doc").matches(&e));
+    assert!(f("*").matches(&e));
+    assert!(f(">l3").matches(&e));
+}
+
+// ---- label, all, default, invert ----
+
+#[test]
+fn label_is_extracted() {
+    let fl = f("Pics: *.GIF,*.JPG");
+    assert_eq!(fl.label(), Some("Pics"));
+    assert!(fl.matches(&entry("a.jpg")));
+    assert!(!fl.matches(&entry("a.txt")));
+    assert_eq!(f("*.GIF").label(), None);
+    let q = f("\"Pics: *.GIF,*.JPG,*.BMP\"");
+    assert_eq!(q.label(), Some("Pics"));
+    assert!(q.matches(&entry("a.bmp")));
+}
+
+#[test]
+fn all_and_default() {
+    assert!(Filter::all().is_default());
+    assert!(Filter::all().matches(&entry("whatever")));
+    assert!(f("*").is_default());
+    assert!(!f("*.txt").is_default());
+    assert!(!f("*.*,-*.gif").is_default());
+    assert!(!f("*.*,>s5").is_default());
+    assert!(!Filter::all().inverted().is_default());
+}
+
+#[test]
+fn inverted_reverses_result() {
+    let fl = f("*.txt").inverted();
+    assert!(!fl.matches(&entry("a.txt")));
+    assert!(fl.matches(&entry("a.doc")));
+    let back = fl.inverted();
+    assert!(back.matches(&entry("a.txt")));
+}
+
+#[test]
+fn empty_filter_is_an_error() {
+    assert_eq!(Filter::parse("", TODAY).err(), Some(FilterError::Empty));
+    assert_eq!(
+        Filter::parse("  , ;", TODAY).err(),
+        Some(FilterError::Empty)
+    );
+    assert_eq!(
+        Filter::parse("Pics:", TODAY).err(),
+        Some(FilterError::Empty)
+    );
+}
+
+// ---- date specs ----
+
+#[test]
+fn date_or_semantics() {
+    let fl = f("<5-1-06,>5-31-06");
+    assert!(fl.matches(&on(d(2006, 4, 30))));
+    assert!(fl.matches(&on(d(2006, 6, 1))));
+    assert!(!fl.matches(&on(d(2006, 5, 10))));
+    let same = f("-=>5-1-06,-<=5-31-06");
+    assert!(same.matches(&on(d(2006, 4, 30))));
+    assert!(!same.matches(&on(d(2006, 5, 10))));
+}
+
+#[test]
+fn date_range_is_and() {
+    let fl = f("=>5-1-06,=<5-31-06");
+    assert!(fl.matches(&on(d(2006, 5, 10))));
+    assert!(fl.matches(&on(d(2006, 5, 1))));
+    assert!(fl.matches(&on(d(2006, 5, 31))));
+    assert!(!fl.matches(&on(d(2006, 4, 30))));
+    assert!(!fl.matches(&on(d(2006, 6, 1))));
+}
+
+#[test]
+fn date_negated_range_and_not_equal() {
+    let fl = f("-<5-1-06,->5-31-06,<>5-10-06");
+    assert!(fl.matches(&on(d(2006, 5, 11))));
+    assert!(!fl.matches(&on(d(2006, 5, 10))));
+    assert!(!fl.matches(&on(d(2006, 6, 1))));
+}
+
+#[test]
+fn date_separators_and_four_digit_year() {
+    for s in ["=5/10/2006", "=5.10.06", "=05-10-2006"] {
+        let fl = f(s);
+        assert!(fl.matches(&on(d(2006, 5, 10))), "{s}");
+        assert!(!fl.matches(&on(d(2006, 5, 11))), "{s}");
+    }
+}
+
+#[test]
+fn two_digit_year_pivot() {
+    assert!(f("=1-1-99").matches(&on(d(1999, 1, 1))));
+    assert!(f("=1-1-70").matches(&on(d(1970, 1, 1))));
+    assert!(f("=1-1-69").matches(&on(d(2069, 1, 1))));
+    assert!(f("=1-1-00").matches(&on(d(2000, 1, 1))));
+}
+
+#[test]
+fn today_specs() {
+    let lt = f("<TODAY");
+    assert!(lt.matches(&on(d(2006, 6, 14))));
+    assert!(!lt.matches(&on(d(2006, 6, 15))));
+    let eq1 = f("=TODAY-1");
+    assert!(eq1.matches(&on(d(2006, 6, 14))));
+    assert!(!eq1.matches(&on(d(2006, 6, 15))));
+    assert!(f("=today").matches(&on(d(2006, 6, 15))));
+    // Crossing a month and a leap-year boundary.
+    let fl = Filter::parse("=TODAY-1", d(2008, 3, 1)).unwrap();
+    assert!(fl.matches(&on(d(2008, 2, 29))));
+}
+
+#[test]
+fn bad_dates() {
+    for s in [
+        "=13-1-06",
+        "=2-30-06",
+        "=0-1-06",
+        "=1-1-6",
+        "=1-1",
+        "=abc",
+        "=",
+        "=TODAY-x",
+        "<>>1-1-06",
+    ] {
+        assert_eq!(
+            Filter::parse(s, TODAY).err(),
+            Some(FilterError::BadDate),
+            "{s}"
+        );
+    }
+}
+
+#[test]
+fn date_from_system_time_is_utc() {
+    let t = UNIX_EPOCH + Duration::from_secs(1_150_329_600); // 2006-06-15 00:00:00 UTC
+    assert_eq!(Date::from_system_time(t), d(2006, 6, 15));
+    assert_eq!(
+        Date::from_system_time(t - Duration::from_secs(1)),
+        d(2006, 6, 14)
+    );
+    assert_eq!(Date::from_system_time(UNIX_EPOCH), d(1970, 1, 1));
+    assert_eq!(
+        Date::from_system_time(UNIX_EPOCH - Duration::from_secs(1)),
+        d(1969, 12, 31)
+    );
+}
+
+#[test]
+fn date_days_roundtrip() {
+    for date in [
+        d(1970, 1, 1),
+        d(2000, 2, 29),
+        d(2006, 6, 15),
+        d(1969, 12, 31),
+    ] {
+        assert_eq!(Date::from_days(date.days_since_epoch()), date);
+    }
+    assert_eq!(d(1970, 1, 2).days_since_epoch(), 1);
+}
+
+// ---- size and length specs ----
+
+fn sized(size: u64) -> FileEntry {
+    entry_full("a.txt".into(), size, d(2006, 1, 1))
+}
+
+#[test]
+fn size_specs() {
+    let fl = f("=>s200000");
+    assert!(fl.matches(&sized(200_000)));
+    assert!(fl.matches(&sized(300_000)));
+    assert!(!fl.matches(&sized(199_999)));
+    let small = f("<S1000");
+    assert!(small.matches(&sized(999)));
+    assert!(!small.matches(&sized(1000)));
+}
+
+#[test]
+fn size_range_and_not_equal() {
+    let fl = f("=>s10000,<=s100000");
+    assert!(fl.matches(&sized(10_000)));
+    assert!(fl.matches(&sized(100_000)));
+    assert!(!fl.matches(&sized(9_999)));
+    assert!(!fl.matches(&sized(100_001)));
+    let ne = f("<>s5");
+    assert!(ne.matches(&sized(4)));
+    assert!(!ne.matches(&sized(5)));
+}
+
+#[test]
+fn bad_sizes() {
+    for s in [
+        "<s",
+        "<sx",
+        "<s-1",
+        "<l",
+        "<fabc",
+        "<r99999999999999999999999",
+    ] {
+        assert_eq!(
+            Filter::parse(s, TODAY).err(),
+            Some(FilterError::BadSize),
+            "{s}"
+        );
+    }
+}
+
+#[test]
+fn name_length_spec() {
+    let long = format!("{}.txt", "a".repeat(47)); // 51 characters
+    assert_eq!(long.chars().count(), 51);
+    assert!(f(">l50").matches(&entry(&long)));
+    assert!(!f(">l51").matches(&entry(&long)));
+    assert!(f("=l51").matches(&entry(&long)));
+    // Characters, not bytes.
+    assert!(f("=l6").matches(&entry("äö.txt")));
+}
+
+#[test]
+fn path_length_specs_use_matches_with() {
+    let e = entry("a.txt");
+    assert!(f(">f250").matches_with(&e, 251, 5));
+    assert!(!f(">f250").matches_with(&e, 250, 5));
+    assert!(f(">r10").matches_with(&e, 5, 11));
+    assert!(!f(">r10").matches_with(&e, 500, 10));
+}
+
+#[test]
+fn types_combine_with_and() {
+    let fl = f("*.TXT,=5-10-06,<s1000");
+    let e = |name: &str, size: u64, date: Date| entry_full(name.into(), size, date);
+    assert!(fl.matches(&e("a.txt", 999, d(2006, 5, 10))));
+    assert!(!fl.matches(&e("a.doc", 999, d(2006, 5, 10))));
+    assert!(!fl.matches(&e("a.txt", 1000, d(2006, 5, 10))));
+    assert!(!fl.matches(&e("a.txt", 999, d(2006, 5, 11))));
+}
+
+#[test]
+fn long_combined_example() {
+    let fl = f("*.GIF,*.JPG,*.BMP,-*XYZ.*,<5-1-06,>5-31-06,=>s10000,<=s100000");
+    let e = |name: &str, size: u64, date: Date| entry_full(name.into(), size, date);
+    assert!(fl.matches(&e("a.gif", 20_000, d(2006, 4, 1))));
+    assert!(!fl.matches(&e("aXYZ.gif", 20_000, d(2006, 4, 1))));
+    assert!(!fl.matches(&e("a.gif", 20_000, d(2006, 5, 5))));
+    assert!(!fl.matches(&e("a.gif", 200_000, d(2006, 4, 1))));
+}
+
+#[test]
+fn inverted_applies_to_whole_filter() {
+    let fl = f("*.txt,<s100").inverted();
+    let e = entry_full("a.txt".into(), 50, d(2006, 1, 1));
+    assert!(!fl.matches(&e));
+    let e = entry_full("a.txt".into(), 500, d(2006, 1, 1));
+    assert!(fl.matches(&e));
+}
