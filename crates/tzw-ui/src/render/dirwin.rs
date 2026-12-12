@@ -13,15 +13,30 @@ impl Renderer<'_> {
     pub(super) fn dir_window(&mut self) {
         let app = self.app;
         let tree = app.tree();
-        let dirs = app.dir_rows();
         let h = self.lay.dir_h;
-        let cur = app.cursor();
-        let row = dirs.iter().position(|&d| d == cur.dir).unwrap_or(0);
-        let scroll = self.scroll_for(dirs.len(), row, h);
+        let cur = app.pane().dir;
+        // Two walks over the directories in display order, without building
+        // the whole row list: position and count, then the visible slice.
+        let (mut row, mut len) = (0, 0);
+        walk_dirs(tree, |i, d| {
+            if d == cur {
+                row = i;
+            }
+            len += 1;
+            true
+        });
+        let scroll = self.scroll_for(len, row, h);
+        let mut dirs = Vec::with_capacity(h);
+        walk_dirs(tree, |i, d| {
+            if i >= scroll {
+                dirs.push(d);
+            }
+            i + 1 < scroll + h
+        });
         let active = matches!(app.window(), Window::Dir);
 
-        for (i, &d) in dirs.iter().enumerate().skip(scroll).take(h) {
-            let r = self.lay.top + i - scroll;
+        for (i, &d) in dirs.iter().enumerate() {
+            let r = self.lay.top + i;
             // Column 1 is reserved for the logged-state symbol (1.1); v1
             // has no unlogged directories, so it stays blank.
             let x = 2;
@@ -34,7 +49,7 @@ impl Renderer<'_> {
                 display_name(tree.dir_name(d))
             };
             let name = keep_start(&name, w - used);
-            let style = if active && d == cur.dir {
+            let style = if active && d == cur {
                 self.pal.highlight
             } else {
                 self.normal()
@@ -42,11 +57,26 @@ impl Renderer<'_> {
             self.g.put_str(r, x + used, w - used, &name, style);
         }
 
-        let label = format!("{}/{}", row + 1, dirs.len());
+        let label = format!("{}/{}", row + 1, len);
         self.border_label(2, &label);
         self.left_separator(self.lay.sep);
         let spw = self.sort_label(false);
         self.border_label(self.lay.sep, &spw);
+    }
+}
+
+/// Calls `f(row, dir)` for the directories in display order (depth first,
+/// children in tree order, as [`tzw_core::app::App::dir_rows`]) until `f`
+/// returns false.
+fn walk_dirs(tree: &Tree, mut f: impl FnMut(usize, DirId) -> bool) {
+    let mut stack = vec![tree.root()];
+    let mut i = 0;
+    while let Some(d) = stack.pop() {
+        if !f(i, d) {
+            return;
+        }
+        i += 1;
+        stack.extend(tree.children(d).iter().rev().copied());
     }
 }
 

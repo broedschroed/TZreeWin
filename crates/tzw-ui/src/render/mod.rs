@@ -20,6 +20,18 @@
 //! The renderer reads no clock and does no I/O: the date and time shown on
 //! the path line, the UTC offset for file times and the free disk space
 //! come from [`RenderCtx`].
+//!
+//! Cost per frame: the visible rows, two walks over the directories (no
+//! full row list) and the statistics from [`App::scope_stats`], which the
+//! App caches until the tree, window, directory or filter changes. Nothing
+//! is sorted or collected here.
+//!
+//! Not rendered yet (deferred): the Ctrl and Alt menus (only the Normal
+//! menu), the `<Search>` spell string on the bottom frame, the busy spinner
+//! `\`, the scroll bar in the left border, the left-arrow marker of the
+//! current directory, the logged-state symbols of the directory window, and
+//! the DISK box shows the root directory name and free space instead of the
+//! volume ID and disk size (1.5).
 
 mod dirwin;
 mod filewin;
@@ -28,6 +40,7 @@ mod panels;
 
 use tzw_core::app::App;
 use tzw_core::keys::Window;
+use tzw_core::view::{FileRef, Stats};
 
 pub use crate::grid::{default_palette, Cell, Color};
 use crate::grid::{display_name, keep_end, str_width, Grid, Palette, Style};
@@ -63,11 +76,13 @@ pub fn render_with(app: &App, cols: usize, rows: usize, ctx: &RenderCtx) -> Grid
         return g;
     }
     let lay = Layout::new(cols, rows);
+    let stats = app.scope_stats();
     let mut r = Renderer {
         app,
         ctx,
         pal,
         lay,
+        stats,
         g: &mut g,
     };
     r.draw();
@@ -155,6 +170,9 @@ pub(crate) struct Renderer<'a> {
     pub ctx: &'a RenderCtx,
     pub pal: Palette,
     pub lay: Layout,
+    /// `(all files, matching files)` of the window's scope
+    /// ([`App::scope_stats`], cached in the App).
+    pub stats: (Stats, Stats),
     pub g: &'a mut Grid,
 }
 
@@ -201,13 +219,15 @@ impl Renderer<'_> {
         };
         self.g.put(1, 0, ind, style);
 
+        // The date and time only if at least 20 columns remain for the path.
         let dt = &self.ctx.datetime;
         let dt_w = str_width(dt);
-        if dt_w > 0 && dt_w + 4 < self.lay.cols {
+        let show_dt = dt_w > 0 && dt_w + 2 + 20 <= self.lay.cols - 2;
+        if show_dt {
             let c = self.lay.cols - dt_w;
             self.g.put_str(1, c, dt_w, dt, self.pal.title);
         }
-        let path_w = self.lay.cols - 2 - if dt_w > 0 { dt_w + 2 } else { 0 };
+        let path_w = (self.lay.cols - 2).saturating_sub(if show_dt { dt_w + 2 } else { 0 });
         let path = self.current_path();
         self.g
             .put_str(1, 2, path_w, &keep_end(&path, path_w), self.pal.normal);
@@ -216,13 +236,12 @@ impl Renderer<'_> {
     /// Full path of the highlighted directory or file.
     fn current_path(&self) -> String {
         let tree = self.app.tree();
-        let cur = self.app.cursor();
-        let path = match cur.file {
+        let path = match self.current_file() {
             Some(r) => match tree.files(r.dir).get(r.idx) {
                 Some(e) => tree.path(r.dir).join(&e.name),
                 None => tree.path(r.dir),
             },
-            None => tree.path(cur.dir),
+            None => tree.path(self.app.pane().dir),
         };
         display_name(path.as_os_str())
     }
@@ -311,6 +330,15 @@ impl Renderer<'_> {
             s = row + 1 - h;
         }
         s.min(max)
+    }
+
+    /// The highlighted file in a file window. (Avoids [`App::cursor`] in
+    /// the directory window, which builds the whole directory row list.)
+    pub(crate) fn current_file(&self) -> Option<FileRef> {
+        match self.app.window() {
+            Window::File(_) => self.app.cursor().file,
+            _ => None,
+        }
     }
 
     pub(crate) fn normal(&self) -> Style {

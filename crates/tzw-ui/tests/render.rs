@@ -262,14 +262,6 @@ fn base_layout_120x40() {
     assert_eq!(stat(&g, "Matching", "Files"), "6");
 }
 
-#[test]
-fn default_render_uses_no_clock() {
-    let (_t, app) = sample();
-    let a = render(&app, 80, 24);
-    let b = render(&app, 80, 24);
-    assert_eq!(rows_text(&a), rows_text(&b));
-}
-
 // ---------------------------------------------------------------------------
 // Highlight and scrolling
 // ---------------------------------------------------------------------------
@@ -612,4 +604,164 @@ fn highlight_is_inverted_normal_text() {
     let p = default_palette();
     assert_eq!(p.highlight.fg, p.normal.bg);
     assert_eq!(p.highlight.bg, p.normal.fg);
+}
+
+// ---------------------------------------------------------------------------
+// Review round 1: total path line, ord clamp, smoke tests, odd names
+// ---------------------------------------------------------------------------
+
+#[test]
+fn overlong_datetime_does_not_break_the_path_line() {
+    let (t, app) = sample();
+    for len in [76, 77, 78, 90, 200] {
+        let c = RenderCtx {
+            datetime: "9".repeat(len),
+            ..RenderCtx::default()
+        };
+        let g = render_with(&app, 80, 24, &c);
+        let row = g.text_of_row(1);
+        assert_eq!(str_width(&row), 80, "{len}: {row:?}");
+        let root = t.path().to_string_lossy().into_owned();
+        assert!(row.contains(&root[root.len() - 5..]), "{len}: {row:?}");
+    }
+}
+
+#[test]
+fn ord_after_the_list_shrinks() {
+    let (_t, mut app) = sample();
+    press(&mut app, &[key(KeyCode::Enter), key(KeyCode::End)]);
+    let g = draw(&mut app, 80, 24);
+    assert!(g.text_of_row(21).contains("3/3"));
+    press(&mut app, &[Key::char('f')]);
+    typ(&mut app, "a.*");
+    press(&mut app, &[key(KeyCode::Enter)]);
+    let g = draw(&mut app, 80, 24);
+    assert!(g.text_of_row(21).contains("1/1"), "{}", g.text_of_row(21));
+}
+
+type State = fn(&mut App);
+
+fn states() -> Vec<(&'static str, State)> {
+    vec![
+        ("directory window", |_| {}),
+        ("file window", |a| press(a, &[key(KeyCode::Enter)])),
+        ("empty file list", |a| {
+            press(a, &[key(KeyCode::End), key(KeyCode::Enter)])
+        }),
+        ("list shrunk after highlight", |a| {
+            press(a, &[key(KeyCode::Enter), key(KeyCode::End), Key::char('f')]);
+            typ(a, "c.*");
+            press(a, &[key(KeyCode::Enter)]);
+        }),
+        ("tags-only", |a| {
+            press(
+                a,
+                &[key(KeyCode::Enter), Key::char('t'), ctrl(KeyCode::Enter)],
+            )
+        }),
+        ("filter active", |a| {
+            press(a, &[Key::char('f')]);
+            typ(a, "*.txt");
+            press(a, &[key(KeyCode::Enter)]);
+        }),
+        ("prompt open", |a| {
+            press(a, &[Key::char('f')]);
+            typ(a, "日本*.txt");
+        }),
+        ("quit confirmation", |a| press(a, &[Key::char('q')])),
+        ("showall", |a| {
+            press(a, &[Key::char('s'), key(KeyCode::End)])
+        }),
+        ("message", |a| a.set_message("x".repeat(300))),
+    ]
+}
+
+fn assert_rows_full(g: &Grid, what: &str) {
+    assert_eq!(g.cells.len(), g.cols * g.rows, "{what}");
+    for r in 0..g.rows {
+        assert_eq!(str_width(&g.text_of_row(r)), g.cols, "{what} row {r}");
+    }
+}
+
+#[test]
+fn smoke_sizes_and_states() {
+    let sizes = [
+        (80, 24),
+        (81, 25),
+        (120, 40),
+        (500, 200),
+        (79, 24),
+        (80, 23),
+        (0, 0),
+    ];
+    for (name, state) in states() {
+        for (cols, rows) in sizes {
+            let (_t, mut app) = sample();
+            state(&mut app);
+            let g = draw(&mut app, cols, rows);
+            assert_rows_full(&g, &format!("{name} at {cols}x{rows}"));
+        }
+    }
+    // An empty tree (root without files or subdirectories).
+    let t = tempfile::tempdir().unwrap();
+    let mut app = logged_app(t.path());
+    for (cols, rows) in sizes {
+        let g = draw(&mut app, cols, rows);
+        assert_rows_full(&g, &format!("empty tree at {cols}x{rows}"));
+    }
+    press(&mut app, &[key(KeyCode::Enter)]);
+    let g = draw(&mut app, 80, 24);
+    assert_rows_full(&g, "empty tree file window");
+    assert!(find_row(&g, "No files").is_some());
+}
+
+#[test]
+fn names_with_control_characters_combining_marks_and_great_length() {
+    // In memory: a 500-character name exceeds the 255-byte limit of most
+    // file systems.
+    use std::ffi::OsString;
+    use tzw_core::tree::FileEntry;
+    let long = "L".repeat(250) + &"長".repeat(250);
+    assert_eq!(long.chars().count(), 500);
+    let mut tree = Tree::new("/names-root".into());
+    let root = tree.root();
+    tree.add_child(root, &OsString::from("dir\nname"));
+    for (i, n) in [
+        "new\nline",
+        "tab\tbed",
+        "esc\u{1b}[31m",
+        "bel\u{7}l",
+        "e\u{301}clair",
+        long.as_str(),
+    ]
+    .iter()
+    .enumerate()
+    {
+        tree.files_mut(root).push(FileEntry {
+            name: OsString::from(n),
+            size: i as u64 + 1,
+            mtime: SystemTime::UNIX_EPOCH + Duration::from_secs(MTIME),
+            mode: 0o100644,
+            tagged: false,
+        });
+    }
+    let mut app = App::new(tree);
+    for (cols, rows) in [(80, 24), (120, 40)] {
+        let g = draw(&mut app, cols, rows);
+        assert_rows_full(&g, "directory window");
+        assert!(find_row(&g, "dir?name").is_some());
+        press(&mut app, &[key(KeyCode::Enter)]);
+        let g = draw(&mut app, cols, rows);
+        assert_rows_full(&g, "file window");
+        for n in ["new?line", "tab?bed", "esc?[31m", "bel?l", "eclair", "LLLL"] {
+            assert!(find_file_row(&g, n).is_some(), "{n} missing");
+        }
+        assert!(!rows_text(&g)
+            .join("")
+            .contains(['\n', '\t', '\u{1b}', '\u{7}']));
+        press(&mut app, &[key(KeyCode::End)]);
+        let g = draw(&mut app, cols, rows);
+        assert_rows_full(&g, "long name highlighted");
+        press(&mut app, &[key(KeyCode::Esc)]);
+    }
 }

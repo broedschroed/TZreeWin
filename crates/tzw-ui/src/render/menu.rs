@@ -6,7 +6,8 @@
 //! message.
 //!
 //! Only commands bound in the v1 keymap are listed (`docs/keymap-v1.md`).
-//! The Ctrl and Alt menus are not rendered yet.
+//! The Ctrl and Alt menus are not rendered yet (see the deferred list in
+//! the `render` module docs).
 
 use tzw_core::app::PromptKind;
 use tzw_core::input::InputLine;

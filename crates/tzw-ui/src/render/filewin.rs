@@ -6,9 +6,9 @@
 
 use std::time::SystemTime;
 
-use tzw_core::filter::{Date, Filter};
+use tzw_core::filter::Date;
 use tzw_core::tree::DirId;
-use tzw_core::view::{collect_files, FileRef, SortKey, WindowKind};
+use tzw_core::view::{FileRef, SortKey, WindowKind};
 
 use super::Renderer;
 use crate::grid::{display_name, keep_start, Style};
@@ -27,7 +27,8 @@ impl Renderer<'_> {
         let h = self.lay.bottom - top;
         let files = self.app.visible_files();
         if files.is_empty() {
-            self.no_files_message(top, WindowKind::Normal);
+            let any = !self.app.tree().files(self.app.pane().dir).is_empty();
+            self.no_files_message(top, any);
             return;
         }
         for (i, &f) in files.iter().take(h).enumerate() {
@@ -40,22 +41,30 @@ impl Renderer<'_> {
         let top = self.lay.top;
         let h = self.lay.body_h();
         let files = self.app.visible_files();
-        let row = self.app.cursor().row;
+        // Clamped: a stale row must not point past a shrunk list.
+        let row = self.app.cursor().row.min(files.len().saturating_sub(1));
         let show_dir = kind != WindowKind::Normal;
         let scroll = self.scroll_for(files.len(), row, h);
         if files.is_empty() {
-            self.no_files_message(top, kind);
+            self.no_files_message(top, self.stats.0.files > 0);
         }
         for (i, &f) in files.iter().enumerate().skip(scroll).take(h) {
             self.file_row(top + i - scroll, f, show_dir, i == row);
         }
         let spw = self.sort_label(show_dir);
         self.border_label(2, &spw);
-        let tree = self.app.tree();
-        let tagged = files
-            .iter()
-            .filter(|r| tree.files(r.dir).get(r.idx).is_some_and(|e| e.tagged))
-            .count();
+        // Outside Tags-Only the list is exactly the matching set, whose
+        // tagged count is cached; a Tags-Only list may still hold files
+        // untagged since the last refresh (1.7.1), so count those.
+        let tagged = if self.app.pane().tags_only {
+            let tree = self.app.tree();
+            files
+                .iter()
+                .filter(|r| tree.files(r.dir).get(r.idx).is_some_and(|e| e.tagged))
+                .count()
+        } else {
+            self.stats.1.tagged
+        };
         let pos = if files.is_empty() { 0 } else { row + 1 };
         let ord = if tagged > 0 {
             format!("{tagged} {pos}/{}", files.len())
@@ -65,12 +74,9 @@ impl Renderer<'_> {
         self.border_label(self.lay.bottom, &ord);
     }
 
-    /// "No files" or "No files match the filter" (1.2.1), for the files
-    /// a window of `kind` would list without filter and Tags-Only.
-    fn no_files_message(&mut self, r: usize, kind: WindowKind) {
-        let tree = self.app.tree();
-        let pane = self.app.pane();
-        let any = !collect_files(tree, kind, pane.dir, &Filter::all(), false, pane.sort).is_empty();
+    /// "No files" or "No files match the filter" (1.2.1). `any` tells
+    /// whether the window's scope has files at all.
+    fn no_files_message(&mut self, r: usize, any: bool) {
         let msg = if any {
             "No files match the filter"
         } else {

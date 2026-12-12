@@ -3,9 +3,8 @@
 //! Right-hand boxes: FILE filter box (1.4), DISK spec box (1.5) and the
 //! statistics panel (1.6.1).
 
-use tzw_core::filter::Filter;
 use tzw_core::keys::Window;
-use tzw_core::view::{collect_files, stats, Stats, WindowKind};
+use tzw_core::view::WindowKind;
 
 use super::filewin::{group_digits, size_text};
 use super::Renderer;
@@ -49,21 +48,14 @@ impl Renderer<'_> {
         let app = self.app;
         let tree = app.tree();
         let pane = app.pane();
-        let (kind, title) = match *app.window() {
-            Window::File(WindowKind::Normal) => (WindowKind::Normal, "DIRECTORY Statistics"),
-            Window::File(WindowKind::Branch) => (WindowKind::Branch, "BRANCH Statistics"),
-            Window::File(WindowKind::Showall) => (WindowKind::Showall, "SHOWALL Statistics"),
-            Window::File(WindowKind::Global) => (WindowKind::Global, "GLOBAL Statistics"),
-            _ => (WindowKind::Showall, "DISK Statistics"),
+        let title = match *app.window() {
+            Window::File(WindowKind::Normal) => "DIRECTORY Statistics",
+            Window::File(WindowKind::Branch) => "BRANCH Statistics",
+            Window::File(WindowKind::Showall) => "SHOWALL Statistics",
+            Window::File(WindowKind::Global) => "GLOBAL Statistics",
+            _ => "DISK Statistics",
         };
-        let scope = |f: &Filter| -> Stats {
-            stats(
-                tree,
-                &collect_files(tree, kind, pane.dir, f, false, pane.sort),
-            )
-        };
-        let total = scope(&Filter::all());
-        let matching = scope(&pane.filter);
+        let (total, matching) = self.stats;
         let end = self.lay.bottom;
         let x = self.lay.right_x;
         let w = self.lay.right_w;
@@ -99,16 +91,19 @@ impl Renderer<'_> {
             ));
         }
         // Current directory with the size of its files, or current file.
-        let cur = app.cursor();
-        let (name, bytes) = match cur.file.and_then(|f| tree.files(f.dir).get(f.idx)) {
+        let cur_dir = app.pane().dir;
+        let (name, bytes) = match self
+            .current_file()
+            .and_then(|f| tree.files(f.dir).get(f.idx))
+        {
             Some(e) => (display_name(&e.name), e.size),
             None => {
-                let name = if cur.dir == tree.root() {
-                    display_name(tree.path(cur.dir).as_os_str())
+                let name = if cur_dir == tree.root() {
+                    display_name(tree.path(cur_dir).as_os_str())
                 } else {
-                    display_name(tree.dir_name(cur.dir))
+                    display_name(tree.dir_name(cur_dir))
                 };
-                (name, tree.files(cur.dir).iter().map(|e| e.size).sum())
+                (name, tree.files(cur_dir).iter().map(|e| e.size).sum())
             }
         };
         rows.push((" Current".into(), None, head));
