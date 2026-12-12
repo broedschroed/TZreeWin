@@ -1,0 +1,319 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+//! Pure renderer: [`App`] state to a [`Grid`] laid out like the original
+//! main display (manual section 1, picture at the start of the section).
+//!
+//! ```text
+//! row 0        title line
+//! row 1        filter indicator, path identification, date/time
+//! row 2        ┌──────── directory/file window ────┤ord├┬── boxes ──┐
+//! rows 3..     directory window          │ FILE filter box   │
+//!              ├────────────────────┤SpW├┤ DISK spec box      │
+//!              small file window          │ statistics panel  │
+//! rows-3       └──────────────────────────┴───────────────────┘
+//! rows-2..     menu lines, or prompt / message / quit confirmation
+//! ```
+//!
+//! In an expanded file window (Normal, Branch, Showall, Global) the file
+//! list replaces the directory and small file windows (1.2.2).
+//!
+//! The renderer reads no clock and does no I/O: the date and time shown on
+//! the path line, the UTC offset for file times and the free disk space
+//! come from [`RenderCtx`].
+
+mod dirwin;
+mod filewin;
+mod menu;
+mod panels;
+
+use tzw_core::app::App;
+use tzw_core::keys::Window;
+
+pub use crate::grid::{default_palette, Cell, Color};
+use crate::grid::{display_name, keep_end, str_width, Grid, Palette, Style};
+
+/// Smallest supported display; smaller sizes render only a message.
+pub const MIN_COLS: usize = 80;
+pub const MIN_ROWS: usize = 24;
+
+/// Inner width of the right-hand boxes (FILE, DISK, statistics).
+const RIGHT_W: usize = 22;
+
+/// Values the renderer must not compute itself (clock, file system).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct RenderCtx {
+    /// Current date and time, shown at the right of the path line.
+    pub datetime: String,
+    /// Local time offset from UTC for file times, in seconds.
+    pub utc_offset_secs: i64,
+    /// Available bytes on the disk of the tree root (DISK box), if known.
+    pub disk_free: Option<u64>,
+}
+
+/// Renders with an empty date/time, UTC file times and unknown free space.
+pub fn render(app: &App, cols: usize, rows: usize) -> Grid {
+    render_with(app, cols, rows, &RenderCtx::default())
+}
+
+pub fn render_with(app: &App, cols: usize, rows: usize, ctx: &RenderCtx) -> Grid {
+    let pal = default_palette();
+    let mut g = Grid::new(cols, rows, pal.normal);
+    if cols < MIN_COLS || rows < MIN_ROWS {
+        too_small(&mut g, &pal);
+        return g;
+    }
+    let lay = Layout::new(cols, rows);
+    let mut r = Renderer {
+        app,
+        ctx,
+        pal,
+        lay,
+        g: &mut g,
+    };
+    r.draw();
+    g
+}
+
+/// Visible rows of the active list (directory window or file window) at
+/// this size; the GUI passes it to [`App::set_page_rows`].
+pub fn page_rows_for(app: &App, cols: usize, rows: usize) -> usize {
+    if cols < MIN_COLS || rows < MIN_ROWS {
+        return 1;
+    }
+    let lay = Layout::new(cols, rows);
+    match app.window() {
+        Window::File(_) => lay.body_h(),
+        _ => lay.dir_h,
+    }
+}
+
+fn too_small(g: &mut Grid, pal: &Palette) {
+    if g.rows == 0 {
+        return;
+    }
+    let msg = format!(
+        "TZreeWin needs at least {MIN_COLS}x{MIN_ROWS} characters (now {}x{})",
+        g.cols, g.rows
+    );
+    let r = g.rows / 2;
+    let w = str_width(&msg);
+    let c = g.cols.saturating_sub(w) / 2;
+    g.put_str(r, c, g.cols, &msg, pal.error);
+}
+
+/// Geometry of the main display.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Layout {
+    pub cols: usize,
+    pub rows: usize,
+    /// Content width of the left area (columns `1..=left_w`).
+    pub left_w: usize,
+    /// Column of the middle border.
+    pub mid: usize,
+    /// First column of the right-hand boxes.
+    pub right_x: usize,
+    pub right_w: usize,
+    /// First body row.
+    pub top: usize,
+    /// Row of the bottom border.
+    pub bottom: usize,
+    /// Directory window height and the separator row below it.
+    pub dir_h: usize,
+    pub sep: usize,
+}
+
+impl Layout {
+    fn new(cols: usize, rows: usize) -> Layout {
+        let left_w = cols - 3 - RIGHT_W;
+        let top = 3;
+        let bottom = rows - 3;
+        let avail = bottom - top - 1;
+        let file_h = (avail / 3).max(3);
+        let dir_h = avail - file_h;
+        Layout {
+            cols,
+            rows,
+            left_w,
+            mid: left_w + 1,
+            right_x: left_w + 2,
+            right_w: RIGHT_W,
+            top,
+            bottom,
+            dir_h,
+            sep: top + dir_h,
+        }
+    }
+
+    pub fn body_h(&self) -> usize {
+        self.bottom - self.top
+    }
+}
+
+/// Drawing state shared by the submodules.
+pub(crate) struct Renderer<'a> {
+    pub app: &'a App,
+    pub ctx: &'a RenderCtx,
+    pub pal: Palette,
+    pub lay: Layout,
+    pub g: &'a mut Grid,
+}
+
+impl Renderer<'_> {
+    fn draw(&mut self) {
+        self.title_line();
+        self.path_line();
+        self.frame();
+        match *self.app.window() {
+            Window::File(kind) => self.file_window(kind),
+            _ => {
+                self.dir_window();
+                self.small_file_window();
+            }
+        }
+        self.boxes();
+        self.bottom_lines();
+    }
+
+    fn title_line(&mut self) {
+        let root = self.app.tree().path(self.app.tree().root());
+        let title = format!(
+            "TZreeWin ver {} - {}",
+            tzw_core::version(),
+            display_name(root.as_os_str())
+        );
+        let title = keep_end(&title, self.lay.cols);
+        let c = (self.lay.cols - str_width(&title)) / 2;
+        self.g.put_str(0, c, self.lay.cols, &title, self.pal.title);
+    }
+
+    /// Filter indicator (1.7.3), path identification, date and time.
+    fn path_line(&mut self) {
+        let pane = self.app.pane();
+        let filtered = !pane.filter.is_default();
+        let (ind, style) = if pane.tags_only {
+            let mut s = self.pal.tags_only;
+            s.bold = s.bold || filtered;
+            ('◆', s)
+        } else if filtered {
+            ('-', self.pal.filter_active)
+        } else {
+            (' ', self.pal.normal)
+        };
+        self.g.put(1, 0, ind, style);
+
+        let dt = &self.ctx.datetime;
+        let dt_w = str_width(dt);
+        if dt_w > 0 && dt_w + 4 < self.lay.cols {
+            let c = self.lay.cols - dt_w;
+            self.g.put_str(1, c, dt_w, dt, self.pal.title);
+        }
+        let path_w = self.lay.cols - 2 - if dt_w > 0 { dt_w + 2 } else { 0 };
+        let path = self.current_path();
+        self.g
+            .put_str(1, 2, path_w, &keep_end(&path, path_w), self.pal.normal);
+    }
+
+    /// Full path of the highlighted directory or file.
+    fn current_path(&self) -> String {
+        let tree = self.app.tree();
+        let cur = self.app.cursor();
+        let path = match cur.file {
+            Some(r) => match tree.files(r.dir).get(r.idx) {
+                Some(e) => tree.path(r.dir).join(&e.name),
+                None => tree.path(r.dir),
+            },
+            None => tree.path(cur.dir),
+        };
+        display_name(path.as_os_str())
+    }
+
+    fn frame(&mut self) {
+        let Layout {
+            cols,
+            left_w,
+            mid,
+            right_x,
+            right_w,
+            top,
+            bottom,
+            ..
+        } = self.lay;
+        let b = self.pal.border;
+        self.g.put(2, 0, '┌', b);
+        self.g.fill(2, 1, left_w, '─', b);
+        self.g.put(2, mid, '┬', b);
+        self.g.fill(2, right_x, right_w, '─', b);
+        self.g.put(2, cols - 1, '┐', b);
+        for r in top..bottom {
+            self.g.put(r, 0, '│', b);
+            self.g.put(r, mid, '│', b);
+            self.g.put(r, cols - 1, '│', b);
+        }
+        self.g.put(bottom, 0, '└', b);
+        self.g.fill(bottom, 1, left_w, '─', b);
+        self.g.put(bottom, mid, '┴', b);
+        self.g.fill(bottom, right_x, right_w, '─', b);
+        self.g.put(bottom, cols - 1, '┘', b);
+    }
+
+    /// Horizontal line across the left area at row `r` (joins the middle
+    /// border, which may already be a right-box separator).
+    pub(crate) fn left_separator(&mut self, r: usize) {
+        let b = self.pal.border;
+        self.g.put(r, 0, '├', b);
+        self.g.fill(r, 1, self.lay.left_w, '─', b);
+        let m = self.lay.mid;
+        let joined = if self.g.cell(r, m).ch == '├' {
+            '┼'
+        } else {
+            '┤'
+        };
+        self.g.put(r, m, joined, b);
+    }
+
+    /// Horizontal line across the right boxes at row `r`.
+    pub(crate) fn right_separator(&mut self, r: usize) {
+        let b = self.pal.border;
+        let m = self.lay.mid;
+        let joined = if self.g.cell(r, m).ch == '┤' {
+            '┼'
+        } else {
+            '├'
+        };
+        self.g.put(r, m, joined, b);
+        self.g.fill(r, self.lay.right_x, self.lay.right_w, '─', b);
+        self.g.put(r, self.lay.cols - 1, '┤', b);
+    }
+
+    /// `┤label├` on a horizontal border of the left area at row `r`,
+    /// ending one column before the middle border.
+    pub(crate) fn border_label(&mut self, r: usize, label: &str) {
+        let w = str_width(label);
+        if w + 4 > self.lay.left_w {
+            return;
+        }
+        let end = self.lay.mid - 1;
+        let start = end - w - 2;
+        let b = self.pal.border;
+        self.g.put(r, start, '┤', b);
+        self.g.put_str(r, start + 1, w, label, self.pal.title);
+        self.g.put(r, start + 1 + w, '├', b);
+    }
+
+    /// Visible window into a list of `len` rows with highlight `row`,
+    /// starting at the app's scroll offset but always showing `row`.
+    pub(crate) fn scroll_for(&self, len: usize, row: usize, h: usize) -> usize {
+        let max = len.saturating_sub(h);
+        let mut s = self.app.pane().scroll.min(max);
+        if row < s {
+            s = row;
+        } else if h > 0 && row >= s + h {
+            s = row + 1 - h;
+        }
+        s.min(max)
+    }
+
+    pub(crate) fn normal(&self) -> Style {
+        self.pal.normal
+    }
+}

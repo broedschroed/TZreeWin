@@ -844,3 +844,20 @@ fn spell_search_after_relog_with_vanished_directory_does_not_panic() {
     press(&mut app, "Enter PgDn Down");
     assert_eq!(dir_name(&app), "a");
 }
+
+// ---------------------------------------------------------------------------
+// Status message line (renderer support, Task 10)
+// ---------------------------------------------------------------------------
+
+#[test]
+fn status_message_is_shown_until_the_next_key() {
+    let (_t, mut app) = sample();
+    assert_eq!(app.message(), None);
+    app.set_message("No tagged files match the filter");
+    assert_eq!(app.message(), Some("No tagged files match the filter"));
+    press(&mut app, "Down");
+    assert_eq!(app.message(), None);
+    app.set_message("x");
+    app.clear_message();
+    assert_eq!(app.message(), None);
+}

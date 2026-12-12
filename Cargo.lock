@@ -730,6 +730,7 @@ name = "tzw-ui"
 version = "0.1.0"
 dependencies = [
  "gtk4",
+ "tempfile",
  "tzw-core",
 ]
 

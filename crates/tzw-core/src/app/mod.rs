@@ -108,6 +108,8 @@ pub struct App {
     /// The two most recently used filters other than `*.*`, newest first
     /// (Ctrl-F).
     recent_filters: Vec<String>,
+    /// One-line status message for the renderer, cleared by the next key.
+    message: Option<String>,
 }
 
 impl App {
@@ -135,6 +137,7 @@ impl App {
             page_rows: DEFAULT_PAGE_ROWS,
             histories: Histories::default(),
             recent_filters: Vec::new(),
+            message: None,
         };
         app.refresh();
         app
@@ -216,6 +219,21 @@ impl App {
         out
     }
 
+    /// Status message shown on the message line, if any.
+    pub fn message(&self) -> Option<&str> {
+        self.message.as_deref()
+    }
+
+    /// Shows `msg` on the message line until the next key or
+    /// [`App::clear_message`].
+    pub fn set_message(&mut self, msg: impl Into<String>) {
+        self.message = Some(msg.into());
+    }
+
+    pub fn clear_message(&mut self) {
+        self.message = None;
+    }
+
     pub fn histories(&self) -> &Histories {
         &self.histories
     }
@@ -270,6 +288,7 @@ impl App {
     // -- key handling -------------------------------------------------------
 
     pub fn handle_key(&mut self, k: Key) -> Vec<Effect> {
+        self.message = None;
         if self.pane.prompt.is_some() {
             return self.prompt_key(k);
         }

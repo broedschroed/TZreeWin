@@ -1,0 +1,615 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+//! Grid renderer: layout of the main display (manual section 1), highlight
+//! colors, tag marker (2.10), filter indicator (1.7.1, 1.7.3), statistics
+//! (1.6.1), expanded file windows (1.2.2), prompts and size limits.
+
+use std::fs;
+use std::os::unix::ffi::OsStrExt;
+use std::path::Path;
+use std::time::{Duration, SystemTime};
+
+use tzw_core::app::App;
+use tzw_core::filter::Date;
+use tzw_core::keys::{Key, KeyCode, Mods};
+use tzw_core::tree::{log_dir, CancelToken, LogOptions, Tree};
+use tzw_ui::grid::{default_palette, str_width, Grid};
+use tzw_ui::render::{page_rows_for, render, render_with, RenderCtx};
+
+// ---------------------------------------------------------------------------
+// Helpers
+// ---------------------------------------------------------------------------
+
+/// 2026-01-02 03:04:05 UTC.
+const MTIME: u64 = 1_767_323_045;
+
+fn set_mtime(p: &Path, secs: u64) {
+    let f = fs::OpenOptions::new().write(true).open(p).unwrap();
+    f.set_modified(SystemTime::UNIX_EPOCH + Duration::from_secs(secs))
+        .unwrap();
+}
+
+fn write(p: &Path, size: usize) {
+    fs::write(p, vec![b'x'; size]).unwrap();
+    set_mtime(p, MTIME);
+}
+
+fn logged_app(root: &Path) -> App {
+    let mut tree = Tree::new(root.to_path_buf());
+    let r = tree.root();
+    log_dir(
+        &mut tree,
+        r,
+        true,
+        &LogOptions::default(),
+        &CancelToken::default(),
+        &mut |_| {},
+    )
+    .unwrap();
+    let mut app = App::new(tree);
+    app.set_today(Date {
+        y: 2026,
+        m: 12,
+        d: 12,
+    });
+    app
+}
+
+/// root: a.txt(100) b.bin(2000) c.txt(5)
+/// root/docs: readme.txt(10)
+/// root/docs/sub: deep.txt(7)
+/// root/src: main.rs(1234)
+/// root/zeta: (empty)
+/// Directory rows: root, docs, sub, src, zeta. Total 6 files, 3356 bytes.
+fn sample() -> (tempfile::TempDir, App) {
+    let t = tempfile::tempdir().unwrap();
+    let p = t.path();
+    fs::create_dir_all(p.join("docs/sub")).unwrap();
+    fs::create_dir(p.join("src")).unwrap();
+    fs::create_dir(p.join("zeta")).unwrap();
+    for (n, size) in [
+        ("a.txt", 100),
+        ("b.bin", 2000),
+        ("c.txt", 5),
+        ("docs/readme.txt", 10),
+        ("docs/sub/deep.txt", 7),
+        ("src/main.rs", 1234),
+    ] {
+        write(&p.join(n), size);
+    }
+    let app = logged_app(p);
+    (t, app)
+}
+
+fn ctx() -> RenderCtx {
+    RenderCtx {
+        datetime: "2026-12-12 10:00".into(),
+        ..RenderCtx::default()
+    }
+}
+
+/// Renders after telling the app the real list height (as the GUI does).
+fn draw(app: &mut App, cols: usize, rows: usize) -> Grid {
+    app.set_page_rows(page_rows_for(app, cols, rows));
+    render_with(app, cols, rows, &ctx())
+}
+
+fn key(code: KeyCode) -> Key {
+    Key::plain(code)
+}
+
+fn ctrl(code: KeyCode) -> Key {
+    Key::new(
+        code,
+        Mods {
+            ctrl: true,
+            ..Mods::default()
+        },
+    )
+}
+
+fn press(app: &mut App, keys: &[Key]) {
+    for k in keys {
+        app.handle_key(*k);
+    }
+}
+
+fn typ(app: &mut App, s: &str) {
+    for c in s.chars() {
+        app.handle_key(Key::char(c));
+    }
+}
+
+fn rows_text(g: &Grid) -> Vec<String> {
+    (0..g.rows).map(|r| g.text_of_row(r)).collect()
+}
+
+/// First row below the title and path lines whose text contains `needle`.
+fn find_row(g: &Grid, needle: &str) -> Option<usize> {
+    (2..g.rows).find(|&r| g.text_of_row(r).contains(needle))
+}
+
+/// Like [`find_row`], but only searches the left area (directory and file
+/// windows), not the right-hand boxes.
+fn find_file_row(g: &Grid, needle: &str) -> Option<usize> {
+    (2..g.rows).find(|&r| {
+        let text = g.text_of_row(r);
+        let right = right_panel(g, r);
+        let left_len = text.chars().count() - right.chars().count() - 1;
+        let left: String = text.chars().take(left_len).collect();
+        left.contains(needle)
+    })
+}
+
+/// Column (in cells) where `needle` starts in row `r`.
+fn col_of(g: &Grid, r: usize, needle: &str) -> Option<usize> {
+    let text = g.text_of_row(r);
+    let byte = text.find(needle)?;
+    Some(str_width(&text[..byte]))
+}
+
+fn is_highlight(g: &Grid, r: usize, c: usize) -> bool {
+    let p = default_palette();
+    let cell = &g.cells[r * g.cols + c];
+    cell.fg == p.highlight.fg && cell.bg == p.highlight.bg
+}
+
+/// The statistics line following the header `section` ("Total",
+/// "Matching", "Tagged") and the label `label` ("Files", "Bytes").
+fn stat(g: &Grid, section: &str, label: &str) -> String {
+    let start = (0..g.rows)
+        .find(|&r| right_panel(g, r).trim() == section)
+        .unwrap_or_else(|| panic!("no section {section:?}:\n{}", rows_text(g).join("\n")));
+    let r = (start + 1..g.rows)
+        .find(|&r| right_panel(g, r).trim_start().starts_with(label))
+        .unwrap();
+    right_panel(g, r)
+        .trim()
+        .trim_start_matches(label)
+        .trim()
+        .to_string()
+}
+
+/// Text of the right-hand boxes in row `r` (between the middle and the
+/// right border; empty for rows without boxes).
+fn right_panel(g: &Grid, r: usize) -> String {
+    let text: Vec<char> = g.text_of_row(r).chars().collect();
+    let end = text.len() - 1;
+    match (1..end).rev().find(|&c| "│├┤┬┴┼".contains(text[c])) {
+        Some(mid) => text[mid + 1..end].iter().collect(),
+        None => String::new(),
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Base layout
+// ---------------------------------------------------------------------------
+
+#[test]
+fn base_layout_80x24() {
+    let (t, mut app) = sample();
+    let g = draw(&mut app, 80, 24);
+    assert_eq!((g.cols, g.rows, g.cells.len()), (80, 24, 80 * 24));
+    let rows = rows_text(&g);
+    for (r, text) in rows.iter().enumerate() {
+        assert_eq!(text.chars().count(), 80, "row {r}: {text:?}");
+    }
+    let root = t.path().to_string_lossy().into_owned();
+    // Title line and path identification line with the date (1.0 picture).
+    assert!(rows[0].contains("TZreeWin"), "{}", rows[0]);
+    assert!(
+        rows[1].starts_with("  "),
+        "no filter indicator: {}",
+        rows[1]
+    );
+    assert!(rows[1].contains(&root));
+    assert!(rows[1].trim_end().ends_with("2026-12-12 10:00"));
+    // Frame.
+    assert!(rows[2].starts_with('┌') && rows[2].ends_with('┐'));
+    assert!(rows[2].contains('┬'));
+    assert!(rows[21].starts_with('└') && rows[21].ends_with('┘'));
+    assert!(rows[21].contains('┴'));
+    // Directory window with branch characters.
+    assert!(rows[3].starts_with('│'));
+    assert!(rows[3].contains(&root));
+    assert!(rows[4].contains("├──docs"), "{}", rows[4]);
+    assert!(rows[5].contains("│  └──sub"), "{}", rows[5]);
+    assert!(rows[6].contains("├──src"), "{}", rows[6]);
+    assert!(rows[7].contains("└──zeta"), "{}", rows[7]);
+    // Small file window below a separator line.
+    let sep = (8..21).find(|&r| rows[r].starts_with('├')).unwrap();
+    let a = find_row(&g, "a.txt").unwrap();
+    let b = find_row(&g, "b.bin").unwrap();
+    let c = find_row(&g, "c.txt").unwrap();
+    assert_eq!((a, b, c), (sep + 1, sep + 2, sep + 3));
+    // Sizes right-aligned in one column, dates aligned.
+    let end = |r: usize, n: &str| col_of(&g, r, n).unwrap() + n.len();
+    assert_eq!(end(a, "100"), end(b, "2,000"));
+    assert_eq!(end(a, "100"), end(c, " 5"));
+    assert_eq!(
+        col_of(&g, a, "2026-01-02 03:04"),
+        col_of(&g, c, "2026-01-02 03:04")
+    );
+    // Right-hand boxes: FILE filter, DISK spec, statistics.
+    assert!(right_panel(&g, 3).contains("FILE"));
+    assert!(right_panel(&g, 3).contains("*.*"));
+    assert!(find_row(&g, "DISK").is_some());
+    assert_eq!(stat(&g, "Total", "Files"), "6");
+    assert_eq!(stat(&g, "Total", "Bytes"), "3,356");
+    // Menu lines of the Directory Window.
+    assert!(rows[22].contains("DIR") && rows[22].contains("Branch"));
+    assert!(rows[22].contains("Showall") && rows[22].contains("Global"));
+    assert!(rows[23].contains("COMMANDS"));
+    assert_eq!(g.cursor, None);
+}
+
+#[test]
+fn base_layout_120x40() {
+    let (_t, mut app) = sample();
+    let g = draw(&mut app, 120, 40);
+    let rows = rows_text(&g);
+    assert_eq!(rows.len(), 40);
+    for text in &rows {
+        assert_eq!(text.chars().count(), 120);
+    }
+    assert!(rows[2].starts_with('┌') && rows[2].ends_with('┐'));
+    assert!(rows[37].starts_with('└') && rows[37].ends_with('┘'));
+    assert!(rows[38].contains("DIR"));
+    assert!(rows[4].contains("├──docs"));
+    // The small file window is larger at 40 rows.
+    let sep = (8..37).rev().find(|&r| rows[r].starts_with('├')).unwrap();
+    assert!(37 - sep - 1 > 5, "small file window too small: sep {sep}");
+    assert_eq!(stat(&g, "Matching", "Files"), "6");
+}
+
+#[test]
+fn default_render_uses_no_clock() {
+    let (_t, app) = sample();
+    let a = render(&app, 80, 24);
+    let b = render(&app, 80, 24);
+    assert_eq!(rows_text(&a), rows_text(&b));
+}
+
+// ---------------------------------------------------------------------------
+// Highlight and scrolling
+// ---------------------------------------------------------------------------
+
+#[test]
+fn current_directory_is_inverted() {
+    let (_t, mut app) = sample();
+    let g = draw(&mut app, 80, 24);
+    let root_col = 2;
+    assert!(is_highlight(&g, 3, root_col));
+    let docs = col_of(&g, 4, "docs").unwrap();
+    assert!(!is_highlight(&g, 4, docs));
+
+    press(&mut app, &[key(KeyCode::Down)]);
+    let g = draw(&mut app, 80, 24);
+    assert!(!is_highlight(&g, 3, root_col));
+    for c in docs..docs + 4 {
+        assert!(is_highlight(&g, 4, c));
+    }
+    // The tree characters are not part of the highlight.
+    assert!(!is_highlight(&g, 4, docs - 1));
+}
+
+#[test]
+fn long_directory_list_scrolls() {
+    let t = tempfile::tempdir().unwrap();
+    for i in 0..40 {
+        fs::create_dir(t.path().join(format!("d{i:02}"))).unwrap();
+    }
+    let mut app = logged_app(t.path());
+    for (cols, rows) in [(80, 24), (120, 40)] {
+        let h = page_rows_for(&app, cols, rows);
+        press(&mut app, &[key(KeyCode::Home)]);
+        let g = draw(&mut app, cols, rows);
+        // Rows: root, d00, d01, ...: the window ends with d(h-2).
+        assert_eq!(find_row(&g, "d00"), Some(4));
+        assert_eq!(find_row(&g, &format!("d{:02}", h - 2)), Some(3 + h - 1));
+        assert_eq!(find_row(&g, &format!("d{:02}", h - 1)), None);
+
+        press(&mut app, &[key(KeyCode::End)]);
+        let g = draw(&mut app, cols, rows);
+        let last = 3 + h - 1;
+        assert_eq!(find_row(&g, "└──d39"), Some(last));
+        let c = col_of(&g, last, "d39").unwrap();
+        assert!(is_highlight(&g, last, c));
+        // First visible row: list length 41 (root + 40), window height h.
+        let first = format!("d{:02}", 41 - h - 1);
+        assert_eq!(find_row(&g, &first), Some(3), "{cols}x{rows}");
+        assert_eq!(app.pane().scroll, 41 - h);
+    }
+}
+
+#[test]
+fn file_window_scrolls_and_highlights_whole_row() {
+    let t = tempfile::tempdir().unwrap();
+    for i in 0..50 {
+        write(&t.path().join(format!("f{i:02}.txt")), i);
+    }
+    let mut app = logged_app(t.path());
+    press(&mut app, &[key(KeyCode::Enter)]);
+    let h = page_rows_for(&app, 80, 24);
+    assert!(h > 12);
+    let g = draw(&mut app, 80, 24);
+    assert_eq!(find_file_row(&g, "f00.txt"), Some(3));
+    assert!(is_highlight(&g, 3, 1) && is_highlight(&g, 3, 30));
+    assert!(!is_highlight(&g, 4, 30));
+
+    press(&mut app, &[key(KeyCode::End)]);
+    let g = draw(&mut app, 80, 24);
+    assert_eq!(find_file_row(&g, "f49.txt"), Some(3 + h - 1));
+    assert_eq!(find_file_row(&g, &format!("f{:02}.txt", 50 - h)), Some(3));
+    assert!(is_highlight(&g, 3 + h - 1, 10));
+    // Ordinal on the bottom border (1, ord).
+    assert!(g.text_of_row(21).contains("50/50"), "{}", g.text_of_row(21));
+}
+
+// ---------------------------------------------------------------------------
+// Tags, filter indicator, statistics
+// ---------------------------------------------------------------------------
+
+#[test]
+fn tagged_file_has_diamond_left_of_name() {
+    let (_t, mut app) = sample();
+    press(&mut app, &[key(KeyCode::Enter), Key::char('t')]);
+    let g = draw(&mut app, 80, 24);
+    let a = find_file_row(&g, "a.txt").unwrap();
+    assert!(g.text_of_row(a).contains("◆a.txt"), "{}", g.text_of_row(a));
+    let b = find_file_row(&g, "b.bin").unwrap();
+    assert!(g.text_of_row(b).contains(" b.bin"));
+    assert!(!g.text_of_row(b).contains('◆'));
+    let p = default_palette();
+    let d = col_of(&g, a, "◆").unwrap();
+    assert_eq!(g.cells[a * 80 + d].fg, p.tag.fg);
+    // The small file window shows the marker too.
+    press(&mut app, &[key(KeyCode::Esc)]);
+    let g = draw(&mut app, 80, 24);
+    assert!(find_file_row(&g, "◆a.txt").is_some());
+    assert_eq!(stat(&g, "Tagged", "Files"), "1");
+    assert_eq!(stat(&g, "Tagged", "Bytes"), "100");
+}
+
+#[test]
+fn filter_indicator_and_filter_box() {
+    let (_t, mut app) = sample();
+    press(&mut app, &[Key::char('f')]);
+    typ(&mut app, "*.txt");
+    press(&mut app, &[key(KeyCode::Enter)]);
+    let g = draw(&mut app, 80, 24);
+    let p = default_palette();
+    assert!(g.text_of_row(1).starts_with("- "), "{}", g.text_of_row(1));
+    assert_eq!(g.cells[80].fg, p.filter_active.fg);
+    assert!(right_panel(&g, 3).contains("*.txt"));
+    assert_eq!(find_row(&g, "b.bin"), None);
+    assert!(find_row(&g, "a.txt").is_some());
+    // Matching statistics over the disk (Directory Window, 1.6.1).
+    assert_eq!(stat(&g, "Total", "Files"), "6");
+    assert_eq!(stat(&g, "Matching", "Files"), "4");
+    assert_eq!(stat(&g, "Matching", "Bytes"), "122");
+}
+
+#[test]
+fn tags_only_indicator() {
+    let (_t, mut app) = sample();
+    press(
+        &mut app,
+        &[key(KeyCode::Enter), Key::char('t'), key(KeyCode::Esc)],
+    );
+    press(&mut app, &[ctrl(KeyCode::Enter)]);
+    assert!(app.pane().tags_only);
+    let g = draw(&mut app, 80, 24);
+    assert!(g.text_of_row(1).starts_with("◆ "), "{}", g.text_of_row(1));
+    let p = default_palette();
+    assert_eq!(g.cells[80].fg, p.tags_only.fg);
+    assert!(find_row(&g, "a.txt").is_some());
+    assert_eq!(find_row(&g, "c.txt"), None);
+}
+
+#[test]
+fn file_window_path_line_and_current_file_stats() {
+    let (t, mut app) = sample();
+    press(&mut app, &[key(KeyCode::Enter), key(KeyCode::Down)]);
+    let g = draw(&mut app, 80, 24);
+    let path = t.path().join("b.bin").to_string_lossy().into_owned();
+    assert!(g.text_of_row(1).contains(&path), "{}", g.text_of_row(1));
+    assert!(find_row(&g, "DIRECTORY").is_some());
+    assert_eq!(stat(&g, "Matching", "Files"), "3");
+    assert_eq!(stat(&g, "Matching", "Bytes"), "2,105");
+    assert!(g.text_of_row(22).contains("FILE"));
+}
+
+// ---------------------------------------------------------------------------
+// Expanded file windows (1.2.2)
+// ---------------------------------------------------------------------------
+
+#[test]
+fn branch_showall_global_windows() {
+    let (_t, mut app) = sample();
+    press(&mut app, &[key(KeyCode::Down), Key::char('b')]);
+    let g = draw(&mut app, 80, 24);
+    assert!(find_row(&g, "BRANCH").is_some());
+    assert!(find_row(&g, "readme.txt").is_some());
+    let deep = find_row(&g, "deep.txt").unwrap();
+    assert!(
+        g.text_of_row(deep).contains("docs/sub"),
+        "{}",
+        g.text_of_row(deep)
+    );
+    assert_eq!(find_row(&g, "a.txt"), None);
+    assert_eq!(stat(&g, "Matching", "Files"), "2");
+    // No directory tree in the expanded window.
+    assert_eq!(find_row(&g, "──sub"), None);
+
+    press(&mut app, &[key(KeyCode::Esc), Key::char('s')]);
+    let g = draw(&mut app, 80, 24);
+    assert!(find_row(&g, "SHOWALL").is_some());
+    for n in [
+        "a.txt",
+        "b.bin",
+        "c.txt",
+        "readme.txt",
+        "deep.txt",
+        "main.rs",
+    ] {
+        assert!(find_row(&g, n).is_some(), "{n} missing");
+    }
+    assert_eq!(stat(&g, "Matching", "Files"), "6");
+
+    press(&mut app, &[key(KeyCode::Esc), Key::char('g')]);
+    let g = draw(&mut app, 120, 40);
+    assert!(find_row(&g, "GLOBAL").is_some());
+    let m = find_row(&g, "main.rs").unwrap();
+    assert!(g.text_of_row(m).contains("src"));
+}
+
+#[test]
+fn empty_and_non_matching_file_windows_show_a_message() {
+    let (_t, mut app) = sample();
+    // zeta is empty.
+    press(&mut app, &[key(KeyCode::End)]);
+    let g = draw(&mut app, 80, 24);
+    assert!(find_row(&g, "No files").is_some());
+    press(&mut app, &[key(KeyCode::Home), Key::char('f')]);
+    typ(&mut app, "*.none");
+    press(&mut app, &[key(KeyCode::Enter)]);
+    let g = draw(&mut app, 80, 24);
+    assert!(find_row(&g, "No files match the filter").is_some());
+}
+
+// ---------------------------------------------------------------------------
+// Prompts, quit confirmation, message line
+// ---------------------------------------------------------------------------
+
+#[test]
+fn prompt_line_and_cursor() {
+    let (_t, mut app) = sample();
+    press(&mut app, &[Key::char('f')]);
+    typ(&mut app, "*.t");
+    let g = draw(&mut app, 80, 24);
+    assert!(
+        g.text_of_row(22).starts_with("Filter: *.t"),
+        "{}",
+        g.text_of_row(22)
+    );
+    assert!(g.text_of_row(23).contains("Esc"));
+    assert_eq!(g.cursor, Some((22, 11)));
+    press(&mut app, &[key(KeyCode::Left)]);
+    let g = draw(&mut app, 80, 24);
+    assert_eq!(g.cursor, Some((22, 10)));
+}
+
+#[test]
+fn long_prompt_input_scrolls_to_keep_the_cursor_visible() {
+    let (_t, mut app) = sample();
+    press(&mut app, &[Key::char('f')]);
+    let long = "x".repeat(150);
+    typ(&mut app, &long);
+    typ(&mut app, "END");
+    let g = draw(&mut app, 80, 24);
+    let (r, c) = g.cursor.unwrap();
+    assert_eq!(r, 22);
+    assert!(c < 80);
+    assert!(g.text_of_row(22).contains("END"));
+    assert_eq!(g.text_of_row(22).chars().count(), 80);
+}
+
+#[test]
+fn quit_confirmation() {
+    let (_t, mut app) = sample();
+    press(&mut app, &[Key::char('q')]);
+    let g = draw(&mut app, 80, 24);
+    assert!(g.text_of_row(22).contains("Quit TZreeWin? (Y/N)"));
+    assert!(!g.text_of_row(22).contains("Branch"));
+}
+
+#[test]
+fn status_message_line() {
+    let (_t, mut app) = sample();
+    app.set_message("No tagged files match the filter");
+    let g = draw(&mut app, 80, 24);
+    let r = find_row(&g, "No tagged files match the filter").unwrap();
+    assert!(r >= 22);
+    let p = default_palette();
+    let c = col_of(&g, r, "No tagged").unwrap();
+    assert_eq!(g.cells[r * 80 + c].fg, p.error.fg);
+}
+
+// ---------------------------------------------------------------------------
+// Size limits, names, dates
+// ---------------------------------------------------------------------------
+
+#[test]
+fn too_small_shows_a_message() {
+    let (_t, app) = sample();
+    for (cols, rows) in [(79, 24), (80, 23), (40, 10)] {
+        let g = render(&app, cols, rows);
+        assert_eq!((g.cols, g.rows, g.cells.len()), (cols, rows, cols * rows));
+        let all = rows_text(&g).join("\n");
+        assert!(all.contains("80x24"), "{cols}x{rows}: {all}");
+        assert!(!all.contains("Branch"));
+    }
+    for (cols, rows) in [(0, 0), (0, 30), (100, 0), (5, 1)] {
+        let g = render(&app, cols, rows);
+        assert_eq!(g.cells.len(), cols * rows);
+    }
+}
+
+#[test]
+fn non_utf8_wide_and_control_names_keep_columns_aligned() {
+    let t = tempfile::tempdir().unwrap();
+    let p = t.path();
+    let bad = std::ffi::OsStr::from_bytes(b"bad\xffname");
+    write(&p.join(bad), 11);
+    write(&p.join("日本語.txt"), 22);
+    write(&p.join("bell\x07x"), 33);
+    write(&p.join("plain"), 44);
+    write(&p.join("宽".repeat(60)), 55);
+    let mut app = logged_app(p);
+    press(&mut app, &[key(KeyCode::Enter)]);
+    let g = draw(&mut app, 80, 24);
+    let rows: Vec<usize> = ["bad\u{FFFD}name", "日本語.txt", "bell?x", "plain", "宽宽宽"]
+        .iter()
+        .map(|n| find_file_row(&g, n).unwrap_or_else(|| panic!("{n} missing")))
+        .collect();
+    let ends: Vec<usize> = rows
+        .iter()
+        .zip(["11", "22", "33", "44", "55"])
+        .map(|(&r, s)| col_of(&g, r, s).unwrap() + 2)
+        .collect();
+    assert!(ends.iter().all(|&e| e == ends[0]), "{ends:?}");
+    for &r in &rows {
+        let text = g.text_of_row(r);
+        assert_eq!(str_width(&text), 80, "{text:?}");
+        assert!(text.ends_with(['│', '┤']), "{text:?}");
+    }
+    // Path line with a wide name does not overflow either.
+    press(&mut app, &[key(KeyCode::End)]);
+    let g = draw(&mut app, 80, 24);
+    assert_eq!(str_width(&g.text_of_row(1)), 80);
+}
+
+#[test]
+fn file_dates_use_the_given_utc_offset() {
+    let (_t, mut app) = sample();
+    app.set_page_rows(page_rows_for(&app, 80, 24));
+    let c = RenderCtx {
+        utc_offset_secs: 3600,
+        ..ctx()
+    };
+    let g = render_with(&app, 80, 24, &c);
+    let a = find_row(&g, "a.txt").unwrap();
+    assert!(
+        g.text_of_row(a).contains("2026-01-02 04:04"),
+        "{}",
+        g.text_of_row(a)
+    );
+}
+
+#[test]
+fn highlight_is_inverted_normal_text() {
+    let p = default_palette();
+    assert_eq!(p.highlight.fg, p.normal.bg);
+    assert_eq!(p.highlight.bg, p.normal.fg);
+}

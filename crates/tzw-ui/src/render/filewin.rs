@@ -1,0 +1,238 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+//! Small file window (1.2.1) and expanded file windows (1.2.2): one file
+//! per row with the tag diamond (2.10), name, size, date and time, plus the
+//! directory in the Branch, Showall and Global windows.
+
+use std::time::SystemTime;
+
+use tzw_core::filter::{Date, Filter};
+use tzw_core::tree::DirId;
+use tzw_core::view::{collect_files, FileRef, SortKey, WindowKind};
+
+use super::Renderer;
+use crate::grid::{display_name, keep_start, Style};
+
+/// Width of the size column: bytes up to 9,999,999,999, larger sizes in
+/// K/M/G/T units (see [`size_text`]).
+const SIZE_W: usize = 13;
+/// `YYYY-MM-DD HH:MM`.
+const DATE_W: usize = 16;
+
+impl Renderer<'_> {
+    /// Files of the current directory under the directory window; no
+    /// highlight (the highlight stays in the directory window).
+    pub(super) fn small_file_window(&mut self) {
+        let top = self.lay.sep + 1;
+        let h = self.lay.bottom - top;
+        let files = self.app.visible_files();
+        if files.is_empty() {
+            self.no_files_message(top, WindowKind::Normal);
+            return;
+        }
+        for (i, &f) in files.iter().take(h).enumerate() {
+            self.file_row(top + i, f, false, false);
+        }
+    }
+
+    /// Expanded file window over the whole left area.
+    pub(super) fn file_window(&mut self, kind: WindowKind) {
+        let top = self.lay.top;
+        let h = self.lay.body_h();
+        let files = self.app.visible_files();
+        let row = self.app.cursor().row;
+        let show_dir = kind != WindowKind::Normal;
+        let scroll = self.scroll_for(files.len(), row, h);
+        if files.is_empty() {
+            self.no_files_message(top, kind);
+        }
+        for (i, &f) in files.iter().enumerate().skip(scroll).take(h) {
+            self.file_row(top + i - scroll, f, show_dir, i == row);
+        }
+        let spw = self.sort_label(show_dir);
+        self.border_label(2, &spw);
+        let tree = self.app.tree();
+        let tagged = files
+            .iter()
+            .filter(|r| tree.files(r.dir).get(r.idx).is_some_and(|e| e.tagged))
+            .count();
+        let pos = if files.is_empty() { 0 } else { row + 1 };
+        let ord = if tagged > 0 {
+            format!("{tagged} {pos}/{}", files.len())
+        } else {
+            format!("{pos}/{}", files.len())
+        };
+        self.border_label(self.lay.bottom, &ord);
+    }
+
+    /// "No files" or "No files match the filter" (1.2.1), for the files
+    /// a window of `kind` would list without filter and Tags-Only.
+    fn no_files_message(&mut self, r: usize, kind: WindowKind) {
+        let tree = self.app.tree();
+        let pane = self.app.pane();
+        let any = !collect_files(tree, kind, pane.dir, &Filter::all(), false, pane.sort).is_empty();
+        let msg = if any {
+            "No files match the filter"
+        } else {
+            "No files"
+        };
+        let w = self.lay.left_w - 2;
+        self.g.put_str(r, 3, w, msg, self.pal.title);
+    }
+
+    /// One file line at row `r`: blank, tag diamond, name, size, date and
+    /// time, optionally the directory relative to the root.
+    fn file_row(&mut self, r: usize, f: FileRef, show_dir: bool, highlighted: bool) {
+        let tree = self.app.tree();
+        let Some(e) = tree.files(f.dir).get(f.idx) else {
+            return; // stale reference after a relog, until the next refresh
+        };
+        let x = 1;
+        let w = self.lay.left_w;
+        let style = if highlighted {
+            self.pal.highlight
+        } else {
+            self.normal()
+        };
+        self.g.fill(r, x, w, ' ', style);
+        if e.tagged {
+            let tag = Style {
+                bg: style.bg,
+                ..self.pal.tag
+            };
+            self.g.put(r, x + 1, '◆', tag);
+        }
+        // name | ' ' size | ' ' date | ' ' [dir ' ']
+        let tail = 1 + SIZE_W + 1 + DATE_W + 1;
+        let text_w = w - 2 - tail;
+        let (name_w, dir_w) = if show_dir {
+            let n = (text_w * 3 / 5).max(1);
+            (n, text_w - n - 1)
+        } else {
+            (text_w, 0)
+        };
+        let name = display_name(&e.name);
+        let nx = x + 2;
+        self.g
+            .put_str(r, nx, name_w, &keep_start(&name, name_w), style);
+        let mut cx = nx + name_w;
+        if show_dir {
+            let rel = rel_dir(self, f.dir);
+            self.g
+                .put_str(r, cx + 1, dir_w, &keep_start(&rel, dir_w), style);
+            cx += 1 + dir_w;
+        }
+        let size = size_text(e.size, SIZE_W);
+        let sx = cx + 1 + SIZE_W - size.len();
+        self.g.put_str(r, sx, SIZE_W, &size, style);
+        let date = format_time(e.mtime, self.ctx.utc_offset_secs);
+        self.g.put_str(r, cx + 2 + SIZE_W, DATE_W, &date, style);
+    }
+
+    /// The `SpW` indicator (1.0): sort letter (lower case ascending, upper
+    /// case descending), `p` in path mode, `W` for written timestamps.
+    pub(super) fn sort_label(&self, path_mode: bool) -> String {
+        let sort = self.app.pane().sort;
+        let c = match sort.key {
+            SortKey::Name => 'n',
+            SortKey::Extension => 'e',
+            SortKey::Size => 's',
+            SortKey::Date => 'd',
+            SortKey::Attr => 'a',
+            SortKey::Dir => 'p',
+        };
+        let c = if sort.ascending {
+            c
+        } else {
+            c.to_ascii_uppercase()
+        };
+        format!("{c}{}W", if path_mode { 'p' } else { '-' })
+    }
+}
+
+/// Directory of a file relative to the tree root (`.` for the root).
+fn rel_dir(r: &Renderer<'_>, d: DirId) -> String {
+    let tree = r.app.tree();
+    let root = tree.path(tree.root());
+    let p = tree.path(d);
+    match p.strip_prefix(&root) {
+        Ok(rel) if !rel.as_os_str().is_empty() => display_name(rel.as_os_str()),
+        _ => ".".into(),
+    }
+}
+
+/// `1234567` as `1,234,567`.
+pub(super) fn group_digits(n: u64) -> String {
+    let s = n.to_string();
+    let mut out = String::with_capacity(s.len() + s.len() / 3);
+    for (i, c) in s.chars().enumerate() {
+        if i > 0 && (s.len() - i).is_multiple_of(3) {
+            out.push(',');
+        }
+        out.push(c);
+    }
+    out
+}
+
+/// Size in bytes with digit grouping if it fits `w` columns, otherwise in
+/// the smallest binary unit that fits (`12,345 G`).
+pub(super) fn size_text(n: u64, w: usize) -> String {
+    let s = group_digits(n);
+    if s.len() <= w {
+        return s;
+    }
+    let mut v = n;
+    for unit in ["K", "M", "G", "T", "P", "E"] {
+        v /= 1024;
+        let s = format!("{} {unit}", group_digits(v));
+        if s.len() <= w {
+            return s;
+        }
+    }
+    s
+}
+
+/// `YYYY-MM-DD HH:MM` of `t` shifted by `offset` seconds.
+fn format_time(t: SystemTime, offset: i64) -> String {
+    let secs = match t.duration_since(SystemTime::UNIX_EPOCH) {
+        Ok(d) => i64::try_from(d.as_secs()).unwrap_or(i64::MAX / 2),
+        Err(e) => -i64::try_from(e.duration().as_secs()).unwrap_or(i64::MAX / 2),
+    };
+    let secs = secs.saturating_add(offset);
+    let day = Date::from_days(secs.div_euclid(86_400));
+    let sod = secs.rem_euclid(86_400);
+    format!(
+        "{:04}-{:02}-{:02} {:02}:{:02}",
+        day.y,
+        day.m,
+        day.d,
+        sod / 3600,
+        sod % 3600 / 60
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::Duration;
+
+    #[test]
+    fn digits_are_grouped() {
+        assert_eq!(group_digits(0), "0");
+        assert_eq!(group_digits(999), "999");
+        assert_eq!(group_digits(1000), "1,000");
+        assert_eq!(group_digits(1_234_567), "1,234,567");
+        assert_eq!(size_text(9_999_999_999, 13), "9,999,999,999");
+        assert_eq!(size_text(10_000_000_000, 13), "9,765,625 K");
+        assert_eq!(size_text(u64::MAX, 13), "16,777,215 T");
+    }
+
+    #[test]
+    fn times_are_formatted() {
+        let t = SystemTime::UNIX_EPOCH + Duration::from_secs(1_767_323_045);
+        assert_eq!(format_time(t, 0), "2026-01-02 03:04");
+        assert_eq!(format_time(t, -4 * 3600), "2026-01-01 23:04");
+        let before = SystemTime::UNIX_EPOCH - Duration::from_secs(60);
+        assert_eq!(format_time(before, 0), "1969-12-31 23:59");
+    }
+}

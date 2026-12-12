@@ -11,3 +11,6 @@ gtk = ["dep:gtk4"]
 [dependencies]
 tzw-core = { path = "../tzw-core" }
 gtk4 = { version = "0.9", optional = true }
+
+[dev-dependencies]
+tempfile = "3"
