@@ -25,10 +25,12 @@
 //!   not done yet (still to come, or failed/skipped earlier): the file that
 //!   would replace it becomes a conflict.
 //! - Move with replacement uses `rename`; without replacement it uses
-//!   `link` + `unlink`, which never replaces a target that appeared in the
-//!   meantime. Across filesystems (`EXDEV`) or without hard link support it
-//!   copies and deletes the source only after the copy fully succeeded and
-//!   the copied size matches the source.
+//!   `renameat2(RENAME_NOREPLACE)` (atomic, keeps inode and owner), only
+//!   where that is unsupported `link` + `unlink`; both never replace a
+//!   target that appeared in the meantime. Across filesystems (`EXDEV`) or
+//!   without hard link support it copies (`O_EXCL`) and deletes the source
+//!   only after the copy fully succeeded and the copied size matches the
+//!   source.
 //! - Only regular files and symlinks are copied; FIFOs, devices and sockets
 //!   are refused before anything is opened (a same-filesystem Move of them
 //!   is allowed).
@@ -49,6 +51,7 @@ use std::os::unix::fs::MetadataExt;
 use std::path::{Component, Path, PathBuf};
 use std::time::SystemTime;
 
+use crate::fsutil::noreplace_unsupported;
 use crate::tree::{CancelToken, DirId, FileEntry, Tree};
 use crate::view::FileRef;
 
@@ -203,6 +206,9 @@ pub struct OpEnv {
     /// Creates a hard link (`std::fs::hard_link`). Used by Move without
     /// replacement because it never replaces an existing target.
     pub hard_link: fn(&Path, &Path) -> io::Result<()>,
+    /// Renames without ever replacing the target (`renameat2` with
+    /// `RENAME_NOREPLACE`): fails with `AlreadyExists` if it exists.
+    pub rename_noreplace: fn(&Path, &Path) -> io::Result<()>,
 }
 
 fn real_hard_link(from: &Path, to: &Path) -> io::Result<()> {
@@ -223,6 +229,7 @@ impl Default for OpEnv {
             rename: real_rename,
             copy_file: real_copy,
             hard_link: real_hard_link,
+            rename_noreplace: crate::fsutil::rename_noreplace,
         }
     }
 }
@@ -601,17 +608,30 @@ fn transfer(
             Err(e) => return Outcome::Failed(e, None),
         }
     } else if kind == OpKind::Move {
-        // Without replacement: link + unlink, because link never replaces
-        // a target that appeared after the existence check (rename would).
+        // Without replacement: renameat2(RENAME_NOREPLACE) is atomic and
+        // keeps inode, owner and xattrs. Only where it is unsupported
+        // (EINVAL/ENOSYS): link + unlink, which also never replaces a
+        // target that appeared after the existence check. Where hard
+        // links are refused too (vfat, FUSE, protected_hardlinks): copy
+        // with O_EXCL and delete below.
+        let mut via_link = false;
         loop {
-            match (env.hard_link)(src, &target) {
-                Ok(()) => {
+            let res = if via_link {
+                match (env.hard_link)(src, &target) {
                     // Both names refer to the same inode; nothing can be lost.
-                    return match fs::remove_file(src) {
-                        Ok(()) => Outcome::Done(Some(target)),
-                        Err(e) => Outcome::Failed(e, Some(target)),
-                    };
+                    Ok(()) => {
+                        return match fs::remove_file(src) {
+                            Ok(()) => Outcome::Done(Some(target)),
+                            Err(e) => Outcome::Failed(e, Some(target)),
+                        }
+                    }
+                    Err(e) => Err(e),
                 }
+            } else {
+                (env.rename_noreplace)(src, &target)
+            };
+            match res {
+                Ok(()) => return Outcome::Done(Some(target)),
                 Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {
                     if conflict != Conflict::Rename {
                         return Outcome::Conflict(target);
@@ -621,9 +641,9 @@ fn transfer(
                         Err(e) => return Outcome::Failed(e, None),
                     }
                 }
-                // Other filesystem, or no hard links (vfat, exfat, some
-                // FUSE): race-free copy (O_EXCL) and delete below.
-                Err(e) if link_unsupported(&e) => break,
+                Err(e) if !via_link && noreplace_unsupported(&e) => via_link = true,
+                Err(e) if e.kind() == io::ErrorKind::CrossesDevices => break,
+                Err(e) if via_link && link_unsupported(&e) => break,
                 Err(e) => return Outcome::Failed(e, None),
             }
         }
@@ -700,7 +720,7 @@ fn free_seq_name(dir: &Path, name: &OsStr) -> io::Result<PathBuf> {
 /// file in the same directory that is renamed over `target` on success;
 /// otherwise `target` is created exclusively. On failure every file this
 /// function created is removed again.
-fn copy_one(
+pub(crate) fn copy_one(
     env: &OpEnv,
     src: &Path,
     meta: &Metadata,

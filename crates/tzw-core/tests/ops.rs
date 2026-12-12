@@ -396,6 +396,7 @@ fn move_across_filesystems_falls_back_to_copy_and_delete() {
     let env = OpEnv {
         rename: exdev_rename,
         hard_link: exdev_rename,
+        rename_noreplace: exdev_rename,
         ..OpEnv::default()
     };
     let r = run_with(&mut tree, &p, &CancelToken::default(), &mut |_| {}, &env);
@@ -416,6 +417,7 @@ fn move_across_filesystems_keeps_the_source_when_the_copy_fails() {
     let env = OpEnv {
         rename: exdev_rename,
         hard_link: exdev_rename,
+        rename_noreplace: exdev_rename,
         copy_file: failing_copy,
     };
     let r = run_with(&mut tree, &p, &CancelToken::default(), &mut |_| {}, &env);
@@ -436,6 +438,7 @@ fn move_across_filesystems_keeps_the_source_on_a_short_copy() {
     let env = OpEnv {
         rename: exdev_rename,
         hard_link: exdev_rename,
+        rename_noreplace: exdev_rename,
         copy_file: short_copy,
     };
     let r = run_with(&mut tree, &p, &CancelToken::default(), &mut |_| {}, &env);
@@ -874,6 +877,10 @@ fn no_rename(_: &Path, _: &Path) -> io::Result<()> {
     ))
 }
 
+fn einval_rename(_: &Path, _: &Path) -> io::Result<()> {
+    Err(io::Error::from_raw_os_error(22)) // EINVAL: no RENAME_NOREPLACE here
+}
+
 fn unsupported_link(_: &Path, _: &Path) -> io::Result<()> {
     Err(io::Error::from_raw_os_error(95)) // EOPNOTSUPP
 }
@@ -923,6 +930,7 @@ fn move_falls_back_to_copy_when_hard_links_are_unsupported() {
         let env = OpEnv {
             rename: no_rename,
             hard_link: link,
+            rename_noreplace: einval_rename,
             ..OpEnv::default()
         };
         let p = plan(OpKind::Move, items, &f.dst, Conflict::Ask);
@@ -943,6 +951,7 @@ fn a_target_appearing_during_a_move_is_never_replaced() {
     let env = OpEnv {
         rename: no_rename,
         hard_link: racing_link,
+        rename_noreplace: einval_rename,
         ..OpEnv::default()
     };
     let p = plan(OpKind::Move, items, &f.dst, Conflict::Skip);
@@ -966,6 +975,7 @@ fn a_target_appearing_during_a_rename_move_takes_the_next_number() {
     let env = OpEnv {
         rename: no_rename,
         hard_link: racing_link,
+        rename_noreplace: einval_rename,
         ..OpEnv::default()
     };
     let p = plan(OpKind::Move, items, &f.dst, Conflict::Rename);
@@ -1026,6 +1036,7 @@ fn special_files_are_not_moved_across_filesystems() {
     let env = OpEnv {
         rename: exdev_rename,
         hard_link: exdev_rename,
+        rename_noreplace: exdev_rename,
         ..OpEnv::default()
     };
     let (_, r) = run_bounded(tree, p, env);
@@ -1131,4 +1142,100 @@ fn progress_is_sent_for_skipped_and_failed_files_too() {
             (3, 3, f.src.join("c.txt")),
         ]
     );
+}
+
+// --- renameat2 (RENAME_NOREPLACE) in Move -----------------------------------
+
+fn real_noreplace_after_intruder(from: &Path, to: &Path) -> io::Result<()> {
+    // Another process creates the target after the existence check.
+    fs::write(to, b"intruder")?;
+    (OpEnv::default().rename_noreplace)(from, to)
+}
+
+fn count_calls_link(from: &Path, to: &Path) -> io::Result<()> {
+    LINK_CALLS.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+    fs::hard_link(from, to)
+}
+
+static LINK_CALLS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+#[test]
+fn move_uses_atomic_noreplace_even_when_hard_links_are_refused() {
+    // protected_hardlinks: link() gives EPERM for files of other users.
+    let f = fixture();
+    write(&f.src.join("a.txt"), b"payload");
+    let mut tree = logged(&f.src);
+    let items = tag(&mut tree, &[("", "a.txt")]);
+    let env = OpEnv {
+        rename: no_rename,
+        hard_link: eperm_link,
+        ..OpEnv::default()
+    };
+    let p = plan(OpKind::Move, items, &f.dst, Conflict::Ask);
+    let r = run_with(&mut tree, &p, &CancelToken::default(), &mut |_| {}, &env);
+    assert_eq!((r.done, r.failed.len()), (1, 0));
+    assert_eq!(fs::read(f.dst.join("a.txt")).unwrap(), b"payload");
+    assert!(!f.src.join("a.txt").exists());
+}
+
+#[test]
+fn move_falls_back_to_hard_link_when_noreplace_is_unsupported() {
+    let f = fixture();
+    write(&f.src.join("a.txt"), b"payload");
+    let mut tree = logged(&f.src);
+    let items = tag(&mut tree, &[("", "a.txt")]);
+    LINK_CALLS.store(0, std::sync::atomic::Ordering::SeqCst);
+    let env = OpEnv {
+        rename: no_rename,
+        hard_link: count_calls_link,
+        rename_noreplace: einval_rename,
+        ..OpEnv::default()
+    };
+    let p = plan(OpKind::Move, items, &f.dst, Conflict::Ask);
+    let r = run_with(&mut tree, &p, &CancelToken::default(), &mut |_| {}, &env);
+    assert_eq!((r.done, r.failed.len()), (1, 0));
+    assert_eq!(LINK_CALLS.load(std::sync::atomic::Ordering::SeqCst), 1);
+    assert_eq!(fs::read(f.dst.join("a.txt")).unwrap(), b"payload");
+    assert!(!f.src.join("a.txt").exists());
+}
+
+#[test]
+fn move_copies_when_neither_noreplace_nor_hard_link_work() {
+    let f = fixture();
+    write(&f.src.join("a.txt"), b"payload");
+    let mut tree = logged(&f.src);
+    let items = tag(&mut tree, &[("", "a.txt")]);
+    let env = OpEnv {
+        rename: no_rename,
+        hard_link: eperm_link,
+        rename_noreplace: einval_rename,
+        ..OpEnv::default()
+    };
+    let p = plan(OpKind::Move, items, &f.dst, Conflict::Ask);
+    let r = run_with(&mut tree, &p, &CancelToken::default(), &mut |_| {}, &env);
+    assert_eq!((r.done, r.failed.len()), (1, 0));
+    assert_eq!(fs::read(f.dst.join("a.txt")).unwrap(), b"payload");
+    assert!(!f.src.join("a.txt").exists());
+}
+
+#[test]
+fn a_target_appearing_before_the_atomic_rename_is_never_replaced() {
+    let f = fixture();
+    write(&f.src.join("a.txt"), b"payload");
+    let mut tree = logged(&f.src);
+    let items = tag(&mut tree, &[("", "a.txt")]);
+    let env = OpEnv {
+        rename: no_rename,
+        rename_noreplace: real_noreplace_after_intruder,
+        ..OpEnv::default()
+    };
+    let p = plan(OpKind::Move, items, &f.dst, Conflict::Skip);
+    let r = run_with(&mut tree, &p, &CancelToken::default(), &mut |_| {}, &env);
+    assert_eq!(r.done, 0);
+    assert_eq!(
+        r.conflicts,
+        vec![(f.src.join("a.txt"), f.dst.join("a.txt"))]
+    );
+    assert_eq!(fs::read(f.dst.join("a.txt")).unwrap(), b"intruder");
+    assert_eq!(fs::read(f.src.join("a.txt")).unwrap(), b"payload");
 }

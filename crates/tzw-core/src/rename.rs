@@ -57,7 +57,8 @@ use std::io;
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use std::path::PathBuf;
 
-use crate::ops::{link_unsupported, OpReport};
+use crate::fsutil::noreplace_unsupported;
+use crate::ops::{copy_one, link_unsupported, OpEnv, OpReport};
 use crate::tree::{CancelToken, DirId, Tree};
 use crate::view::FileRef;
 
@@ -541,34 +542,54 @@ enum Attempt {
     Failed(io::Error),
 }
 
-fn attempt(job: &Job, pending: &HashSet<PathBuf>) -> Attempt {
+fn attempt(job: &Job, pending: &HashSet<PathBuf>, env: &OpEnv) -> Attempt {
     match fs::symlink_metadata(&job.target) {
         Ok(_) if pending.contains(&job.target) => return Attempt::Wait,
         Ok(_) => return Attempt::Conflict,
         Err(e) if e.kind() == io::ErrorKind::NotFound => {}
         Err(e) => return Attempt::Failed(e),
     }
-    // link + unlink never replaces a target that appeared meanwhile
-    // (rename would); both names refer to the same inode in between.
-    match fs::hard_link(&job.src, &job.target) {
+    // renameat2(RENAME_NOREPLACE): atomic, never replaces a target that
+    // appeared after the check above, keeps inode and owner.
+    match (env.rename_noreplace)(&job.src, &job.target) {
+        Ok(()) => return Attempt::Done,
+        Err(e) if e.kind() == io::ErrorKind::AlreadyExists => return Attempt::Conflict,
+        Err(e) if noreplace_unsupported(&e) => {}
+        Err(e) => return Attempt::Failed(e),
+    }
+    // Filesystem or kernel without RENAME_NOREPLACE: link + unlink is
+    // just as safe (link never replaces).
+    match (env.hard_link)(&job.src, &job.target) {
         Ok(()) => match fs::remove_file(&job.src) {
             Ok(()) => Attempt::Done,
             Err(e) => {
-                let _ = fs::remove_file(&job.target);
+                // If the source is gone, the new name is the only link:
+                // keep it.
+                if e.kind() != io::ErrorKind::NotFound {
+                    let _ = fs::remove_file(&job.target);
+                }
                 Attempt::Failed(e)
             }
         },
         Err(e) if e.kind() == io::ErrorKind::AlreadyExists => Attempt::Conflict,
-        // No hard links here (vfat, some FUSE, directories): plain rename
-        // after a final existence check. A file created in the few
-        // microseconds in between could be replaced; there is no
-        // race-free alternative on such filesystems.
+        // No hard links either (vfat, FUSE, protected_hardlinks): the
+        // race-free exclusive copy of ops (O_EXCL), then delete the source.
         Err(e) if link_unsupported(&e) => {
-            if fs::symlink_metadata(&job.target).is_ok() {
-                return Attempt::Conflict;
-            }
-            match fs::rename(&job.src, &job.target) {
-                Ok(()) => Attempt::Done,
+            let meta = match fs::symlink_metadata(&job.src) {
+                Ok(m) => m,
+                Err(e) => return Attempt::Failed(e),
+            };
+            match copy_one(env, &job.src, &meta, &job.target, false) {
+                Ok(()) => match fs::remove_file(&job.src) {
+                    Ok(()) => Attempt::Done,
+                    Err(e) => {
+                        if e.kind() != io::ErrorKind::NotFound {
+                            let _ = fs::remove_file(&job.target);
+                        }
+                        Attempt::Failed(e)
+                    }
+                },
+                Err(e) if e.kind() == io::ErrorKind::AlreadyExists => Attempt::Conflict,
                 Err(e) => Attempt::Failed(e),
             }
         }
@@ -612,6 +633,18 @@ pub fn rename_tagged(
     items: &[FileRef],
     f: impl Fn(&OsStr) -> OsString,
     cancel: &CancelToken,
+) -> OpReport {
+    rename_tagged_with(tree, items, f, cancel, &OpEnv::default())
+}
+
+/// [`rename_tagged`] with replaceable filesystem primitives (only
+/// `rename_noreplace`, `hard_link` and `copy_file` are used).
+pub fn rename_tagged_with(
+    tree: &mut Tree,
+    items: &[FileRef],
+    f: impl Fn(&OsStr) -> OsString,
+    cancel: &CancelToken,
+    env: &OpEnv,
 ) -> OpReport {
     let mut report = OpReport::default();
     let mut seen = HashSet::new();
@@ -670,7 +703,7 @@ pub fn rename_tagged(
                         .push((job.src.clone(), io::Error::new(e.kind(), e.to_string())));
                     changed = true;
                 }
-                Action::Rename => match attempt(&job, &pending) {
+                Action::Rename => match attempt(&job, &pending, env) {
                     Attempt::Wait => waiting.push(job),
                     Attempt::Done => {
                         report.done += 1;

@@ -5,8 +5,10 @@ use std::fs;
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use std::path::Path;
 
+use tzw_core::ops::OpEnv;
 use tzw_core::rename::{
-    apply_mask, change_case, find_replace, find_replace_ops, rename_tagged, CaseMode,
+    apply_mask, change_case, find_replace, find_replace_ops, rename_tagged, rename_tagged_with,
+    CaseMode,
 };
 use tzw_core::tree::{log_dir, CancelToken, LogOptions, Tree};
 use tzw_core::view::FileRef;
@@ -463,4 +465,123 @@ fn mask_through_rename_tagged() {
     );
     assert_eq!(rep.done, 1);
     assert!(t.path().join("1BC.2EF").exists());
+}
+
+// --- atomic no-replace (renameat2) ------------------------------------------
+
+fn eperm(_: &Path, _: &Path) -> std::io::Result<()> {
+    Err(std::io::Error::from_raw_os_error(1))
+}
+
+fn einval(_: &Path, _: &Path) -> std::io::Result<()> {
+    Err(std::io::Error::from_raw_os_error(22))
+}
+
+fn intruder_then_real(from: &Path, to: &Path) -> std::io::Result<()> {
+    fs::write(to, b"intruder")?;
+    (OpEnv::default().rename_noreplace)(from, to)
+}
+
+fn run_env(
+    files: &[(&str, &str)],
+    env: OpEnv,
+) -> (tempfile::TempDir, Tree, tzw_core::ops::OpReport) {
+    let (t, mut tree) = setup(files);
+    let items: Vec<FileRef> = files.iter().map(|(n, _)| fref(&tree, n)).collect();
+    let rep = rename_tagged_with(&mut tree, &items, upper, &CancelToken::default(), &env);
+    (t, tree, rep)
+}
+
+#[test]
+fn rename_is_atomic_when_hard_links_are_refused() {
+    // protected_hardlinks: link() gives EPERM for files of other users.
+    use std::os::unix::fs::MetadataExt;
+    let t = tempfile::tempdir().unwrap();
+    fs::write(t.path().join("a"), "A").unwrap();
+    let ino = fs::metadata(t.path().join("a")).unwrap().ino();
+    let mut tree = logged(t.path());
+    let items = [fref(&tree, "a")];
+    let env = OpEnv {
+        hard_link: eperm,
+        copy_file: |_, _| Err(std::io::Error::other("copy must not be used")),
+        ..OpEnv::default()
+    };
+    let rep = rename_tagged_with(&mut tree, &items, upper, &CancelToken::default(), &env);
+    assert_eq!((rep.done, rep.failed.len()), (1, 0));
+    assert_eq!(fs::metadata(t.path().join("A")).unwrap().ino(), ino);
+}
+
+#[test]
+fn rename_falls_back_to_hard_link_when_noreplace_is_unsupported() {
+    let env = OpEnv {
+        rename_noreplace: einval,
+        ..OpEnv::default()
+    };
+    let (t, _, rep) = run_env(&[("a", "A")], env);
+    assert_eq!((rep.done, rep.failed.len()), (1, 0));
+    assert_eq!(fs::read_to_string(t.path().join("A")).unwrap(), "A");
+    assert!(!t.path().join("a").exists());
+}
+
+#[test]
+fn rename_without_noreplace_and_links_uses_the_exclusive_copy() {
+    let env = OpEnv {
+        rename_noreplace: einval,
+        hard_link: eperm,
+        ..OpEnv::default()
+    };
+    let (t, tree, rep) = run_env(&[("a", "A")], env);
+    assert_eq!((rep.done, rep.failed.len()), (1, 0));
+    assert_eq!(fs::read_to_string(t.path().join("A")).unwrap(), "A");
+    assert!(!t.path().join("a").exists());
+    assert_eq!(names(&tree), ["A"]);
+}
+
+#[test]
+fn exclusive_copy_fallback_never_replaces_an_intruder() {
+    fn link_and_intrude(_: &Path, to: &Path) -> std::io::Result<()> {
+        fs::write(to, b"intruder")?;
+        Err(std::io::Error::from_raw_os_error(1))
+    }
+    let env = OpEnv {
+        rename_noreplace: einval,
+        hard_link: link_and_intrude,
+        ..OpEnv::default()
+    };
+    let (t, _, rep) = run_env(&[("a", "A")], env);
+    assert_eq!((rep.done, rep.conflicts.len()), (0, 1));
+    assert_eq!(fs::read(t.path().join("A")).unwrap(), b"intruder");
+    assert_eq!(fs::read_to_string(t.path().join("a")).unwrap(), "A");
+}
+
+#[test]
+fn a_target_appearing_before_the_atomic_rename_is_never_replaced() {
+    let env = OpEnv {
+        rename_noreplace: intruder_then_real,
+        ..OpEnv::default()
+    };
+    let (t, tree, rep) = run_env(&[("a", "A")], env);
+    assert_eq!((rep.done, rep.conflicts.len()), (0, 1));
+    assert_eq!(rep.conflicts[0].1, t.path().join("A"));
+    assert_eq!(fs::read(t.path().join("A")).unwrap(), b"intruder");
+    assert_eq!(fs::read_to_string(t.path().join("a")).unwrap(), "A");
+    assert_eq!(names(&tree), ["a"]);
+}
+
+#[test]
+fn failed_unlink_after_link_keeps_the_only_link() {
+    // The source vanishes between link and unlink: the new name is then
+    // the only link and must not be removed by the cleanup.
+    fn link_then_steal(from: &Path, to: &Path) -> std::io::Result<()> {
+        fs::hard_link(from, to)?;
+        fs::remove_file(from)
+    }
+    let env = OpEnv {
+        rename_noreplace: einval,
+        hard_link: link_then_steal,
+        ..OpEnv::default()
+    };
+    let (t, _, rep) = run_env(&[("a", "A")], env);
+    assert_eq!(rep.failed.len(), 1);
+    assert_eq!(fs::read_to_string(t.path().join("A")).unwrap(), "A");
 }
