@@ -54,6 +54,13 @@
 //! An operation requested while a log runs is refused with a message, and
 //! logs cannot be requested while an operation runs (the App refuses the
 //! keys).
+//!
+//! # Viewer
+//!
+//! [`Effect::OpenViewer`] opens the App's viewer ([`App::open_viewer`]);
+//! [`Session::poll`] also continues its pending work (a long search, the
+//! line index). A log may run while the viewer is open; the viewer cannot
+//! be opened during a file operation (see `tzw_core::app` viewer docs).
 
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{channel, Receiver, TryRecvError};
@@ -323,8 +330,14 @@ impl Session {
         true
     }
 
-    /// Processes worker messages; returns true if the display changed.
+    /// Processes worker messages and continues pending viewer work (a
+    /// search, the line index); returns true if the display changed.
     pub fn poll(&mut self) -> bool {
+        let viewer = self.app.viewer_tick();
+        self.poll_jobs() || viewer
+    }
+
+    fn poll_jobs(&mut self) -> bool {
         if self.op.is_some() {
             return self.poll_op();
         }
@@ -462,7 +475,9 @@ impl Session {
     }
 
     /// Handles a key. Returns only the effects the front end has to carry
-    /// out: [`Effect::Redraw`], [`Effect::Beep`] and [`Effect::Quit`].
+    /// out: [`Effect::Redraw`], [`Effect::Beep`], [`Effect::Clipboard`]
+    /// and [`Effect::Quit`]. [`Effect::OpenViewer`] is carried out here
+    /// ([`App::open_viewer`]).
     pub fn handle_key(&mut self, k: Key) -> Vec<Effect> {
         let plain_esc = k.code == KeyCode::Esc && !k.mods.ctrl && !k.mods.alt && !k.mods.shift;
         if let Some(op) = &self.op {
@@ -490,9 +505,10 @@ impl Session {
                     self.start_log(d);
                     push_once(&mut out, Effect::Redraw);
                 }
-                Effect::OpenViewer(_) => {
-                    self.app.set_message("Viewer not available yet");
-                    push_once(&mut out, Effect::Redraw);
+                Effect::OpenViewer(path) => {
+                    for fx in self.app.open_viewer(&path) {
+                        push_once(&mut out, fx);
+                    }
                 }
                 Effect::StartOp(req) => {
                     self.start_op(req);
@@ -515,7 +531,8 @@ impl Session {
                 other => push_once(&mut out, other),
             }
         }
-        // The key cleared the App's message; keep showing the progress.
+        // The key cleared the App's message; keep showing the progress
+        // (the viewer screen shows only its own messages).
         if self.app.message().is_none() {
             if let Some(job) = &self.job {
                 self.app.set_message(job.status());

@@ -212,13 +212,93 @@ fn quit_cancels_a_running_job() {
 }
 
 #[test]
-fn viewer_is_not_available_yet() {
+fn v_opens_the_viewer_and_esc_leaves_it() {
     let tmp = tempfile::tempdir().unwrap();
-    fs::write(tmp.path().join("a.txt"), "x").unwrap();
+    fs::write(tmp.path().join("a.txt"), "first line\nsecond\n").unwrap();
     let mut s = Session::new(App::new(logged(tmp.path())));
     s.handle_key(Key::plain(KeyCode::Enter));
     assert_eq!(s.handle_key(Key::char('v')), vec![Effect::Redraw]);
-    assert!(message(&s).contains("not available yet"), "{}", message(&s));
+    assert_eq!(s.app().window(), &Window::Viewer);
+    assert!(s.app().message().is_none());
+    s.handle_key(Key::plain(KeyCode::Esc));
+    assert!(matches!(s.app().window(), Window::File(_)));
+}
+
+#[test]
+fn viewer_open_failure_is_reported() {
+    let tmp = tempfile::tempdir().unwrap();
+    let p = tmp.path().join("gone.txt");
+    fs::write(&p, "x").unwrap();
+    let mut s = Session::new(App::new(logged(tmp.path())));
+    s.handle_key(Key::plain(KeyCode::Enter));
+    fs::remove_file(&p).unwrap();
+    let fx = s.handle_key(Key::char('v'));
+    assert!(fx.contains(&Effect::Beep));
+    assert!(
+        message(&s).starts_with("Cannot view gone.txt"),
+        "{}",
+        message(&s)
+    );
+    assert!(matches!(s.app().window(), Window::File(_)));
+}
+
+#[test]
+fn viewer_clipboard_effect_reaches_the_front_end() {
+    let tmp = tempfile::tempdir().unwrap();
+    fs::write(tmp.path().join("a.txt"), "first line\nsecond\n").unwrap();
+    let mut s = Session::new(App::new(logged(tmp.path())));
+    s.handle_key(Key::plain(KeyCode::Enter));
+    s.handle_key(Key::char('v'));
+    s.handle_key(Key::char('l'));
+    let fx = s.handle_key(Key::plain(KeyCode::F(4)));
+    assert!(
+        fx.contains(&Effect::Clipboard("first line\n".into())),
+        "{fx:?}"
+    );
+}
+
+#[test]
+fn poll_continues_a_long_viewer_search() {
+    let tmp = tempfile::tempdir().unwrap();
+    let p = tmp.path().join("big.bin");
+    let f = fs::File::create(&p).unwrap();
+    let len = 40 * tzw_core::viewer::SEARCH_CHUNK as u64;
+    f.set_len(len).unwrap();
+    drop(f);
+    let mut s = Session::new(App::new(logged(tmp.path())));
+    s.handle_key(Key::plain(KeyCode::Enter));
+    s.handle_key(Key::char('v'));
+    s.handle_key(Key::char('f'));
+    s.handle_key(Key::char('z'));
+    s.handle_key(Key::plain(KeyCode::Enter));
+    assert!(s.app().viewer().unwrap().is_pending());
+    wait_for(&mut s, |s| !s.app().viewer().unwrap().is_pending());
+    assert_eq!(s.app().viewer().unwrap().message(), Some("Not found: z"));
+}
+
+#[test]
+fn a_log_finishing_while_the_viewer_is_open_keeps_the_viewer() {
+    let tmp = tempfile::tempdir().unwrap();
+    fs::write(tmp.path().join("a.txt"), "x").unwrap();
+    let mut s = Session::new(App::new(logged(tmp.path())));
+    let root = s.app().tree().root();
+    let started = Arc::new(AtomicBool::new(false));
+    s.start_job_with(root, true, blocking_logger(1, started.clone()));
+    s.handle_key(Key::plain(KeyCode::Enter));
+    s.handle_key(Key::char('v'));
+    assert_eq!(s.app().window(), &Window::Viewer);
+    // Keys go to the viewer while the log runs.
+    s.handle_key(Key::char('h'));
+    assert_eq!(
+        s.app().viewer().unwrap().mode(),
+        tzw_core::viewer::Mode::Hex
+    );
+    assert!(s.busy());
+    s.request_close();
+    wait_idle(&mut s);
+    assert_eq!(s.app().window(), &Window::Viewer);
+    s.handle_key(Key::plain(KeyCode::Esc));
+    assert!(matches!(s.app().window(), Window::File(_)));
 }
 
 #[test]

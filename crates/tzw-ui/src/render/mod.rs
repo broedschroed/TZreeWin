@@ -26,6 +26,9 @@
 //! App caches until the tree, window, directory or filter changes. Nothing
 //! is sorted or collected here.
 //!
+//! While the viewer is open, its own screen (`viewer.rs`, manual 3.8.2)
+//! replaces everything; it has its own, smaller minimum size.
+//!
 //! While a file operation runs the App is busy and holds only a
 //! placeholder tree ([`App::is_busy`]); then a busy screen with the
 //! progress text (and the quit confirmation, if open) replaces the windows,
@@ -42,6 +45,9 @@ mod dirwin;
 mod filewin;
 mod menu;
 mod panels;
+mod viewer;
+
+pub use viewer::{viewer_text_size, VIEW_MIN_COLS, VIEW_MIN_ROWS};
 
 use tzw_core::app::App;
 use tzw_core::keys::Window;
@@ -76,6 +82,10 @@ pub fn render(app: &App, cols: usize, rows: usize) -> Grid {
 pub fn render_with(app: &App, cols: usize, rows: usize, ctx: &RenderCtx) -> Grid {
     let pal = default_palette();
     let mut g = Grid::new(cols, rows, pal.normal);
+    if let (Some(v), false) = (app.viewer(), app.is_busy()) {
+        viewer::draw(&mut g, &pal, v);
+        return g;
+    }
     if cols < MIN_COLS || rows < MIN_ROWS {
         too_small(&mut g, &pal);
         return g;
@@ -98,22 +108,38 @@ pub fn render_with(app: &App, cols: usize, rows: usize, ctx: &RenderCtx) -> Grid
     g
 }
 
+/// Tells the App the screen size: the visible rows of the active list
+/// ([`page_rows_for`]) and the viewer's text area. The GUI calls it before
+/// every [`render_with`].
+pub fn sync_size(app: &mut App, cols: usize, rows: usize) {
+    let page = page_rows_for(app, cols, rows);
+    app.set_page_rows(page);
+    if let Some(v) = app.viewer_mut() {
+        let (w, h) = viewer_text_size(cols, rows);
+        v.set_size(w, h);
+    }
+}
+
 /// Visible rows of the active list (directory window or file window) at
-/// this size; the GUI passes it to [`App::set_page_rows`].
+/// this size; the GUI passes it to [`App::set_page_rows`]. While the
+/// viewer is open, the list underneath counts.
 pub fn page_rows_for(app: &App, cols: usize, rows: usize) -> usize {
     if cols < MIN_COLS || rows < MIN_ROWS {
         return 1;
     }
     let lay = Layout::new(cols, rows);
-    match app.window() {
+    match app.pane().window {
         Window::File(_) => lay.body_h(),
         _ => lay.dir_h,
     }
 }
 
-/// Full path of the highlighted directory or file (path line, window
-/// title).
+/// Full path of the highlighted directory or file, or of the viewed file
+/// (path line, window title).
 pub fn current_path(app: &App) -> String {
+    if let Some(v) = app.viewer() {
+        return display_name(v.path().as_os_str());
+    }
     let tree = app.tree();
     if app.is_busy() {
         // Only the root of the placeholder tree is valid.

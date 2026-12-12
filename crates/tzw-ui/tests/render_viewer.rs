@@ -1,0 +1,248 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+//! The viewer screen (manual 3.8.2): path line, frame, text and hex rows,
+//! position marker, menus and status, prompts, Line mode, search hits,
+//! narrow sizes, empty files and wide characters.
+
+use std::fs;
+use std::path::{Path, PathBuf};
+
+use tzw_core::app::App;
+use tzw_core::keys::{Key, KeyCode, Mods};
+use tzw_core::tree::{log_dir, CancelToken, LogOptions, Tree};
+use tzw_ui::grid::{default_palette, Grid, WIDE_CONTINUATION};
+use tzw_ui::render::{render, sync_size, viewer_text_size};
+
+fn logged_app(root: &Path) -> App {
+    let mut tree = Tree::new(root.to_path_buf());
+    let r = tree.root();
+    log_dir(
+        &mut tree,
+        r,
+        true,
+        &LogOptions::default(),
+        &CancelToken::default(),
+        &mut |_| {},
+    )
+    .unwrap();
+    App::new(tree)
+}
+
+/// The viewer open on a file with `data`.
+fn viewing(data: &[u8]) -> (tempfile::TempDir, App, PathBuf) {
+    let t = tempfile::tempdir().unwrap();
+    let p = t.path().join("view.txt");
+    fs::write(&p, data).unwrap();
+    let mut app = logged_app(t.path());
+    app.open_viewer(&p);
+    assert!(app.viewer().is_some());
+    (t, app, p)
+}
+
+fn draw(app: &mut App, cols: usize, rows: usize) -> Grid {
+    sync_size(app, cols, rows);
+    render(app, cols, rows)
+}
+
+fn press(app: &mut App, keys: &[Key]) {
+    for k in keys {
+        app.handle_key(*k);
+    }
+}
+
+fn row(g: &Grid, r: usize) -> String {
+    g.text_of_row(r)
+}
+
+#[test]
+fn text_mode_screen_layout() {
+    let (_t, mut app, p) = viewing(b"hello\tworld\r\nsecond line\n");
+    let g = draw(&mut app, 80, 24);
+    assert!(row(&g, 0).starts_with(&p.display().to_string()));
+    assert!(row(&g, 1).starts_with("┌───"));
+    assert!(row(&g, 1).ends_with("──┐"));
+    let r2 = row(&g, 2);
+    assert!(r2.starts_with("│hello   world "), "{r2}");
+    assert!(r2.ends_with(" │"));
+    assert!(row(&g, 3).starts_with("│second line "));
+    assert_eq!(row(&g, 4).trim_matches(|c| c == '│' || c == ' '), "");
+    // The whole (short) file is on the page: the marker spans the border.
+    assert_eq!(row(&g, 21), format!("└{}┘", "═".repeat(78)));
+    let menu1 = row(&g, 22);
+    assert!(
+        menu1.starts_with("VIEW      Alpha  Backward  Dump  Find  Hex"),
+        "{menu1}"
+    );
+    assert!(menu1.ends_with("00000000/00000019 100%"), "{menu1}");
+    let menu2 = row(&g, 23);
+    assert!(menu2.starts_with("COMMANDS  Esc  / \\ search"), "{menu2}");
+    assert!(menu2.ends_with("ALPHA  UTF-8  Tab 8"), "{menu2}");
+}
+
+#[test]
+fn hex_mode_rows() {
+    let (_t, mut app, _) = viewing(b"hello\tworld\r\nsecond line\n");
+    app.handle_key(Key::char('h'));
+    let g = draw(&mut app, 80, 24);
+    assert_eq!(
+        row(&g, 2),
+        "│00000000  68 65 6C 6C 6F 09 77 6F  72 6C 64 0D 0A 73 65 63  hello○world♪◙sec  │"
+    );
+    assert!(row(&g, 3).starts_with("│00000010  6F 6E 64 20 6C 69 6E 65  0A"));
+    assert!(row(&g, 23).ends_with("HEX  UTF-8"));
+}
+
+#[test]
+fn position_marker_shows_the_visible_part() {
+    let data: String = (0..1000).map(|i| format!("{i:04}\n")).collect();
+    let (_t, mut app, _) = viewing(data.as_bytes());
+    let g = draw(&mut app, 80, 24);
+    let bottom = row(&g, 21);
+    assert!(bottom.starts_with("└═"));
+    assert!(bottom.contains('─'));
+    assert!(row(&g, 22).ends_with("   1%"), "{}", row(&g, 22));
+    app.handle_key(Key::plain(KeyCode::End));
+    let g = draw(&mut app, 80, 24);
+    assert!(row(&g, 21).ends_with("═┘"));
+    assert!(row(&g, 22).ends_with("100%"));
+}
+
+#[test]
+fn line_mode_highlights_the_line_and_shows_its_number() {
+    let (_t, mut app, _) = viewing(b"one\ntwo\nthree\n");
+    press(&mut app, &[Key::char('l'), Key::plain(KeyCode::Down)]);
+    let g = draw(&mut app, 80, 24);
+    let pal = default_palette();
+    assert!(row(&g, 1).contains("┤Line 2├"), "{}", row(&g, 1));
+    assert_eq!(g.cell(3, 1).bg, pal.highlight.bg);
+    assert_eq!(g.cell(3, 40).bg, pal.highlight.bg);
+    assert_eq!(g.cell(2, 1).bg, pal.normal.bg);
+}
+
+#[test]
+fn search_hits_are_highlighted_and_the_arrow_shows_the_direction() {
+    let (_t, mut app, _) = viewing(b"a foo b foo\n");
+    app.handle_key(Key::char('f'));
+    for c in "foo".chars() {
+        app.handle_key(Key::char(c));
+    }
+    // The prompt with its options.
+    let g = draw(&mut app, 80, 24);
+    assert!(row(&g, 22).starts_with("Search ↓ (text, any case, each hit): foo"));
+    assert!(g.cursor.is_some());
+    app.handle_key(Key::plain(KeyCode::Enter));
+    let g = draw(&mut app, 80, 24);
+    let pal = default_palette();
+    assert_eq!(g.cell(2, 3).bg, pal.highlight.bg, "current hit");
+    assert_eq!(g.cell(2, 9).fg, pal.tag.fg, "other hit");
+    assert_eq!(g.cell(2, 1).bg, pal.normal.bg);
+    assert!(row(&g, 23).starts_with("COMMANDS  Esc ↓"));
+}
+
+#[test]
+fn ruler_and_horizontal_scroll() {
+    let (_t, mut app, _) = viewing(format!("{}\n", "abcdefghij".repeat(12)).as_bytes());
+    app.handle_key(Key::char('r'));
+    let g = draw(&mut app, 80, 24);
+    assert!(
+        row(&g, 1).starts_with("┌····+····1····+····2"),
+        "{}",
+        row(&g, 1)
+    );
+    app.handle_key(Key::plain(KeyCode::Right));
+    let g = draw(&mut app, 80, 24);
+    assert!(row(&g, 2).starts_with("│cdefghij"));
+    assert!(row(&g, 1).starts_with("┌··+····1"));
+}
+
+#[test]
+fn wide_characters_occupy_two_cells_and_scroll_cleanly() {
+    let (_t, mut app, _) = viewing("日本語abc\n".as_bytes());
+    let g = draw(&mut app, 20, 8);
+    assert!(row(&g, 2).starts_with("│日本語abc "));
+    assert_eq!(g.cell(2, 1).ch, '日');
+    assert_eq!(g.cell(2, 2).ch, WIDE_CONTINUATION);
+    // 18 columns are wider than the 9-column line: no horizontal scroll.
+    app.handle_key(Key::plain(KeyCode::Right));
+    assert_eq!(app.viewer().unwrap().left(), 0);
+}
+
+#[test]
+fn wide_characters_cut_by_the_left_edge() {
+    let (_t, mut app, _) = viewing(format!("日本語{}\n", "x".repeat(30)).as_bytes());
+    sync_size(&mut app, 20, 8);
+    let ctrl = Mods {
+        ctrl: true,
+        ..Mods::default()
+    };
+    app.handle_key(Key::plain(KeyCode::Right));
+    let g = render(&app, 20, 8);
+    assert!(row(&g, 2).starts_with("│本語xxx"), "{}", row(&g, 2));
+    app.handle_key(Key::plain(KeyCode::Left));
+    app.handle_key(Key::new(KeyCode::Right, ctrl));
+    let g = render(&app, 20, 8);
+    // 20 columns: the line is 36 wide, at most 18 columns are hidden.
+    assert_eq!(app.viewer().unwrap().left(), 18);
+    assert!(
+        row(&g, 2).starts_with("│xxxxxxxxxxxxxxxxxx│"),
+        "{}",
+        row(&g, 2)
+    );
+    // An odd offset cuts a wide character: its visible half is blank.
+    app.handle_key(Key::new(KeyCode::Home, ctrl));
+    app.viewer_mut().unwrap().set_size(18, 3);
+    app.viewer_mut().unwrap().hscroll(1);
+    let g = render(&app, 20, 8);
+    assert!(row(&g, 2).starts_with("│ 本語xxx"), "{}", row(&g, 2));
+}
+
+#[test]
+fn empty_file_renders_an_empty_frame() {
+    let (_t, mut app, _) = viewing(b"");
+    let g = draw(&mut app, 80, 24);
+    assert_eq!(row(&g, 2), format!("│{}│", " ".repeat(78)));
+    assert_eq!(row(&g, 21), format!("└{}┘", "─".repeat(78)));
+    assert!(row(&g, 22).ends_with("00000000/00000000 100%"));
+    app.handle_key(Key::char('h'));
+    let g = draw(&mut app, 80, 24);
+    assert_eq!(row(&g, 2), format!("│{}│", " ".repeat(78)));
+}
+
+#[test]
+fn narrow_screens_clip_rows_and_menus() {
+    let (_t, mut app, _) = viewing(b"hello world, a line longer than the window\n");
+    app.handle_key(Key::char('h'));
+    let g = draw(&mut app, 30, 8);
+    assert_eq!(row(&g, 2), "│00000000  68 65 6C 6C 6F 20 │");
+    assert_eq!(viewer_text_size(30, 8), (28, 3));
+    for r in 0..8 {
+        assert_eq!(row(&g, r).chars().count(), 30);
+    }
+    // Too small: a message, no panic.
+    let g = draw(&mut app, 19, 8);
+    assert!(row(&g, 4).starts_with("Viewer needs 20x6"));
+}
+
+#[test]
+fn every_size_renders_without_panicking() {
+    let mut data = "日本語 wide\ttab\r\n".repeat(50).into_bytes();
+    data.extend_from_slice(&[0xff, 0xfe, 0, 1, 2]);
+    let (_t, mut app, _) = viewing(&data);
+    for mode in ['a', 'h', 'd', 'j', 'w'] {
+        app.handle_key(Key::char(mode));
+        app.handle_key(Key::plain(KeyCode::End));
+        for cols in 1..=100 {
+            for rows in [1, 2, 5, 6, 7, 24, 30] {
+                let g = draw(&mut app, cols, rows);
+                assert_eq!((g.cols, g.rows), (cols, rows));
+            }
+        }
+        app.handle_key(Key::plain(KeyCode::Home));
+    }
+}
+
+#[test]
+fn window_title_shows_the_viewed_file() {
+    let (_t, app, p) = viewing(b"x");
+    assert!(tzw_ui::paint::window_title(&app).ends_with(&p.display().to_string()));
+}

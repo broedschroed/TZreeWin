@@ -10,7 +10,8 @@
 //! registered. Input methods are not used (dead keys are ignored).
 //!
 //! Timers on the main loop: every 50 ms [`Session::poll`] picks up log and
-//! file operation progress and results (and closes the window when a quit
+//! file operation progress and results, continues pending viewer work
+//! (and closes the window when a quit
 //! confirmed during an operation can happen); every second the clock, UTC offset and free disk
 //! space for the [`RenderCtx`] are refreshed.
 
@@ -30,7 +31,7 @@ pub use keymap::{translate, translate_key};
 pub use term::TermView;
 
 use crate::paint::window_title;
-use crate::render::{page_rows_for, render_with, RenderCtx};
+use crate::render::{render_with, sync_size, RenderCtx};
 use crate::session::Session;
 
 /// Default font (Pango description).
@@ -90,8 +91,7 @@ fn build_window(gapp: &gtk4::Application, app: App, cfg: RunConfig) {
         let ctx = ctx.clone();
         view.set_source(Box::new(move |cols, rows| {
             let mut s = session.borrow_mut();
-            let page = page_rows_for(s.app(), cols, rows);
-            s.app_mut().set_page_rows(page);
+            sync_size(s.app_mut(), cols, rows);
             render_with(s.app(), cols, rows, &ctx.borrow())
         }));
     }
@@ -122,6 +122,7 @@ fn build_window(gapp: &gtk4::Application, app: App, cfg: RunConfig) {
             for fx in effects {
                 match fx {
                     Effect::Beep => beep(&view, &last_beep),
+                    Effect::Clipboard(text) => view.clipboard().set_text(&text),
                     Effect::Quit => {
                         window.close();
                         return glib::Propagation::Stop;

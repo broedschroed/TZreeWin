@@ -14,10 +14,10 @@ use tzw_core::input::InputLine;
 use tzw_core::keys::Window;
 
 use super::Renderer;
-use crate::grid::{char_width, str_width};
+use crate::grid::{char_width, str_width, Grid, Palette};
 
 /// Menu item: highlighted key, then the rest of the text.
-type Item = (&'static str, &'static str);
+pub(super) type Item = (&'static str, &'static str);
 
 const DIR_MENU: [&[Item]; 2] = [
     &[
@@ -149,36 +149,66 @@ impl Renderer<'_> {
 
     fn menu_line(&mut self, r: usize, title: &str, items: &[Item]) {
         let cols = self.lay.cols;
-        self.g.put_str(r, 0, TITLE_W, title, self.pal.title);
-        let mut c = TITLE_W;
-        for (key, rest) in items {
-            let w = str_width(key) + str_width(rest);
-            if c + w > cols {
-                break;
-            }
-            c += self.g.put_str(r, c, cols - c, key, self.pal.menu_key);
-            c += self.g.put_str(r, c, cols - c, rest, self.normal());
-            c += 2;
-        }
+        draw_menu_line(self.g, &self.pal, r, cols, title, items);
     }
 
     /// `label text` with the cursor; the text scrolls horizontally so the
     /// cursor stays visible.
     fn input_line(&mut self, r: usize, label: &str, line: &InputLine) {
         let cols = self.lay.cols;
-        let lw = self.g.put_str(r, 0, cols, label, self.pal.title) + 1;
-        let avail = cols.saturating_sub(lw + 1);
-        let chars: Vec<char> = line.text.chars().collect();
-        let cursor = line.cursor.min(chars.len());
-        // First visible character: the cursor column must be < avail.
-        let mut start = 0;
-        let mut before: usize = chars[..cursor].iter().map(|&c| char_width(c)).sum();
-        while before >= avail && start < cursor {
-            before -= char_width(chars[start]);
-            start += 1;
+        draw_input_line(self.g, &self.pal, r, cols, label, line);
+    }
+}
+
+/// A menu line: the title, then the items (highlighted key, rest) as far
+/// as they fit into `cols` columns. Returns the columns used.
+pub(super) fn draw_menu_line(
+    g: &mut Grid,
+    pal: &Palette,
+    r: usize,
+    cols: usize,
+    title: &str,
+    items: &[Item],
+) -> usize {
+    let title_w = TITLE_W.min(cols);
+    g.put_str(r, 0, title_w, title, pal.title);
+    let mut c = title_w;
+    for (key, rest) in items {
+        let w = str_width(key) + str_width(rest);
+        if c + w > cols {
+            break;
         }
-        let visible: String = chars[start..].iter().collect();
-        self.g.put_str(r, lw, avail, &visible, self.normal());
-        self.g.cursor = Some((r, lw + before));
+        c += g.put_str(r, c, cols - c, key, pal.menu_key);
+        c += g.put_str(r, c, cols - c, rest, pal.normal);
+        c += 2;
+    }
+    c
+}
+
+/// `label text` with the cursor in the first `cols` columns of row `r`;
+/// the text scrolls horizontally so the cursor stays visible.
+pub(super) fn draw_input_line(
+    g: &mut Grid,
+    pal: &Palette,
+    r: usize,
+    cols: usize,
+    label: &str,
+    line: &InputLine,
+) {
+    let lw = g.put_str(r, 0, cols, label, pal.title) + 1;
+    let avail = cols.saturating_sub(lw + 1);
+    let chars: Vec<char> = line.text.chars().collect();
+    let cursor = line.cursor.min(chars.len());
+    // First visible character: the cursor column must be < avail.
+    let mut start = 0;
+    let mut before: usize = chars[..cursor].iter().map(|&c| char_width(c)).sum();
+    while before >= avail && start < cursor {
+        before -= char_width(chars[start]);
+        start += 1;
+    }
+    let visible: String = chars[start..].iter().collect();
+    g.put_str(r, lw, avail, &visible, pal.normal);
+    if lw + before < cols {
+        g.cursor = Some((r, lw + before));
     }
 }

@@ -1,0 +1,242 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+//! The internal viewer screen (manual 3.8.2):
+//!
+//! ```text
+//! row 0        full path of the viewed file
+//! row 1        ┌── top border (ruler; ┤Line n├ in Line mode) ──┐
+//! rows 2..     │ text rows                                      │
+//! rows-3       └── bottom border, ═══ marks the visible part ───┘
+//! rows-2       VIEW menu (or prompt / message)        position  %
+//! rows-1       COMMANDS (Esc ↓ when a search is active)   ALPHA ...
+//! ```
+//!
+//! The rows come from [`Viewer::rows`]; this module only places them
+//! (horizontal scroll, wide characters) and styles search hits and the
+//! Line mode highlight.
+
+use tzw_core::viewer::{Hit, Mode, Viewer};
+
+use super::menu::{draw_input_line, draw_menu_line, Item};
+use crate::grid::{char_width, keep_end, str_width, Grid, Palette};
+
+/// Smallest viewer screen; smaller sizes show only a message.
+pub const VIEW_MIN_COLS: usize = 20;
+pub const VIEW_MIN_ROWS: usize = 6;
+
+const VIEW_MENU: &[Item] = &[
+    ("A", "lpha"),
+    ("B", "ackward"),
+    ("D", "ump"),
+    ("F", "ind"),
+    ("H", "ex"),
+    ("J", "unk"),
+    ("L", "ine"),
+    ("M", "ask"),
+    ("O", "ffset"),
+    ("Q", "uit"),
+    ("R", "uler"),
+    ("W", "rap"),
+];
+
+/// Text area (columns, rows) of the viewer at this screen size.
+pub fn viewer_text_size(cols: usize, rows: usize) -> (usize, usize) {
+    (cols.saturating_sub(2).max(1), rows.saturating_sub(5).max(1))
+}
+
+pub(super) fn draw(g: &mut Grid, pal: &Palette, v: &Viewer) {
+    let (cols, rows) = (g.cols, g.rows);
+    if cols < VIEW_MIN_COLS || rows < VIEW_MIN_ROWS {
+        if rows > 0 {
+            let msg = format!("Viewer needs {VIEW_MIN_COLS}x{VIEW_MIN_ROWS}");
+            g.put_str(rows / 2, 0, cols, &msg, pal.error);
+        }
+        return;
+    }
+    let (w, h) = viewer_text_size(cols, rows);
+    let path = crate::grid::display_name(v.path().as_os_str());
+    g.put_str(0, 0, cols, &keep_end(&path, cols), pal.title);
+
+    let view_rows = v.rows(w, h);
+    let page_end = match view_rows.last() {
+        Some(_) if view_rows.len() == h => v.page_end(),
+        _ => v.len(),
+    };
+    frame(g, pal, v, h, page_end);
+
+    let left = if matches!(v.mode(), Mode::Alpha | Mode::Hex) {
+        v.left()
+    } else {
+        0
+    };
+    let hit_style = pal.highlight;
+    let other_style = pal.tag;
+    for (i, row) in view_rows.iter().enumerate() {
+        let r = 2 + i;
+        let cursor = v.line_mode() && i == v.cursor_row();
+        let base = if cursor { pal.highlight } else { pal.normal };
+        if cursor {
+            g.fill(r, 1, w, ' ', base);
+        }
+        let mut col = 0; // display column within the row
+        for cell in &row.cells {
+            let cw = char_width(cell.ch);
+            if cw == 0 {
+                continue;
+            }
+            let style = match cell.hit {
+                Hit::Current if cursor => pal.error,
+                Hit::Current => hit_style,
+                Hit::Other => other_style,
+                Hit::None => base,
+            };
+            let start = col;
+            col += cw;
+            if col <= left {
+                continue;
+            }
+            if start < left {
+                // A wide character cut by the left edge.
+                g.put(r, 1, ' ', style);
+                continue;
+            }
+            let x = start - left;
+            if x >= w {
+                break;
+            }
+            let mut buf = [0u8; 4];
+            g.put_str(r, 1 + x, w - x, cell.ch.encode_utf8(&mut buf), style);
+        }
+    }
+    menus(g, pal, v, page_end);
+}
+
+/// Borders, ruler, Line number label, position marker.
+fn frame(g: &mut Grid, pal: &Palette, v: &Viewer, h: usize, page_end: usize) {
+    let cols = g.cols;
+    let b = pal.border;
+    let bottom = 2 + h;
+    g.put(1, 0, '┌', b);
+    g.fill(1, 1, cols - 2, '─', b);
+    g.put(1, cols - 1, '┐', b);
+    for r in 2..bottom {
+        g.put(r, 0, '│', b);
+        g.put(r, cols - 1, '│', b);
+    }
+    g.put(bottom, 0, '└', b);
+    g.fill(bottom, 1, cols - 2, '─', b);
+    g.put(bottom, cols - 1, '┘', b);
+
+    if v.ruler() {
+        let left = v.left();
+        for i in 0..cols - 2 {
+            let a = left + i + 1;
+            let c = if a.is_multiple_of(10) {
+                char::from_digit(((a / 10) % 10) as u32, 10).unwrap_or('|')
+            } else if a.is_multiple_of(5) {
+                '+'
+            } else {
+                '·'
+            };
+            g.put(1, 1 + i, c, pal.title);
+        }
+    }
+    if v.line_mode() {
+        let n = v
+            .line_number_at(v.cursor_offset())
+            .map_or_else(|| "?".to_string(), |n| n.to_string());
+        let label = format!("Line {n}");
+        let lw = str_width(&label);
+        if lw + 4 <= cols {
+            let start = cols - 3 - lw;
+            g.put(1, start - 1, '┤', b);
+            g.put_str(1, start, lw, &label, pal.title);
+            g.put(1, start + lw, '├', b);
+        }
+    }
+    // Double line: where the page is in the file and how much it shows.
+    let len = v.len();
+    let iw = cols - 2;
+    if len > 0 {
+        let c0 = (v.top() as u128 * iw as u128 / len as u128) as usize;
+        let c1 = ((page_end as u128 * iw as u128).div_ceil(len as u128) as usize)
+            .max(c0 + 1)
+            .min(iw);
+        for c in c0.min(iw - 1)..c1 {
+            g.put(bottom, 1 + c, '═', b);
+        }
+    }
+}
+
+fn menus(g: &mut Grid, pal: &Palette, v: &Viewer, page_end: usize) {
+    let (cols, rows) = (g.cols, g.rows);
+    let (r1, r2) = (rows - 2, rows - 1);
+
+    // Right side of the first menu line: position.
+    let len = v.len();
+    let pct = if len == 0 {
+        100
+    } else {
+        (page_end as u128 * 100 / len as u128) as usize
+    };
+    let digits = v.offset_digits();
+    let pos = format!("{:0digits$X}/{:0digits$X} {pct:>3}%", v.top(), len);
+    // Right side of the second line: mode, character set, mask, tabs.
+    let mut status = format!("{}  UTF-8", v.mode().name());
+    if v.mode().is_text() {
+        status.push_str(&format!("  Tab {}", v.tab_width()));
+    }
+    if v.mask() {
+        status.push_str("  MASK");
+    }
+
+    if let (Some(label), Some(p)) = (v.prompt_label(), v.prompt()) {
+        draw_input_line(g, pal, r1, cols, &label, &p.line);
+        let hint = v.prompt_hint().unwrap_or("");
+        g.put_str(r2, 0, cols, hint, pal.normal);
+        return;
+    }
+
+    let pos_w = str_width(&pos);
+    let room1 = if pos_w + 12 <= cols {
+        g.put_str(r1, cols - pos_w, pos_w, &pos, pal.normal);
+        cols - pos_w - 1
+    } else {
+        cols
+    };
+    let msg = v
+        .pending_status()
+        .map(|s| format!("{s} - Esc stops"))
+        .or_else(|| v.message().map(str::to_string));
+    match msg {
+        Some(m) => {
+            g.put_str(r1, 0, room1, &m, pal.error);
+        }
+        None => {
+            draw_menu_line(g, pal, r1, room1, "VIEW", VIEW_MENU);
+        }
+    }
+
+    let st_w = str_width(&status);
+    let room2 = if st_w + 12 <= cols {
+        g.put_str(r2, cols - st_w, st_w, &status, pal.title);
+        cols - st_w - 1
+    } else {
+        cols
+    };
+    let st = v.search_state();
+    let esc: &'static str = match (&st.spec, st.forward) {
+        (Some(_), true) => " ↓",
+        (Some(_), false) => " ↑",
+        (None, _) => "",
+    };
+    let items: [Item; 6] = [
+        ("Esc", esc),
+        ("/ \\", " search"),
+        ("+ - Space", " next"),
+        ("^0-9", " mark"),
+        ("Alt-0-9", " goto"),
+        ("F3", " reload"),
+    ];
+    draw_menu_line(g, pal, r2, room2, "COMMANDS", &items);
+}
