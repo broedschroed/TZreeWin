@@ -101,6 +101,8 @@ fn cvt(r: libc::c_int) -> io::Result<libc::c_int> {
 
 fn openat_dir(dir: RawFd, name: &OsStr) -> io::Result<OwnedFd> {
     let c = cstr(name)?;
+    // SAFETY: path arguments are live NUL-terminated CStrings, the
+    // descriptors stay open for the call, out-pointers point to locals.
     let fd = cvt(unsafe {
         libc::openat(
             dir,
@@ -121,11 +123,15 @@ fn openat_dir(dir: RawFd, name: &OsStr) -> io::Result<OwnedFd> {
             e
         }
     })?;
+    // SAFETY: `fd` was just returned by a successful open call and
+    // nothing else owns it.
     Ok(unsafe { OwnedFd::from_raw_fd(fd) })
 }
 
 fn mkdirat(dir: RawFd, name: &OsStr, mode: libc::mode_t) -> io::Result<bool> {
     let c = cstr(name)?;
+    // SAFETY: path arguments are live NUL-terminated CStrings, the
+    // descriptors stay open for the call, out-pointers point to locals.
     match cvt(unsafe { libc::mkdirat(dir, c.as_ptr(), mode) }) {
         Ok(_) => Ok(true),
         Err(e) if e.raw_os_error() == Some(libc::EEXIST) => Ok(false),
@@ -135,7 +141,10 @@ fn mkdirat(dir: RawFd, name: &OsStr, mode: libc::mode_t) -> io::Result<bool> {
 
 fn lstatat(dir: RawFd, name: &OsStr) -> io::Result<Option<libc::stat>> {
     let c = cstr(name)?;
+    // SAFETY: a plain C struct of integers; all-zero bytes are a valid value.
     let mut st: libc::stat = unsafe { std::mem::zeroed() };
+    // SAFETY: path arguments are live NUL-terminated CStrings, the
+    // descriptors stay open for the call, out-pointers point to locals.
     match cvt(unsafe { libc::fstatat(dir, c.as_ptr(), &mut st, libc::AT_SYMLINK_NOFOLLOW) }) {
         Ok(_) => Ok(Some(st)),
         Err(e) if e.raw_os_error() == Some(libc::ENOENT) => Ok(None),
@@ -145,6 +154,8 @@ fn lstatat(dir: RawFd, name: &OsStr) -> io::Result<Option<libc::stat>> {
 
 fn unlinkat(dir: RawFd, name: &OsStr) {
     if let Ok(c) = cstr(name) {
+        // SAFETY: path arguments are live NUL-terminated CStrings, the
+        // descriptors stay open for the call, out-pointers point to locals.
         unsafe {
             libc::unlinkat(dir, c.as_ptr(), 0);
         }
@@ -157,6 +168,8 @@ fn unlinkat(dir: RawFd, name: &OsStr) {
 fn renameat_noreplace(dir: RawFd, from: &OsStr, to: &OsStr) -> io::Result<()> {
     let f = cstr(from)?;
     let t = cstr(to)?;
+    // SAFETY: path arguments are live NUL-terminated CStrings, the
+    // descriptors stay open for the call, out-pointers point to locals.
     let r = unsafe {
         libc::syscall(
             libc::SYS_renameat2,
@@ -173,7 +186,11 @@ fn renameat_noreplace(dir: RawFd, from: &OsStr, to: &OsStr) -> io::Result<()> {
     let e = io::Error::last_os_error();
     match e.raw_os_error() {
         Some(libc::EINVAL) | Some(libc::ENOSYS) | Some(libc::EOPNOTSUPP) => {
+            // SAFETY: path arguments are live NUL-terminated CStrings, the
+            // descriptors stay open for the call, out-pointers point to locals.
             cvt(unsafe { libc::linkat(dir, f.as_ptr(), dir, t.as_ptr(), 0) })?;
+            // SAFETY: path arguments are live NUL-terminated CStrings, the
+            // descriptors stay open for the call, out-pointers point to locals.
             unsafe {
                 libc::unlinkat(dir, f.as_ptr(), 0);
             }
@@ -186,6 +203,8 @@ fn renameat_noreplace(dir: RawFd, from: &OsStr, to: &OsStr) -> io::Result<()> {
 fn renameat_replace(dir: RawFd, from: &OsStr, to: &OsStr) -> io::Result<()> {
     let f = cstr(from)?;
     let t = cstr(to)?;
+    // SAFETY: path arguments are live NUL-terminated CStrings, the
+    // descriptors stay open for the call, out-pointers point to locals.
     cvt(unsafe { libc::renameat(dir, f.as_ptr(), dir, t.as_ptr()) }).map(|_| ())
 }
 
@@ -193,6 +212,8 @@ fn renameat_replace(dir: RawFd, from: &OsStr, to: &OsStr) -> io::Result<()> {
 pub(crate) fn rename_noreplace(from: &Path, to: &Path) -> io::Result<()> {
     let f = cstr(from.as_os_str())?;
     let t = cstr(to.as_os_str())?;
+    // SAFETY: path arguments are live NUL-terminated CStrings, the
+    // descriptors stay open for the call, out-pointers point to locals.
     let r = unsafe {
         libc::syscall(
             libc::SYS_renameat2,
@@ -242,6 +263,8 @@ fn timespec(t: SystemTime) -> libc::timespec {
 
 fn set_times(fd: RawFd, mtime: SystemTime) {
     let ts = [timespec(mtime), timespec(mtime)];
+    // SAFETY: path arguments are live NUL-terminated CStrings, the
+    // descriptors stay open for the call, out-pointers point to locals.
     unsafe {
         libc::futimens(fd, ts.as_ptr());
     }
@@ -264,7 +287,10 @@ fn is_dir(st: &libc::stat) -> bool {
 /// `(available to an unprivileged user, total)` bytes of the file system
 /// of `fd`.
 fn free_space(fd: RawFd) -> Option<Space> {
+    // SAFETY: a plain C struct of integers; all-zero bytes are a valid value.
     let mut s: libc::statvfs = unsafe { std::mem::zeroed() };
+    // SAFETY: path arguments are live NUL-terminated CStrings, the
+    // descriptors stay open for the call, out-pointers point to locals.
     if unsafe { libc::fstatvfs(fd, &mut s) } != 0 {
         return None;
     }
@@ -291,6 +317,8 @@ fn is_fatal(e: &io::Error) -> bool {
 /// no blocking on special files).
 fn openat_file(dir: RawFd, name: &OsStr) -> io::Result<File> {
     let c = cstr(name)?;
+    // SAFETY: path arguments are live NUL-terminated CStrings, the
+    // descriptors stay open for the call, out-pointers point to locals.
     let fd = cvt(unsafe {
         libc::openat(
             dir,
@@ -298,6 +326,8 @@ fn openat_file(dir: RawFd, name: &OsStr) -> io::Result<File> {
             libc::O_RDONLY | libc::O_NOFOLLOW | libc::O_NONBLOCK | libc::O_CLOEXEC,
         )
     })?;
+    // SAFETY: `fd` was just returned by a successful open call and
+    // nothing else owns it.
     let f = unsafe { File::from_raw_fd(fd) };
     if !f.metadata()?.is_file() {
         return Err(io::Error::other("not a regular file"));
@@ -350,6 +380,8 @@ impl Sink {
     pub(crate) fn open(dest: &Path, opts: &ExtractOptions) -> io::Result<Sink> {
         let c = cstr(dest.as_os_str())?;
         // The destination itself is the user's choice and may be a link.
+        // SAFETY: path arguments are live NUL-terminated CStrings, the
+        // descriptors stay open for the call, out-pointers point to locals.
         let fd = cvt(unsafe {
             libc::open(
                 c.as_ptr(),
@@ -357,6 +389,8 @@ impl Sink {
             )
         })
         .map_err(|e| io::Error::new(e.kind(), format!("{}: {e}", dest.display())))?;
+        // SAFETY: `fd` was just returned by a successful open call and
+        // nothing else owns it.
         let root = unsafe { OwnedFd::from_raw_fd(fd) };
         let (limit, space) = match opts.max_bytes {
             Some(max) => (max, None),
@@ -710,6 +744,8 @@ fn create_temp_at(dir: RawFd, mode: u32) -> io::Result<(OsString, File)> {
     for n in 0..10_000u32 {
         let name = OsString::from(format!(".tzw-{pid}-{n}.part"));
         let c = cstr(&name)?;
+        // SAFETY: path arguments are live NUL-terminated CStrings, the
+        // descriptors stay open for the call, out-pointers point to locals.
         let r = unsafe {
             libc::openat(
                 dir,
@@ -719,6 +755,8 @@ fn create_temp_at(dir: RawFd, mode: u32) -> io::Result<(OsString, File)> {
             )
         };
         if r >= 0 {
+            // SAFETY: `fd` was just returned by a successful open call and
+            // nothing else owns it.
             return Ok((name, unsafe { File::from_raw_fd(r) }));
         }
         let e = io::Error::last_os_error();
@@ -736,12 +774,16 @@ pub(crate) fn create_temp_beside(out: &Path) -> io::Result<(PathBuf, File)> {
         _ => Path::new("."),
     };
     let c = cstr(parent.as_os_str())?;
+    // SAFETY: path arguments are live NUL-terminated CStrings, the
+    // descriptors stay open for the call, out-pointers point to locals.
     let fd = cvt(unsafe {
         libc::open(
             c.as_ptr(),
             libc::O_RDONLY | libc::O_DIRECTORY | libc::O_CLOEXEC,
         )
     })?;
+    // SAFETY: `fd` was just returned by a successful open call and
+    // nothing else owns it.
     let dir = unsafe { OwnedFd::from_raw_fd(fd) };
     let (name, file) = create_temp_at(dir.as_raw_fd(), 0o666)?;
     Ok((parent.join(name), file))
