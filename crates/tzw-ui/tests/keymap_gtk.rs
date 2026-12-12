@@ -49,6 +49,28 @@ fn function_keys_f1_to_f12() {
     }
 }
 
+/// Split Screen keys (manual 1.8): F8, Tab, Ctrl-Tab, Shift-Tab and
+/// Ctrl-Shift-Tab reach the App's key table.
+#[test]
+fn split_screen_keys() {
+    use tzw_core::keys::{Command, KeyMap, Window};
+    let km = KeyMap::default();
+    let w = Window::Dir;
+    let look = |k: G, m: M| km.lookup_split(&w, tr(k, m).unwrap(), true);
+    assert_eq!(look(G::F8, M::empty()), Some(Command::Split));
+    assert_eq!(look(G::Tab, M::empty()), Some(Command::SwitchSide));
+    assert_eq!(look(G::KP_Tab, M::empty()), Some(Command::SwitchSide));
+    assert_eq!(look(G::Tab, M::CONTROL_MASK), Some(Command::NextSibling));
+    assert_eq!(
+        look(G::ISO_Left_Tab, M::SHIFT_MASK),
+        Some(Command::PrevSibling)
+    );
+    assert_eq!(
+        look(G::ISO_Left_Tab, M::SHIFT_MASK | M::CONTROL_MASK),
+        Some(Command::PrevSibling)
+    );
+}
+
 #[test]
 fn alt_digit() {
     assert_eq!(tr(G::_3, M::ALT_MASK), Some(Key::alt(KeyCode::Char('3'))));

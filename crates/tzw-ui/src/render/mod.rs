@@ -26,6 +26,19 @@
 //! App caches until the tree, window, directory or filter changes. Nothing
 //! is sorted or collected here.
 //!
+//! Split Screen (manual 1, second picture, and 1.8): two side-by-side
+//! displays, each with its own path line (with filter indicator), frame,
+//! `<Mode: spec>` label on the top border and directory / file windows;
+//! no date and time and no statistics boxes (the original's default,
+//! "Initial Statistics Panels in Split Screen" = None). The title and menu
+//! lines span the screen. The active side ([`App::pane`]) has the highlight
+//! bar; the inactive side ([`App::inactive_pane`]) shows a highlighted `►`
+//! left of its current directory or file, or its highlighted tag diamond
+//! if that file is tagged (on that side: [`App::inactive_tagged`]). Each
+//! side is at least 40 columns wide at the minimum screen size, so the
+//! split view needs no other minimum; narrow file windows drop the time
+//! of day.
+//!
 //! While the viewer is open, its own screen (`viewer.rs`, manual 3.8.2)
 //! replaces everything; it has its own, smaller minimum size.
 //!
@@ -39,7 +52,8 @@
 //! `\`, the scroll bar in the left border, the left-arrow marker of the
 //! current directory, the logged-state symbols of the directory window, and
 //! the DISK box shows the root directory name and free space instead of the
-//! volume ID and disk size (1.5).
+//! volume ID and disk size (1.5); in a Split Screen the Shift-F8
+//! statistics panels (Current / Both, from 102 / 122 columns).
 
 mod dirwin;
 mod filewin;
@@ -49,12 +63,13 @@ mod viewer;
 
 pub use viewer::{viewer_text_size, VIEW_MIN_COLS, VIEW_MIN_ROWS};
 
-use tzw_core::app::App;
+use tzw_core::app::{App, Pane, Side};
 use tzw_core::keys::Window;
-use tzw_core::view::{FileRef, Stats};
+use tzw_core::tree::DirId;
+use tzw_core::view::{FileRef, Stats, WindowKind};
 
 pub use crate::grid::{default_palette, Cell, Color};
-use crate::grid::{display_name, keep_end, str_width, Grid, Palette, Style};
+use crate::grid::{display_name, keep_end, keep_start, str_width, Grid, Palette, Style};
 
 /// Smallest supported display; smaller sizes render only a message.
 pub const MIN_COLS: usize = 80;
@@ -99,9 +114,45 @@ pub fn render_with(app: &App, cols: usize, rows: usize, ctx: &RenderCtx) -> Grid
         lay,
         stats,
         g: &mut g,
+        pane: app.pane(),
+        active: true,
     };
     if app.is_busy() {
         r.draw_busy();
+    } else if let Some(other) = app.inactive_pane() {
+        r.title_line();
+        let (left, right, left_active) = match app.active_side() {
+            Side::Left => (app.pane(), other, true),
+            Side::Right => (other, app.pane(), false),
+        };
+        let half = cols / 2;
+        for (x0, w, pane, active) in [
+            (0, half, left, left_active),
+            (half, cols - half, right, !left_active),
+        ] {
+            let mut side = Renderer {
+                app,
+                ctx,
+                pal,
+                lay: Layout::side(cols, rows, x0, w),
+                stats,
+                g: &mut g,
+                pane,
+                active,
+            };
+            side.draw_side();
+        }
+        let mut r = Renderer {
+            app,
+            ctx,
+            pal,
+            lay,
+            stats,
+            g: &mut g,
+            pane: app.pane(),
+            active: true,
+        };
+        r.bottom_lines();
     } else {
         r.draw();
     }
@@ -161,6 +212,25 @@ pub fn current_path(app: &App) -> String {
     display_name(path.as_os_str())
 }
 
+/// Full path of a pane's current file (file windows) or directory.
+fn pane_path(app: &App, pane: &Pane) -> String {
+    let tree = app.tree();
+    let ok = |d: DirId| (d.0 as usize) < tree.dir_count();
+    let file = match pane.window {
+        Window::File(_) => pane.files.get(pane.file_row).copied(),
+        _ => None,
+    };
+    let path = match file
+        .filter(|r| ok(r.dir))
+        .and_then(|r| tree.files(r.dir).get(r.idx).map(|e| (r, e)))
+    {
+        Some((r, e)) => tree.path(r.dir).join(&e.name),
+        None if ok(pane.dir) => tree.path(pane.dir),
+        None => tree.path(tree.root()),
+    };
+    display_name(path.as_os_str())
+}
+
 fn too_small(g: &mut Grid, pal: &Palette) {
     if g.rows == 0 {
         return;
@@ -175,14 +245,17 @@ fn too_small(g: &mut Grid, pal: &Palette) {
     g.put_str(r, c, g.cols, &msg, pal.error);
 }
 
-/// Geometry of the main display.
+/// Geometry of the main display, or of one side of a Split Screen.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct Layout {
     pub cols: usize,
     pub rows: usize,
-    /// Content width of the left area (columns `1..=left_w`).
+    /// Column of the left border of the left area (0, or the start of the
+    /// right side of a Split Screen).
+    pub x0: usize,
+    /// Content width of the left area (columns `x0 + 1..=x0 + left_w`).
     pub left_w: usize,
-    /// Column of the middle border.
+    /// Column of the middle border (the right border of a split side).
     pub mid: usize,
     /// First column of the right-hand boxes.
     pub right_x: usize,
@@ -207,6 +280,7 @@ impl Layout {
         Layout {
             cols,
             rows,
+            x0: 0,
             left_w,
             mid: left_w + 1,
             right_x: left_w + 2,
@@ -215,6 +289,22 @@ impl Layout {
             bottom,
             dir_h,
             sep: top + dir_h,
+        }
+    }
+
+    /// One side of a Split Screen: columns `x0..x0 + w`, framed on both
+    /// sides, without right-hand boxes. `w` is at least 3 (the renderer
+    /// only splits at [`MIN_COLS`] or more).
+    fn side(cols: usize, rows: usize, x0: usize, w: usize) -> Layout {
+        let full = Layout::new(cols, rows);
+        let left_w = w.saturating_sub(2);
+        Layout {
+            x0,
+            left_w,
+            mid: x0 + left_w + 1,
+            right_x: x0 + left_w + 2,
+            right_w: 0,
+            ..full
         }
     }
 
@@ -233,6 +323,11 @@ pub(crate) struct Renderer<'a> {
     /// ([`App::scope_stats`], cached in the App).
     pub stats: (Stats, Stats),
     pub g: &'a mut Grid,
+    /// The pane drawn: the active one, or the inactive side of a split.
+    pub pane: &'a Pane,
+    /// True for the active pane (highlight bar, cached statistics and
+    /// the tree's tags); false for the inactive side of a split.
+    pub active: bool,
 }
 
 impl Renderer<'_> {
@@ -249,6 +344,97 @@ impl Renderer<'_> {
         }
         self.boxes();
         self.bottom_lines();
+    }
+
+    /// One side of a Split Screen.
+    fn draw_side(&mut self) {
+        self.side_path_line();
+        self.side_frame();
+        self.mode_label();
+        if !self.dir_ok(self.pane.dir) {
+            return; // only after a tree swap without a refresh
+        }
+        match self.pane.window {
+            Window::File(kind) => self.file_window(kind),
+            _ => {
+                self.dir_window();
+                self.small_file_window();
+            }
+        }
+    }
+
+    /// True if `d` is a directory of the tree (a defensive check for the
+    /// inactive pane).
+    pub(crate) fn dir_ok(&self, d: DirId) -> bool {
+        (d.0 as usize) < self.app.tree().dir_count()
+    }
+
+    /// Filter indicator (1.7.3) of the drawn pane at column `c` of row 1.
+    fn filter_indicator(&mut self, c: usize) {
+        let pane = self.pane;
+        let filtered = !pane.filter.is_default();
+        let (ind, style) = if pane.tags_only {
+            let mut s = self.pal.tags_only;
+            s.bold = s.bold || filtered;
+            ('◆', s)
+        } else if filtered {
+            ('-', self.pal.filter_active)
+        } else {
+            (' ', self.pal.normal)
+        };
+        self.g.put(1, c, ind, style);
+    }
+
+    /// Path line of a split side: filter indicator and path of the side's
+    /// current directory or file; no date and time.
+    fn side_path_line(&mut self) {
+        let x0 = self.lay.x0;
+        self.filter_indicator(x0);
+        let w = self.lay.left_w;
+        let path = pane_path(self.app, self.pane);
+        self.g
+            .put_str(1, x0 + 2, w, &keep_end(&path, w), self.pal.normal);
+    }
+
+    /// Frame of a split side.
+    fn side_frame(&mut self) {
+        let Layout {
+            x0,
+            left_w,
+            mid,
+            top,
+            bottom,
+            ..
+        } = self.lay;
+        let b = self.pal.border;
+        self.g.put(2, x0, '┌', b);
+        self.g.fill(2, x0 + 1, left_w, '─', b);
+        self.g.put(2, mid, '┐', b);
+        for r in top..bottom {
+            self.g.put(r, x0, '│', b);
+            self.g.put(r, mid, '│', b);
+        }
+        self.g.put(bottom, x0, '└', b);
+        self.g.fill(bottom, x0 + 1, left_w, '─', b);
+        self.g.put(bottom, mid, '┘', b);
+    }
+
+    /// `<Mode: spec>` at the left of a split side's top border: the window
+    /// mode and the filter.
+    fn mode_label(&mut self) {
+        let mode = match self.pane.window {
+            Window::File(WindowKind::Normal) => "FILE",
+            Window::File(WindowKind::Branch) => "BRANCH",
+            Window::File(WindowKind::Showall) => "SHOWALL",
+            Window::File(WindowKind::Global) => "GLOBAL",
+            _ => "DIR",
+        };
+        // Room for the position or sort label at the right of the border.
+        let max = self.lay.left_w.saturating_sub(14);
+        let text = format!("<{mode}: {}>", self.pane.filter_text);
+        let text = keep_start(&text, max);
+        self.g
+            .put_str(2, self.lay.x0 + 1, max, &text, self.pal.title);
     }
 
     /// Busy screen: title, path, an empty frame with the progress text in
@@ -293,18 +479,7 @@ impl Renderer<'_> {
 
     /// Filter indicator (1.7.3), path identification, date and time.
     fn path_line(&mut self) {
-        let pane = self.app.pane();
-        let filtered = !pane.filter.is_default();
-        let (ind, style) = if pane.tags_only {
-            let mut s = self.pal.tags_only;
-            s.bold = s.bold || filtered;
-            ('◆', s)
-        } else if filtered {
-            ('-', self.pal.filter_active)
-        } else {
-            (' ', self.pal.normal)
-        };
-        self.g.put(1, 0, ind, style);
+        self.filter_indicator(0);
 
         // The date and time only if at least 20 columns remain for the path.
         let dt = &self.ctx.datetime;
@@ -357,8 +532,9 @@ impl Renderer<'_> {
     /// border, which may already be a right-box separator).
     pub(crate) fn left_separator(&mut self, r: usize) {
         let b = self.pal.border;
-        self.g.put(r, 0, '├', b);
-        self.g.fill(r, 1, self.lay.left_w, '─', b);
+        let x0 = self.lay.x0;
+        self.g.put(r, x0, '├', b);
+        self.g.fill(r, x0 + 1, self.lay.left_w, '─', b);
         let m = self.lay.mid;
         let joined = if self.g.cell(r, m).ch == '├' {
             '┼'
@@ -401,7 +577,7 @@ impl Renderer<'_> {
     /// starting at the app's scroll offset but always showing `row`.
     pub(crate) fn scroll_for(&self, len: usize, row: usize, h: usize) -> usize {
         let max = len.saturating_sub(h);
-        let mut s = self.app.pane().scroll.min(max);
+        let mut s = self.pane.scroll.min(max);
         if row < s {
             s = row;
         } else if h > 0 && row >= s + h {
@@ -410,12 +586,22 @@ impl Renderer<'_> {
         s.min(max)
     }
 
-    /// The highlighted file in a file window. (Avoids [`App::cursor`] in
-    /// the directory window, which builds the whole directory row list.)
+    /// The highlighted file of the drawn pane in a file window. (Avoids
+    /// [`App::cursor`] in the directory window, which builds the whole
+    /// directory row list.)
     pub(crate) fn current_file(&self) -> Option<FileRef> {
-        match self.app.window() {
-            Window::File(_) => self.app.cursor().file,
+        match self.pane.window {
+            Window::File(_) => self.pane.files.get(self.pane.file_row).copied(),
             _ => None,
+        }
+    }
+
+    /// Tag state of `f` (entry `tagged`) on the drawn side.
+    pub(crate) fn is_tagged(&self, f: FileRef, tagged: bool) -> bool {
+        if self.active {
+            tagged
+        } else {
+            self.app.inactive_tagged(f)
         }
     }
 

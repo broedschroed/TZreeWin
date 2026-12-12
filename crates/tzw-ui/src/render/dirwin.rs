@@ -14,7 +14,7 @@ impl Renderer<'_> {
         let app = self.app;
         let tree = app.tree();
         let h = self.lay.dir_h;
-        let cur = app.pane().dir;
+        let cur = self.pane.dir;
         // Two walks over the directories in display order, without building
         // the whole row list: position and count, then the visible slice.
         let (mut row, mut len) = (0, 0);
@@ -33,13 +33,14 @@ impl Renderer<'_> {
             }
             i + 1 < scroll + h
         });
-        let active = matches!(app.window(), Window::Dir);
+        let active = self.active && matches!(self.pane.window, Window::Dir);
+        let x0 = self.lay.x0;
 
         for (i, &d) in dirs.iter().enumerate() {
             let r = self.lay.top + i;
             // Column 1 is reserved for the logged-state symbol (1.1); v1
             // has no unlogged directories, so it stays blank.
-            let x = 2;
+            let x = x0 + 2;
             let w = self.lay.left_w - 1;
             let prefix = branch_prefix(tree, d);
             let used = self.g.put_str(r, x, w, &prefix, self.pal.directory);
@@ -55,6 +56,10 @@ impl Renderer<'_> {
                 self.normal()
             };
             self.g.put_str(r, x + used, w - used, &name, style);
+            if !self.active && d == cur {
+                // Inactive side of a split: pointer in the log column (1.8).
+                self.g.put(r, x0 + 1, '►', self.pal.highlight);
+            }
         }
 
         let label = format!("{}/{}", row + 1, len);

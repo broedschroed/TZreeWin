@@ -18,7 +18,7 @@ impl Renderer<'_> {
         let title = self.pal.title;
 
         // FILE filter box; a cut filter ends in `→` (1.4).
-        let pane = self.app.pane();
+        let pane = self.pane;
         let filter_style = if pane.filter.is_default() {
             self.normal()
         } else {
@@ -91,7 +91,7 @@ impl Renderer<'_> {
             ));
         }
         // Current directory with the size of its files, or current file.
-        let cur_dir = app.pane().dir;
+        let cur_dir = self.pane.dir;
         let (name, bytes) = match self
             .current_file()
             .and_then(|f| tree.files(f.dir).get(f.idx))

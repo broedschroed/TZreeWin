@@ -18,6 +18,8 @@ use crate::grid::{display_name, keep_start, Style};
 const SIZE_W: usize = 13;
 /// `YYYY-MM-DD HH:MM`.
 const DATE_W: usize = 16;
+/// `YYYY-MM-DD` (narrow windows).
+const DAY_W: usize = 10;
 
 impl Renderer<'_> {
     /// Files of the current directory under the directory window; no
@@ -25,9 +27,9 @@ impl Renderer<'_> {
     pub(super) fn small_file_window(&mut self) {
         let top = self.lay.sep + 1;
         let h = self.lay.bottom - top;
-        let files = self.app.visible_files();
+        let files = &self.pane.files;
         if files.is_empty() {
-            let any = !self.app.tree().files(self.app.pane().dir).is_empty();
+            let any = !self.app.tree().files(self.pane.dir).is_empty();
             self.no_files_message(top, any);
             return;
         }
@@ -40,13 +42,21 @@ impl Renderer<'_> {
     pub(super) fn file_window(&mut self, kind: WindowKind) {
         let top = self.lay.top;
         let h = self.lay.body_h();
-        let files = self.app.visible_files();
+        let files = &self.pane.files;
         // Clamped: a stale row must not point past a shrunk list.
-        let row = self.app.cursor().row.min(files.len().saturating_sub(1));
+        let row = self.pane.file_row.min(files.len().saturating_sub(1));
         let show_dir = kind != WindowKind::Normal;
         let scroll = self.scroll_for(files.len(), row, h);
         if files.is_empty() {
-            self.no_files_message(top, self.stats.0.files > 0);
+            let any = if self.active {
+                self.stats.0.files > 0
+            } else {
+                // The inactive side has no cached statistics.
+                !self.pane.filter.is_default()
+                    || (kind == WindowKind::Normal
+                        && !self.app.tree().files(self.pane.dir).is_empty())
+            };
+            self.no_files_message(top, any);
         }
         for (i, &f) in files.iter().enumerate().skip(scroll).take(h) {
             self.file_row(top + i - scroll, f, show_dir, i == row);
@@ -56,7 +66,9 @@ impl Renderer<'_> {
         // Outside Tags-Only the list is exactly the matching set, whose
         // tagged count is cached; a Tags-Only list may still hold files
         // untagged since the last refresh (1.7.1), so count those.
-        let tagged = if self.app.pane().tags_only {
+        let tagged = if !self.active {
+            self.app.inactive_listed_tagged()
+        } else if self.pane.tags_only {
             let tree = self.app.tree();
             files
                 .iter()
@@ -82,35 +94,55 @@ impl Renderer<'_> {
         } else {
             "No files"
         };
-        let w = self.lay.left_w - 2;
-        self.g.put_str(r, 3, w, msg, self.pal.title);
+        let w = self.lay.left_w.saturating_sub(2);
+        self.g.put_str(r, self.lay.x0 + 3, w, msg, self.pal.title);
     }
 
     /// One file line at row `r`: blank, tag diamond, name, size, date and
-    /// time, optionally the directory relative to the root.
-    fn file_row(&mut self, r: usize, f: FileRef, show_dir: bool, highlighted: bool) {
+    /// time, optionally the directory relative to the root. `current`: the
+    /// highlighted file (highlight bar on the active side; on the inactive
+    /// side of a split a highlighted `►`, or the highlighted tag diamond).
+    fn file_row(&mut self, r: usize, f: FileRef, show_dir: bool, current: bool) {
         let tree = self.app.tree();
+        if !self.dir_ok(f.dir) {
+            return;
+        }
         let Some(e) = tree.files(f.dir).get(f.idx) else {
             return; // stale reference after a relog, until the next refresh
         };
-        let x = 1;
+        let x = self.lay.x0 + 1;
         let w = self.lay.left_w;
-        let style = if highlighted {
+        let style = if current && self.active {
             self.pal.highlight
         } else {
             self.normal()
         };
         self.g.fill(r, x, w, ' ', style);
-        if e.tagged {
-            let tag = Style {
-                bg: style.bg,
-                ..self.pal.tag
+        let tagged = self.is_tagged(f, e.tagged);
+        let marker = current && !self.active;
+        if tagged {
+            let tag = if marker {
+                self.pal.highlight
+            } else {
+                Style {
+                    bg: style.bg,
+                    ..self.pal.tag
+                }
             };
             self.g.put(r, x + 1, '◆', tag);
+        } else if marker {
+            self.g.put(r, x + 1, '►', self.pal.highlight);
         }
-        // name | ' ' size | ' ' date | ' ' [dir ' ']
-        let tail = 1 + SIZE_W + 1 + DATE_W + 1;
-        let text_w = w - 2 - tail;
+        // name | ' ' size | ' ' date | ' ' [dir ' ']. The time of day is
+        // dropped if fewer than 16 columns would remain for the names
+        // (narrow split sides, manual 2.5 display formats).
+        let date_w = if w.saturating_sub(2 + 1 + SIZE_W + 1 + DATE_W + 1) >= 16 {
+            DATE_W
+        } else {
+            DAY_W
+        };
+        let tail = 1 + SIZE_W + 1 + date_w + 1;
+        let text_w = w.saturating_sub(2 + tail).max(3);
         let (name_w, dir_w) = if show_dir {
             let n = (text_w * 3 / 5).max(1);
             (n, text_w - n - 1)
@@ -132,13 +164,14 @@ impl Renderer<'_> {
         let sx = cx + 1 + SIZE_W - size.len();
         self.g.put_str(r, sx, SIZE_W, &size, style);
         let date = format_time(e.mtime, self.ctx.utc_offset_secs);
-        self.g.put_str(r, cx + 2 + SIZE_W, DATE_W, &date, style);
+        let date: String = date.chars().take(date_w).collect();
+        self.g.put_str(r, cx + 2 + SIZE_W, date_w, &date, style);
     }
 
     /// The `SpW` indicator (1.0): sort letter (lower case ascending, upper
     /// case descending), `p` in path mode, `W` for written timestamps.
     pub(super) fn sort_label(&self, path_mode: bool) -> String {
-        let sort = self.app.pane().sort;
+        let sort = self.pane.sort;
         let c = match sort.key {
             SortKey::Name => 'n',
             SortKey::Extension => 'e',
