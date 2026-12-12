@@ -42,9 +42,13 @@ const DIR_MENU: [&[Item]; 2] = [
 
 const FILE_MENU: [&[Item]; 2] = [
     &[
+        ("C", "opy"),
+        ("D", "elete"),
         ("F", "ilter"),
         ("I", "nvert"),
+        ("M", "ove"),
         ("Q", "uit"),
+        ("R", "ename"),
         ("T", "ag"),
         ("U", "ntag"),
         ("V", "iew"),
@@ -69,7 +73,16 @@ impl Renderer<'_> {
         let r2 = self.lay.rows - 1;
         if let Some((label, line)) = self.app.input() {
             self.input_line(r1, &label, line);
-            self.text(r2, "Enter accept   Esc cancel   Up/Down history");
+            let hint = match self.app.prompt().map(|p| p.kind) {
+                Some(PromptKind::OpDest) => {
+                    "Enter accept   Esc cancel   Up/Down/F3 history   Tab/Shift-Tab directories"
+                }
+                Some(PromptKind::Rename) => {
+                    "Enter accept   Esc cancel   Up/Down/F3 history   mask (* ? / <>) or \"old\"new\"codes"
+                }
+                _ => "Enter accept   Esc cancel   Up/Down history",
+            };
+            self.text(r2, hint);
             return;
         }
         if let Some(p) = self.app.prompt() {
@@ -77,6 +90,16 @@ impl Renderer<'_> {
             self.g.put_str(r1, 0, w, &p.label(), self.pal.title);
             let hint = match p.kind {
                 PromptKind::QuitConfirm => "Y or Q quits, any other key cancels",
+                PromptKind::MakePath | PromptKind::FileExists | PromptKind::DeleteConfirm => {
+                    "Y yes   N or Esc cancel"
+                }
+                PromptKind::SourcePaths { .. } => {
+                    "F full  C current  R relative  P cycle  Enter accept  Esc cancel"
+                }
+                PromptKind::ReplaceMenu => {
+                    "Y replace  N/Enter keep (stay tagged)  D diff  O older  V never  R rename seq  Esc cancel"
+                }
+                PromptKind::IntoItself => "R copy as name(2)   Esc cancel",
                 _ => "Press the highlighted letter   Esc cancel",
             };
             self.text(r2, hint);
@@ -94,6 +117,29 @@ impl Renderer<'_> {
             None => self.menu_line(r1, title1, menu[0]),
         }
         self.menu_line(r2, "COMMANDS", menu[1]);
+    }
+
+    /// Bottom lines of the busy screen: the quit confirmation if open,
+    /// else the message (if any) and the abort hint.
+    pub(super) fn busy_bottom_lines(&mut self) {
+        let r1 = self.lay.rows - 2;
+        let r2 = self.lay.rows - 1;
+        let w = self.lay.cols;
+        if let Some(p) = self.app.prompt() {
+            self.g.put_str(r1, 0, w, &p.label(), self.pal.title);
+            self.text(
+                r2,
+                "Y or Q aborts the operation and quits, any other key cancels",
+            );
+            return;
+        }
+        if let Some(msg) = self.app.message() {
+            self.g.put_str(r1, 0, w, msg, self.pal.error);
+        }
+        self.text(
+            r2,
+            "Esc aborts the operation (after the current file)   Q quit",
+        );
     }
 
     fn text(&mut self, r: usize, s: &str) {

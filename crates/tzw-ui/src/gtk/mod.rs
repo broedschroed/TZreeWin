@@ -9,8 +9,9 @@
 //! menu bar and shows no mnemonics; no application accelerators are
 //! registered. Input methods are not used (dead keys are ignored).
 //!
-//! Timers on the main loop: every 50 ms [`Session::poll`] picks up log
-//! progress and results; every second the clock, UTC offset and free disk
+//! Timers on the main loop: every 50 ms [`Session::poll`] picks up log and
+//! file operation progress and results (and closes the window when a quit
+//! confirmed during an operation can happen); every second the clock, UTC offset and free disk
 //! space for the [`RenderCtx`] are refreshed.
 
 mod keymap;
@@ -136,6 +137,19 @@ fn build_window(gapp: &gtk4::Application, app: App, cfg: RunConfig) {
         });
     }
     window.add_controller(keys);
+    {
+        // Never cut a file operation off in the middle of a file.
+        let session = session.clone();
+        let view = view.clone();
+        window.connect_close_request(move |_| {
+            if session.borrow_mut().request_close() {
+                glib::Propagation::Proceed
+            } else {
+                view.queue_draw();
+                glib::Propagation::Stop
+            }
+        });
+    }
 
     {
         let session = session.clone();
@@ -146,6 +160,12 @@ fn build_window(gapp: &gtk4::Application, app: App, cfg: RunConfig) {
                 return glib::ControlFlow::Break;
             };
             if session.borrow_mut().poll() {
+                if session.borrow().quit_requested() {
+                    // Quit was confirmed during a file operation that is
+                    // now back.
+                    window.close();
+                    return glib::ControlFlow::Break;
+                }
                 update_title(&window, &session.borrow());
                 view.queue_draw();
             }

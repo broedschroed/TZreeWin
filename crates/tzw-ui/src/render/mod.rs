@@ -26,6 +26,11 @@
 //! App caches until the tree, window, directory or filter changes. Nothing
 //! is sorted or collected here.
 //!
+//! While a file operation runs the App is busy and holds only a
+//! placeholder tree ([`App::is_busy`]); then a busy screen with the
+//! progress text (and the quit confirmation, if open) replaces the windows,
+//! so nothing reads the placeholder.
+//!
 //! Not rendered yet (deferred): the Ctrl and Alt menus (only the Normal
 //! menu), the `<Search>` spell string on the bottom frame, the busy spinner
 //! `\`, the scroll bar in the left border, the left-arrow marker of the
@@ -85,7 +90,11 @@ pub fn render_with(app: &App, cols: usize, rows: usize, ctx: &RenderCtx) -> Grid
         stats,
         g: &mut g,
     };
-    r.draw();
+    if app.is_busy() {
+        r.draw_busy();
+    } else {
+        r.draw();
+    }
     g
 }
 
@@ -106,6 +115,10 @@ pub fn page_rows_for(app: &App, cols: usize, rows: usize) -> usize {
 /// title).
 pub fn current_path(app: &App) -> String {
     let tree = app.tree();
+    if app.is_busy() {
+        // Only the root of the placeholder tree is valid.
+        return display_name(tree.path(tree.root()).as_os_str());
+    }
     // Avoids App::cursor in the directory window, which builds the whole
     // directory row list.
     let file = match app.window() {
@@ -210,6 +223,34 @@ impl Renderer<'_> {
         }
         self.boxes();
         self.bottom_lines();
+    }
+
+    /// Busy screen: title, path, an empty frame with the progress text in
+    /// the middle, and the bottom lines (quit confirmation or message).
+    fn draw_busy(&mut self) {
+        self.title_line();
+        self.path_line();
+        let Layout {
+            cols, top, bottom, ..
+        } = self.lay;
+        let b = self.pal.border;
+        self.g.put(2, 0, '┌', b);
+        self.g.fill(2, 1, cols - 2, '─', b);
+        self.g.put(2, cols - 1, '┐', b);
+        for r in top..bottom {
+            self.g.put(r, 0, '│', b);
+            self.g.put(r, cols - 1, '│', b);
+        }
+        self.g.put(bottom, 0, '└', b);
+        self.g.fill(bottom, 1, cols - 2, '─', b);
+        self.g.put(bottom, cols - 1, '┘', b);
+        let status = self.app.busy_status().unwrap_or("").to_string();
+        let w = cols - 4;
+        let text = keep_end(&status, w);
+        let c = 2 + (w - str_width(&text)) / 2;
+        self.g
+            .put_str((top + bottom) / 2, c, w, &text, self.pal.title);
+        self.busy_bottom_lines();
     }
 
     fn title_line(&mut self) {

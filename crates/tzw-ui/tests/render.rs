@@ -765,3 +765,39 @@ fn names_with_control_characters_combining_marks_and_great_length() {
         press(&mut app, &[key(KeyCode::Esc)]);
     }
 }
+
+#[test]
+fn busy_app_renders_a_busy_screen_without_reading_the_placeholder_tree() {
+    let (_t, mut app) = sample();
+    // Normal File Window, highlight in a subdirectory's list, then busy.
+    app.handle_key(Key::plain(KeyCode::Down));
+    app.handle_key(Key::plain(KeyCode::Enter));
+    app.handle_key(Key::char('t'));
+    let req = tzw_core::app::OpRequest::Files(tzw_core::ops::OpPlan {
+        kind: tzw_core::ops::OpKind::Delete,
+        items: app.visible_files().to_vec(),
+        dest: Default::default(),
+        layout: tzw_core::ops::DestLayout::Flat,
+        conflict: tzw_core::ops::Conflict::Ask,
+    });
+    let tree = app.take_tree_for_job(&req);
+    app.set_busy_status("Deleting 1/2: x (Esc aborts)");
+    for (cols, rows) in [(100, 30), (80, 24), (40, 10)] {
+        let g = render(&app, cols, rows);
+        let text: String = (0..g.rows).map(|r| g.text_of_row(r) + "\n").collect();
+        if cols >= 80 {
+            assert!(text.contains("Deleting 1/2"), "{text}");
+        }
+        let _ = page_rows_for(&app, cols, rows);
+    }
+    // The quit confirmation is shown on the busy screen.
+    app.handle_key(Key::char('q'));
+    let g = render(&app, 100, 30);
+    let text: String = (0..g.rows).map(|r| g.text_of_row(r) + "\n").collect();
+    assert!(text.contains("Quit"), "{text}");
+    app.handle_key(Key::char('n'));
+    let _ = tzw_ui::render::current_path(&app);
+    app.finish_job(tree, &tzw_core::ops::OpReport::default(), false);
+    let g = render(&app, 100, 30);
+    assert!(g.text_of_row(g.rows - 2).contains("0 deleted"));
+}

@@ -239,3 +239,239 @@ fn esc_in_a_file_window_closes_it_and_leaves_the_log_running() {
     wait_idle(&mut s);
     assert!(message(&s).contains("aborted"), "{}", message(&s));
 }
+
+// ---------------------------------------------------------------------------
+// File operations (Effect::StartOp)
+// ---------------------------------------------------------------------------
+
+use tzw_core::app::OpRequest;
+use tzw_core::ops::{OpProgress, OpReport};
+use tzw_ui::session::OpRunner;
+
+/// Replaces the open input line with `text`.
+fn set_line(s: &mut Session, text: &str) {
+    s.handle_key(Key::ctrl(KeyCode::Backspace));
+    for c in text.chars() {
+        s.handle_key(Key::char(c));
+    }
+}
+
+fn root_names(s: &Session) -> Vec<String> {
+    let root = s.app().tree().root();
+    s.app()
+        .tree()
+        .files(root)
+        .iter()
+        .map(|f| f.name.to_string_lossy().into_owned())
+        .collect()
+}
+
+fn tagged_names(s: &Session) -> Vec<String> {
+    let root = s.app().tree().root();
+    s.app()
+        .tree()
+        .files(root)
+        .iter()
+        .filter(|f| f.tagged)
+        .map(|f| f.name.to_string_lossy().into_owned())
+        .collect()
+}
+
+/// A runner that reports `done/total`, then blocks until cancelled and
+/// reports `done` files done.
+fn blocking_runner(done: usize, total: usize, started: Arc<AtomicBool>) -> OpRunner {
+    Box::new(move |_tree, _req, cancel, progress| {
+        progress(OpProgress {
+            done,
+            total,
+            path: "/x/current.txt".into(),
+        });
+        started.store(true, Ordering::SeqCst);
+        while !cancel.is_cancelled() {
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        OpReport {
+            done,
+            ..OpReport::default()
+        }
+    })
+}
+
+/// a.txt b.txt in the root, empty dst/; the Normal File Window is open.
+fn op_fixture() -> (tempfile::TempDir, Session) {
+    let tmp = tempfile::tempdir().unwrap();
+    fs::create_dir(tmp.path().join("dst")).unwrap();
+    fs::write(tmp.path().join("a.txt"), "a").unwrap();
+    fs::write(tmp.path().join("b.txt"), "b").unwrap();
+    let mut s = Session::new(App::new(logged(tmp.path())));
+    s.handle_key(Key::plain(KeyCode::Enter));
+    (tmp, s)
+}
+
+/// Starts a Ctrl-Delete of all files with `runner` and waits until the
+/// runner signalled `started`.
+fn start_blocking_delete(s: &mut Session, started: &Arc<AtomicBool>, runner: OpRunner) {
+    let req = OpRequest::Files(tzw_core::ops::OpPlan {
+        kind: tzw_core::ops::OpKind::Delete,
+        items: s.app().visible_files().to_vec(),
+        dest: Default::default(),
+        layout: tzw_core::ops::DestLayout::Flat,
+        conflict: tzw_core::ops::Conflict::Ask,
+    });
+    assert!(s.start_op_with(req, runner));
+    wait_for(s, |_| started.load(Ordering::SeqCst));
+}
+
+#[test]
+fn start_op_copies_on_a_worker_and_gives_the_tree_back() {
+    let (tmp, mut s) = op_fixture();
+    let dst = tmp.path().join("dst");
+    s.handle_key(Key::char('c'));
+    set_line(&mut s, &dst.display().to_string());
+    let fx = s.handle_key(Key::plain(KeyCode::Enter));
+    assert_eq!(fx, vec![Effect::Redraw]);
+    assert!(s.busy());
+    wait_idle(&mut s);
+    assert!(!s.app().is_busy());
+    assert_eq!(fs::read_to_string(dst.join("a.txt")).unwrap(), "a");
+    assert_eq!(message(&s), "1 copied");
+    assert_eq!(s.app().visible_files().len(), 2);
+}
+
+#[test]
+fn ctrl_move_updates_lists_and_keeps_conflicts_tagged() {
+    let (tmp, mut s) = op_fixture();
+    let dst = tmp.path().join("dst");
+    fs::write(dst.join("b.txt"), "old").unwrap();
+    s.handle_key(Key::ctrl(KeyCode::Char('t')));
+    s.handle_key(Key::ctrl(KeyCode::Char('m')));
+    set_line(&mut s, &dst.display().to_string());
+    s.handle_key(Key::plain(KeyCode::Enter));
+    // "No": existing files are not replaced (conflicts).
+    s.handle_key(Key::char('n'));
+    wait_idle(&mut s);
+    assert!(dst.join("a.txt").exists());
+    assert!(!tmp.path().join("a.txt").exists());
+    assert_eq!(fs::read_to_string(dst.join("b.txt")).unwrap(), "old");
+    assert_eq!(root_names(&s), vec!["b.txt"]);
+    assert_eq!(tagged_names(&s), vec!["b.txt"]);
+    assert_eq!(s.app().visible_files().len(), 1);
+    assert!(
+        message(&s).starts_with("1 moved, 1 conflict"),
+        "{}",
+        message(&s)
+    );
+}
+
+#[test]
+fn rename_runs_through_the_session() {
+    let (tmp, mut s) = op_fixture();
+    s.handle_key(Key::char('r'));
+    set_line(&mut s, "z.txt");
+    s.handle_key(Key::plain(KeyCode::Enter));
+    wait_idle(&mut s);
+    assert!(tmp.path().join("z.txt").exists());
+    assert_eq!(root_names(&s), vec!["b.txt", "z.txt"]);
+    assert_eq!(message(&s), "1 renamed");
+}
+
+#[test]
+fn progress_of_an_operation_appears_and_esc_cancels_it() {
+    let (_tmp, mut s) = op_fixture();
+    let started = Arc::new(AtomicBool::new(false));
+    start_blocking_delete(&mut s, &started, blocking_runner(1, 2, started.clone()));
+    assert!(s.app().is_busy());
+    wait_for(&mut s, |s| {
+        s.app().busy_status().unwrap_or("").contains("1/2")
+    });
+    assert!(
+        s.app().busy_status().unwrap().contains("Esc"),
+        "{:?}",
+        s.app().busy_status()
+    );
+    // Esc aborts the operation, even in a file window (it does not close
+    // the window while the App is busy).
+    assert_eq!(s.handle_key(Key::plain(KeyCode::Esc)), vec![Effect::Redraw]);
+    wait_idle(&mut s);
+    assert!(matches!(s.app().window(), Window::File(_)));
+    assert!(
+        message(&s).starts_with("Aborted: 1 deleted"),
+        "{}",
+        message(&s)
+    );
+    // The fake runner changed nothing: the tree is the one from before.
+    assert_eq!(root_names(&s), vec!["a.txt", "b.txt"]);
+}
+
+#[test]
+fn keys_while_an_operation_runs() {
+    let (_tmp, mut s) = op_fixture();
+    let started = Arc::new(AtomicBool::new(false));
+    start_blocking_delete(&mut s, &started, blocking_runner(0, 2, started.clone()));
+    for k in [
+        Key::plain(KeyCode::Down),
+        Key::char('t'),
+        Key::char('*'),
+        Key::char('c'),
+    ] {
+        assert_eq!(s.handle_key(k), vec![Effect::Beep], "{k:?}");
+        assert!(message(&s).contains("in progress"), "{}", message(&s));
+        assert!(s.app().prompt().is_none());
+    }
+    // A log request cannot start while the tree is out.
+    let root = s.app().tree().root();
+    assert!(!s.start_log(root));
+    // Quit: confirmed, it aborts and quits once the worker is back.
+    s.handle_key(Key::char('q'));
+    assert!(s.app().prompt().is_some());
+    let fx = s.handle_key(Key::char('y'));
+    assert!(!fx.contains(&Effect::Quit), "{fx:?}");
+    assert!(!s.quit_requested());
+    wait_idle(&mut s);
+    assert!(s.quit_requested());
+    assert!(!s.app().is_busy());
+}
+
+#[test]
+fn start_op_while_logging_is_refused() {
+    let (tmp, mut s) = op_fixture();
+    let root = s.app().tree().root();
+    s.start_job_with(root, false, blocking_logger(1, Arc::default()));
+    s.handle_key(Key::char('c'));
+    set_line(&mut s, &tmp.path().join("dst").display().to_string());
+    s.handle_key(Key::plain(KeyCode::Enter));
+    assert!(!s.app().is_busy());
+    assert!(message(&s).contains("in progress"), "{}", message(&s));
+    assert!(!tmp.path().join("dst/a.txt").exists());
+    s.handle_key(Key::plain(KeyCode::Esc)); // closes the file window
+    s.handle_key(Key::plain(KeyCode::Esc)); // aborts the log
+    wait_idle(&mut s);
+}
+
+#[test]
+fn a_panicking_runner_gives_the_tree_back() {
+    let (_tmp, mut s) = op_fixture();
+    let started = Arc::new(AtomicBool::new(false));
+    let flag = started.clone();
+    let runner: OpRunner = Box::new(move |_tree, _req, _cancel, _progress| {
+        flag.store(true, Ordering::SeqCst);
+        panic!("runner failure (expected by the test)");
+    });
+    start_blocking_delete(&mut s, &started, runner);
+    wait_idle(&mut s);
+    assert!(!s.app().is_busy());
+    assert_eq!(root_names(&s), vec!["a.txt", "b.txt"]);
+    assert!(message(&s).contains("failed"), "{}", message(&s));
+}
+
+#[test]
+fn closing_the_window_during_an_operation_waits_for_it() {
+    let (_tmp, mut s) = op_fixture();
+    assert!(s.request_close(), "idle: may close at once");
+    let started = Arc::new(AtomicBool::new(false));
+    start_blocking_delete(&mut s, &started, blocking_runner(0, 2, started.clone()));
+    assert!(!s.request_close());
+    assert!(!s.quit_requested());
+    wait_idle(&mut s);
+    assert!(s.quit_requested());
+}

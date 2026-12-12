@@ -1,7 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! The App together with its background log job, independent of the
-//! display toolkit (the GTK front end drives it; tests drive it directly).
+//! The App together with its background job (a log or a file operation),
+//! independent of the display toolkit (the GTK front end drives it; tests
+//! drive it directly). At most one job runs at a time.
+//!
+//! # Log jobs
 //!
 //! Threading model: the [`App`] is not `Sync` and stays on the UI thread.
 //! A log job runs on a worker thread that logs into its **own** [`Tree`]
@@ -25,20 +28,55 @@
 //! it did not reach); a cancelled initial log is installed with what it
 //! reached. Tags inside a relogged branch are lost, as with
 //! [`tzw_core::tree::log_dir`].
+//!
+//! # File operation jobs
+//!
+//! [`Effect::StartOp`] (Copy, Move, Delete, Rename) changes the disk *and*
+//! the tree, file by file ([`tzw_core::ops::run`] keeps the tree in step
+//! with the disk). Ruling: the App's tree is moved to the worker for the
+//! duration ([`App::take_tree_for_job`]); the App keeps an empty
+//! placeholder, is busy and renders a busy screen, so no half-updated tree
+//! is ever visible and the core operations stay unchanged. The worker sends
+//! progress and finally the tree and the [`OpReport`] back;
+//! [`App::finish_job`] reinstalls the tree, refreshes the lists and shows
+//! the result. A panicking runner still returns the tree (`catch_unwind`).
+//!
+//! Keys while an operation runs:
+//! - Esc (no prompt open) aborts it: the worker stops before the next
+//!   file; files already handled stay handled, the rest stay tagged;
+//! - Q opens the quit confirmation; confirmed, the operation is aborted
+//!   and the session quits as soon as the worker is back (the current file
+//!   is finished, never cut off): see [`Session::quit_requested`];
+//! - every other key beeps with an "in progress" message.
+//!
+//! An operation requested while a log runs is refused with a message, and
+//! logs cannot be requested while an operation runs (the App refuses the
+//! keys).
 
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{channel, Receiver, TryRecvError};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use tzw_core::app::{App, Effect};
+use std::panic::{catch_unwind, AssertUnwindSafe};
+
+use tzw_core::app::{run_request, App, Effect, OpRequest};
 use tzw_core::keys::{Key, KeyCode, Window};
+use tzw_core::ops::{OpProgress, OpReport};
 use tzw_core::tree::{log_dir, CancelToken, DirId, LogOptions, Tree};
 
 /// Logs a directory into a new tree: `(path, cancel, progress)`. The
 /// default is a recursive [`log_dir`]; tests substitute their own.
 pub type Logger =
     Box<dyn FnOnce(&Path, &CancelToken, &mut dyn FnMut(u64)) -> Tree + Send + 'static>;
+
+/// Runs a file operation on the tree: `(tree, request, cancel, progress)`.
+/// The default is [`run_request`]; tests substitute their own.
+pub type OpRunner = Box<
+    dyn FnOnce(&mut Tree, &OpRequest, &CancelToken, &mut dyn FnMut(OpProgress)) -> OpReport
+        + Send
+        + 'static,
+>;
 
 /// Minimum time between two progress messages from the worker.
 const PROGRESS_INTERVAL: Duration = Duration::from_millis(50);
@@ -73,15 +111,83 @@ impl LogJob {
     }
 }
 
-/// The App plus at most one running log job.
+enum OpMsg {
+    Progress(OpProgress),
+    /// The tree, the report, and whether the runner panicked.
+    Done(Tree, OpReport, bool),
+}
+
+struct OpJob {
+    activity: &'static str,
+    total: usize,
+    cancel: CancelToken,
+    rx: Receiver<OpMsg>,
+    /// Root of the tree, to rebuild one if the worker vanished.
+    root: PathBuf,
+}
+
+impl OpJob {
+    fn status(&self, p: Option<&OpProgress>) -> String {
+        let what = if self.cancel.is_cancelled() {
+            format!("Aborting: {}", self.activity.to_lowercase())
+        } else {
+            self.activity.to_string()
+        };
+        match p {
+            Some(p) => format!(
+                "{what} {}/{}: {} (Esc aborts)",
+                p.done,
+                p.total,
+                p.path.display()
+            ),
+            None => format!("{what} {} files ... (Esc aborts)", self.total),
+        }
+    }
+}
+
+/// The App plus at most one running job.
 pub struct Session {
     app: App,
     job: Option<LogJob>,
+    op: Option<OpJob>,
+    /// Quit confirmed while an operation runs: quit once it is back.
+    quit_after_op: bool,
+    quit: bool,
 }
 
 impl Session {
     pub fn new(app: App) -> Session {
-        Session { app, job: None }
+        Session {
+            app,
+            job: None,
+            op: None,
+            quit_after_op: false,
+            quit: false,
+        }
+    }
+
+    /// True once a quit confirmed during a file operation can happen (the
+    /// operation is back); the front end then closes the window.
+    pub fn quit_requested(&self) -> bool {
+        self.quit
+    }
+
+    /// The window is about to close (window manager close button). True if
+    /// it may close now; while a file operation runs it is aborted instead
+    /// and [`Session::quit_requested`] turns true once it is back. A log
+    /// job is simply cancelled.
+    pub fn request_close(&mut self) -> bool {
+        if let Some(op) = &self.op {
+            op.cancel.cancel();
+            self.quit_after_op = true;
+            self.app
+                .set_message("Aborting; quitting after the current file ...");
+            return false;
+        }
+        if let Some(job) = &self.job {
+            job.cancel.cancel();
+        }
+        true
     }
 
     pub fn app(&self) -> &App {
@@ -92,9 +198,10 @@ impl Session {
         &mut self.app
     }
 
-    /// True while a log job runs (including one being cancelled).
+    /// True while a job (log or file operation) runs, including one being
+    /// cancelled.
     pub fn busy(&self) -> bool {
-        self.job.is_some()
+        self.job.is_some() || self.op.is_some()
     }
 
     /// Starts logging the whole tree from its root; a cancelled initial log
@@ -113,6 +220,11 @@ impl Session {
     /// [`Session::start_log`] with a custom logger (test hook).
     #[doc(hidden)]
     pub fn start_job_with(&mut self, dir: DirId, keep_partial: bool, logger: Logger) -> bool {
+        if self.op.is_some() {
+            self.app
+                .set_message("File operation in progress; wait or press Esc to abort it");
+            return false;
+        }
         if self.job.is_some() {
             self.app
                 .set_message("Logging in progress; wait or press Esc to abort it");
@@ -150,8 +262,67 @@ impl Session {
         true
     }
 
+    /// Runs `req` on a worker thread with [`run_request`]. False (with a
+    /// message) if a job is already running.
+    pub fn start_op(&mut self, req: OpRequest) -> bool {
+        self.start_op_with(
+            req,
+            Box::new(|tree, req, cancel, progress| run_request(tree, req, cancel, progress)),
+        )
+    }
+
+    /// [`Session::start_op`] with a custom runner (test hook).
+    #[doc(hidden)]
+    pub fn start_op_with(&mut self, req: OpRequest, runner: OpRunner) -> bool {
+        if self.job.is_some() {
+            self.app
+                .set_message("Logging in progress; wait or press Esc to abort it");
+            return false;
+        }
+        if self.op.is_some() {
+            self.app.set_message("File operation in progress");
+            return false;
+        }
+        let root = self.app.tree().path(self.app.tree().root());
+        let mut tree = self.app.take_tree_for_job(&req);
+        let cancel = CancelToken::default();
+        let (tx, rx) = channel();
+        let job = OpJob {
+            activity: req.activity(),
+            total: req.len(),
+            cancel: cancel.clone(),
+            rx,
+            root,
+        };
+        thread::spawn(move || {
+            let mut last: Option<Instant> = None;
+            let ptx = tx.clone();
+            let mut progress = move |p: OpProgress| {
+                if last.is_none_or(|t| t.elapsed() >= PROGRESS_INTERVAL) {
+                    last = Some(Instant::now());
+                    let _ = ptx.send(OpMsg::Progress(p));
+                }
+            };
+            let result = catch_unwind(AssertUnwindSafe(|| {
+                runner(&mut tree, &req, &cancel, &mut progress)
+            }));
+            let msg = match result {
+                Ok(report) => OpMsg::Done(tree, report, false),
+                Err(_) => OpMsg::Done(tree, OpReport::default(), true),
+            };
+            // The UI may have quit; nothing to report to then.
+            let _ = tx.send(msg);
+        });
+        self.app.set_busy_status(job.status(None));
+        self.op = Some(job);
+        true
+    }
+
     /// Processes worker messages; returns true if the display changed.
     pub fn poll(&mut self) -> bool {
+        if self.op.is_some() {
+            return self.poll_op();
+        }
         let Some(job) = self.job.as_mut() else {
             return false;
         };
@@ -173,6 +344,49 @@ impl Session {
                     // The worker died without a result (a panic).
                     self.job = None;
                     self.app.set_message("Logging failed");
+                    return true;
+                }
+            }
+        }
+    }
+
+    fn poll_op(&mut self) -> bool {
+        let Some(job) = self.op.as_mut() else {
+            return false;
+        };
+        let mut changed = false;
+        loop {
+            match job.rx.try_recv() {
+                Ok(OpMsg::Progress(p)) => {
+                    let status = job.status(Some(&p));
+                    self.app.set_busy_status(status);
+                    changed = true;
+                }
+                Ok(OpMsg::Done(tree, report, panicked)) => {
+                    let cancelled = job.cancel.is_cancelled();
+                    self.op = None;
+                    self.app.finish_job(tree, &report, cancelled);
+                    if panicked {
+                        self.app.set_message(
+                            "File operation failed (internal error); relog the directory (*) to check the result",
+                        );
+                    }
+                    self.quit = self.quit_after_op;
+                    return true;
+                }
+                Err(TryRecvError::Empty) => return changed,
+                Err(TryRecvError::Disconnected) => {
+                    // Cannot happen (the worker catches panics), but never
+                    // leave the App busy: start over with a fresh log.
+                    let root = job.root.clone();
+                    self.op = None;
+                    self.app
+                        .finish_job(Tree::new(root), &OpReport::default(), true);
+                    self.app.set_message("File operation failed; relogging");
+                    self.quit = self.quit_after_op;
+                    if !self.quit {
+                        self.start_initial_log();
+                    }
                     return true;
                 }
             }
@@ -217,6 +431,15 @@ impl Session {
     /// out: [`Effect::Redraw`], [`Effect::Beep`] and [`Effect::Quit`].
     pub fn handle_key(&mut self, k: Key) -> Vec<Effect> {
         let plain_esc = k.code == KeyCode::Esc && !k.mods.ctrl && !k.mods.alt && !k.mods.shift;
+        if let Some(op) = &self.op {
+            if plain_esc && self.app.prompt().is_none() {
+                op.cancel.cancel();
+                let status = op.status(None);
+                self.app.set_busy_status(status);
+                self.app.set_message("Aborting after the current file ...");
+                return vec![Effect::Redraw];
+            }
+        }
         let esc_is_free = *self.app.window() == Window::Dir && self.app.prompt().is_none();
         if plain_esc && esc_is_free {
             if let Some(job) = &self.job {
@@ -237,11 +460,19 @@ impl Session {
                     self.app.set_message("Viewer not available yet");
                     push_once(&mut out, Effect::Redraw);
                 }
-                Effect::StartOp(_) => {
-                    self.app.set_message("File operations not available yet");
+                Effect::StartOp(req) => {
+                    self.start_op(req);
                     push_once(&mut out, Effect::Redraw);
                 }
                 Effect::Quit => {
+                    if let Some(op) = &self.op {
+                        op.cancel.cancel();
+                        self.quit_after_op = true;
+                        self.app
+                            .set_message("Aborting; quitting after the current file ...");
+                        push_once(&mut out, Effect::Redraw);
+                        continue;
+                    }
                     if let Some(job) = &self.job {
                         job.cancel.cancel();
                     }

@@ -14,7 +14,8 @@ letters case-insensitively and only the Shift flag selects `Shift-A..Z`
 commands. With Caps Lock on, `T` still tags and `Shift-T` still spell-jumps.
 Status column:
 
-- **6** implemented in Task 6 (this table's first version)
+- **6** implemented in Task 6 (this table's first version); **11**, **11b**
+  implemented in those tasks
 - **8**, **9**, **12**, **13**, **14** planned for that task
 - **later** deliberately deferred beyond v1 (or until somebody needs it)
 
@@ -39,10 +40,11 @@ this document and that table must stay in sync.
 | F8 | Split / unsplit | 13 |
 | Tab | Switch split sides (split mode only; see Directory Window) | 13 |
 | V | View file (File Window: highlighted file, emits `OpenViewer`) | 6 (effect), 12 (viewer) |
-| R | Rename | 9 |
+| R | Rename: File Windows see below (11b); Directory Window (rename directory) | 11b / later |
 | Ctrl-PgUp / Ctrl-PgDn, Ctrl-Up / Ctrl-Down | Scroll keeping the highlight | later |
 | Numpad-5, Shift-Numpad-1..9 | Center / jump to x/10 | later |
 | Esc while a log runs (Directory Window, no prompt or menu open) | Abort the background log (`*` relog or the start-up log). Elsewhere Esc keeps its normal meaning (close a file window, cancel a prompt); other keys keep working on the tree as it was before the log | 11 |
+| Keys while a file operation runs (busy screen) | Esc aborts the operation before the next file (files done stay done, the rest stay tagged), in any window, unless the quit confirmation is open. Q opens the quit confirmation; Y/Q aborts and quits as soon as the current file is finished (closing the window does the same). Every other key beeps with "File operation in progress". A log cannot start during an operation, and an operation requested while a log runs is refused with a message | 11b |
 | `[` `]` Alt-Left Alt-Right, Ctrl-`[` Ctrl-`]`, F11 | Bookmarks (1.3.5) | later |
 | F1, Alt-F1 | Help, About | later |
 | F3, Alt-F3 | Refresh / relog | later |
@@ -75,8 +77,8 @@ this document and that table must stay in sync.
 | Shift-Up / Shift-Down, Shift-PgUp / Shift-PgDn | Previous / next logged / unlogged directory | later |
 | Ctrl-Left / Ctrl-Right, `+` `-`, Ctrl-Backspace | Log / unlog while navigating | later |
 | F5 / F6 | Collapse / expand subdirectory levels | later |
-| Alt-C, Alt-M, Alt-G, Alt-P | Compare, Mirror, Graft, Prune branch | 8 (if time) / later |
-| M, D, Del | Make / delete directory | later |
+| Alt-C, Alt-M, Alt-G, Alt-P | Compare, Mirror, Graft, Prune branch (Alt-Mirror / Alt-Graft: Task 8b) | 8b / later |
+| M, D, Del, R | Make / delete / rename directory | later |
 | Ctrl-F7 / Ctrl-F8 / Ctrl-F9 | Tag / untag / invert branch | later |
 | Alt-T / Alt-U | Tag / untag by attribute | later |
 | Alt-S | Sort menu as in the File Window (sorts the small file window) | 6 |
@@ -98,10 +100,14 @@ this document and that table must stay in sync.
 | Alt-S | Sort menu: N name, E ext, D or T date, S size, P path, O toggles order (also Up = ascending, Down = descending) | 6 |
 | `\` | Normal: Treespec; Branch/Showall/Global: Normal File Window of the highlighted file's directory | 6 |
 | V | View highlighted file (`OpenViewer(path)`) | 6 / 12 |
-| C / Ctrl-C / Alt-C | Copy file / tagged / tagged with paths | 8 |
-| M / Ctrl-M / Alt-M | Move file / tagged / tagged with paths | 8 |
-| D, Del / Ctrl-D, Ctrl-Del | Delete file / tagged | 8 |
-| R / Ctrl-R | Rename file / tagged | 9 |
+| C / M | Copy / Move the highlighted file (3.1.1): `To:` prompt, then "Make new path?" (Y/N) if the directory is missing, "File exists, replace?" (Y/N) if a file of that name exists, and for Copy onto the file itself "Rename seq" (R makes `name(2).ext`; Move refuses with a message) | 11b |
+| Ctrl-C / Ctrl-M | Copy / Move the tagged files listed in the window (i.e. matching the filter) into one directory (3.1.2): `To:`, Make new path?, then "Automatically replace existing files?": Y yes, N or Enter no (existing targets are left alone, stay tagged and are counted as conflicts), D diff, O older, V never, R rename seq, Esc cancels | 11b |
+| Alt-C / Alt-M | Same keeping the directory structure (3.1.3): after `To:` "Source: Paths are full/current/relative" (F, C, R choose, P cycles, Enter accepts, default Full); always Full from Showall/Global or at `/` | 11b |
+| D, Del / Ctrl-D, Ctrl-Del | Delete the highlighted / the tagged files after a confirmation (Y deletes, N or Esc cancels, other keys beep). Permanent, no trash | 11b |
+| R / Ctrl-R | Rename the highlighted file (line prefilled with its name) / the tagged files (empty line). Input: a rename mask (3.3.1, `*` `?` `/` `<>`; a plain name is a mask without wildcards) or `"old"new"codes` find-and-replace (3.3.2). Invalid input beeps and shows the error in the prompt | 11b |
+| `To:` prompt keys | Default: the previous destination, else the current directory. Relative paths are relative to the current directory, `~` is the home directory. Up/Down/F3 history, Tab / Shift-Tab cycle current directory, previous destination, directory of the highlighted file | 11b |
+| After an operation | The result on the message line, e.g. `3 copied, 1 skipped, 2 failed, 1 conflict - <first error>`; `Aborted:` in front if Esc stopped it. Failed, skipped, conflicting and unprocessed files stay tagged; the highlight stays on its file (its new name after Rename) or on the same row | 11b |
+| Copy/Move "As:" (rename while copying), F4 confirm each file, F5/F6 attributes, F2 force RSH, per-file "File exists" prompt with All/Older/neVer, JFC compare, Rename Src/Tgt, F8 opposite panel, Ctrl-Delete confirm each file, rename preview (F4), F5 previous name, Tab case change, colon pairs `:...:` in masks (Task 9b) | Deferred | later / 9b |
 | Ctrl-V | View tagged files | 12 |
 | F5 / Ctrl-F5 / Alt-F5 | Archive file / tagged, open archive | 14 |
 | Tab | Switch split sides | 13 |
