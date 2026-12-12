@@ -7,6 +7,7 @@ pub mod filter;
 pub mod input;
 pub mod keys;
 pub mod ops;
+pub mod rename;
 pub mod tags;
 pub mod tree;
 pub mod view;

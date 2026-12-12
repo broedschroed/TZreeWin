@@ -653,7 +653,7 @@ fn same_file(src: &Path, meta: &Metadata, dm: &Metadata) -> bool {
 }
 
 /// Errors of `link` after which copy + delete is the right fallback.
-fn link_unsupported(e: &io::Error) -> bool {
+pub(crate) fn link_unsupported(e: &io::Error) -> bool {
     const EMLINK: i32 = 31;
     matches!(
         e.kind(),
