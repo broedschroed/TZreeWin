@@ -206,10 +206,10 @@ pub fn stats(tree: &Tree, refs: &[FileRef]) -> Stats {
     for r in refs {
         let e = &tree.files(r.dir)[r.idx];
         s.files += 1;
-        s.bytes += e.size;
+        s.bytes = s.bytes.saturating_add(e.size);
         if e.tagged {
             s.tagged += 1;
-            s.tagged_bytes += e.size;
+            s.tagged_bytes = s.tagged_bytes.saturating_add(e.size);
         }
         let d = r.dir.0 as usize;
         if !seen[d] {

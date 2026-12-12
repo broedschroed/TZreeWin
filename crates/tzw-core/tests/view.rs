@@ -221,60 +221,84 @@ fn sort_dir_orders_by_path_then_name() {
 }
 
 #[test]
-fn sort_attr_ties_break_by_name() {
-    let (_t, tree) = sample();
-    let root = tree.root();
-    let r = collect_files(
-        &tree,
-        WindowKind::Normal,
-        root,
-        &all(),
-        false,
-        by(SortKey::Attr, true),
-    );
-    // All three files share the same mode, so the name decides.
-    assert_eq!(names(&tree, &r), ["a.TXT", "Bb.txt", "c.bin"]);
-}
-
-#[test]
 fn filter_and_tags_only_combine() {
     let (_t, mut tree) = sample();
     let x = dir(&tree, "x");
-    let y = dir(&tree, "y");
+    // Tag only d.txt (matches *.txt) and E.bin (does not match *.txt).
     for e in tree.files_mut(x) {
-        e.tagged = true; // d.txt, E.bin
+        e.tagged = true;
     }
-    tree.files_mut(y)[0].tagged = true; // f.txt
+    let root = tree.root();
+    for e in tree.files_mut(root) {
+        e.tagged = e.name == "c.bin"; // tagged, no match
+    }
     let txt = Filter::parse("*.txt", today()).unwrap();
-    let r = collect_files(
-        &tree,
-        WindowKind::Branch,
-        x,
-        &txt,
-        true,
-        by(SortKey::Name, true),
+    let run = |f: &Filter, tags_only| {
+        names(
+            &tree,
+            &collect_files(
+                &tree,
+                WindowKind::Global,
+                x,
+                f,
+                tags_only,
+                by(SortKey::Name, true),
+            ),
+        )
+    };
+    // Filter only: untagged matches are listed too.
+    assert_eq!(
+        run(&txt, false),
+        ["a.TXT", "Bb.txt", "d.txt", "f.txt", "g.txt"]
     );
-    assert_eq!(names(&tree, &r), ["d.txt", "f.txt"]);
-    let r = collect_files(
-        &tree,
-        WindowKind::Branch,
-        x,
-        &txt,
-        false,
-        by(SortKey::Name, true),
-    );
-    assert_eq!(names(&tree, &r), ["d.txt", "f.txt"]);
+    // Filter + tags-only: only the tagged match remains.
+    assert_eq!(run(&txt, true), ["d.txt"]);
+    // Tags-only without a filter: all tagged files, matching or not.
+    assert_eq!(run(&all(), true), ["c.bin", "d.txt", "E.bin"]);
+}
+
+#[test]
+fn sort_attr_by_mode_both_directions() {
+    let (_t, mut tree) = sample();
+    let root = tree.root();
+    for e in tree.files_mut(root) {
+        e.mode = match e.name.to_str().unwrap() {
+            "a.TXT" => 0o644,
+            "Bb.txt" => 0o444,
+            _ => 0o755,
+        };
+    }
+    let k = |asc| {
+        names(
+            &tree,
+            &collect_files(
+                &tree,
+                WindowKind::Normal,
+                root,
+                &all(),
+                false,
+                by(SortKey::Attr, asc),
+            ),
+        )
+    };
+    assert_eq!(k(true), ["Bb.txt", "a.TXT", "c.bin"]);
+    assert_eq!(k(false), ["c.bin", "a.TXT", "Bb.txt"]);
+}
+
+#[test]
+fn sort_dir_descending() {
+    let (_t, tree) = sample();
     let r = collect_files(
         &tree,
         WindowKind::Global,
-        x,
-        &txt,
+        tree.root(),
+        &all(),
         false,
-        by(SortKey::Name, true),
+        by(SortKey::Dir, false),
     );
     assert_eq!(
         names(&tree, &r),
-        ["a.TXT", "Bb.txt", "d.txt", "f.txt", "g.txt"]
+        ["g.txt", "f.txt", "E.bin", "d.txt", "c.bin", "Bb.txt", "a.TXT"]
     );
 }
 
