@@ -980,6 +980,22 @@ impl App {
         }
         if is(k, KeyCode::Enter) {
             let text = self.line_text();
+            // The prefill is the (lossy) display name: confirming it as it
+            // is means "unchanged", never a mask (a non-UTF-8 name would be
+            // renamed to its U+FFFD spelling, `*`/`?` would be wildcards).
+            let unchanged = self.op_draft.as_ref().is_some_and(|d| {
+                d.scope == OpScope::One
+                    && d.items.first().is_some_and(|r| {
+                        r.idx < self.tree.files(r.dir).len() && self.file_name(*r) == text
+                    })
+            });
+            if unchanged {
+                self.histories.rename.push(&text);
+                self.close_prompt();
+                self.op_draft = None;
+                self.set_message("Name unchanged");
+                return redraw();
+            }
             let spec = match RenameSpec::parse(&text) {
                 Ok(s) => s,
                 Err(e) => {
@@ -1006,6 +1022,7 @@ impl App {
                 let r = d.items[0];
                 let name = &self.tree.files(r.dir)[r.idx].name;
                 if spec.apply(name) == *name {
+                    self.set_message("Name unchanged");
                     return redraw();
                 }
             }

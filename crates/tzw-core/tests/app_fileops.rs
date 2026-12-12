@@ -1261,3 +1261,46 @@ fn ctrl_move_relative_text_follows_the_current_directory() {
         "{l}"
     );
 }
+
+// ---- Final review I2: non-UTF-8 names and the lossy prefill ---------------
+
+#[test]
+fn rename_enter_on_an_unchanged_non_utf8_name_starts_nothing() {
+    use std::os::unix::ffi::OsStrExt;
+    let t = tempfile::tempdir().unwrap();
+    let raw = std::ffi::OsStr::from_bytes(b"Gr\xfc\xdfe.txt");
+    fs::write(t.path().join(raw), "x").unwrap();
+    let mut app = App::new(logged(t.path()));
+    press(&mut app, "Enter r");
+    assert_eq!(prompt_kind(&app), Some(PromptKind::Rename));
+    let fx = press(&mut app, "Enter");
+    no_start_op(&fx);
+    assert!(app.prompt().is_none());
+    assert_eq!(app.message(), Some("Name unchanged"));
+    assert!(t.path().join(raw).exists());
+}
+
+#[test]
+fn rename_enter_on_a_name_with_mask_characters_starts_nothing() {
+    // The prefill of a name containing `*` or `?` would be read as a mask.
+    let t = tempfile::tempdir().unwrap();
+    fs::write(t.path().join("a?b.txt"), "x").unwrap();
+    let mut app = App::new(logged(t.path()));
+    press(&mut app, "Enter r");
+    let fx = press(&mut app, "Enter");
+    no_start_op(&fx);
+    assert_eq!(app.message(), Some("Name unchanged"));
+}
+
+#[test]
+fn rename_mask_keeps_the_raw_bytes_of_a_non_utf8_name() {
+    use std::ffi::OsStr;
+    use std::os::unix::ffi::OsStrExt;
+    let name = OsStr::from_bytes(b"Gr\xfc\xdfe.dat");
+    let m = RenameSpec::Mask("*.txt".into());
+    assert_eq!(m.apply(name).as_bytes(), b"Gr\xfc\xdfe.txt");
+    let fr = RenameSpec::parse("\"dat\"txt\"E").unwrap();
+    assert_eq!(fr.apply(name).as_bytes(), b"Gr\xfc\xdfe.txt");
+    let up = RenameSpec::parse("\"\"\"U").unwrap();
+    assert_eq!(up.apply(name).as_bytes(), b"GR\xfc\xdfE.dat");
+}
