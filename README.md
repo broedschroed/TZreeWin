@@ -19,6 +19,10 @@ cargo build --release -p tzreewin
 cargo test --workspace
 ```
 
+Für den Alltag installiert `packaging/install.sh` das Programm nach
+`~/.local/bin/tzreewin` und legt einen Menüeintrag an. Zum Entfernen die
+beiden Dateien löschen (`~/.local/share/applications/tzreewin.desktop`).
+
 ## Dokumentation
 
 - `docs/keymap-v1.md`: alle Tasten und ihr Stand.

@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=TZreeWin
+Comment=Keyboard-driven file manager
+Comment[de]=Dateimanager für die Tastatur
+Exec=@BIN@ %f
+Icon=system-file-manager
+Terminal=false
+Categories=System;FileTools;FileManager;
+StartupNotify=false
