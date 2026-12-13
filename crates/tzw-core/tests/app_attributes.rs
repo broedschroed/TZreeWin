@@ -295,7 +295,7 @@ fn entries_keep_their_own_history() {
     press(&mut app, "Enter a");
     set_line(&mut app, "640");
     act(&mut app, "Enter");
-    press(&mut app, "a Up");
+    press(&mut app, "a Up Enter");
     assert_eq!(app.input().unwrap().1.text, "640");
     assert_eq!(app.histories().attributes.entries(), ["640"]);
     assert!(app.histories().filter.entries().is_empty());

@@ -21,6 +21,7 @@ mod dirops;
 mod drives;
 mod fileops;
 mod hidden;
+mod histwin;
 mod launch;
 mod nav;
 pub(crate) mod prompt;
@@ -48,6 +49,7 @@ use crate::view::{
 pub use browse::Browse;
 pub use drives::{LogEntry, LogEntryKind, LogList};
 pub use fileops::{op_summary, run_request, Notice, OpRequest, RenameSpec, STALE_MSG};
+pub use histwin::HistoryRow;
 pub use launch::{LaunchKind, LaunchRequest};
 pub use prompt::{PathMode, Prompt, PromptKind};
 pub use split::Side;

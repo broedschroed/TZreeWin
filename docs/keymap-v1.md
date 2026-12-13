@@ -326,6 +326,29 @@ Ctrl-Right (word), Ctrl-End or Ctrl-Del (delete to end), Ctrl-Home (delete to
 start), Ctrl-Backspace (clear), Insert (overwrite mode), Up / Down and F3
 (history), Enter (accept), Esc (cancel).
 
+## History window (3.6)
+
+In the lines with a history (not L, which has its own list, and not the
+viewer search) Up opens the list at the newest entry and Down at the oldest;
+F3 still puts the newest entry straight into the line. Alt-Up saves the line
+to the history and goes on editing.
+
+| Key in the window | Effect |
+|---|---|
+| Up / Down, PgUp / PgDn, Home / End | Move |
+| Enter | Take the entry into the line (a Treespec entry also goes there) |
+| `+` or `\|` | Add the entry to the line (with `,` in a filter, `\|` in a rename mask); the window stays |
+| Ins | Mark / unmark (unmarking also removes the bookmark); marked entries do not roll off and do not count towards the 64 |
+| Ctrl-letter / digit | Set this bookmark, or remove it if the entry has it; a letter in use goes to its entry |
+| letter / digit | Take the bookmarked entry into the line |
+| Alt-letter / digit | Perform the bookmarked entry at once |
+| Del | Remove the entry, unless marked |
+| Esc | Close the window |
+
+From the line itself Ctrl-letter fetches a bookmarked entry and Alt-letter
+performs it; a letter without a bookmark keeps its other meaning (Ctrl-F,
+Ctrl-K and so on).
+
 ## GUI key translation
 
 `crates/tzw-ui/src/gtk/keymap.rs` maps GDK key events to core keys:

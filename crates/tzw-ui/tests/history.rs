@@ -55,7 +55,9 @@ fn entries_are_recalled_after_a_restart() {
     let mut s = session(t.path(), &store);
     assert_eq!(s.app().histories().filter.entries(), ["*.rs"]);
     typ(&mut s, "f");
+    // The history window, then take and perform.
     press(&mut s, KeyCode::Up);
+    press(&mut s, KeyCode::Enter);
     press(&mut s, KeyCode::Enter);
     assert_eq!(s.app().pane().filter_text, "*.rs");
 }
@@ -135,4 +137,25 @@ fn directory_follows_the_xdg_rules() {
         want("/h/.config/tzreewin/history")
     );
     assert_eq!(history_dir(None, None), None);
+}
+
+#[test]
+fn marks_and_bookmarks_survive_a_restart() {
+    let t = tempfile::tempdir().unwrap();
+    let store = t.path().join("h");
+    let mut s = session(t.path(), &store);
+    filter(&mut s, "*.rs");
+    typ(&mut s, "f");
+    press(&mut s, KeyCode::Up);
+    s.handle_key(Key::ctrl(KeyCode::Char('k')));
+    press(&mut s, KeyCode::Esc);
+    press(&mut s, KeyCode::Esc);
+
+    let s = session(t.path(), &store);
+    assert_eq!(s.app().histories().filter.bookmarked('k'), Some("*.rs"));
+    assert_eq!(
+        std::fs::read_to_string(store.join("filter")).unwrap(),
+        "*.rs\n",
+        "the list itself stays plain lines"
+    );
 }

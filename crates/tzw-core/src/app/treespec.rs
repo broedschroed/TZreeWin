@@ -10,6 +10,7 @@ use std::path::{Path, PathBuf};
 use super::fileops::is_lossy;
 use super::prompt::{history_key, is, plain_char, Prompt, PromptKind};
 use super::{beep, redraw, App, Effect};
+use crate::input::InputLine;
 use crate::keys::{Key, KeyCode, Window};
 use crate::tree::DirId;
 use crate::view::WindowKind;
@@ -374,6 +375,12 @@ impl App {
         } else if !self.edit(k) {
             return Vec::new();
         }
+        self.treespec_follow(&text, before)
+    }
+
+    /// After the Treespec line changed from `text`: goes where it leads, or
+    /// takes the change back if it leads nowhere.
+    pub(super) fn treespec_follow(&mut self, text: &str, before: Option<InputLine>) -> Vec<Effect> {
         let new_text = self.line_text();
         if new_text == text {
             return redraw();

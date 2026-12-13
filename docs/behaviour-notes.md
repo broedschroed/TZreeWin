@@ -90,8 +90,12 @@ the original are used or included.
   shortcuts, printing and similar) are out of scope.
 - Input histories (filter, Treespec, spell, destinations, rename, viewer
   search) are kept in `~/.config/tzreewin/history/` (XDG_CONFIG_HOME), one
-  file per list, mode 0600, written on every change. Marked entries,
-  bookmarks and the history list window of 3.6 are not done. Entries with a
+  file per list, mode 0600, written on every change; marks and bookmarks are
+  in `<list>.marks` beside it. The history window of 3.6 is there with marks
+  and bookmarks; its search (`/`, Shift-A-Z), Left/Right filtering and
+  Alt-Left/Right sorting are not done, and `+` adds to the end of the line,
+  not at the cursor. The viewer's search line keeps the plain Up/Down
+  history without a window. Entries with a
   non-UTF-8 name are not stored (within a session they keep their exact
   path). With several instances, the last change of a list wins.
 - Alt-F5 (extract) is taken by GNOME/Mutter (it un-maximizes the window)

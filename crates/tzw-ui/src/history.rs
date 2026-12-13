@@ -57,19 +57,24 @@ fn lists(h: &Histories) -> [&History; 10] {
 
 /// What belongs in the file. A text with U+FFFD stands for a name that is
 /// not UTF-8; after a restart it would mean another file.
-fn storable(h: &History) -> Vec<String> {
-    h.entries()
-        .iter()
-        .filter(|e| !e.contains('\u{fffd}'))
+fn storable(h: &History) -> History {
+    let mut h = h.clone();
+    let lossy: Vec<String> = (h.entries().iter())
+        .filter(|e| e.contains('\u{fffd}'))
         .cloned()
-        .collect()
+        .collect();
+    for e in &lossy {
+        h.remove(e);
+    }
+    h.end_browse();
+    h
 }
 
 /// The history files and what they hold.
 #[derive(Debug)]
 pub struct HistoryStore {
     dir: PathBuf,
-    saved: [Vec<String>; 10],
+    saved: [History; 10],
 }
 
 impl HistoryStore {
@@ -102,9 +107,7 @@ impl HistoryStore {
             if now == self.saved[i] {
                 continue;
             }
-            let mut out = History::default();
-            now.iter().for_each(|e| out.push(e));
-            result = result.and(out.save(&self.dir.join(NAMES[i])));
+            result = result.and(now.save(&self.dir.join(NAMES[i])));
             self.saved[i] = now;
         }
         result

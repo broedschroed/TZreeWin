@@ -437,7 +437,7 @@ fn filter_prompt_history_and_invalid_filter_beeps() {
     let (_t, mut app) = sample();
     press(&mut app, "f");
     typ(&mut app, "*.bin");
-    press(&mut app, "Enter f Up");
+    press(&mut app, "Enter f Up Enter");
     assert_eq!(app.input().unwrap().1.text, "*.bin");
     press(&mut app, "C-Backspace");
     typ(&mut app, "*?");
@@ -680,7 +680,7 @@ fn treespec_history_and_ctrl_backslash() {
     assert_eq!(dir_name(&app), "/");
     press(&mut app, "C-\\");
     assert_eq!(dir_name(&app), "z");
-    press(&mut app, "Home \\ Up");
+    press(&mut app, "Home \\ Up Enter");
     assert_eq!(dir_name(&app), "z");
     press(&mut app, "Esc");
     assert_eq!(dir_name(&app), "/");

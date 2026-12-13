@@ -116,6 +116,8 @@ pub struct Prompt {
     /// existing target); part of [`Prompt::label`] for the file operation
     /// prompts, empty otherwise.
     pub info: String,
+    /// The highlighted row of the open history window (see `histwin.rs`).
+    pub history_row: Option<usize>,
 }
 
 impl Prompt {
@@ -308,7 +310,12 @@ impl App {
     pub(super) fn open_info(&mut self, kind: PromptKind, text: &str, info: String) {
         let mut line = InputLine::default();
         line.set(text);
-        self.pane.prompt = Some(Prompt { kind, line, info });
+        self.pane.prompt = Some(Prompt {
+            kind,
+            line,
+            info,
+            history_row: None,
+        });
     }
 
     pub(super) fn close_prompt(&mut self) {
@@ -338,6 +345,9 @@ impl App {
         let Some(kind) = self.pane.prompt.as_ref().map(|p| p.kind) else {
             return Vec::new();
         };
+        if let Some(fx) = self.history_window_key(kind, k) {
+            return fx;
+        }
         // In the filter line F2 is the case option, not the Browse Window.
         let browses = !matches!(kind, PromptKind::Filter { .. });
         if browses && is(k, KeyCode::F(2)) && !self.is_busy() {

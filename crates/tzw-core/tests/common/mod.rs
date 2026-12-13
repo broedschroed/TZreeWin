@@ -35,6 +35,7 @@ pub fn key(tok: &str) -> Key {
         "Esc" => KeyCode::Esc,
         "Tab" => KeyCode::Tab,
         "Delete" => KeyCode::Delete,
+        "Insert" => KeyCode::Insert,
         "Backspace" => KeyCode::Backspace,
         "Left" => KeyCode::Left,
         "Right" => KeyCode::Right,

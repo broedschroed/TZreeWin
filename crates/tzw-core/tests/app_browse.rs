@@ -401,7 +401,7 @@ fn a_treespec_takes_exactly_the_directory_picked_among_equal_lossy_names() {
     press(&mut app, "Enter");
     assert_eq!(app.tree().path(app.cursor().dir), second.join("in"));
     // So does taking it from the history.
-    press(&mut app, "Home \\ Up");
+    press(&mut app, "Home \\ Up Enter");
     assert_eq!(app.tree().path(app.cursor().dir), second.join("in"));
 }
 

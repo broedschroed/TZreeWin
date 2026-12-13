@@ -8,7 +8,7 @@
 //! While Ctrl or Alt is held, the lines list that modifier's commands.
 //! Only commands bound in the v1 keymap are listed (`docs/keymap-v1.md`).
 
-use tzw_core::app::{LogEntryKind, LogList, PromptKind};
+use tzw_core::app::{HistoryRow, LogEntryKind, LogList, PromptKind};
 use tzw_core::input::InputLine;
 use tzw_core::keys::Window;
 
@@ -156,8 +156,15 @@ impl Renderer<'_> {
             if let Some(list) = self.app.log_list() {
                 self.log_list_box(r1, list);
             }
+            let history = self.app.history_window();
+            if let Some((entries, selected)) = &history {
+                self.history_box(r1, entries, *selected);
+            }
             self.input_line(r1, &label, line);
             let hint = match self.app.prompt().map(|p| p.kind) {
+                _ if history.is_some() => {
+                    "Enter take  Esc close  Ins mark  Del remove  Ctrl-letter bookmark  + append"
+                }
                 Some(PromptKind::OpDest | PromptKind::GraftDest) => {
                     "Enter accept  Esc cancel  F2 browse  Up/Down/F3 history  Tab/Shift-Tab dirs"
                 }
@@ -286,13 +293,58 @@ impl Renderer<'_> {
     /// entries as fit, the selected one highlighted and in view (the last
     /// ones, next to the line, while none is).
     fn log_list_box(&mut self, r1: usize, list: &LogList) {
+        let rows: Vec<String> = (list.entries.iter())
+            .map(|e| {
+                let kind = match e.kind {
+                    LogEntryKind::Drive => "drive",
+                    LogEntryKind::Volume => "disk",
+                    LogEntryKind::Mountable => "mount",
+                    LogEntryKind::Share => "share",
+                    LogEntryKind::Recent => "recent",
+                };
+                let w = self.lay.cols.saturating_sub(4);
+                let label_w = (w * 3 / 5).max(10);
+                format!(
+                    "{kind:<7}{:<label_w$}  {}",
+                    keep_end(&e.label, label_w),
+                    e.detail
+                )
+            })
+            .collect();
+        let title = " Drives, volumes and shares ";
+        self.list_box(r1, title, &rows, list.selected, "(nothing to offer yet)");
+    }
+
+    /// The history window: the mark or bookmark, then the entry.
+    fn history_box(&mut self, r1: usize, entries: &[HistoryRow<'_>], selected: usize) {
+        let rows: Vec<String> = (entries.iter())
+            .map(|e| {
+                let mark = match e.mark {
+                    None => ' ',
+                    Some(m) => m.unwrap_or('*'),
+                };
+                format!("{mark} {}", e.text)
+            })
+            .collect();
+        self.list_box(r1, " History ", &rows, Some(selected), "");
+    }
+
+    /// A framed list above the input line, scrolled so that `selected` shows.
+    fn list_box(
+        &mut self,
+        r1: usize,
+        title: &str,
+        rows: &[String],
+        selected: Option<usize>,
+        empty: &str,
+    ) {
         let cols = self.lay.cols;
         // Rows 0 and 1 (title, path) stay.
         let room = r1.saturating_sub(2);
         if room < 3 || cols < 20 {
             return;
         }
-        let shown = list.entries.len().clamp(1, room - 2);
+        let shown = rows.len().clamp(1, room - 2);
         let bottom = r1 - 1;
         let top = bottom - shown - 1;
         let (b, n) = (self.pal.border, self.pal.normal);
@@ -302,25 +354,18 @@ impl Renderer<'_> {
         self.g.put(top, 0, '┌', b);
         self.g.fill(top, 1, cols - 2, '─', b);
         self.g.put(top, cols - 1, '┐', b);
-        self.g.put_str(
-            top,
-            2,
-            cols - 4,
-            " Drives, volumes and shares ",
-            self.pal.title,
-        );
+        self.g.put_str(top, 2, cols - 4, title, self.pal.title);
         self.g.put(bottom, 0, '└', b);
         self.g.fill(bottom, 1, cols - 2, '─', b);
         self.g.put(bottom, cols - 1, '┘', b);
-        if list.entries.is_empty() {
+        if rows.is_empty() {
             self.g.put(top + 1, 0, '│', b);
             self.g.put(top + 1, cols - 1, '│', b);
-            self.g
-                .put_str(top + 1, 2, cols - 4, "(nothing to offer yet)", n);
+            self.g.put_str(top + 1, 2, cols - 4, empty, n);
             return;
         }
-        let len = list.entries.len();
-        let first = match list.selected {
+        let len = rows.len();
+        let first = match selected {
             Some(i) if i < len.saturating_sub(shown) => i,
             _ => len - shown,
         }
@@ -328,29 +373,16 @@ impl Renderer<'_> {
         let w = cols - 4;
         for (row, i) in (first..first + shown).enumerate() {
             let r = top + 1 + row;
-            let e = &list.entries[i];
             self.g.put(r, 0, '│', b);
             self.g.put(r, cols - 1, '│', b);
-            let style = if list.selected == Some(i) {
+            let style = if selected == Some(i) {
                 self.pal.highlight
             } else {
                 n
             };
-            let kind = match e.kind {
-                LogEntryKind::Drive => "drive",
-                LogEntryKind::Volume => "disk",
-                LogEntryKind::Mountable => "mount",
-                LogEntryKind::Share => "share",
-                LogEntryKind::Recent => "recent",
-            };
-            let label_w = (w * 3 / 5).max(10);
-            let text = format!(
-                "{kind:<7}{:<label_w$}  {}",
-                keep_end(&e.label, label_w),
-                e.detail
-            );
             self.g.fill(r, 1, cols - 2, ' ', style);
-            self.g.put_str(r, 2, w, &keep_end_or_start(&text, w), style);
+            self.g
+                .put_str(r, 2, w, &keep_end_or_start(&rows[i], w), style);
         }
     }
 

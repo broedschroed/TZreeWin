@@ -4,6 +4,7 @@
 //!
 //! Pure data operations; key mapping is done by the caller.
 
+use std::collections::BTreeMap;
 use std::io::{self, Write};
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
 use std::path::Path;
@@ -11,12 +12,38 @@ use std::path::Path;
 /// Maximum length of an input line in characters (manual 2.1.3).
 pub const MAX_INPUT_CHARS: usize = 1024;
 
-/// Maximum number of entries per history list (manual 3.6: 64 unmarked
-/// entries; marked entries are not implemented, so all entries are unmarked).
+/// Maximum number of unmarked entries per history list (manual 3.6); marked
+/// ones are not counted and never roll off.
 pub const HISTORY_CAP: usize = 64;
 
 /// Word delimiters for Ctrl-Left/Right (manual 2.1.3).
 const WORD_DELIMS: &str = " .,_\\/:<>|?*";
+
+fn marks_path(path: &Path) -> std::path::PathBuf {
+    let mut p = path.as_os_str().to_owned();
+    p.push(".marks");
+    p.into()
+}
+
+/// Replaces `path` in one step with a private file holding `text`.
+fn replace_file(path: &Path, text: &str) -> io::Result<()> {
+    let mut tmp = path.as_os_str().to_owned();
+    tmp.push(format!(".tmp{}", std::process::id()));
+    let tmp = Path::new(&tmp);
+    // A leftover of an earlier crash with the same process id.
+    let _ = std::fs::remove_file(tmp);
+    let written = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(tmp)
+        .and_then(|mut f| f.write_all(text.as_bytes()))
+        .and_then(|()| std::fs::rename(tmp, path));
+    if written.is_err() {
+        let _ = std::fs::remove_file(tmp);
+    }
+    written
+}
 
 /// A single-line text editor state.
 ///
@@ -156,6 +183,8 @@ impl InputLine {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct History {
     entries: Vec<String>,
+    /// The marked entries: with a bookmark letter or digit, or without.
+    marks: BTreeMap<String, Option<char>>,
     /// Browse position for `prev`/`next`; `None` = not browsing.
     pos: Option<usize>,
 }
@@ -176,14 +205,66 @@ impl History {
         }
         self.entries.retain(|e| e != s);
         self.entries.push(s.to_string());
-        if self.entries.len() > HISTORY_CAP {
-            let extra = self.entries.len() - HISTORY_CAP;
-            self.entries.drain(..extra);
+        self.roll_off();
+    }
+
+    /// Drops the oldest unmarked entries beyond [`HISTORY_CAP`].
+    fn roll_off(&mut self) {
+        let unmarked = (self.entries.iter())
+            .filter(|e| !self.marks.contains_key(*e))
+            .count();
+        let mut extra = unmarked.saturating_sub(HISTORY_CAP);
+        let marks = &self.marks;
+        self.entries.retain(|e| {
+            let drop = extra > 0 && !marks.contains_key(e);
+            extra -= usize::from(drop);
+            !drop
+        });
+    }
+
+    /// `None` if `s` is not marked, else its bookmark, if it has one.
+    pub fn mark_of(&self, s: &str) -> Option<Option<char>> {
+        self.marks.get(s).copied()
+    }
+
+    /// Ins: marks an entry, or takes mark and bookmark away.
+    pub fn toggle_mark(&mut self, s: &str) {
+        if !self.entries.iter().any(|e| e == s) {
+            return;
         }
+        if self.marks.remove(s).is_none() {
+            self.marks.insert(s.to_string(), None);
+        } else {
+            self.roll_off();
+        }
+    }
+
+    /// The entry bookmarked with `c` (either case).
+    pub fn bookmarked(&self, c: char) -> Option<&str> {
+        let c = Some(c.to_ascii_lowercase());
+        (self.marks.iter())
+            .find(|(_, m)| **m == c)
+            .map(|(e, _)| e.as_str())
+    }
+
+    /// Gives `s` the bookmark `c`, or takes it away if it has it already.
+    /// False if another entry has it: bookmarks are unique.
+    pub fn toggle_bookmark(&mut self, s: &str, c: char) -> bool {
+        let c = c.to_ascii_lowercase();
+        if !c.is_ascii_alphanumeric() || !self.entries.iter().any(|e| e == s) {
+            return false;
+        }
+        match self.bookmarked(c) {
+            Some(other) if other != s => return false,
+            Some(_) => self.marks.insert(s.to_string(), None),
+            None => self.marks.insert(s.to_string(), Some(c)),
+        };
+        true
     }
 
     /// Remove an entry (Del in the list). Returns whether it existed.
     pub fn remove(&mut self, s: &str) -> bool {
+        self.marks.remove(s);
         let before = self.entries.len();
         self.entries.retain(|e| e != s);
         self.pos = None;
@@ -231,11 +312,19 @@ impl History {
     /// handled as in [`History::push`].
     pub fn load(path: &Path) -> History {
         let mut h = History::default();
+        // The marks first: marked entries must not roll off while loading.
+        let marks = std::fs::read_to_string(marks_path(path)).unwrap_or_default();
+        for (mark, entry) in marks.lines().filter_map(|l| l.split_once('\t')) {
+            let letter = mark.chars().next().filter(char::is_ascii_alphanumeric);
+            h.marks.insert(entry.to_string(), letter);
+        }
         if let Ok(content) = std::fs::read_to_string(path) {
             for line in content.lines() {
                 h.push(line);
             }
         }
+        let entries = &h.entries;
+        h.marks.retain(|e, _| entries.contains(e));
         h
     }
 
@@ -249,26 +338,19 @@ impl History {
                 .mode(0o700)
                 .create(parent)?;
         }
-        let mut out = String::new();
-        for e in &self.entries {
-            out.push_str(e);
-            out.push('\n');
+        let out: String = self.entries.iter().map(|e| format!("{e}\n")).collect();
+        replace_file(path, &out)?;
+        // Marks in a file of their own, so the list stays plain lines.
+        let marks = marks_path(path);
+        if self.marks.is_empty() {
+            return match std::fs::remove_file(marks) {
+                Err(e) if e.kind() != io::ErrorKind::NotFound => Err(e),
+                _ => Ok(()),
+            };
         }
-        let mut tmp = path.as_os_str().to_owned();
-        tmp.push(format!(".tmp{}", std::process::id()));
-        let tmp = Path::new(&tmp);
-        // A leftover of an earlier crash with the same process id.
-        let _ = std::fs::remove_file(tmp);
-        let written = std::fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .mode(0o600)
-            .open(tmp)
-            .and_then(|mut f| f.write_all(out.as_bytes()))
-            .and_then(|()| std::fs::rename(tmp, path));
-        if written.is_err() {
-            let _ = std::fs::remove_file(tmp);
-        }
-        written
+        let out: String = (self.marks.iter())
+            .map(|(e, m)| format!("{}\t{e}\n", m.unwrap_or('*')))
+            .collect();
+        replace_file(&marks, &out)
     }
 }
