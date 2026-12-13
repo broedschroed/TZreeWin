@@ -8,6 +8,7 @@ use super::{beep, redraw, App, Effect};
 use crate::filter::Filter;
 use crate::input::{History, InputLine};
 use crate::keys::{Key, KeyCode, Window};
+use crate::ops::Conflict;
 use crate::tree::DirId;
 use crate::view::{Sort, SortKey};
 
@@ -66,6 +67,11 @@ pub enum PromptKind {
     /// Directory window Alt-P: the word "prune" confirms; `unlogged` if
     /// the tree does not show all of the branch.
     Prune { unlogged: bool },
+    /// Directory window Alt-G: "Graft X to:".
+    GraftDest,
+    /// Directory window Alt-M: "Mirror X to:" with the replace option
+    /// (F4) and whether parts of the branch are not logged.
+    MirrorDest { replace: Conflict, unlogged: bool },
     /// Command for files no application is known for.
     OpenWith,
     /// Open or edit more than a few tagged files? Y / N.
@@ -132,6 +138,17 @@ impl Prompt {
                     ""
                 }
             ),
+            PromptKind::MirrorDest { replace, unlogged } => {
+                let option = match replace {
+                    Conflict::Diff => "Diff",
+                    Conflict::Overwrite => "Always",
+                    Conflict::Skip => "neVer",
+                    _ => "Older",
+                };
+                let note = if unlogged { ", not fully logged" } else { "" };
+                format!("Mirror {} to [{option}{note}]:", self.info)
+            }
+            PromptKind::GraftDest => format!("Graft {} to:", self.info),
             PromptKind::EditName { alt: false } => "Edit file:".into(),
             PromptKind::EditName { alt: true } => "Edit file (alternate editor):".into(),
             PromptKind::MakePath => {
@@ -177,6 +194,8 @@ impl Prompt {
                 | PromptKind::MakeDir
                 | PromptKind::DirRename
                 | PromptKind::Prune { .. }
+                | PromptKind::GraftDest
+                | PromptKind::MirrorDest { .. }
         )
     }
 }
@@ -334,6 +353,7 @@ impl App {
             PromptKind::DirRename => self.dir_rename_key(k),
             PromptKind::DirDelete => self.dir_delete_key(k),
             PromptKind::Prune { .. } => self.prune_key(k),
+            PromptKind::GraftDest | PromptKind::MirrorDest { .. } => self.dir_dest_key(k),
         }
     }
 

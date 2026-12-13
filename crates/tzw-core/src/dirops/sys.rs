@@ -32,20 +32,40 @@ fn owned(fd: libc::c_int) -> OwnedFd {
 }
 
 const DIR_FLAGS: libc::c_int = libc::O_RDONLY | libc::O_DIRECTORY | libc::O_CLOEXEC;
+/// For passing through only: needs no read permission.
+const LOCATE_FLAGS: libc::c_int = libc::O_PATH | libc::O_DIRECTORY | libc::O_CLOEXEC;
 
 /// Opens a directory by path, following symbolic links: only for paths the
 /// user chose (the tree root, a destination).
 pub fn open_path(path: &Path) -> io::Result<OwnedFd> {
+    open_flags(path, DIR_FLAGS)
+}
+
+/// [`open_path`] for a descriptor to look names up in, not to read.
+pub fn locate(path: &Path) -> io::Result<OwnedFd> {
+    open_flags(path, LOCATE_FLAGS)
+}
+
+fn open_flags(path: &Path, flags: libc::c_int) -> io::Result<OwnedFd> {
     let c = cstr(path.as_os_str())?;
     // SAFETY: `c` is a live NUL-terminated string.
-    cvt(unsafe { libc::open(c.as_ptr(), DIR_FLAGS) }).map(owned)
+    cvt(unsafe { libc::open(c.as_ptr(), flags) }).map(owned)
 }
 
 /// Opens the directory `name` in `dir`. A symbolic link is never followed.
 pub fn open_child(dir: RawFd, name: &OsStr) -> io::Result<OwnedFd> {
+    open_child_flags(dir, name, DIR_FLAGS)
+}
+
+/// [`open_child`] for a descriptor to look names up in, not to read.
+pub fn locate_child(dir: RawFd, name: &OsStr) -> io::Result<OwnedFd> {
+    open_child_flags(dir, name, LOCATE_FLAGS)
+}
+
+fn open_child_flags(dir: RawFd, name: &OsStr, flags: libc::c_int) -> io::Result<OwnedFd> {
     let c = cstr(name)?;
     // SAFETY: `c` is a live NUL-terminated string, `dir` is open.
-    cvt(unsafe { libc::openat(dir, c.as_ptr(), DIR_FLAGS | libc::O_NOFOLLOW) })
+    cvt(unsafe { libc::openat(dir, c.as_ptr(), flags | libc::O_NOFOLLOW) })
         .map(owned)
         .map_err(|e| match e.raw_os_error() {
             Some(libc::ELOOP | libc::ENOTDIR) => io::Error::new(
@@ -232,6 +252,32 @@ pub fn list(dir: RawFd) -> io::Result<Vec<OsString>> {
     unsafe { libc::closedir(stream) };
     names.sort();
     result.map(|()| names)
+}
+
+/// Gives the open directory the permissions and times of `st` (best
+/// effort: not every file system can store them).
+pub fn copy_attributes(fd: RawFd, st: &libc::stat) {
+    let times = [
+        libc::timespec {
+            tv_sec: st.st_atime,
+            tv_nsec: st.st_atime_nsec,
+        },
+        libc::timespec {
+            tv_sec: st.st_mtime,
+            tv_nsec: st.st_mtime_nsec,
+        },
+    ];
+    // SAFETY: `fd` is open, `times` holds the two entries futimens reads.
+    unsafe {
+        libc::fchmod(fd, st.st_mode & 0o7777);
+        libc::futimens(fd, times.as_ptr());
+    }
+}
+
+/// Writes the file system of `fd` to the disk.
+pub fn syncfs(fd: RawFd) -> io::Result<()> {
+    // SAFETY: `fd` is open.
+    cvt(unsafe { libc::syncfs(fd) }).map(|_| ())
 }
 
 pub fn is_dir(st: &libc::stat) -> bool {

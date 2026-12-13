@@ -1,20 +1,24 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 //! The directory commands of the Directory Window (manual 2.2, 2.4, 3.2):
-//! Make, Rename and Delete. Each ends in an [`OpRequest::Dir`] that the
+//! Make, Rename, Delete, Prune, Graft and Mirror. Each ends in an [`OpRequest::Dir`] that the
 //! front end runs like a file operation (see [`crate::dirops::run`]).
 //!
 //! The prompts only read the disk. A draft remembers which directory it was
 //! opened for (id, name, device/inode, structure generation) and every
 //! confirming step checks that it is still that one.
 
+use std::ffi::OsStr;
 use std::fs;
+use std::os::unix::fs::MetadataExt;
+use std::path::{Component, PathBuf};
 
-use super::fileops::{is_char, STALE_MSG};
+use super::fileops::{is_char, is_lossy, STALE_MSG};
 use super::prompt::{history_key, is};
-use super::{beep, redraw, App, Effect, OpRequest, PromptKind};
+use super::{beep, redraw, App, Effect, OpRequest, PathMode, PromptKind};
 use crate::dirops::{self, DirAction, DirOp, Ident};
 use crate::keys::{Key, KeyCode};
+use crate::ops::Conflict;
 use crate::tree::DirId;
 
 /// A directory command between its key and its request.
@@ -24,6 +28,12 @@ pub(super) struct DirDraft {
     name: std::ffi::OsString,
     ident: Ident,
     generation: u64,
+    /// Destination prompt (Graft, Mirror): Tab candidates and position,
+    /// the accepted destination and the replace option.
+    pub(super) tabs: Vec<(String, PathBuf)>,
+    tab: Option<usize>,
+    dest: PathBuf,
+    replace: Option<Conflict>,
 }
 
 impl App {
@@ -37,6 +47,10 @@ impl App {
                 name: self.tree.dir_name(dir).to_owned(),
                 ident,
                 generation: self.tree.structure_generation(),
+                tabs: Vec::new(),
+                tab: None,
+                dest: PathBuf::new(),
+                replace: None,
             }),
             Err(e) => {
                 self.set_message(format!("Cannot read this directory: {e}"));
@@ -151,6 +165,209 @@ impl App {
         } else {
             Vec::new()
         }
+    }
+
+    pub(super) fn graft_cmd(&mut self) -> Vec<Effect> {
+        if !self.not_root("moved") {
+            return beep();
+        }
+        let Some(draft) = self.dir_draft_now() else {
+            return beep();
+        };
+        if let Some(why) = dirops::protected(&self.tree.path(draft.dir), self.home.as_deref()) {
+            self.set_message(format!("Cannot graft {why}"));
+            return beep();
+        }
+        self.open_dest_prompt(draft, PromptKind::GraftDest)
+    }
+
+    pub(super) fn mirror_cmd(&mut self) -> Vec<Effect> {
+        let Some(mut draft) = self.dir_draft_now() else {
+            return beep();
+        };
+        if !self.tree.is_logged(draft.dir) {
+            self.set_message("The directory is not logged: nothing to mirror");
+            return beep();
+        }
+        let replace = Conflict::Newer;
+        draft.replace = Some(replace);
+        let unlogged = !dirops::branch_logged(&self.tree, draft.dir);
+        self.open_dest_prompt(draft, PromptKind::MirrorDest { replace, unlogged })
+    }
+
+    fn open_dest_prompt(&mut self, mut draft: DirDraft, kind: PromptKind) -> Vec<Effect> {
+        let (default, tabs) = self.dest_candidates(true);
+        draft.tabs = tabs;
+        self.histories.dest.end_browse();
+        let name = self.name_text();
+        self.open_dir_prompt(draft, kind, &default.0, name)
+    }
+
+    /// The `To:` line of Graft and Mirror: as for Copy, and F4 for the
+    /// replace option of Mirror.
+    pub(super) fn dir_dest_key(&mut self, k: Key) -> Vec<Effect> {
+        if is(k, KeyCode::Esc) {
+            return self.cancel_dir();
+        }
+        if is(k, KeyCode::Enter) {
+            return self.accept_dir_dest();
+        }
+        if is(k, KeyCode::F(4)) {
+            return self.cycle_replace();
+        }
+        if k.code == KeyCode::Tab && !k.mods.ctrl && !k.mods.alt {
+            let Some(d) = self.dir_draft.as_mut() else {
+                return beep();
+            };
+            let n = d.tabs.len();
+            if n == 0 {
+                return beep();
+            }
+            let i = match (d.tab, k.mods.shift) {
+                (None, false) => 0,
+                (None, true) => n - 1,
+                (Some(i), false) => (i + 1) % n,
+                (Some(i), true) => (i + n - 1) % n,
+            };
+            d.tab = Some(i);
+            let t = d.tabs[i].0.clone();
+            self.set_line(&t);
+            return redraw();
+        }
+        if let Some(entry) = history_key(&mut self.histories.dest, k) {
+            if let Some(e) = entry {
+                self.set_line(&e);
+            }
+            return redraw();
+        }
+        if self.edit(k) {
+            redraw()
+        } else {
+            Vec::new()
+        }
+    }
+
+    /// F4: Older, Diff, Always, neVer.
+    fn cycle_replace(&mut self) -> Vec<Effect> {
+        let Some(p) = self.pane.prompt.as_mut() else {
+            return Vec::new();
+        };
+        let PromptKind::MirrorDest { replace, unlogged } = p.kind else {
+            return Vec::new();
+        };
+        let replace = match replace {
+            Conflict::Newer => Conflict::Diff,
+            Conflict::Diff => Conflict::Overwrite,
+            Conflict::Overwrite => Conflict::Skip,
+            _ => Conflict::Newer,
+        };
+        p.kind = PromptKind::MirrorDest { replace, unlogged };
+        if let Some(d) = self.dir_draft.as_mut() {
+            d.replace = Some(replace);
+        }
+        redraw()
+    }
+
+    fn accept_dir_dest(&mut self) -> Vec<Effect> {
+        let text = self.line_text();
+        if text.trim().is_empty() {
+            return beep();
+        }
+        let dest = self.dest_for_text(&text);
+        self.histories.dest.push(&text);
+        if is_lossy(&text, &dest) {
+            self.raw_dests.insert(text, dest.clone());
+        }
+        let d = match self.fresh_dir() {
+            Ok(d) => d,
+            Err(fx) => return fx,
+        };
+        let src = self.tree.path(d.dir);
+        match dirops::is_inside(&src, &dest) {
+            Ok(false) => {}
+            Ok(true) => {
+                return self.fail_dir(format!("{} is inside the branch itself", dest.display()))
+            }
+            Err(e) => return self.fail_dir(format!("{}: {e}", dest.display())),
+        }
+        let meta = fs::metadata(&dest);
+        if meta.as_ref().is_ok_and(|m| !m.is_dir()) {
+            return self.fail_dir(format!("{} is not a directory", dest.display()));
+        }
+        if d.replace.is_none() {
+            // Graft.
+            let parent = src.parent().and_then(|p| fs::metadata(p).ok());
+            let same = |a: &fs::Metadata| {
+                parent
+                    .as_ref()
+                    .is_some_and(|p| (a.dev(), a.ino()) == (p.dev(), p.ino()))
+            };
+            if meta.as_ref().is_ok_and(same) {
+                return self.fail_dir("The branch is already there".into());
+            }
+            if fs::symlink_metadata(dest.join(&d.name)).is_ok() {
+                return self.fail_dir(format!("{} already exists", dest.join(&d.name).display()));
+            }
+        }
+        if let Some(draft) = self.dir_draft.as_mut() {
+            draft.dest = dest.clone();
+        }
+        if meta.is_err() {
+            let info = dest.display().to_string();
+            self.open_info(PromptKind::MakePath, "", info);
+            return redraw();
+        }
+        self.after_dir_dest()
+    }
+
+    /// After `To:` (and "Make new path?").
+    pub(super) fn after_dir_dest(&mut self) -> Vec<Effect> {
+        let d = match self.fresh_dir() {
+            Ok(d) => d,
+            Err(fx) => return fx,
+        };
+        if d.replace.is_none() {
+            let home = self.home.clone();
+            return self.finish_dir(DirAction::Graft { dest: d.dest, home });
+        }
+        if self.tree.path(d.dir).parent().is_none() {
+            return self.finish_mirror(PathMode::Relative);
+        }
+        self.open(
+            PromptKind::SourcePaths {
+                mode: PathMode::Full,
+            },
+            "",
+        );
+        redraw()
+    }
+
+    /// Ends the Mirror with the chosen source path mode (3.1.3).
+    pub(super) fn finish_mirror(&mut self, mode: PathMode) -> Vec<Effect> {
+        let d = match self.fresh_dir() {
+            Ok(d) => d,
+            Err(fx) => return fx,
+        };
+        let src = self.tree.path(d.dir);
+        let below = match mode {
+            PathMode::Relative => Vec::new(),
+            PathMode::Current => src.file_name().map(OsStr::to_owned).into_iter().collect(),
+            PathMode::Full => src
+                .components()
+                .filter_map(|c| match c {
+                    Component::Normal(n) => Some(n.to_owned()),
+                    _ => None,
+                })
+                .collect(),
+        };
+        let Some(replace) = d.replace else {
+            return self.cancel_dir();
+        };
+        self.finish_dir(DirAction::Mirror {
+            dest: d.dest,
+            below,
+            replace,
+        })
     }
 
     pub(super) fn cancel_dir(&mut self) -> Vec<Effect> {

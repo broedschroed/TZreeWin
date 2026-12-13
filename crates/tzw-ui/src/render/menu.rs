@@ -90,7 +90,13 @@ const DIR_CTRL: [&[Item]; 2] = [
 ];
 
 const DIR_ALT: [&[Item]; 2] = [
-    &[("E", "dit (alternate)"), ("P", "rune"), ("S", "ort")],
+    &[
+        ("E", "dit (alternate)"),
+        ("G", "raft"),
+        ("M", "irror"),
+        ("P", "rune"),
+        ("S", "ort"),
+    ],
     &[],
 ];
 
@@ -143,6 +149,12 @@ impl Renderer<'_> {
             let hint = match self.app.prompt().map(|p| p.kind) {
                 Some(PromptKind::OpDest) => {
                     "Enter accept   Esc cancel   Up/Down/F3 history   Tab/Shift-Tab directories"
+                }
+                Some(PromptKind::GraftDest) => {
+                    "Enter accept   Esc cancel   Up/Down/F3 history   Tab/Shift-Tab directories"
+                }
+                Some(PromptKind::MirrorDest { .. }) => {
+                    "Enter accept  Esc cancel  F4 replace: Older Diff Always neVer  Up/Down history  Tab dirs"
                 }
                 Some(PromptKind::MakeDir) => {
                     "Enter accept   Esc cancel   / or \\ separate levels"

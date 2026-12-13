@@ -264,6 +264,7 @@ fn prune_with_hook(root: &Path, hook: &mut dyn FnMut(&Path)) -> tzw_core::ops::O
     let op = prune_op(&tree, "p");
     let mut env = DirEnv {
         before_enter: Some(hook),
+        ..DirEnv::default()
     };
     dirops::run_with(
         &mut tree,
@@ -319,4 +320,37 @@ fn prune_stops_between_files_when_cancelled() {
     let p = tree.children(tree.root())[0];
     assert_eq!(tree.files(p).len(), 3);
     assert_eq!(disk(t.path()).len(), 4);
+}
+
+#[test]
+fn a_very_deep_branch_is_reported_not_crashed_on() {
+    let t = tempfile::tempdir().unwrap();
+    let deep = "p/".to_string() + &"d/".repeat(300);
+    let deep = deep.as_str();
+    make(t.path(), &[deep]);
+    fs::write(t.path().join("p/d/f"), "x").unwrap();
+    let mut tree = logged(t.path(), true);
+    let op = prune_op(&tree, "p");
+    let report = dirops::run(&mut tree, &op, &CancelToken::default(), &mut |_| {});
+    assert_eq!(report.failed.len(), 1);
+    assert!(!t.path().join("p/d/f").exists());
+    assert!(t.path().join(deep).exists());
+
+    // A copying graft of it keeps the source.
+    let op = DirOp {
+        action: DirAction::Graft {
+            dest: t.path().join("dst"),
+            home: None,
+        },
+        ..op
+    };
+    let mut env = DirEnv {
+        force_copy: true,
+        ..DirEnv::default()
+    };
+    let cancel = CancelToken::default();
+    let report = dirops::run_with(&mut tree, &op, &cancel, &mut |_| {}, &mut env);
+    assert_eq!(report.done, 0);
+    assert!(!report.failed.is_empty());
+    assert!(t.path().join(deep).exists());
 }

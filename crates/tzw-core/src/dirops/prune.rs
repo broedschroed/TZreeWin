@@ -12,7 +12,7 @@ use super::{open_parent, protected, sys, DirOp, Job};
 use crate::tree::Tree;
 
 /// Deepest nesting a walk follows (one descriptor and stack frame a level).
-pub(super) const MAX_DEPTH: usize = 500;
+pub(super) const MAX_DEPTH: usize = 256;
 
 pub(super) fn too_deep() -> io::Error {
     io::Error::other("nested too deeply, left alone")

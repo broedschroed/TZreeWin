@@ -229,6 +229,10 @@ pub enum Command {
     DirDelete,
     /// Alt-P in the directory window: delete the branch.
     Prune,
+    /// Alt-G in the directory window: move the branch.
+    Graft,
+    /// Alt-M in the directory window: copy the branch.
+    Mirror,
     /// F8: split / unsplit the display (manual 1.8).
     Split,
     /// Tab in a Split Screen: move the highlight to the opposite side.
@@ -367,6 +371,8 @@ pub static BINDINGS: &[Binding] = &[
     b(D, Char('d'), NO, Cmd::DirDelete),
     b(D, Delete, NO, Cmd::DirDelete),
     b(D, Char('p'), A, Cmd::Prune),
+    b(D, Char('g'), A, Cmd::Graft),
+    b(D, Char('m'), A, Cmd::Mirror),
     // File windows
     b(Fw, Enter, NO, Cmd::CloseFiles),
     b(Fw, Esc, NO, Cmd::CloseFiles),

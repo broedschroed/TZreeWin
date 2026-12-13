@@ -136,6 +136,8 @@ impl OpRequest {
                 DirAction::Make(_) => "created",
                 DirAction::Rename(_) => "renamed",
                 DirAction::Delete | DirAction::Prune { .. } => "deleted",
+                DirAction::Graft { .. } => "moved",
+                DirAction::Mirror { .. } => "copied",
             },
         }
     }
@@ -156,6 +158,8 @@ impl OpRequest {
                 DirAction::Rename(_) => "Renaming",
                 DirAction::Delete => "Deleting",
                 DirAction::Prune { .. } => "Pruning",
+                DirAction::Graft { .. } => "Grafting",
+                DirAction::Mirror { .. } => "Mirroring",
             },
         }
     }
@@ -173,6 +177,15 @@ impl OpRequest {
 
     pub fn is_empty(&self) -> bool {
         self.len() == 0
+    }
+
+    /// Number of files to be handled; `None` if it is not known in advance
+    /// (directory operations).
+    pub fn total(&self) -> Option<usize> {
+        match self {
+            OpRequest::Dir(_) => None,
+            _ => Some(self.len()),
+        }
     }
 }
 
@@ -277,8 +290,8 @@ pub(super) struct JobState {
     /// its parent).
     dirs: Vec<DirId>,
     status: String,
-    /// Number of files in the request (for "N not done" after an abort).
-    total: usize,
+    /// [`OpRequest::total`] (for "N not done" after an abort).
+    total: Option<usize>,
 }
 
 /// Events the front end may want to report besides the message line.
@@ -293,7 +306,7 @@ pub enum Notice {
 /// path `raw` and does not parse back to `raw` (a non-UTF-8 path): the
 /// only case where the raw path is remembered for the text. Relative texts
 /// and texts that round-trip are never lossy.
-fn is_lossy(text: &str, raw: &std::path::Path) -> bool {
+pub(super) fn is_lossy(text: &str, raw: &std::path::Path) -> bool {
     raw.is_absolute() && raw.display().to_string() == text && std::path::Path::new(text) != raw
 }
 
@@ -369,7 +382,7 @@ impl App {
             tag_side: self.tree.tag_side(),
             highlight,
             row: self.pane.file_row,
-            total: req.len(),
+            total: req.total(),
             status,
         });
         let placeholder = Tree::new(self.tree.path(self.tree.root()));
@@ -429,7 +442,7 @@ impl App {
         let len = self.pane.files.len();
         self.pane.file_row = found.unwrap_or_else(|| job.row.min(len.saturating_sub(1)));
         self.ensure_visible();
-        self.set_message(op_summary(job.verb, report, Some(job.total), cancelled));
+        self.set_message(op_summary(job.verb, report, job.total, cancelled));
     }
 
     /// Keys while busy: Quit (with its confirmation) only.
@@ -576,9 +589,13 @@ impl App {
     /// prefill/Tab candidate or a remembered destination with exactly that
     /// text. Every other text, in particular every relative one, is
     /// resolved now, against the current directory ([`App::resolve_dest`]).
-    fn dest_for_text(&self, text: &str) -> PathBuf {
-        if let Some(d) = self.op_draft.as_ref() {
-            if let Some((_, raw)) = d.tabs.iter().find(|(t, raw)| t == text && is_lossy(t, raw)) {
+    pub(super) fn dest_for_text(&self, text: &str) -> PathBuf {
+        let tabs = [
+            self.op_draft.as_ref().map(|d| &d.tabs),
+            self.dir_draft.as_ref().map(|d| &d.tabs),
+        ];
+        for tabs in tabs.into_iter().flatten() {
+            if let Some((_, raw)) = tabs.iter().find(|(t, raw)| t == text && is_lossy(t, raw)) {
                 return raw.clone();
             }
         }
@@ -935,16 +952,27 @@ impl App {
 
     pub(super) fn make_path_key(&mut self, k: Key) -> Vec<Effect> {
         if is(k, KeyCode::Esc) || is_char(k, 'n') {
-            return self.cancel_op();
+            return if self.dir_draft.is_some() {
+                self.cancel_dir()
+            } else {
+                self.cancel_op()
+            };
         }
         if is_char(k, 'y') {
-            return self.after_dest(false);
+            return if self.dir_draft.is_some() {
+                self.after_dir_dest()
+            } else {
+                self.after_dest(false)
+            };
         }
         beep()
     }
 
     pub(super) fn source_paths_key(&mut self, k: Key, mode: PathMode) -> Vec<Effect> {
         if is(k, KeyCode::Esc) {
+            if self.dir_draft.is_some() {
+                return self.cancel_dir();
+            }
             return self.cancel_op();
         }
         let chosen = if is(k, KeyCode::Enter) {
@@ -963,6 +991,9 @@ impl App {
                 _ => return beep(),
             }
         };
+        if self.dir_draft.is_some() {
+            return self.finish_mirror(chosen);
+        }
         let base = self.pane.dir;
         if let Some(d) = self.op_draft.as_mut() {
             d.layout = match chosen {

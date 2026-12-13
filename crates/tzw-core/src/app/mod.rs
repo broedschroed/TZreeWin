@@ -648,6 +648,8 @@ impl App {
             Command::DirRename => self.dir_rename_cmd(),
             Command::DirDelete => self.dir_delete_cmd(),
             Command::Prune => self.prune_cmd(),
+            Command::Graft => self.graft_cmd(),
+            Command::Mirror => self.mirror_cmd(),
             Command::Split => self.toggle_split(),
             Command::SwitchSide => self.switch_side(),
             Command::Pack(tagged) => self.pack_cmd(tagged),

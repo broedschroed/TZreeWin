@@ -342,17 +342,51 @@ impl Tree {
         id
     }
 
+    /// Takes `d` with its branch out of its parent's list, to be put
+    /// back with [`Tree::adopt_dir`] (it was moved) or [`Tree::drop_dir`].
+    pub fn unlink_dir(&mut self, d: DirId) {
+        let Some(parent) = self.parent(d) else {
+            return;
+        };
+        self.structure_generation += 1;
+        self.dirs[parent.0 as usize].children.retain(|c| *c != d);
+    }
+
+    /// Makes the unlinked `d` a child of the logged directory `parent`,
+    /// in place of any child of its name. Ids, files and tags stay.
+    pub fn adopt_dir(&mut self, d: DirId, parent: DirId) {
+        self.structure_generation += 1;
+        let name = self.dir_name(d).to_owned();
+        let mut children = std::mem::take(&mut self.dirs[parent.0 as usize].children);
+        let replaced: Vec<DirId> = children
+            .iter()
+            .copied()
+            .filter(|c| self.dir_name(*c) == name)
+            .collect();
+        children.retain(|c| !replaced.contains(c));
+        let pos = children.partition_point(|c| self.dir_name(*c) < name.as_os_str());
+        children.insert(pos, d);
+        self.clear_detached(&replaced, &[]);
+        self.dirs[parent.0 as usize].children = children;
+        self.dirs[d.0 as usize].parent = Some(parent);
+    }
+
+    /// Empties the unlinked `d` for good (it left the tree).
+    pub fn drop_dir(&mut self, d: DirId) {
+        self.structure_generation += 1;
+        self.clear_detached(&[d], &[]);
+    }
+
     /// Gives `d` a new name (after it was renamed on disk); its id, content
-    /// and tags stay. False for the root, which cannot be renamed.
+    /// and tags stay, and a sibling of that name (gone from the disk) goes.
+    /// False for the root, which cannot be renamed.
     pub fn rename_dir(&mut self, d: DirId, name: OsString) -> bool {
         let Some(parent) = self.parent(d) else {
             return false;
         };
-        self.structure_generation += 1;
+        self.unlink_dir(d);
         self.dirs[d.0 as usize].name = name;
-        let mut children = std::mem::take(&mut self.dirs[parent.0 as usize].children);
-        children.sort_by(|a, b| self.dir_name(*a).cmp(self.dir_name(*b)));
-        self.dirs[parent.0 as usize].children = children;
+        self.adopt_dir(d, parent);
         true
     }
 

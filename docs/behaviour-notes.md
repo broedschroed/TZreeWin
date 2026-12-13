@@ -42,12 +42,19 @@ the original are used or included.
   options and the start-up configuration (log depth) are not done. Branch,
   Showall and tree-wide operations cover logged directories only, as in the
   original.
-- Directory operations: Alt-Copy and Alt-Move of directories, Alt-Graft,
-  Alt-Mirror, and directory delete (task 8b). Files can be copied, moved and
-  deleted tree-wide; directories cannot.
+- Directory operations: make, rename, delete, prune, graft and mirror work
+  (task 8b). Not built: Alt-Mirror's F8 sync modes (one way with deletion,
+  two way), its F5/F6 attribute choices and the "Prompt" replace option,
+  Alt-Prune's options (keep the files of the directory, delete only empty
+  directories, other confirmation words, recycle bin), Ctrl-Del style
+  choices and Alt-Copy/Alt-Move applied to directories.
+- A graft to another file system copies data, permissions and modification
+  times; it does not keep the owner, extended attributes (and ACLs), hard
+  links (they become separate files), the times of symbolic links or
+  setuid/setgid/sticky bits of files.
 - Rename extras (task 9b): colon pairs in masks, the quoted old/new
   find-and-replace string with its option letters in the colon form,
-  sequential numbering. Directory rename is not done. A case-only rename on
+  sequential numbering. A case-only rename on
   a case-insensitive file system (vfat) is reported as a conflict.
 - Copy and Move: the "As:" prompt (rename while copying) and per-file
   "File exists" prompts (All/Older/neVer). Without them an existing target
@@ -95,6 +102,22 @@ the original are used or included.
 - Stale drafts: a prompt is tied to the tree generation and to the file
   names it was drawn from. When the confirming key is pressed the references
   are checked again; a relog while a prompt is open cancels the command.
+- Directory operations work on directory descriptors and never follow a
+  symbolic link below the tree root. A prompt is tied to the directory it was
+  opened for (tree id, name, device and inode) and re-checked on every
+  confirming key and again when the job runs.
+- Prune removes entry by entry (`unlinkat`), only enters the directory it
+  just looked at, and uses `openat2(RESOLVE_NO_XDEV)` so that not even a bind
+  mount is entered. It refuses `/`, `$HOME` and its ancestors (by device and
+  inode).
+- Graft and mirror detect a destination inside the source by device and
+  inode, not by the spelling of the path, and check every directory they
+  open. A graft across file systems never deletes recursively: only entries
+  it copied, each only if size, times and inode are unchanged, after the copy
+  was checked and `syncfs` succeeded.
+- Nesting deeper than 256 levels is left alone with a message.
+- The bind mount cases are tested by `dirops_mount` tests that are ignored by
+  default: `unshare -rm cargo test -p tzw-core --test dirops_mount -- --ignored`.
 - Tags are per-entry side bits, so a tag cannot point to the wrong file after
   an insert or removal.
 - Archive extraction: every file is created relative to an opened directory
@@ -127,6 +150,8 @@ unit and headless tests only. Please try, in a real window:
   keys, Caps Lock, NumLock on and off.
 - Tree-wide copy and move with Ctrl and Alt variants, the `To:` prompt, its
   history and Tab list, conflicts, Esc to abort, delete, rename masks.
+- Directory commands on scratch data first: M, R, D, Alt-P (check the prompt
+  at a narrow window), Alt-G within one and to another disk, Alt-M with F4.
 - Pack (F5, Ctrl-F5) and extract (Alt-F5, Ctrl-Shift-F5) with zip, tar.gz,
   7z; extraction into a nearly full file system.
 - Viewer: open a very large file, all five modes, search (also while

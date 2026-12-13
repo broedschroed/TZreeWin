@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! Directory operations (manual 2.2, 2.4, 3.2): make, rename, delete and
-//! prune.
+//! Directory operations (manual 2.2, 2.4, 3.2): make, rename, delete,
+//! prune, graft and mirror.
 //!
 //! [`run`] changes the disk and then brings the affected part of the tree
 //! in line with it, also after a failure. An operation names its directory
@@ -11,6 +11,7 @@
 
 mod prune;
 mod sys;
+mod transfer;
 
 use std::ffi::{OsStr, OsString};
 use std::fs;
@@ -21,7 +22,14 @@ use std::path::{Path, PathBuf};
 
 pub use sys::Ident;
 
-use crate::ops::{OpProgress, OpReport};
+/// True if `dest`, or as far as it exists, is the directory `dir` or lies
+/// inside it (by device and inode).
+pub fn is_inside(dir: &Path, dest: &Path) -> io::Result<bool> {
+    let own = std::collections::HashSet::from([ident_at(dir)?]);
+    transfer::lies_within(&own, dest)
+}
+
+use crate::ops::{Conflict, OpProgress, OpReport};
 use crate::tree::{log_dir, relog_keep_tags, CancelToken, DirId, LogOptions, Tree};
 
 /// What to do with a directory.
@@ -36,6 +44,18 @@ pub enum DirAction {
     /// Remove it with everything in it. `home` is the home directory,
     /// which (with its ancestors) is never removed.
     Prune { home: Option<PathBuf> },
+    /// Move it with everything in it into the directory `dest` (created if
+    /// missing). `home` as for Prune.
+    Graft {
+        dest: PathBuf,
+        home: Option<PathBuf>,
+    },
+    /// Copy what is logged below it into `dest` and the levels `below`.
+    Mirror {
+        dest: PathBuf,
+        below: Vec<OsString>,
+        replace: Conflict,
+    },
 }
 
 /// An operation on one directory of the tree.
@@ -123,11 +143,29 @@ pub fn branch_logged(tree: &Tree, d: DirId) -> bool {
 pub struct DirEnv<'a> {
     /// Called with its path before a walk opens a subdirectory.
     pub before_enter: Option<&'a mut dyn FnMut(&Path)>,
+    /// Makes a graft behave as if `dest` were on another file system.
+    pub force_copy: bool,
+    /// Called when a copying graft has copied all, before it checks.
+    pub before_verify: Option<&'a mut dyn FnMut(&Path)>,
+    /// Called before a copying graft deletes the source.
+    pub before_delete: Option<&'a mut dyn FnMut(&Path)>,
 }
 
 impl DirEnv<'_> {
     fn entering(&mut self, path: &Path) {
         if let Some(hook) = self.before_enter.as_mut() {
+            hook(path);
+        }
+    }
+
+    fn verifying(&mut self, path: &Path) {
+        if let Some(hook) = self.before_verify.as_mut() {
+            hook(path);
+        }
+    }
+
+    fn deleting(&mut self, path: &Path) {
+        if let Some(hook) = self.before_delete.as_mut() {
             hook(path);
         }
     }
@@ -202,6 +240,43 @@ pub fn run_with(
             }
             resync_branch(tree, d);
         }
+        DirAction::Graft { dest, home } => {
+            let mut job = Job {
+                report: &mut report,
+                cancel,
+                progress,
+                env,
+            };
+            let mut dest = dest.clone();
+            let moved = transfer::graft(tree, op, &mut dest, home.as_deref(), &mut job);
+            let moved = moved.unwrap_or_else(|e| {
+                fail(job.report, path, e);
+                false
+            });
+            if moved {
+                move_branch(tree, d, &dest);
+            } else {
+                resync_around(tree, d);
+                resync_branch(tree, d);
+                resync_path(tree, &dest.join(&op.name));
+            }
+        }
+        DirAction::Mirror {
+            dest,
+            below,
+            replace,
+        } => {
+            let mut job = Job {
+                report: &mut report,
+                cancel,
+                progress,
+                env,
+            };
+            if let Err(e) = transfer::mirror(tree, op, dest, below, *replace, &mut job) {
+                fail(job.report, path, e);
+            }
+            resync_path(tree, &join(dest, below));
+        }
     }
     report
 }
@@ -249,9 +324,10 @@ fn open_dir(tree: &Tree, d: DirId) -> io::Result<OwnedFd> {
         names.push(tree.dir_name(cur));
         cur = p;
     }
-    let mut fd = sys::open_path(&tree.path(cur))?;
+    // Search permission is enough to pass through.
+    let mut fd = sys::locate(&tree.path(cur))?;
     for name in names.iter().rev() {
-        fd = sys::open_child(fd.as_raw_fd(), name)?;
+        fd = sys::locate_child(fd.as_raw_fd(), name)?;
     }
     Ok(fd)
 }
@@ -336,6 +412,81 @@ fn resync_branch(tree: &mut Tree, d: DirId) {
     }
 }
 
+/// The tree directory at `path` (which exists), logging the levels on the
+/// way, so that all of it is shown; `None` if it is not below the root.
+fn show_dir(tree: &mut Tree, path: &Path) -> Option<DirId> {
+    let real = fs::canonicalize(path).ok()?;
+    let root = fs::canonicalize(tree.path(tree.root())).ok()?;
+    let mut d = tree.root();
+    for part in real.strip_prefix(&root).ok()?.iter() {
+        expand(tree, d);
+        if child(tree, d, part).is_none() {
+            resync(tree, d);
+        }
+        d = child(tree, d, part)?;
+    }
+    expand(tree, d);
+    tree.is_logged(d).then_some(d)
+}
+
+/// After a graft: the branch of `d` is now in the directory `dest`.
+fn move_branch(tree: &mut Tree, d: DirId, dest: &Path) {
+    let old = tree.parent(d);
+    // Taken out first: reading the parent again would forget the branch.
+    tree.unlink_dir(d);
+    match show_dir(tree, dest) {
+        Some(p) => {
+            tree.adopt_dir(d, p);
+            resync(tree, p);
+            resync_branch(tree, d);
+        }
+        None => tree.drop_dir(d),
+    }
+    if let Some(p) = old {
+        resync(tree, p);
+    }
+}
+
+/// Reads again what the tree shows of `path` after it was written to: its
+/// branch if it is in the tree, else the nearest directory above it that
+/// is.
+fn resync_path(tree: &mut Tree, path: &Path) {
+    let mut base = path;
+    let real = loop {
+        match (fs::canonicalize(base), base.parent()) {
+            (Ok(real), _) => break real,
+            (Err(_), Some(up)) => base = up,
+            (Err(_), None) => return,
+        }
+    };
+    let Ok(root) = fs::canonicalize(tree.path(tree.root())) else {
+        return;
+    };
+    let Ok(rel) = real.strip_prefix(&root) else {
+        // Written around the tree: all of it may have changed.
+        if root.starts_with(&real) && base == path {
+            resync_branch(tree, tree.root());
+        }
+        return;
+    };
+    let mut d = tree.root();
+    let mut all = base == path;
+    for part in rel.iter() {
+        match child(tree, d, part) {
+            Some(c) => d = c,
+            None => {
+                all = false;
+                break;
+            }
+        }
+    }
+    if all {
+        resync_branch(tree, d);
+    } else {
+        resync(tree, d);
+    }
+}
+
 /// Logs one level of an unlogged directory.
 fn expand(tree: &mut Tree, d: DirId) {
     if !tree.is_logged(d) {
@@ -367,6 +518,8 @@ fn show_new(tree: &mut Tree, mut d: DirId, parts: &[OsString]) {
         let Some(c) = child(tree, d, name) else {
             return;
         };
+        // What the tree may still know of an earlier one is out of date.
+        resync(tree, c);
         expand(tree, c);
         d = c;
     }

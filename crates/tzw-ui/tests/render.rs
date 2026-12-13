@@ -948,3 +948,42 @@ fn the_prune_prompt_shows_the_path_the_warning_and_the_input() {
     assert_eq!(row, 24);
     assert!(col < 80);
 }
+
+#[test]
+fn destination_prompts_of_directories_show_their_hints() {
+    let (_t, mut app) = sample();
+    press(&mut app, &[key(KeyCode::Down)]);
+    let alt = |c| {
+        Key::new(
+            KeyCode::Char(c),
+            Mods {
+                alt: true,
+                ..Mods::default()
+            },
+        )
+    };
+    app.set_page_rows(page_rows_for(&app, 100, 30));
+    let held = Some(Held::Alt);
+    let g = render_with(&app, 100, 30, &RenderCtx { held, ..ctx() });
+    let menu = g.text_of_row(28);
+    for item in ["Graft", "Mirror", "Prune"] {
+        assert!(menu.contains(item), "{item}: {menu}");
+    }
+    app.handle_key(alt('m'));
+    let g = render(&app, 100, 30);
+    assert!(g.text_of_row(28).starts_with("Mirror docs to [Older]:"));
+    assert!(
+        g.text_of_row(29).contains("F4 replace"),
+        "{}",
+        g.text_of_row(29)
+    );
+    app.handle_key(Key::plain(KeyCode::Esc));
+    app.handle_key(alt('g'));
+    let g = render(&app, 100, 30);
+    assert!(g.text_of_row(28).starts_with("Graft docs to:"));
+    assert!(
+        g.text_of_row(29).contains("history"),
+        "{}",
+        g.text_of_row(29)
+    );
+}

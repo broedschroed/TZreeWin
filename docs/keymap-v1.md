@@ -17,8 +17,8 @@ Status column:
 - A number (**6**, **11**, **11b**, **12**, **13**, **14**) names the
   development task that implemented the key; all of them are in v0.1.0.
 - **later** not implemented in v0.1.0 (deliberately deferred)
-- **8b** directory operations and **9b** rename extras: not implemented in
-  v0.1.0 either, see `docs/behaviour-notes.md`
+- **8b** directory operations: added after v0.1.0
+- **9b** rename extras: not implemented, see `docs/behaviour-notes.md`
 
 The key table itself lives in `crates/tzw-core/src/keys.rs` (`BINDINGS`);
 this document and that table must stay in sync.
@@ -46,7 +46,7 @@ the start directory is logged; unlogged directories carry a `+`.
 | Tab (Split Screen) | Move the highlight to the opposite side; that side is brought up to date (the side left behind is frozen, with a highlighted `►` or tag marking its current entry). Each side has its own directory, window, filter, Tags-Only state, highlight and tags (one tag bit per side on each file entry: a tag stays with its file through a rename on either side and goes with it when it is moved or deleted; an overwritten file loses the other side's tag). The sort order is common to both (original default 'Same'); the spell search strings are shared too in v1 (the manual keeps them per side). A Tags-Only list on the inactive side is rebuilt when Tab returns to it. Prompts and menus are modal: Tab goes to them | 13 |
 | Shift-F8 (statistics panels None/Current/Both in a Split Screen, 102/122 columns; also the "Swap" of the sides named in the first paragraph of manual 1.8), F8 in the menu line, per-side spell search strings, the Alt-Sort F8 'Same/Diff' setting, the Alt-F10 "Swap Tab & Ctrl-Tab" option, Ctrl-F6 Merge tags | Split Screen extras | later |
 | V | View file (File Window: highlighted file, emits `OpenViewer`; the internal viewer, see below). Directory Window V (view an entered file name) | 12 / later |
-| R | Rename: File Windows see below (11b); Directory Window (rename directory) | 11b / later |
+| R | Rename: File Windows see below (11b); Directory Window: rename the directory, see below (8b) | 11b / 8b |
 | Ctrl-PgUp / Ctrl-PgDn, Ctrl-Up / Ctrl-Down | Scroll keeping the highlight | later |
 | Numpad-5, Shift-Numpad-1..9 | Center / jump to x/10 | later |
 | Esc while a log runs (Directory Window, no prompt or menu open) | Abort the background log (`*` relog or the start-up log). Elsewhere Esc keeps its normal meaning (close a file window, cancel a prompt); other keys keep working on the tree as it was before the log | 11 |
@@ -86,8 +86,13 @@ the start directory is logged; unlogged directories carry a `+`.
 | Shift-Up / Shift-Down, Shift-PgUp / Shift-PgDn | Previous / next logged / unlogged directory | later |
 | Ctrl-Left / Ctrl-Right, `+` `-`, Ctrl-Backspace | Log / unlog while navigating | later |
 | F5 / F6 | Collapse / expand subdirectory levels | later |
-| Alt-C, Alt-M, Alt-G, Alt-P | Compare, Mirror, Graft, Prune branch (Alt-Mirror / Alt-Graft not in v0.1.0, directory operations) | 8b / later |
-| M, D, Del, R | Make / delete / rename directory | later |
+| M | Make directory: a name relative to the current directory; `/` and `\` separate levels, missing ones are created. Absolute paths (also `~`) and `..` are refused; an existing name is an error. The new directory is shown at once, logged; the highlight stays | 8b |
+| R | Rename the current directory (line prefilled with its name; an unchanged prefill means unchanged). Plain names only; never replaces anything. Not the root of the tree. Tags, logged state and subdirectories stay | 8b |
+| D, Del | Delete the current directory if it is empty on disk, after "Delete directory X? (Y/N)"; otherwise beeps and points to Alt-P. Not the root. The highlight goes to the next, else previous sibling, else the parent | 8b |
+| Alt-P | Prune: delete the current directory with everything in it. Confirmed by typing `prune` (any case) and Enter; anything else cancels. The prompt shows the path and warns if the branch is not fully logged. Refused for the tree root, `/`, the home directory and its ancestors. Symbolic links are removed as links; other mounted file systems are not entered. Runs as a job, Esc aborts between files | 8b |
+| Alt-G | Graft: move the branch (logged or not). "Graft X to:" takes the new parent directory (history, Tab, `~`, relative paths as for Copy; "Make new path?"). Same file system: one rename that replaces nothing. Other file system: copy everything, check, flush, then delete only what was copied and is unchanged; the source is kept if anything could not be copied or on Esc (the partial copy stays). Refused: tree root, home directory and its ancestors, a destination inside the branch or equal to the current parent, an existing name there | 8b |
+| Alt-M | Mirror: copy the logged directories and files of the branch into the destination (empty logged directories included). "Mirror X to [Older]:", F4 cycles Older (replace only older files), Diff (size or time differ), Always, neVer. Then, unless the source is `/`, "Source: Paths are full/current/relative" (default Full, as for Alt-Copy; Relative puts the contents directly into the destination). Files only in the destination are never deleted or changed; files and directories are never exchanged; nothing of the source is written to. Not built: the F8 sync modes, F5/F6 attributes, the "Prompt" replace option | 8b |
+| Alt-C | Compare | later |
 | Ctrl-F7 / Ctrl-F8 / Ctrl-F9 | Tag / untag / invert branch | later |
 | Alt-T / Alt-U | Tag / untag by attribute | later |
 | Alt-S | Sort menu as in the File Window (sorts the small file window) | 6 |

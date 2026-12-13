@@ -61,6 +61,9 @@
 //! logs cannot be requested while an operation runs (the App refuses the
 //! keys).
 //!
+//! Directory operations (make, rename, delete, prune, graft, mirror) are
+//! operation jobs too.
+//!
 //! # Viewer
 //!
 //! [`Effect::OpenViewer`] opens the App's viewer ([`App::open_viewer`]);
@@ -142,6 +145,8 @@ enum OpMsg {
 struct OpJob {
     activity: &'static str,
     total: usize,
+    /// The directory of a directory operation, followed by a space.
+    subject: String,
     cancel: CancelToken,
     rx: Receiver<OpMsg>,
     /// Root of the tree, to rebuild one if the worker vanished.
@@ -166,6 +171,7 @@ impl OpJob {
                 p.total,
                 p.path.display()
             ),
+            None if self.total == 0 => format!("{what} {}... (Esc aborts)", self.subject),
             None => format!("{what} {} files ... (Esc aborts)", self.total),
         }
     }
@@ -480,7 +486,11 @@ impl Session {
         let (tx, rx) = channel();
         let job = OpJob {
             activity: req.activity(),
-            total: req.len(),
+            subject: match &req {
+                OpRequest::Dir(op) => format!("{} ", op.name.to_string_lossy()),
+                _ => String::new(),
+            },
+            total: req.total().unwrap_or(0),
             cancel: cancel.clone(),
             rx,
             root,

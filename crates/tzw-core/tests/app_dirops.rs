@@ -8,7 +8,7 @@ mod common;
 use std::ffi::OsString;
 use std::fs;
 use std::os::unix::ffi::OsStringExt;
-use std::os::unix::fs::symlink;
+use std::os::unix::fs::{symlink, PermissionsExt};
 
 use common::*;
 use tzw_core::app::{App, Effect, PromptKind, STALE_MSG};
@@ -375,4 +375,45 @@ fn the_other_side_leaves_a_deleted_directory() {
     assert!(app.tree().is_attached(other));
     press(&mut app, "Tab");
     assert!(app.tree().is_attached(app.cursor().dir));
+}
+
+#[test]
+fn rename_and_make_over_what_is_gone_from_the_disk() {
+    let (t, mut app) = sample();
+    fs::remove_dir(t.path().join("b")).unwrap();
+    go(&mut app, "a");
+    press(&mut app, "r");
+    set_line(&mut app, "b");
+    act(&mut app, "Enter");
+    assert_eq!(listed(&app), disk(t.path()));
+
+    fs::remove_dir_all(t.path().join("c")).unwrap();
+    go(&mut app, "b");
+    press(&mut app, "m");
+    set_line(&mut app, "sub");
+    act(&mut app, "Enter");
+    // "c" again, while the tree still shows the old one with its file.
+    go(&mut app, "");
+    press(&mut app, "m");
+    set_line(&mut app, "c");
+    act(&mut app, "Enter");
+    let c = find(&app, "c").unwrap();
+    assert!(app.tree().is_logged(c));
+    assert!(app.tree().files(c).is_empty());
+}
+
+#[test]
+fn an_execute_only_directory_above_the_tree_is_no_obstacle() {
+    let t = tempfile::tempdir().unwrap();
+    make(t.path(), &["locked/root/a/", "locked/root/dst/"]);
+    let locked = t.path().join("locked");
+    let mut app = app_on(&locked.join("root"));
+    fs::set_permissions(&locked, fs::Permissions::from_mode(0o100)).unwrap();
+    go(&mut app, "a");
+    press(&mut app, "A-g");
+    set_line(&mut app, "../dst");
+    act(&mut app, "Enter");
+    let moved = locked.join("root/dst/a").is_dir();
+    fs::set_permissions(&locked, fs::Permissions::from_mode(0o755)).unwrap();
+    assert!(moved, "{}", message(&app));
 }

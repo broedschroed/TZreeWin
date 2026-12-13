@@ -739,14 +739,14 @@ pub(crate) fn link_unsupported(e: &io::Error) -> bool {
     ) || e.raw_os_error() == Some(EMLINK)
 }
 
-enum Decision {
+pub(crate) enum Decision {
     Ask,
     Skip,
     Replace,
     Rename,
 }
 
-fn decide(conflict: Conflict, src: &Metadata, dest: &Metadata) -> Decision {
+pub(crate) fn decide(conflict: Conflict, src: &Metadata, dest: &Metadata) -> Decision {
     let mtime = |m: &Metadata| m.modified().unwrap_or(SystemTime::UNIX_EPOCH);
     match conflict {
         Conflict::Ask => Decision::Ask,

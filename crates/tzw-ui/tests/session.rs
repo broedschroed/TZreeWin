@@ -675,3 +675,56 @@ fn initial_log_reads_one_level_only() {
     assert!(!tree.is_logged(sub));
     assert!(tree.files(sub).is_empty());
 }
+
+#[test]
+fn prune_runs_as_a_job_with_its_own_status() {
+    let tmp = tempfile::tempdir().unwrap();
+    fs::create_dir_all(tmp.path().join("d/sub")).unwrap();
+    fs::write(tmp.path().join("d/sub/a"), "a").unwrap();
+    let mut s = Session::new(App::new(logged(tmp.path())));
+    s.handle_key(Key::plain(KeyCode::Down));
+    s.handle_key(Key::alt(KeyCode::Char('p')));
+    for c in "prune".chars() {
+        s.handle_key(Key::char(c));
+    }
+    s.handle_key(Key::plain(KeyCode::Enter));
+    assert!(s.app().is_busy());
+    let status = s.app().busy_status().unwrap_or("").to_string();
+    assert!(status.starts_with("Pruning d ..."), "{status}");
+    assert!(!status.contains("files"), "{status}");
+    wait_idle(&mut s);
+    assert!(!tmp.path().join("d").exists());
+    assert_eq!(message(&s), "3 deleted");
+}
+
+#[test]
+fn esc_aborts_a_directory_operation() {
+    let tmp = tempfile::tempdir().unwrap();
+    fs::create_dir(tmp.path().join("d")).unwrap();
+    let mut s = Session::new(App::new(logged(tmp.path())));
+    s.handle_key(Key::plain(KeyCode::Down));
+    s.handle_key(Key::alt(KeyCode::Char('g')));
+    // The runner only waits for the abort.
+    let tree = s.app().tree();
+    let dir = tree.children(tree.root())[0];
+    let req = OpRequest::Dir(tzw_core::dirops::DirOp {
+        dir,
+        name: "d".into(),
+        ident: tzw_core::dirops::ident_at(&tmp.path().join("d")).unwrap(),
+        action: tzw_core::dirops::DirAction::Delete,
+    });
+    s.handle_key(Key::plain(KeyCode::Esc));
+    assert!(s.start_op_with(
+        req,
+        Box::new(|_, _, cancel, _| {
+            while !cancel.is_cancelled() {
+                std::thread::sleep(Duration::from_millis(1));
+            }
+            Default::default()
+        }),
+    ));
+    s.handle_key(Key::plain(KeyCode::Esc));
+    wait_idle(&mut s);
+    // No "not done" count: nothing is counted in advance.
+    assert_eq!(message(&s), "Aborted: 0 deleted");
+}

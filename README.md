@@ -73,12 +73,16 @@ ZEDTEK verbunden noch von ihr unterstützt oder autorisiert.
   nicht als beschädigt erkannt; Mitglieder über 8 GiB (pax-Größe) werden
   abgelehnt; Mitglieder aus der Liste ansehen und eine Baumansicht eines
   Archivs fehlen noch.
-- Verzeichnisoperationen fehlen: Alt-Copy/Alt-Move von Verzeichnissen,
-  Alt-Graft, Alt-Mirror und das Löschen von Verzeichnissen. Dateien lassen
-  sich baumweit kopieren, verschieben und löschen.
+- Verzeichnisse: Anlegen (M), Umbenennen (R), Löschen leerer Verzeichnisse
+  (D), Prune (Alt-P), Graft (Alt-G) und Mirror (Alt-M) gehen. Es fehlen die
+  Sync-Modi (F8) von Alt-Mirror, dessen Attribut-Optionen (F5/F6), die
+  Zusatzoptionen von Alt-Prune sowie Alt-Copy/Alt-Move für Verzeichnisse.
+- Graft auf ein anderes Dateisystem übernimmt Inhalt, Rechte und
+  Änderungszeiten, aber nicht Eigentümer, erweiterte Attribute/ACLs, die
+  Zeiten symbolischer Links und setuid/setgid/sticky von Dateien; Hardlinks
+  werden zu einzelnen Dateien.
 - Umbenennen: Doppelpunkt-Paare, die `"alt"neu"`-Syntax mit Doppelpunkt-Form
-  und fortlaufende Nummerierung fehlen; Verzeichnisse lassen sich nicht
-  umbenennen.
+  und fortlaufende Nummerierung fehlen.
 - Kopieren/Verschieben: kein „As:“ (Umbenennen beim Kopieren) und keine
   Rückfrage je Datei bei vorhandenem Ziel; vorhandene Ziele bleiben getaggt
   und werden als Konflikt gemeldet.
