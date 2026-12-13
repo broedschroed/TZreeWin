@@ -99,7 +99,7 @@ impl Renderer<'_> {
             Some(m) => self.text(rows - 1, m),
             None => self.text(
                 rows - 1,
-                "Enter select  Esc back  F4 current  + expand  * all  - collapse  Backspace up  <> drive",
+                "Enter select  Esc back  F4 current  + expand  * all  - collapse  Bksp up  <> drive  L » drive",
             ),
         }
     }

@@ -18,7 +18,11 @@ the original are used or included.
 | Drives (2.8) | Disks are logged with L, switched with `<` `>`, released with Alt-Release | A drive is any local directory logged with L, one level deep in the background; one tree with several tops; no directory belongs to two drives (real paths are compared; a path inside a drive goes there, a path around drives joins them into one, keeping tags and logged state); every mount point is a boundary between drives, its content is read only by its own drive; Alt-R releases the current drive (asks if tagged files would go), the last stays | Linux has no drive letters; a directory twice in memory would show files twice in Global and could be tagged and changed twice | The new drive's path is its real path (links resolved) |
 | Treespec over another drive | Not stated | Raising the root over another drive joins them, but not while the line is only a common parent on the way to a drive | Typing a path from `/` would otherwise join every drive | A common parent cannot be reached with Treespec while that would join drives; L reaches it |
 | Drive order and switching | `<` `>` cycle through the logged disks | Order of logging; a drive that took others in by L is placed last, a drive raised by Treespec keeps its place; the window kind stays when switching | Guess | - |
-| Browse Window and drives (1.9) | `<` `>` switch drives, L logs one in the window | `<` `>` work; L is not available in the window; Backspace does not raise a top over another drive | Lowering a raised root on closing could not separate joined drives again | - |
+| Browse Window and drives (1.9) | `<` `>` switch drives, L logs one in the window | `<` `>` work; L works on a mount point only (logs it as a drive and browses it); Backspace does not raise a top over another drive | Lowering a raised root on closing could not separate joined drives again; a second input line inside Browse is not built | - |
+| L list (2.8 "Volumes") | Up in the Log prompt lists the mapped drives with free space; Insert marks several, `*` logs the marked | A list above the line, always shown: logged drives, mounted disks, disks not mounted, mounted shares, recent history entries; Up/Down select (Up from the line takes the entry next to it), the line shows the selection, typing leaves it; no free space, no marking | Linux has no drive letters; the history takes the place of the old Up/Down history in this prompt (F3 still recalls the newest) | Network shares as in a file manager |
+| Mounting (2.8 "F4 Map to network") | A Windows dialog maps network drives | `smb://` and `sftp://` addresses in the L line, mounted through GIO/GVfs like Nemo; the system's dialog asks for passwords; nothing is mounted by root or written to fstab | Spec decision (stage 2) | Other GVfs schemes are refused (spec: no FTP or WebDAV) |
+| Release and unmount (Alt-R) | Alt-Release unlogs a disk | On a removable disk or a share Alt-R asks whether to unmount too (Y both, N release only, Esc nothing); never by force | Spec | The drive is released before the unmount is tried; a busy mount stays mounted with a message |
+| Shares in headers | Network drives show their paths | A share is shown as `smb://server/share/dir` / `sftp://user@host/dir` in the title, path line, DISK box, tree top and Browse; the file lists and messages of operations still show local paths | Spec | - |
 | Quit (2.2, 2.5) | Q asks for confirmation | Q opens a confirmation, Y or Q confirms, anything else cancels | Identical behaviour wanted | One extra keypress if wrong |
 | Treespec after Enter in a Normal File Window | Not described | Switches to the Directory Window and stays there | Guess | Differs from original if it behaves otherwise |
 | Copy/Move direction of Ctrl and Alt (3.1.x) | Ctrl variants copy flat; Alt variants keep the folder structure | Ctrl = flat, Alt = keep structure (Full/Current/Relative paths) | Manual authority (the plan had them reversed) | Low |
@@ -97,10 +101,26 @@ the original are used or included.
   190 ms per 200,000 files on a rebuild; per-key work in the Directory Window
   grows with the number of directories.
 
-- Drives, stage 1: no volume list, no mounting or unmounting, no smb or
-  sftp addresses (stage 2 of `docs/superpowers/specs/2026-12-13-drives-design.md`).
-  L in the Browse Window, Ctrl-L and Alt-L are not built. After an internal
-  error only the current drive is logged again.
+- Drives: Ctrl-L, Alt-L, the Log options, marking several volumes and the
+  free space in the L list are not built; L in the Browse Window only works
+  on mount points. After an internal error only the current drive is
+  logged again. The volume list, mounting and unmounting work only in the
+  GTK build (GIO); without it the list offers drives and history only and
+  a mount fails with a message.
+- Network drives: still read synchronously on the UI thread (and so able to
+  hang on a server that stopped answering): Treespec on a share (the
+  levels it needs are queued for the background and are missing until
+  read; raising a drive root below a share's top reads the parent at
+  once), the Browse Window's `*` beyond one level, opening the viewer on a
+  file of a share, Tab completion and the "make new path?" check of
+  Copy/Move/Graft destinations on a share, the file refresh when the
+  window gets the focus back (files handed to an editor), the start
+  directory given on the command line, and the GIO calls that ask GVfs for
+  the local path of a mount (local D-Bus, not the server). File operations,
+  F3, logs and the free-space display run in the background.
+- A share mounted again under the same GVfs directory is noticed only if
+  GIO reports it (the GTK build): without GIO no share has an identity, so
+  only its directory is a boundary.
 
 ## 3. Design decisions with safety impact
 
@@ -172,6 +192,17 @@ the original are used or included.
   drives, the current one relogged, the others logged one level after it.
 - Alt-R asks before releasing a drive that holds tagged files. A background
   log whose drive was released meanwhile is discarded.
+- GVfs shares: every directory directly below a `fuse.gvfsd-fuse` mount is
+  a mount point (a boundary) even when GIO has not named it yet; GIO's
+  mounts give each share an identity (a number per GIO mount object, new
+  for a share mounted again, so a remount is a change: what was read of
+  it is dropped and writing operations given before refuse). When the
+  identity cannot be known, the share is dropped and read again rather
+  than trusted.
+- Passwords typed into an address are handed to the first password
+  question of that mount and dropped; history, settings, messages, headers
+  and the debug output of effects never contain them. Unmounting passes no
+  mount operation, so the system cannot offer "unmount anyway".
 - Tags are per-entry side bits, so a tag cannot point to the wrong file after
   an insert or removal.
 - Archive extraction: every file is created relative to an opened directory
@@ -216,5 +247,14 @@ unit and headless tests only. Please try, in a real window:
   both sides of a split screen on different drives, copy and move between
   them, Global, Alt-R with tagged files; a mount point inside a drive (`»`),
   `+` on it, a stick mounted or unmounted while logged.
+- Drives, stage 2 (only tried against fakes so far): the L list with a
+  stick plugged in and not mounted (Enter mounts it), a share mounted in
+  Nemo appearing in the list, `smb://` to a test share with and without a
+  password in the address (password dialog: Tab, Enter, Esc), `sftp://`
+  with a key and with a password, Esc while mounting, `+` on a share
+  directory, the share unmounted in Nemo while logged (drive dropped),
+  Alt-R Y on a share with a file open elsewhere (busy message), copy
+  between a local drive and a share, a server switched off while a share
+  is logged (the window must stay usable).
 - Anything that feels slower than the original on a large tree, and any
   deviation from the manual; note it here as an issue.

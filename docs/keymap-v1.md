@@ -20,6 +20,8 @@ Status column:
 - **8b** directory operations: added in v0.2.0
 - **9b** rename extras: not implemented, see `docs/behaviour-notes.md`
 - **drives** several drives with local paths (stage 1 of the drives design)
+- **drives2** volume list, SMB and sftp through GIO/GVfs, unmounting
+  (stage 2 of the drives design)
 
 The key table itself lives in `crates/tzw-core/src/keys.rs` (`BINDINGS`);
 this document and that table must stay in sync.
@@ -63,9 +65,12 @@ the start directory is logged; unlogged directories carry a `+`.
 | F4 | Cycle menus (GUI concern) | later |
 | `/` `?` | Extended statistics | later |
 | L | Log a drive (2.8): a prompt for a local directory (`~` is the home directory, a relative path starts at the current directory; own history, kept in `~/.config/tzreewin/history/log`; F2 browses). A new drive is logged one level deep in the background (Esc aborts in the Directory Window, what was read stays) and becomes the current drive, after the others in the order of logging. A path inside a logged drive just goes there, reading the levels on the way; a path containing logged drives makes one drive of them, keeping what was logged and tagged in them. Real paths are compared, so a symbolically linked spelling is no second copy. Something that is not a directory changes nothing (message and beep). Inside a mounted area see "Mount points" below | drives |
+| L (list) | Above the L input line a list of the logged drives, the mounted disks and sticks, the disks and sticks that are not mounted yet, the mounted network shares (also those mounted by another program, e.g. a file manager) and the last 8 entries of the L history not listed otherwise. Up moves into the list from the line (the entry next to it first) and up the list, Down down and from the last entry back to the line; the line shows the selected entry, editing it (or typing) leaves the list. Enter on an entry: a drive is switched to, a disk or share is logged as a drive, a disk that is not mounted is mounted and then logged. F3 puts the newest history entry into the line. The list comes from the system asynchronously: it fills in when it arrives | drives2 |
+| L `smb://…`, `sftp://…` | The L line also takes `smb://[domain;][user[:password]@]server[/share[/path]]` and `sftp://[user[:password]@]host[:port][/path]`. An address inside a share that is mounted already is logged at once; otherwise it is mounted through GVfs (like Nemo) without blocking the window, then logged one level as a drive and gone to (if nothing else is open by then; else a message). The system's password dialog appears when the server asks (a window of its own: Tab, Enter, Esc; Esc cancels); whether it remembers the password is chosen there and kept by the keyring. A password typed into the address answers the first question and is never kept: the history keeps the address without it, messages and headers never show it. Esc in the Directory Window (nothing else open) cancels a running mount; only one mount runs at a time. Other schemes are refused with a message | drives2 |
 | `<` or `,` / `>` or `.` | Previous / next logged drive, in the order they were logged, wrapping; nothing happens with one drive. Each drive keeps where its highlight was, its logged directories and its tags; the window kind stays (a Showall then lists the other drive) | drives |
 | Alt-R | Release the current drive: it leaves memory with its tags; the next drive becomes current. Asks Y/N first if files of the drive are tagged (on either side of a Split Screen). The last drive stays. A side of a split screen that showed it goes to the top of the drive now current | drives |
-| Ctrl-L, Alt-L, the Log options (methods, all drives, volume list, network) | Log extras | later |
+| Alt-R on a removable disk or a network share | Asks "Release X [with n tagged files] - unmount Y too? (Y/N)": Y releases and unmounts, N releases only, Esc cancels (other keys beep). Never unmounts without that Y and never by force: if something still uses it, the message says it is busy (the drive is released all the same). Other drives on the same mount are dropped once it is gone, as for any mount change. Disks the system does not let the user unmount are released without the question | drives2 |
+| Ctrl-L, Alt-L, the Log options (methods, all drives, marking several volumes) | Log extras | later |
 | E, X, O, P, Y, H, W, N, Z, Alt-Z, F7, F9, F12, Alt-F10 | Edit, eXecute, Open, Print, ZAAP, sHortcut, sWitch, New date, Zlist, Autoview, Menu, Macros, Configuration | later |
 | Shift-Esc | Clear spell search display | later |
 
@@ -105,6 +110,20 @@ an open question is cancelled when a change concerning what it refers to
 is seen (other changes leave it, and Treespec and L stay open). A
 background log during which a mount at, above or below its directory
 changed is discarded with a message instead of being shown.
+
+Network shares mounted through GVfs (Nemo, the L list, `smb://…`,
+`sftp://…`) all lie below one FUSE mount (`/run/user/UID/gvfs`); each share
+directory there counts as a mount point of its own, with its own identity
+(a share mounted again is another mount), so a share is a drive of its own
+and a share that goes or is mounted again drops what was read of it, as
+above. Headers (title, path line, DISK box, the top of the tree, Browse)
+show a share by its address (`smb://server/share/dir`), not by its GVfs
+directory. On network filesystems (GVfs, NFS, CIFS, sshfs) nothing is read
+on the spot: `+`, Enter and the levels L passes are read one level at a
+time in the background (one job at a time, the others wait their turn),
+and paths there are taken as they are instead of being resolved, so a
+server that stopped answering cannot freeze the window. A new network
+drive is read one level deep.
 
 ## Directory Window
 
@@ -296,6 +315,7 @@ highlight and tags.
 | F4 | To the current directory | extras |
 | Ctrl-H | Show or hide dot files in this window only | extras |
 | `<` `,` / `>` `.` | Previous / next drive (its last place, or the main window's directory on the current drive). Backspace above a drive top is refused where it would take in another drive | drives |
+| L | On a mount point (`»`): logs it as a drive of its own (or switches to it) and browses it; elsewhere a message (the window has no line for another directory: Esc, then the L list) | drives2 |
 | Enter | Put the path into the input line (a Treespec also goes there) | extras |
 | Esc | Back to the input line, unchanged | extras |
 

@@ -168,7 +168,8 @@ pub fn branch_logged(tree: &Tree, d: DirId) -> bool {
 /// branch holding one is never renamed, pruned or grafted.
 pub fn mount_refusal(tree: &Tree, d: DirId, action: &DirAction) -> Option<String> {
     let path = tree.path(d);
-    let real = fs::canonicalize(&path).unwrap_or(path);
+    // Not resolved on a network filesystem (see Tree::real_of).
+    let real = tree.real_of(&path).unwrap_or(path);
     let mounts = tree.mounts();
     let (verb, whole_branch) = match action {
         DirAction::Make(_) => return None,

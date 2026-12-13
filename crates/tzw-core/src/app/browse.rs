@@ -129,7 +129,7 @@ impl App {
         let start = if text.trim().is_empty() {
             self.browse_last
                 .clone()
-                .filter(|p| p.is_dir())
+                .filter(|p| self.tree.mounts().is_remote(p) || p.is_dir())
                 .unwrap_or_else(|| self.tree.path(self.pane.dir))
         } else {
             self.dest_for_text(&text)
@@ -154,10 +154,14 @@ impl App {
     /// Highlights the directory `path`, or the nearest one above it that
     /// exists, reading the levels on the way that were not logged.
     fn browse_to(&mut self, path: &Path) {
-        let real = path
-            .ancestors()
-            .filter_map(|p| fs::canonicalize(p).ok())
-            .find(|p| p.is_dir());
+        let real = if self.tree.mounts().is_remote(path) {
+            // Not looked at on the disk: a dead server would hang.
+            Some(path.to_owned())
+        } else {
+            path.ancestors()
+                .filter_map(|p| fs::canonicalize(p).ok())
+                .find(|p| p.is_dir())
+        };
         let mut dir = self.pane.dir;
         if let Some(target) = real {
             // The drive holding it; else the browsed drive raised, as long
@@ -232,6 +236,24 @@ impl App {
             &mut |_| {},
         );
         self.tree.is_logged(d)
+    }
+
+    /// L in the Browse Window: the mount point `dir` as a drive of its own
+    /// (logged one level, in the background on a network), browsed at
+    /// once. Only for mount points: the window has no input line for
+    /// another directory.
+    fn browse_log_drive(&mut self, dir: DirId) -> Vec<Effect> {
+        if !self.tree.is_door(dir) {
+            self.set_message("L here logs a mount point (\u{bb}) as a drive of its own");
+            return beep();
+        }
+        let top = self.door_drive_now(dir);
+        if let Some(b) = self.browse.as_mut() {
+            b.dir = top;
+            b.scroll = 0;
+        }
+        self.browse_show_cursor();
+        redraw()
     }
 
     /// Puts the highlight on a directory that is listed and scrolls it into
@@ -404,6 +426,7 @@ impl App {
                 self.set_message("Logging ... (Esc stops)");
                 return redraw();
             }
+            KeyCode::Char('l' | 'L') if plain => return self.browse_log_drive(dir),
             _ => {}
         }
         match self.browse_target(dir, k) {

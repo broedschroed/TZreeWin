@@ -64,7 +64,7 @@ impl App {
                 return None;
             }
             if !self.tree.raise_root() {
-                let real = std::fs::canonicalize(path).ok()?;
+                let real = self.tree.real_of(Path::new(path))?;
                 return self.area_dir(&real);
             }
         };
@@ -165,7 +165,7 @@ impl App {
     fn treespec_other_area(&mut self, text: &str) -> Option<DirId> {
         let cut = text.rfind('/')? + 1;
         let (dir_text, rest) = text.split_at(cut);
-        let real = std::fs::canonicalize(dir_text).ok()?;
+        let real = self.tree.real_of(Path::new(dir_text))?;
         let d = self.area_dir(&real)?;
         self.treespec_descend(d, rest)
     }

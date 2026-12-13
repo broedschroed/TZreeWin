@@ -737,3 +737,31 @@ fn a_mount_change_while_treespec_is_open_keeps_the_prompt() {
     assert_eq!(here(&app), base.join("etc/x"));
     assert_eq!(tagged(&app), 0, "no keystroke ran as a command");
 }
+
+/// L in the Browse Window on a mount point: its own drive, browsed at
+/// once; elsewhere it says what it does.
+#[test]
+fn l_in_browse_enters_a_mount_point_as_a_drive() {
+    let (_t, base, mut app) = mounted();
+    press(&mut app, "l F2");
+    assert!(app.browse().is_some());
+    press(&mut app, "End");
+    let b = app.browse().unwrap().dir;
+    assert_eq!(app.tree().path(b), base.join("r/m"));
+    let fx = press(&mut app, "l");
+    run_logs(&mut app, &fx);
+    assert_eq!(drive_paths(&app), vec![base.join("r"), base.join("r/m")]);
+    let b = app.browse().expect("still open").dir;
+    assert_eq!(app.tree().path(b), base.join("r/m"));
+    assert!(app.tree().is_logged(b));
+    let rows = app.browse_rows();
+    assert!(rows
+        .iter()
+        .any(|&d| app.tree().path(d) == base.join("r/m/in")));
+    // On a plain directory: a message, nothing logged.
+    press(&mut app, "<");
+    press(&mut app, "Home");
+    press(&mut app, "l");
+    assert!(app.message().unwrap().contains("mount point"));
+    assert_eq!(drive_paths(&app).len(), 2);
+}
