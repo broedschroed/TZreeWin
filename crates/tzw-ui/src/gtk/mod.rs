@@ -60,6 +60,9 @@ pub struct RunConfig {
     pub history_dir: Option<PathBuf>,
     /// The configuration file (editors), if there is a place for one.
     pub config_file: Option<PathBuf>,
+    /// The settings the program writes itself; `None` keeps them for this
+    /// run only.
+    pub settings_file: Option<PathBuf>,
 }
 
 impl Default for RunConfig {
@@ -69,6 +72,7 @@ impl Default for RunConfig {
             log_on_start: true,
             history_dir: None,
             config_file: None,
+            settings_file: None,
         }
     }
 }
@@ -102,6 +106,9 @@ fn build_window(gapp: &gtk4::Application, app: App, cfg: RunConfig) {
     let mut session = Session::new(app);
     if let Some(dir) = cfg.history_dir.clone() {
         session.use_history_dir(dir);
+    }
+    if let Some(file) = cfg.settings_file.clone() {
+        session.use_settings_file(file);
     }
     session.set_launcher(Box::new(launcher::DesktopLauncher));
     if let Some(file) = &cfg.config_file {

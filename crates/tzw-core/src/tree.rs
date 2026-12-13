@@ -83,6 +83,8 @@ pub struct Tree {
     tag_generation: u64,
     /// The tag bit in effect (see [`FileEntry::tags`]).
     tag_side: usize,
+    /// Hidden entries are not shown (see [`crate::hidden`]).
+    hide_hidden: bool,
 }
 
 impl Tree {
@@ -106,6 +108,7 @@ impl Tree {
             structure_generation: 0,
             tag_generation: 0,
             tag_side: 0,
+            hide_hidden: false,
         }
     }
 
@@ -122,6 +125,20 @@ impl Tree {
         if side != self.tag_side {
             self.tag_side = side;
             self.tag_generation += 1;
+        }
+    }
+
+    /// True if hidden files and directories are listed (the default).
+    pub fn show_hidden(&self) -> bool {
+        !self.hide_hidden
+    }
+
+    /// Lists hidden entries or not. Counts as a structural change (what the
+    /// lists hold changes).
+    pub fn set_show_hidden(&mut self, show: bool) {
+        if show != self.show_hidden() {
+            self.hide_hidden = !show;
+            self.structure_generation += 1;
         }
     }
 

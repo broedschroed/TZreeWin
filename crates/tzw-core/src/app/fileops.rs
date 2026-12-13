@@ -288,6 +288,8 @@ pub(super) struct JobState {
     verb: &'static str,
     /// [`Tree::tag_side`] when the job started (restored on a fresh tree).
     tag_side: usize,
+    /// Restored on a fresh tree like `tag_side`.
+    show_hidden: bool,
     /// Names the highlighted file may have afterwards, in order.
     highlight: Vec<(DirId, OsString)>,
     row: usize,
@@ -389,6 +391,7 @@ impl App {
             dirs,
             verb: req.verb(),
             tag_side: self.tree.tag_side(),
+            show_hidden: self.tree.show_hidden(),
             highlight,
             row: self.pane.file_row,
             total: req.total(),
@@ -409,6 +412,7 @@ impl App {
         self.tree = tree;
         if let Some(j) = job.as_ref() {
             self.tree.set_tag_side(j.tag_side);
+            self.tree.set_show_hidden(j.show_hidden);
         }
         self.list_key = None;
         self.invalidate_inactive();
@@ -431,10 +435,15 @@ impl App {
             self.pane.file_row = 0;
             self.pane.scroll = 0;
         }
-        while !self.tree.is_attached(d) {
-            d = self.tree.parent(d).unwrap_or(self.tree.root());
+        let shown = self.tree.nearest_visible(d);
+        if shown != d && self.pane.window != Window::Dir {
+            // The directory of the file window is hidden now.
+            self.pane.window = Window::Dir;
+            self.pane.tags_only = false;
+            self.pane.file_row = 0;
+            self.pane.scroll = 0;
         }
-        self.pane.dir = d;
+        self.pane.dir = shown;
         self.refresh();
         let Some(job) = job else {
             return;

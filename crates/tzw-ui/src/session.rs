@@ -80,6 +80,7 @@ use std::panic::{catch_unwind, AssertUnwindSafe};
 
 use crate::history::HistoryStore;
 use crate::launch::{self, Config, Launcher, SystemLauncher};
+use crate::settings::Settings;
 use tzw_core::app::LaunchRequest;
 use tzw_core::app::{run_request, App, Effect, Notice, OpRequest, STALE_MSG};
 use tzw_core::keys::{Key, KeyCode, Window};
@@ -200,6 +201,10 @@ pub struct Session {
     fault_hook: Option<FaultHook>,
     /// Where the input histories are kept, if at all.
     history: Option<HistoryStore>,
+    /// The settings file and what it holds, if settings are kept.
+    settings: Option<(PathBuf, Settings)>,
+    /// Shown behind the next log result (something said at start).
+    start_note: Option<String>,
     /// Starts programs (Open, Edit).
     launcher: Box<dyn Launcher>,
     config: Config,
@@ -218,6 +223,8 @@ impl Session {
             log_note: None,
             fault_hook: None,
             history: None,
+            settings: None,
+            start_note: None,
             launcher: Box::new(SystemLauncher),
             config: Config::default(),
             watched: Vec::new(),
@@ -230,6 +237,34 @@ impl Session {
         let (store, histories) = HistoryStore::load(dir);
         self.app.set_histories(histories);
         self.history = Some(store);
+    }
+
+    /// Applies the settings stored in `file` and keeps it up to date.
+    pub fn use_settings_file(&mut self, file: PathBuf) {
+        let stored = Settings::load(&file);
+        if self.app.set_hidden_preference(stored.show_hidden) {
+            // The initial log's messages would replace it.
+            self.start_note = self.app.message().map(str::to_owned);
+        }
+        self.settings = Some((file, stored));
+    }
+
+    fn save_settings(&mut self) {
+        let Some((file, stored)) = self.settings.as_mut() else {
+            return;
+        };
+        let now = Settings {
+            show_hidden: self.app.hidden_preference(),
+        };
+        if now == *stored {
+            return;
+        }
+        // Not tried again before the next change.
+        *stored = now;
+        if let Err(e) = now.save(file) {
+            self.app
+                .set_message(format!("Cannot save the settings: {e}"));
+        }
     }
 
     pub fn set_launcher(&mut self, launcher: Box<dyn Launcher>) {
@@ -661,6 +696,9 @@ impl Session {
         if let Some(st) = stale {
             msg = format!("{msg} - {st}");
         }
+        if let Some(note) = self.start_note.take() {
+            msg = format!("{msg} - {note}");
+        }
         self.app.set_message(msg);
     }
 
@@ -734,6 +772,7 @@ impl Session {
             }
         }
         self.save_history();
+        self.save_settings();
         out
     }
 }

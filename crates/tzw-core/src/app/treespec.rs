@@ -82,6 +82,7 @@ impl App {
                     origin: self.pane.dir,
                     origin_window: self.pane.window,
                     completed: false,
+                    hidden_off: !self.tree.show_hidden(),
                 };
                 if self.pane.window != Window::Dir {
                     self.pane.window = Window::Dir;
@@ -137,11 +138,20 @@ impl App {
             .find(|d| *d != cur);
         match target {
             Some(d) => {
-                self.set_dir(d);
+                self.go_to(d);
                 redraw()
             }
             None => beep(),
         }
+    }
+
+    /// Highlights a directory the user asked for by name; a hidden one
+    /// shows hidden entries again.
+    fn go_to(&mut self, d: DirId) {
+        if !self.tree.show_hidden() && self.tree.in_hidden_branch(d) {
+            self.reveal_hidden();
+        }
+        self.set_dir(d);
     }
 
     fn set_completed(&mut self, completed: bool) {
@@ -159,6 +169,7 @@ impl App {
             origin,
             origin_window,
             completed,
+            hidden_off,
         }) = self.pane.prompt.as_ref().map(|p| p.kind)
         else {
             return Vec::new();
@@ -168,6 +179,9 @@ impl App {
         if is(k, KeyCode::Esc) {
             self.close_prompt();
             self.pane.window = origin_window;
+            if hidden_off {
+                self.apply_show_hidden(false);
+            }
             self.set_dir(origin);
             return redraw();
         }
@@ -197,8 +211,12 @@ impl App {
         if k.code == KeyCode::Tab && !k.mods.ctrl && !k.mods.alt {
             let next = !k.mods.shift;
             let target = if text.ends_with('/') {
-                let kids = self.tree.children(cur);
-                if next { kids.first() } else { kids.last() }.copied()
+                let mut kids = self.tree.visible_children(cur);
+                if next {
+                    kids.next()
+                } else {
+                    kids.next_back()
+                }
             } else if !completed {
                 Some(cur)
             } else {
@@ -230,7 +248,7 @@ impl App {
         match self.treespec_resolve(&new_text) {
             Some(d) => {
                 self.set_completed(false);
-                self.set_dir(d);
+                self.go_to(d);
                 redraw()
             }
             None => {

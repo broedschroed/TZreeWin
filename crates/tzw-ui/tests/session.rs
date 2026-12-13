@@ -728,3 +728,32 @@ fn esc_aborts_a_directory_operation() {
     // No "not done" count: nothing is counted in advance.
     assert_eq!(message(&s), "Aborted: 0 deleted");
 }
+
+#[test]
+fn the_hidden_files_setting_survives_a_restart() {
+    let t = tempfile::Builder::new().prefix("tzw").tempdir().unwrap();
+    let root = t.path().join("root");
+    fs::create_dir_all(root.join(".conf")).unwrap();
+    let file = t.path().join("cfg/settings");
+
+    let mut s = Session::new(App::new(logged(&root)));
+    s.use_settings_file(file.clone());
+    assert!(s.app().tree().show_hidden());
+    s.handle_key(Key::ctrl(KeyCode::Char('h')));
+    assert_eq!(fs::read_to_string(&file).unwrap(), "show_hidden = false\n");
+
+    let mut s = Session::new(App::new(logged(&root)));
+    s.use_settings_file(file.clone());
+    assert!(!s.app().tree().show_hidden());
+
+    // Starting on a hidden directory shows them, says so and keeps the
+    // stored setting.
+    let mut s = Session::new(App::new(Tree::new(root.join(".conf"))));
+    s.use_settings_file(file.clone());
+    assert!(s.app().tree().show_hidden());
+    s.start_initial_log();
+    wait_idle(&mut s);
+    assert!(message(&s).contains("Hidden files"), "{}", message(&s));
+    s.handle_key(Key::plain(KeyCode::Down));
+    assert_eq!(fs::read_to_string(&file).unwrap(), "show_hidden = false\n");
+}

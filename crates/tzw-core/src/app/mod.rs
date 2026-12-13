@@ -17,6 +17,7 @@
 mod archive;
 mod dirops;
 mod fileops;
+mod hidden;
 mod launch;
 mod nav;
 pub(crate) mod prompt;
@@ -176,6 +177,8 @@ pub struct App {
     split: Option<Box<split::Split>>,
     /// The temporary archive listing shown in the viewer (manual 3.8.7).
     listing: Option<archive::Listing>,
+    /// See [`App::hidden_preference`].
+    hidden_preference: bool,
 }
 
 /// Everything [`Pane::files`] depends on. The tag generation only matters
@@ -241,6 +244,7 @@ impl App {
             clipboard: String::new(),
             split: None,
             listing: None,
+            hidden_preference: true,
         };
         app.refresh();
         app
@@ -285,7 +289,7 @@ impl App {
             // The tree is out on a job; finish_job rebuilds the lists.
             return;
         }
-        self.pane.dir = self.tree.nearest_attached(self.pane.dir);
+        self.pane.dir = self.tree.nearest_visible(self.pane.dir);
         self.pane.file_row = 0;
         self.pane.scroll = 0;
         self.list_key = None;
@@ -411,7 +415,7 @@ impl App {
 
     /// All directories in display order (depth first, children sorted).
     pub fn dir_rows(&self) -> Vec<DirId> {
-        self.tree.attached_dirs()
+        self.tree.visible_dirs()
     }
 
     /// Status message shown on the message line, if any.
@@ -652,6 +656,7 @@ impl App {
             Command::Graft => self.graft_cmd(),
             Command::Mirror => self.mirror_cmd(),
             Command::Refresh(next_level) => self.refresh_cmd(next_level),
+            Command::ToggleHidden => self.toggle_hidden(),
             Command::Split => self.toggle_split(),
             Command::SwitchSide => self.switch_side(),
             Command::Pack(tagged) => self.pack_cmd(tagged),

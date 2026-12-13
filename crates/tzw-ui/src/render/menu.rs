@@ -83,6 +83,7 @@ const DIR_CTRL: [&[Item]; 2] = [
     ],
     &[
         ("Enter", " tags-only"),
+        ("H", "idden files"),
         ("\\", " last treespec"),
         ("Tab/Home/End", " same level"),
     ],
@@ -106,15 +107,15 @@ const FILE_CTRL: [&[Item]; 2] = [
         ("E", "dit tagged"),
         ("O", "pen tagged"),
         ("M", "ove tagged"),
-        ("R", "ename tagged"),
-        ("T", "ag all"),
-        ("U", "ntag all"),
     ],
     &[
+        ("R", "ename tagged"),
+        ("T/U", " all"),
+        ("H", "idden"),
         ("F", " last filter"),
         ("I", "nvert all"),
-        ("F5", " pack tagged"),
         ("Enter", " tags-only"),
+        ("F5", " pack"),
         ("\\", " last treespec"),
     ],
 ];
@@ -225,10 +226,11 @@ impl Renderer<'_> {
         let path = tail(&p.info, w.saturating_sub(str_width(title)));
         self.g
             .put_str(r1, 0, w, &format!("{title}{path}"), self.pal.title);
-        let label = if unlogged {
-            "Not fully logged: unseen files are deleted too. Type PRUNE:"
-        } else {
-            "Deletes everything in it. Type PRUNE (Esc cancels):"
+        let label = match (unlogged, self.app.tree().show_hidden()) {
+            (true, true) => "Not fully logged: unseen files are deleted too. Type PRUNE:",
+            (true, false) => "Not fully logged; unseen and hidden files are deleted. Type PRUNE:",
+            (false, true) => "Deletes everything in it. Type PRUNE (Esc cancels):",
+            (false, false) => "Hidden files are deleted too. Type PRUNE (Esc cancels):",
         };
         self.input_line(r2, label, &p.line);
     }

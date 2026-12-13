@@ -352,6 +352,7 @@ impl Renderer<'_> {
             }
         }
         self.boxes();
+        self.hidden_indicator();
         self.bottom_lines();
     }
 
@@ -360,6 +361,7 @@ impl Renderer<'_> {
         self.side_path_line();
         self.side_frame();
         self.mode_label();
+        self.hidden_indicator();
         if !self.dir_ok(self.pane.dir) {
             return; // only after a tree swap without a refresh
         }
@@ -376,6 +378,20 @@ impl Renderer<'_> {
     /// inactive pane).
     pub(crate) fn dir_ok(&self, d: DirId) -> bool {
         (d.0 as usize) < self.app.tree().dir_count()
+    }
+
+    /// `┤hidden off├` at the left of the bottom border while hidden files
+    /// are not shown.
+    fn hidden_indicator(&mut self) {
+        if self.app.tree().show_hidden() {
+            return;
+        }
+        let (r, x) = (self.lay.bottom, self.lay.x0 + 1);
+        let b = self.pal.border;
+        let style = self.pal.filter_active;
+        self.g.put(r, x, '┤', b);
+        let used = self.g.put_str(r, x + 1, 10, "hidden off", style);
+        self.g.put(r, x + 1 + used, '├', b);
     }
 
     /// Filter indicator (1.7.3) of the drawn pane at column `c` of row 1.

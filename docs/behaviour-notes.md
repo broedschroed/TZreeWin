@@ -33,6 +33,7 @@ the original are used or included.
 | Key case | Letters in menus are upper case | Shift is authoritative; Caps Lock does not turn `T` into spell search | Prompts get exactly what was typed | Differs on keyboards with odd Shift behaviour |
 | Keypad | Numpad-5 centers | Only `KP_Begin` is Center; `KP_5` types `5` | NumLock semantics | Low |
 | F3 (2.2, 2.5) | Re-reads the current branch or file list, keeps tags | Runs as a job like a file operation; an unlogged directory is not logged by it; a vanished current directory is replaced by the nearest one still there; in a Split Screen the other side's directories are read too; below the tree root a directory that became a symbolic link is not read through | Both sides should show the disk; a large branch must be abortable | A short busy screen |
+| Hidden files | Windows has a Hidden attribute and its own commands for it | Ctrl-H hides names starting with `.` (a view setting, nothing is read again); revealed again for a start directory or Treespec target that is hidden; Esc in the Treespec takes that back | Linux convention | Unknown key for users of the original |
 | Esc during a log | Not specified | Aborts the background log only in the Directory Window with no prompt open | Avoid cancelling by accident | Low |
 
 ## 2. Known gaps and deferred features

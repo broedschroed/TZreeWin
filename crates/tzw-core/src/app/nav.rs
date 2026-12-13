@@ -51,7 +51,7 @@ impl App {
     /// directory detached by a relog (e.g. a saved Treespec origin) is
     /// replaced by its nearest attached ancestor.
     pub(super) fn set_dir(&mut self, d: DirId) {
-        let d = self.tree.nearest_attached(d);
+        let d = self.tree.nearest_visible(d);
         if self.pane.dir != d {
             self.pane.dir = d;
             self.pane.file_row = 0;
@@ -239,9 +239,10 @@ impl App {
         }
     }
 
-    fn siblings(&self, d: DirId) -> Option<(&[DirId], usize)> {
+    /// The shown directories of `d`'s level and its position among them.
+    fn siblings(&self, d: DirId) -> Option<(Vec<DirId>, usize)> {
         let p = self.tree.parent(d)?;
-        let sibs = self.tree.children(p);
+        let sibs: Vec<DirId> = self.tree.visible_children(p).collect();
         let i = sibs.iter().position(|c| *c == d)?;
         Some((sibs, i))
     }

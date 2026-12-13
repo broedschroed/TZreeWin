@@ -6,6 +6,7 @@ pub mod app;
 pub mod dirops;
 pub mod filter;
 pub(crate) mod fsutil;
+pub mod hidden;
 pub mod input;
 pub mod keys;
 pub mod ops;

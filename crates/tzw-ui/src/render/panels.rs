@@ -103,7 +103,8 @@ impl Renderer<'_> {
                 } else {
                     display_name(tree.dir_name(cur_dir))
                 };
-                (name, tree.files(cur_dir).iter().map(|e| e.size).sum())
+                let shown = tree.files(cur_dir).iter().filter(|e| tree.shows_file(e));
+                (name, shown.map(|e| e.size).sum())
             }
         };
         rows.push((" Current".into(), None, head));

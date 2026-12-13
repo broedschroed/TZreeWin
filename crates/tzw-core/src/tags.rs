@@ -9,6 +9,7 @@
 //! to tagging in v1.
 
 use crate::filter::Filter;
+use crate::hidden::is_hidden_name;
 use crate::tree::{side_bit, DirId, Tree};
 
 /// Outcome of Ctrl-Enter / Ctrl-F4 in a File Window.
@@ -67,9 +68,10 @@ impl Tree {
     /// changed their tag state.
     pub fn tag_matching_in_dir(&mut self, dir: DirId, f: &Filter, tagged: bool) -> usize {
         let side = self.tag_side();
+        let all = self.show_hidden();
         let mut n = 0;
         for e in self.tag_files_mut(dir) {
-            if e.tagged_on(side) != tagged && f.matches(e) {
+            if (all || !is_hidden_name(&e.name)) && e.tagged_on(side) != tagged && f.matches(e) {
                 e.set_tagged_on(side, tagged);
                 n += 1;
             }
@@ -79,7 +81,7 @@ impl Tree {
 
     /// Like [`Tree::tag_matching_in_dir`] over every logged directory.
     pub fn tag_matching_all(&mut self, f: &Filter, tagged: bool) -> usize {
-        self.attached_dirs()
+        self.visible_dirs()
             .into_iter()
             .map(|d| self.tag_matching_in_dir(d, f, tagged))
             .sum()
@@ -90,6 +92,7 @@ impl Tree {
     /// not this module's concern). An out-of-range `idx` changes nothing. Returns the number of changed entries.
     pub fn tag_above_below(&mut self, dir: DirId, idx: usize, up: bool, tagged: bool) -> usize {
         let side = self.tag_side();
+        let all = self.show_hidden();
         let files = self.tag_files_mut(dir);
         if idx >= files.len() {
             return 0; // stale index: nothing to do
@@ -97,7 +100,7 @@ impl Tree {
         let range = if up { 0..idx + 1 } else { idx..files.len() };
         let mut n = 0;
         for e in &mut files[range] {
-            if e.tagged_on(side) != tagged {
+            if (all || !is_hidden_name(&e.name)) && e.tagged_on(side) != tagged {
                 e.set_tagged_on(side, tagged);
                 n += 1;
             }
@@ -109,9 +112,10 @@ impl Tree {
     /// number of inverted entries.
     pub fn invert_tags_in_dir(&mut self, dir: DirId, f: &Filter) -> usize {
         let side = self.tag_side();
+        let all = self.show_hidden();
         let mut n = 0;
         for e in self.tag_files_mut(dir) {
-            if f.matches(e) {
+            if (all || !is_hidden_name(&e.name)) && f.matches(e) {
                 e.set_tagged_on(side, !e.tagged_on(side));
                 n += 1;
             }
@@ -121,7 +125,7 @@ impl Tree {
 
     /// Like [`Tree::invert_tags_in_dir`] over every logged directory.
     pub fn invert_tags_all(&mut self, f: &Filter) -> usize {
-        self.attached_dirs()
+        self.visible_dirs()
             .into_iter()
             .map(|d| self.invert_tags_in_dir(d, f))
             .sum()
@@ -132,9 +136,9 @@ impl Tree {
     pub fn tagged_count(&self, f: &Filter) -> (usize, u64) {
         let mut count = 0;
         let mut bytes = 0;
-        for d in self.attached_dirs() {
+        for d in self.visible_dirs() {
             for e in self.files(d) {
-                if self.is_tagged(e) && f.matches(e) {
+                if self.shows_file(e) && self.is_tagged(e) && f.matches(e) {
                     count += 1;
                     bytes += e.size;
                 }

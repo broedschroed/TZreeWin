@@ -24,6 +24,8 @@ pub enum PromptKind {
         origin: DirId,
         origin_window: Window,
         completed: bool,
+        /// Hidden entries were not shown when the prompt opened.
+        hidden_off: bool,
     },
     /// `|`: prompted spell search.
     SpellSearch,

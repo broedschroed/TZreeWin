@@ -990,3 +990,54 @@ fn destination_prompts_of_directories_show_their_hints() {
         g.text_of_row(29)
     );
 }
+
+#[test]
+fn not_showing_hidden_files_is_indicated_and_the_prune_prompt_says_so() {
+    let (t, _) = sample();
+    fs::write(t.path().join("docs/.secret"), "x").unwrap();
+    let mut app = logged_app(t.path());
+    let g = draw(&mut app, 100, 30);
+    assert!(!rows_text(&g).join("\n").contains("hidden off"));
+    press(&mut app, &[ctrl(KeyCode::Char('h'))]);
+    app.clear_message();
+    let g = draw(&mut app, 100, 30);
+    assert!(
+        g.text_of_row(27).contains("┤hidden off├"),
+        "{}",
+        g.text_of_row(27)
+    );
+    press(&mut app, &[key(KeyCode::Down)]);
+    app.handle_key(Key::alt(KeyCode::Char('p')));
+    let g = draw(&mut app, 100, 30);
+    assert!(
+        g.text_of_row(29).contains("Hidden files are deleted too"),
+        "{}",
+        g.text_of_row(29)
+    );
+    press(&mut app, &[key(KeyCode::Esc), key(KeyCode::Char('s'))]);
+    let g = draw(&mut app, 100, 30);
+    assert!(rows_text(&g).join("\n").contains("hidden off"));
+    assert!(!rows_text(&g).join("\n").contains(".secret"));
+    // Both sides of a split screen say so.
+    press(&mut app, &[key(KeyCode::F(8))]);
+    let g = draw(&mut app, 100, 30);
+    assert_eq!(g.text_of_row(27).matches("hidden off").count(), 2);
+}
+
+#[test]
+fn the_ctrl_menus_name_the_hidden_files_key() {
+    let (_t, mut app) = sample();
+    let menu = |app: &mut App| {
+        app.set_page_rows(page_rows_for(app, 100, 30));
+        let held = Some(Held::Ctrl);
+        let g = render_with(app, 100, 30, &RenderCtx { held, ..ctx() });
+        format!("{}\n{}", g.text_of_row(28), g.text_of_row(29))
+    };
+    let dir = menu(&mut app);
+    assert!(dir.contains("Hidden"), "{dir}");
+    press(&mut app, &[key(KeyCode::Enter)]);
+    let file = menu(&mut app);
+    for item in ["Hidden", "Delete tagged", "tags-only"] {
+        assert!(file.contains(item), "{item}: {file}");
+    }
+}

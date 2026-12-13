@@ -29,7 +29,8 @@ impl Renderer<'_> {
         let h = self.lay.bottom - top;
         let files = &self.pane.files;
         if files.is_empty() {
-            let any = !self.app.tree().files(self.pane.dir).is_empty();
+            let tree = self.app.tree();
+            let any = tree.files(self.pane.dir).iter().any(|e| tree.shows_file(e));
             self.no_files_message(top, any);
             return;
         }
@@ -54,7 +55,12 @@ impl Renderer<'_> {
                 // The inactive side has no cached statistics.
                 !self.pane.filter.is_default()
                     || (kind == WindowKind::Normal
-                        && !self.app.tree().files(self.pane.dir).is_empty())
+                        && self
+                            .app
+                            .tree()
+                            .files(self.pane.dir)
+                            .iter()
+                            .any(|e| self.app.tree().shows_file(e)))
             };
             self.no_files_message(top, any);
         }

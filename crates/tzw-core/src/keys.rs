@@ -236,6 +236,8 @@ pub enum Command {
     /// F3 / Shift-F3: read again what is shown. `true` = only the next
     /// level (directory window).
     Refresh(bool),
+    /// Ctrl-H: show or hide hidden files (TZreeWin extension).
+    ToggleHidden,
     /// F8: split / unsplit the display (manual 1.8).
     Split,
     /// Tab in a Split Screen: move the highlight to the opposite side.
@@ -348,6 +350,7 @@ pub static BINDINGS: &[Binding] = &[
     b(Both, Char('|'), NO, Cmd::SpellSearch),
     b(Both, F(3), NO, Cmd::Refresh(false)),
     b(D, F(3), S, Cmd::Refresh(true)),
+    b(Both, Char('h'), C, Cmd::ToggleHidden),
     b(Both, F(8), NO, Cmd::Split),
     // Directory window
     b(D, Enter, NO, Cmd::OpenFiles(WindowKind::Normal)),

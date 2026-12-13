@@ -11,3 +11,4 @@ pub mod launch;
 pub mod paint;
 pub mod render;
 pub mod session;
+pub mod settings;

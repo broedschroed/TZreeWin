@@ -133,6 +133,7 @@ fn main() -> ExitCode {
         font,
         log_on_start: true,
         history_dir: config_dir.as_ref().map(|d| d.join("history")),
+        settings_file: config_dir.as_ref().map(|d| d.join("settings")),
         config_file: config_dir.map(|d| d.join("config")),
     };
     // Every panic is reported on stderr and in the crash log; the UI

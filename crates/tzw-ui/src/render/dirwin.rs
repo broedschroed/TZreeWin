@@ -83,7 +83,7 @@ fn walk_dirs(tree: &Tree, mut f: impl FnMut(usize, DirId) -> bool) {
             return;
         }
         i += 1;
-        stack.extend(tree.children(d).iter().rev().copied());
+        stack.extend(tree.visible_children(d).rev());
     }
 }
 
@@ -96,7 +96,7 @@ fn branch_prefix(tree: &Tree, d: DirId) -> String {
         chain.push((cur, p));
         cur = p;
     }
-    let is_last = |(c, p): (DirId, DirId)| tree.children(p).last() == Some(&c);
+    let is_last = |(c, p): (DirId, DirId)| tree.visible_children(p).next_back() == Some(c);
     let mut out = String::new();
     for (i, &link) in chain.iter().enumerate().rev() {
         out.push_str(match (i == 0, is_last(link)) {

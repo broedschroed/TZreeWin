@@ -153,6 +153,16 @@ impl App {
 
     // -- helpers ----------------------------------------------------------------
 
+    /// [`App::fit_pane`] for the inactive side.
+    pub(super) fn fit_inactive(&mut self) {
+        if let Some(mut s) = self.split.take() {
+            if !self.is_busy() {
+                self.fit_pane(&mut s.other);
+            }
+            self.split = Some(s);
+        }
+    }
+
     /// Directory and name of the highlighted file of the inactive side, to
     /// find it again after its directory was read anew.
     pub(super) fn inactive_current(&self) -> Option<(DirId, std::ffi::OsString)> {
@@ -208,9 +218,7 @@ impl App {
             self.pane.files.clear();
             self.list_key = None;
         }
-        while !self.tree.is_attached(d) {
-            d = self.tree.parent(d).unwrap_or(root);
-        }
+        d = self.tree.nearest_visible(d);
         if d != self.pane.dir {
             self.pane.dir = d;
             self.pane.file_row = 0;

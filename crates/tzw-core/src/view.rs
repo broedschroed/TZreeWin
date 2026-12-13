@@ -66,13 +66,13 @@ pub struct Stats {
 pub(crate) fn visit_dirs(tree: &Tree, kind: WindowKind, cur: DirId) -> Vec<DirId> {
     match kind {
         WindowKind::Normal => vec![cur],
-        WindowKind::Showall | WindowKind::Global => tree.attached_dirs(),
+        WindowKind::Showall | WindowKind::Global => tree.visible_dirs(),
         WindowKind::Branch => {
             let mut out = Vec::new();
             let mut stack = vec![cur];
             while let Some(d) = stack.pop() {
                 out.push(d);
-                stack.extend(tree.children(d).iter().rev().copied());
+                stack.extend(tree.visible_children(d).rev());
             }
             out
         }
@@ -176,7 +176,7 @@ pub fn collect_files(
     let mut items: Vec<(u32, FileRef)> = Vec::new();
     for info in &infos {
         for (idx, e) in tree.files(info.id).iter().enumerate() {
-            if tags_only && !tree.is_tagged(e) {
+            if !tree.shows_file(e) || tags_only && !tree.is_tagged(e) {
                 continue;
             }
             let n = if needs_len {
@@ -254,7 +254,7 @@ pub fn stats_for(
         };
         let (mut any_total, mut any_match) = (false, false);
         for e in tree.files(d) {
-            if tags_only && !tree.is_tagged(e) {
+            if !tree.shows_file(e) || tags_only && !tree.is_tagged(e) {
                 continue;
             }
             add(&mut total, e, tree.is_tagged(e));
@@ -278,13 +278,13 @@ pub fn stats_for(
     match kind {
         WindowKind::Normal => visit(cur),
         WindowKind::Showall | WindowKind::Global => {
-            tree.attached_dirs().into_iter().for_each(&mut visit);
+            tree.visible_dirs().into_iter().for_each(&mut visit);
         }
         WindowKind::Branch => {
             let mut stack = vec![cur];
             while let Some(d) = stack.pop() {
                 visit(d);
-                stack.extend_from_slice(tree.children(d));
+                stack.extend(tree.visible_children(d));
             }
         }
     }
