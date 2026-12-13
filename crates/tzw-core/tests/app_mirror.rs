@@ -454,3 +454,88 @@ fn a_hard_link_to_a_source_file_is_left_alone() {
     assert_eq!(read(&t.path().join("out/old.txt")), "src/same.txt");
     assert_eq!(report.skipped, 1);
 }
+
+/// Times say nothing across a file and a link: here the source is always
+/// the newer and differing side, and still only "Always" replaces.
+#[test]
+fn a_file_and_a_link_are_only_exchanged_under_always() {
+    for (keys, name) in [("", "Older"), ("F4", "Diff")] {
+        let (t, _) = sample();
+        // A newer link over a real file.
+        fs::remove_file(t.path().join("src/new.txt")).unwrap();
+        symlink("elsewhere", t.path().join("src/new.txt")).unwrap();
+        fs::write(t.path().join("out/new.txt"), "precious").unwrap();
+        stamp(&t.path().join("out/new.txt"), 1_000);
+        // A newer file over a link.
+        stamp(&t.path().join("src/old.txt"), 4_000_000_000);
+        symlink("kept-target", t.path().join("out/old.txt")).unwrap();
+        let mut app = app_on(t.path());
+        go(&mut app, "src");
+        let fx = mirror_with(&mut app, "../out", keys);
+        let report = run_effects(&mut app, fx).unwrap();
+        assert_eq!(read(&t.path().join("out/new.txt")), "precious", "{name}");
+        assert!(
+            fs::symlink_metadata(t.path().join("out/new.txt"))
+                .unwrap()
+                .is_file(),
+            "{name}"
+        );
+        assert_eq!(
+            fs::read_link(t.path().join("out/old.txt")).unwrap(),
+            Path::new("kept-target"),
+            "{name}"
+        );
+        let mut failed: Vec<_> = report
+            .failed
+            .iter()
+            .map(|(p, e)| (p.strip_prefix(t.path()).unwrap().to_owned(), e.to_string()))
+            .collect();
+        failed.sort();
+        assert_eq!(
+            failed,
+            [
+                ("src/new.txt".into(), "the destination is a file".into()),
+                ("src/old.txt".into(), "the destination is a link".into()),
+            ],
+            "{name}"
+        );
+    }
+}
+
+#[test]
+fn dot_dot_after_a_missing_level_is_refused_and_nothing_is_made() {
+    let (t, mut app) = sample();
+    let before = disk(t.path());
+    let text = "nonexist/../src/new/../../out2";
+
+    let mut tree = logged(t.path(), true);
+    let dir = *tree
+        .children(tree.root())
+        .iter()
+        .find(|c| tree.dir_name(**c) == "src")
+        .unwrap();
+    let op = DirOp {
+        dir,
+        name: "src".into(),
+        ident: dirops::ident_at(&t.path().join("src")).unwrap(),
+        action: DirAction::Mirror {
+            dest: t.path().join(text),
+            below: Vec::new(),
+            replace: Conflict::Newer,
+        },
+    };
+    let report = dirops::run(&mut tree, &op, &CancelToken::default(), &mut |_| {});
+    assert_eq!(report.failed.len(), 1);
+    let why = report.failed[0].1.to_string();
+    assert!(why.contains(".."), "{why}");
+    assert_eq!(disk(t.path()), before);
+
+    go(&mut app, "src");
+    press(&mut app, "A-m");
+    set_line(&mut app, &format!("../{text}"));
+    let fx = press(&mut app, "Enter");
+    assert!(fx.contains(&Effect::Beep), "{fx:?}");
+    assert!(app.prompt().is_none());
+    assert!(message(&app).contains(".."), "{}", message(&app));
+    assert_eq!(disk(t.path()), before);
+}

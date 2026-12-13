@@ -282,6 +282,9 @@ impl App {
             Ok(d) => d,
             Err(fx) => return fx,
         };
+        if let Err(e) = dirops::check_new_levels(&dest) {
+            return self.fail_dir(format!("{}: {e}", dest.display()));
+        }
         let src = self.tree.path(d.dir);
         match dirops::is_inside(&src, &dest) {
             Ok(false) => {}

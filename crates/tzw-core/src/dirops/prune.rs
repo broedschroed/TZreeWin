@@ -8,7 +8,7 @@ use std::io;
 use std::os::fd::{AsRawFd, OwnedFd};
 use std::path::Path;
 
-use super::{open_parent, protected, sys, DirOp, Job};
+use super::{open_parent, protected, protected_ident, sys, DirOp, Job};
 use crate::tree::Tree;
 
 /// Deepest nesting a walk follows (one descriptor and stack frame a level).
@@ -20,7 +20,7 @@ pub(super) fn too_deep() -> io::Error {
 
 pub(super) fn prune(tree: &Tree, op: &DirOp, home: Option<&Path>, job: &mut Job) -> io::Result<()> {
     let path = tree.path(op.dir);
-    if let Some(why) = protected(&path, home) {
+    if let Some(why) = protected(&path, home).or_else(|| protected_ident(op.ident, home)) {
         return Err(io::Error::other(format!("{why} is never pruned")));
     }
     let parent = open_parent(tree, op)?;

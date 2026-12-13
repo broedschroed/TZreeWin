@@ -22,7 +22,9 @@ use std::path::{Path, PathBuf};
 
 use super::prune::{too_deep, MAX_DEPTH};
 use super::sys::{self, Ident};
-use super::{open_dir, open_parent, protected, same, DirOp, Job};
+use super::{
+    check_new_levels, open_dir, open_parent, protected, protected_ident, same, DirOp, Job,
+};
 use crate::ops::{copy_one, decide, Conflict, Decision, OpEnv};
 use crate::tree::{DirId, Tree};
 
@@ -244,6 +246,15 @@ impl Walk<'_, '_, '_> {
                 libc::S_IFDIR => return Err(other("the destination is a directory")),
                 _ => return Err(other("the destination is a special file")),
             }
+            // The times and sizes of a link say nothing about a file.
+            let link = there.st_mode & libc::S_IFMT == libc::S_IFLNK;
+            if meta.file_type().is_symlink() != link && policy != Conflict::Overwrite {
+                return Err(other(if link {
+                    "the destination is a link"
+                } else {
+                    "the destination is a file"
+                }));
+            }
             match decide(policy, &meta, &fs::symlink_metadata(&to)?) {
                 Decision::Replace => replace = true,
                 _ => {
@@ -323,7 +334,7 @@ pub(super) fn graft(
     job: &mut Job,
 ) -> io::Result<bool> {
     let path = tree.path(op.dir);
-    if let Some(why) = protected(&path, home) {
+    if let Some(why) = protected(&path, home).or_else(|| protected_ident(op.ident, home)) {
         return Err(io::Error::other(format!("{why} is never moved")));
     }
     let parent = open_parent(tree, op)?;
@@ -333,6 +344,7 @@ pub(super) fn graft(
     if lies_within(&own, dest)? {
         return Err(inside());
     }
+    check_new_levels(dest)?;
     fs::create_dir_all(&dest)?;
     *dest = fs::canonicalize(&dest)?;
     let dest = dest.as_path();
@@ -547,6 +559,7 @@ pub(super) fn mirror(
     if lies_within(&dirs, &target)? {
         return Err(inside());
     }
+    check_new_levels(dest)?;
     let made_dest = fs::metadata(dest).is_err();
     fs::create_dir_all(dest)?;
     let mut to = sys::open_path(dest)?;

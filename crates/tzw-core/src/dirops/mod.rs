@@ -18,7 +18,7 @@ use std::fs;
 use std::io;
 use std::os::fd::{AsRawFd, OwnedFd};
 use std::os::unix::fs::MetadataExt;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 
 pub use sys::Ident;
 
@@ -117,8 +117,13 @@ pub fn is_empty_on_disk(path: &Path) -> io::Result<bool> {
 /// the root of the file system, or the home directory or one containing it
 /// (compared by device and inode, so other spellings do not matter).
 pub fn protected(path: &Path, home: Option<&Path>) -> Option<&'static str> {
+    let m = fs::symlink_metadata(path).ok()?;
+    protected_ident((m.dev(), m.ino()), home)
+}
+
+/// [`protected`] for a directory known by device and inode.
+pub fn protected_ident(this: Ident, home: Option<&Path>) -> Option<&'static str> {
     let id = |m: io::Result<fs::Metadata>| m.ok().map(|m| (m.dev(), m.ino()));
-    let this = id(fs::symlink_metadata(path))?;
     if id(fs::metadata("/")) == Some(this) {
         return Some("the root of the file system");
     }
@@ -130,6 +135,25 @@ pub fn protected(path: &Path, home: Option<&Path>) -> Option<&'static str> {
         .flat_map(Path::ancestors)
         .any(|a| id(fs::metadata(a)) == Some(this) || id(fs::symlink_metadata(a)) == Some(this));
     hit.then_some("the home directory or a directory containing it")
+}
+
+/// Refuses a destination with `..` after a level that does not exist yet:
+/// making the levels before it would leave stray directories elsewhere,
+/// possibly inside the source.
+pub fn check_new_levels(dest: &Path) -> io::Result<()> {
+    let mut prefix = PathBuf::new();
+    let mut missing = false;
+    for c in dest.components() {
+        if missing && c == Component::ParentDir {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "the destination has .. after a directory that does not exist",
+            ));
+        }
+        prefix.push(c);
+        missing = missing || fs::metadata(&prefix).is_err();
+    }
+    Ok(())
 }
 
 /// True if `d` and every directory below it is logged, i.e. the tree shows

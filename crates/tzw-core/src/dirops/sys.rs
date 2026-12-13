@@ -170,8 +170,19 @@ pub fn rename_dir_noreplace(
 
 /// Like [`open_child`], but never into another mounted file system (also
 /// not a bind mount of the same one): that fails with `CrossesDevices`.
+/// A directory on another device (a btrfs subvolume) is not entered either.
 /// Kernels without `openat2` only compare the device numbers.
 pub fn open_child_same_mount(dir: RawFd, name: &OsStr) -> io::Result<OwnedFd> {
+    open_child_same_device(dir, name, |fd| Ok(fstat(fd)?.st_dev))
+}
+
+/// [`open_child_same_mount`] with the device numbers as `device` reports
+/// them (a seam for tests).
+fn open_child_same_device(
+    dir: RawFd,
+    name: &OsStr,
+    device: impl Fn(RawFd) -> io::Result<u64>,
+) -> io::Result<OwnedFd> {
     let c = cstr(name)?;
     // SAFETY: a plain C struct of integers; all-zero bytes are a valid value.
     let mut how: libc::open_how = unsafe { std::mem::zeroed() };
@@ -187,31 +198,33 @@ pub fn open_child_same_mount(dir: RawFd, name: &OsStr) -> io::Result<OwnedFd> {
             std::mem::size_of::<libc::open_how>(),
         )
     };
-    if r >= 0 {
-        return Ok(owned(r as libc::c_int));
-    }
-    let e = io::Error::last_os_error();
-    match e.raw_os_error() {
-        Some(libc::EXDEV) => Err(mounted()),
-        Some(libc::ELOOP | libc::ENOTDIR) => Err(io::Error::new(
-            io::ErrorKind::InvalidInput,
-            "not a directory (symbolic links are not followed)",
-        )),
-        Some(libc::ENOSYS) => {
-            let child = open_child(dir, name)?;
-            if fstat(child.as_raw_fd())?.st_dev != fstat(dir)?.st_dev {
-                return Err(mounted());
+    let child = if r >= 0 {
+        owned(r as libc::c_int)
+    } else {
+        let e = io::Error::last_os_error();
+        match e.raw_os_error() {
+            Some(libc::EXDEV) => return Err(mounted()),
+            Some(libc::ELOOP | libc::ENOTDIR) => {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidInput,
+                    "not a directory (symbolic links are not followed)",
+                ))
             }
-            Ok(child)
+            Some(libc::ENOSYS) => open_child(dir, name)?,
+            _ => return Err(e),
         }
-        _ => Err(e),
+    };
+    // A btrfs subvolume or snapshot is no mount, so openat2 enters it.
+    if device(child.as_raw_fd())? != device(dir)? {
+        return Err(mounted());
     }
+    Ok(child)
 }
 
 fn mounted() -> io::Error {
     io::Error::new(
         io::ErrorKind::CrossesDevices,
-        "another file system is mounted here, left alone",
+        "another file system (a mount or subvolume) is here, left alone",
     )
 }
 
@@ -294,6 +307,21 @@ mod tests {
     fn a_mounted_file_system_is_not_entered() {
         let root = open_path(Path::new("/")).unwrap();
         let e = open_child_same_mount(root.as_raw_fd(), OsStr::new("proc")).unwrap_err();
+        assert_eq!(e.kind(), io::ErrorKind::CrossesDevices, "{e}");
+    }
+
+    /// A btrfs subvolume or snapshot is no mount, but has a device number
+    /// of its own.
+    #[test]
+    fn another_device_is_not_entered_even_without_a_mount() {
+        let t = tempfile::tempdir().unwrap();
+        std::fs::create_dir(t.path().join("d")).unwrap();
+        let root = open_path(t.path()).unwrap();
+        let parent = root.as_raw_fd();
+        let e = open_child_same_device(parent, OsStr::new("d"), |fd| {
+            Ok(if fd == parent { 1 } else { 2 })
+        })
+        .unwrap_err();
         assert_eq!(e.kind(), io::ErrorKind::CrossesDevices, "{e}");
     }
 

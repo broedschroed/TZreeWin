@@ -354,3 +354,38 @@ fn a_very_deep_branch_is_reported_not_crashed_on() {
     assert!(!report.failed.is_empty());
     assert!(t.path().join(deep).exists());
 }
+
+/// The path names something harmless, the remembered directory is the home
+/// directory (it was moved since): the protection goes by identity too.
+#[test]
+fn the_protected_list_is_checked_against_the_identity_too() {
+    let t = tempfile::tempdir().unwrap();
+    make(t.path(), &["me/a.txt", "other/b.txt", "dst/"]);
+    let mut tree = logged(t.path(), true);
+    let other = *tree
+        .children(tree.root())
+        .iter()
+        .find(|c| tree.dir_name(**c) == "other")
+        .unwrap();
+    let home = Some(t.path().join("me"));
+    for action in [
+        DirAction::Prune { home: home.clone() },
+        DirAction::Graft {
+            dest: t.path().join("dst"),
+            home: home.clone(),
+        },
+    ] {
+        let op = DirOp {
+            dir: other,
+            name: "other".into(),
+            ident: dirops::ident_at(&t.path().join("me")).unwrap(),
+            action,
+        };
+        let report = dirops::run(&mut tree, &op, &CancelToken::default(), &mut |_| {});
+        assert_eq!(report.failed.len(), 1);
+        let why = report.failed[0].1.to_string();
+        assert!(why.contains("home directory"), "{why}");
+        assert!(t.path().join("me/a.txt").exists());
+        assert!(t.path().join("other/b.txt").exists());
+    }
+}

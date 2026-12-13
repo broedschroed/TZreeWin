@@ -108,13 +108,19 @@ the original are used or included.
   confirming key and again when the job runs.
 - Prune removes entry by entry (`unlinkat`), only enters the directory it
   just looked at, and uses `openat2(RESOLVE_NO_XDEV)` so that not even a bind
-  mount is entered. It refuses `/`, `$HOME` and its ancestors (by device and
+  mount is entered. A directory on another device than its parent (a btrfs
+  subvolume or snapshot) is not entered either, so it can be neither pruned
+  nor grafted. It refuses `/`, `$HOME` and its ancestors (by device and
   inode).
 - Graft and mirror detect a destination inside the source by device and
   inode, not by the spelling of the path, and check every directory they
   open. A graft across file systems never deletes recursively: only entries
   it copied, each only if size, times and inode are unchanged, after the copy
   was checked and `syncfs` succeeded.
+- A graft or mirror destination with `..` after a level that does not exist
+  yet is refused, as making the earlier levels would leave stray directories.
+- Mirror never exchanges a file and a symbolic link except under "Always":
+  their times and sizes cannot be compared.
 - Nesting deeper than 256 levels is left alone with a message.
 - The bind mount cases are tested by `dirops_mount` tests that are ignored by
   default: `unshare -rm cargo test -p tzw-core --test dirops_mount -- --ignored`.

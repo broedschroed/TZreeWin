@@ -500,3 +500,25 @@ fn a_graft_to_another_file_system() {
     assert!(!t.path().join("p").exists());
     assert_eq!(listed(&app), disk(t.path()));
 }
+
+/// Creating the levels before a `..` that follows a missing one would leave
+/// stray directories, here inside the branch.
+#[test]
+fn dot_dot_after_a_missing_level_is_refused_and_nothing_is_made() {
+    let (t, mut app) = sample();
+    let before = disk(t.path());
+    let text = "nonexist/../p/new/../../out";
+
+    let mut tree = logged(t.path(), true);
+    let op = graft_op(&tree, "p", &t.path().join(text));
+    let report = dirops::run(&mut tree, &op, &CancelToken::default(), &mut |_| {});
+    assert!(errors(&report).contains(".."), "{}", errors(&report));
+    assert_eq!(disk(t.path()), before);
+
+    go(&mut app, "p");
+    let fx = graft(&mut app, &format!("../{text}"));
+    assert!(fx.contains(&Effect::Beep), "{fx:?}");
+    assert!(app.prompt().is_none());
+    assert!(message(&app).contains(".."), "{}", message(&app));
+    assert_eq!(disk(t.path()), before);
+}
