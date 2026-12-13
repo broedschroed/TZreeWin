@@ -338,7 +338,7 @@ impl App {
         }
         self.open(
             PromptKind::SourcePaths {
-                mode: PathMode::Full,
+                mode: PathMode::Current,
             },
             "",
         );

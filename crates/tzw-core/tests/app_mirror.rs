@@ -113,14 +113,15 @@ fn mirror_copies_the_contents_with_empty_directories() {
 
 #[test]
 fn mirror_offers_full_current_and_relative() {
-    for (key, sub) in [("r", ""), ("c", "src")] {
+    // Current is preselected: Enter Enter keeps the branch's own name.
+    for (key, sub) in [("r", ""), ("c", "src"), ("Enter", "src")] {
         let (t, mut app) = sample();
         go(&mut app, "src");
         press(&mut app, "A-m");
         set_line(&mut app, "../out");
         press(&mut app, "Enter");
         assert!(
-            label(&app).starts_with("Source: Paths are (FULL"),
+            label(&app).starts_with("Source: Paths are (full / CURRENT"),
             "{}",
             label(&app)
         );
@@ -132,7 +133,7 @@ fn mirror_offers_full_current_and_relative() {
     press(&mut app, "A-m");
     set_line(&mut app, "../out");
     press(&mut app, "Enter");
-    act(&mut app, "Enter");
+    act(&mut app, "f");
     let full = t
         .path()
         .join("out")
