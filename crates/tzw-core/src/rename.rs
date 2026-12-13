@@ -19,11 +19,9 @@
 //!   `*`, `?`, `/`, excess/insufficient characters, priorities, the `<...>`
 //!   insertion pair incl. wildcards and periods). All values of the
 //!   manual's examples are tests.
-//! - Not implemented (out of this task, they need state or a clock): the
-//!   colon pairs `:...:` (3.3.1.14 to 3.3.1.19: sequential numbers, date
-//!   and time, batch parameters), the `"` find-and-replace form inside a
-//!   mask string and the `|` pipe. A mask with a colon, `"` or `|` is
-//!   invalid.
+//! - The colon pairs `:...:` and the `|` chain are handled by
+//!   [`crate::rename_template`], which hands finished masks to this module.
+//!   A mask with a colon, `"` or `|` is invalid here.
 //! - An invalid mask (more than one `*` per section, unbalanced or nested
 //!   `<>`, see [`try_apply_mask`]) leaves the name unchanged in
 //!   [`apply_mask`]; the manual says "Error: Invalid mask".
@@ -150,8 +148,16 @@ fn parse_section(s: &str) -> Result<Vec<Tok>, MaskError> {
     let mut toks = Vec::new();
     let mut inside = false;
     let mut stars = 0;
-    for c in s.chars() {
+    let mut chars = s.chars();
+    while let Some(c) = chars.next() {
         match c {
+            // Put there by `rename_template`: the next character is
+            // inserted as it is. (No name or typed line holds a NUL.)
+            '\0' => {
+                if let Some(c) = chars.next() {
+                    toks.push(Tok::Insert(c.to_string().into_bytes()));
+                }
+            }
             '<' if inside => return Err(MaskError::BadInsertion),
             '<' => inside = true,
             '>' if !inside => return Err(MaskError::BadInsertion),
@@ -187,8 +193,13 @@ fn parse_section(s: &str) -> Result<Vec<Tok>, MaskError> {
 fn split_mask(mask: &str) -> (&str, &str) {
     let mut depth = false;
     let mut last = None;
+    let mut literal = false;
     for (i, c) in mask.char_indices() {
+        if std::mem::take(&mut literal) {
+            continue;
+        }
         match c {
+            '\0' => literal = true,
             '<' => depth = true,
             '>' => depth = false,
             '.' if !depth => last = Some(i),
@@ -661,10 +672,22 @@ pub fn rename_tagged_with(
     cancel: &CancelToken,
     env: &OpEnv,
 ) -> OpReport {
+    rename_numbered(tree, items, |_, name| f(name), cancel, env)
+}
+
+/// Like [`rename_tagged_with`]; the new name is `f(position in items, old
+/// name)`.
+pub fn rename_numbered(
+    tree: &mut Tree,
+    items: &[FileRef],
+    f: impl Fn(usize, &OsStr) -> OsString,
+    cancel: &CancelToken,
+    env: &OpEnv,
+) -> OpReport {
     let mut report = OpReport::default();
     let mut seen = HashSet::new();
     let mut jobs = Vec::new();
-    for r in items {
+    for (i, r) in items.iter().enumerate() {
         if !seen.insert((r.dir, r.idx)) {
             continue;
         }
@@ -677,7 +700,7 @@ pub fn rename_tagged_with(
             continue;
         };
         let name = entry.name.clone();
-        let new = f(&name);
+        let new = f(i, &name);
         let action = if new == name {
             Action::Same
         } else if let Some(e) = invalid_name(&new) {

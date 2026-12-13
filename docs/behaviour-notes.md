@@ -70,10 +70,12 @@ the original are used or included.
   times; it does not keep the owner, extended attributes (and ACLs), hard
   links (they become separate files), the times of symbolic links or
   setuid/setgid/sticky bits of files.
-- Rename extras (task 9b): colon pairs in masks, the quoted old/new
-  find-and-replace string with its option letters in the colon form,
-  sequential numbering. A case-only rename on
+- Rename: not there are `%v` (volume name) in a colon pair and Tab /
+  Ctrl-Tab to change the case in the input line. A case-only rename on
   a case-insensitive file system (vfat) is reported as a conflict.
+- Rename, Linux-specific: a single file whose name already has a colon
+  (times in names) is renamed to the typed text as it is, unless the text
+  has `* ? / < > " |`; the colons would otherwise start number or date pairs.
 - Copy and Move: the "As:" prompt (rename while copying) and per-file
   "File exists" prompts (All/Older/neVer). Without them an existing target
   stays tagged and is counted as a conflict.

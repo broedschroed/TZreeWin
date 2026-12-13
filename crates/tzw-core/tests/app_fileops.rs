@@ -720,7 +720,7 @@ fn ctrl_rename_find_and_replace() {
 fn invalid_rename_input_keeps_the_prompt_open() {
     let (_t, mut app) = sample();
     press(&mut app, "t C-r");
-    for bad in ["**.txt", "\"a\"b", "a:1:", ""] {
+    for bad in ["**.txt", "\"a\"b", "a:1", ""] {
         set_line(&mut app, bad);
         let fx = press(&mut app, "Enter");
         no_start_op(&fx);

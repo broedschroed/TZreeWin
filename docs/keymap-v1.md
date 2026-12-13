@@ -326,6 +326,25 @@ Ctrl-Right (word), Ctrl-End or Ctrl-Del (delete to end), Ctrl-Home (delete to
 start), Ctrl-Backspace (clear), Insert (overwrite mode), Up / Down and F3
 (history), Enter (accept), Esc (cancel).
 
+## Rename extras (3.3)
+
+In the Rename line:
+
+| Input | Effect |
+|---|---|
+| `:001:` | A number counting up over the tagged files, in list order; the digits give start and width |
+| `:5i001:` `:d99:` `:4d100:` | Step and direction in front (`i` up, `d` down) |
+| `:x:` `:0x:` `:dx:` | Number of files, one less, counting down from it |
+| `:yyyy-mm-dd:` `:hh;nn;ss:` | Now; also `yy cc jjj t tt` |
+| `:wyyyy:` `:a…:` `:c…:` | The file's last write, last access or creation time (creation falls back to the last write) |
+| `:-%6:` `:%j6:` | Name of the current directory, of the other side's |
+| `<text>` | Inserted text, also around or inside a colon pair |
+| `a\|b` | Several masks or `"old"new"` strings one after the other |
+
+Several numbers in one mask all start at the last start value given. A colon
+pair inserts; literal characters in it do not overwrite anything, `* ? /`
+keep their mask meaning.
+
 ## History window (3.6)
 
 In the lines with a history (not L, which has its own list, and not the

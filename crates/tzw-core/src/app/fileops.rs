@@ -35,9 +35,11 @@ use crate::dirops::{DirAction, DirOp};
 use crate::keys::{Key, KeyCode, OpScope, Window};
 use crate::ops::{self, Conflict, DestLayout, OpKind, OpPlan, OpProgress, OpReport};
 use crate::refresh::RefreshPlan;
-use crate::rename::{find_replace_ops, rename_tagged, try_apply_mask, valid_ops};
+use crate::rename::{find_replace_ops, rename_numbered, try_apply_mask, valid_ops};
+use crate::rename_template::{self, Ctx, Stamp};
 use crate::tree::{CancelToken, DirId, Tree};
 use crate::view::{FileRef, WindowKind};
+use std::time::SystemTime;
 
 /// How Rename computes the new names (manual 3.3.1, 3.3.2).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -50,6 +52,11 @@ pub enum RenameSpec {
         replace: String,
         ops: String,
     },
+    /// Colon pairs or a `|` chain, as typed (see [`rename_template`]). It is
+    /// turned into [`RenameSpec::Each`] before the files are renamed.
+    Template(String),
+    /// The new name of each item, in the order of the items.
+    Each(Vec<OsString>),
 }
 
 impl RenameSpec {
@@ -59,6 +66,12 @@ impl RenameSpec {
     pub fn parse(text: &str) -> Result<RenameSpec, String> {
         if text.is_empty() {
             return Err("Empty name".into());
+        }
+        if rename_template::needed(text) {
+            return match rename_template::apply(OsStr::new("x.y"), text, &Default::default()) {
+                Ok(_) => Ok(RenameSpec::Template(text.into())),
+                Err(_) => Err("Invalid mask".into()),
+            };
         }
         if let Some(rest) = text.strip_prefix('"') {
             let parts: Vec<&str> = rest.split('"').collect();
@@ -80,6 +93,14 @@ impl RenameSpec {
         }
     }
 
+    /// The new name of the `i`th item, called `name`.
+    fn name_of(&self, i: usize, name: &OsStr) -> OsString {
+        match self {
+            RenameSpec::Each(names) => names.get(i).cloned().unwrap_or_else(|| name.to_owned()),
+            _ => self.apply(name),
+        }
+    }
+
     /// The new name for `name`.
     pub fn apply(&self, name: &OsStr) -> OsString {
         match self {
@@ -87,6 +108,8 @@ impl RenameSpec {
             RenameSpec::FindReplace { find, replace, ops } => {
                 find_replace_ops(name, find, replace, ops)
             }
+            // Both need the whole set of files (see `App::each_name`).
+            RenameSpec::Template(_) | RenameSpec::Each(_) => name.to_owned(),
         }
     }
 }
@@ -278,7 +301,10 @@ pub fn run_request(
     }
     match req {
         OpRequest::Files(plan) => ops::run(tree, plan, cancel, progress),
-        OpRequest::Rename { items, spec } => rename_tagged(tree, items, |n| spec.apply(n), cancel),
+        OpRequest::Rename { items, spec } => {
+            let env = ops::OpEnv::default();
+            rename_numbered(tree, items, |i, n| spec.name_of(i, n), cancel, &env)
+        }
         OpRequest::Pack { .. } | OpRequest::Unpack { .. } => {
             super::archive::run_archive(tree, req, cancel, progress)
         }
@@ -432,8 +458,8 @@ impl App {
         if let Some(r) = self.current_file() {
             let name = self.tree.files(r.dir)[r.idx].name.clone();
             if let OpRequest::Rename { items, spec } = req {
-                if items.contains(&r) {
-                    highlight.push((r.dir, spec.apply(&name)));
+                if let Some(i) = items.iter().position(|x| *x == r) {
+                    highlight.push((r.dir, spec.name_of(i, &name)));
                 }
             }
             highlight.push((r.dir, name));
@@ -1221,6 +1247,41 @@ impl App {
         beep()
     }
 
+    /// The new names a rename template gives `items` (in their order). The
+    /// items exist: checked before.
+    fn each_name(&self, template: &str, items: &[FileRef]) -> Vec<OsString> {
+        let now = Stamp::local(SystemTime::now());
+        let shown = |d: DirId| self.tree.dir_name(d).to_string_lossy().into_owned();
+        // The other side of a Split Screen, else the current directory.
+        let other = match self.opposite_dirs() {
+            Some((dir, _)) => dir
+                .file_name()
+                .map_or_else(|| "/".to_owned(), |n| n.to_string_lossy().into_owned()),
+            None => shown(self.pane.dir),
+        };
+        (items.iter().enumerate())
+            .map(|(index, r)| {
+                let e = &self.tree.files(r.dir)[r.idx];
+                let meta = std::fs::symlink_metadata(self.tree.path(r.dir).join(&e.name)).ok();
+                let time = |t: Option<std::io::Result<SystemTime>>| {
+                    Stamp::local(t.and_then(Result::ok).unwrap_or(e.mtime))
+                };
+                let ctx = Ctx {
+                    index,
+                    count: items.len(),
+                    now,
+                    accessed: time(meta.as_ref().map(std::fs::Metadata::accessed)),
+                    modified: Stamp::local(e.mtime),
+                    // Not every file system knows it: then the last write.
+                    created: time(meta.as_ref().map(std::fs::Metadata::created)),
+                    dir_name: shown(r.dir),
+                    other_dir_name: other.clone(),
+                };
+                rename_template::apply(&e.name, template, &ctx).unwrap_or_else(|_| e.name.clone())
+            })
+            .collect()
+    }
+
     pub(super) fn rename_key(&mut self, k: Key) -> Vec<Effect> {
         if is(k, KeyCode::Esc) {
             return self.cancel_op();
@@ -1243,7 +1304,20 @@ impl App {
                 self.set_message("Name unchanged");
                 return redraw();
             }
-            let spec = match RenameSpec::parse(&text) {
+            // A name that has colons is typed as it is: they must not be
+            // read as the start of a number or a date.
+            let colon_name = self.op_draft.as_ref().is_some_and(|d| {
+                d.scope == OpScope::One
+                    && d.items.first().is_some_and(|r| {
+                        r.idx < self.tree.files(r.dir).len() && self.file_name(*r).contains(':')
+                    })
+            }) && !text.contains(['*', '?', '/', '<', '>', '"', '|']);
+            let parsed = if colon_name {
+                Ok(RenameSpec::Each(vec![text.clone().into()]))
+            } else {
+                RenameSpec::parse(&text)
+            };
+            let spec = match parsed {
                 Ok(s) => s,
                 Err(e) => {
                     let label = self
@@ -1265,10 +1339,14 @@ impl App {
                 return self.cancel_op();
             };
             self.close_prompt();
+            let spec = match spec {
+                RenameSpec::Template(t) => RenameSpec::Each(self.each_name(&t, &d.items)),
+                s => s,
+            };
             if d.scope == OpScope::One {
                 let r = d.items[0];
                 let name = &self.tree.files(r.dir)[r.idx].name;
-                if spec.apply(name) == *name {
+                if spec.name_of(0, name) == *name {
                     self.set_message("Name unchanged");
                     return redraw();
                 }
