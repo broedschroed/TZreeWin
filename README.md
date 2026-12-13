@@ -5,8 +5,9 @@ tastaturgesteuerter, baumbasierter Dateimanager mit Split-Screen, geschrieben
 in Rust mit GTK 4. Er soll sich wie das Original verhalten (das Handbuch ist
 die Spezifikation), ist aber kein Teil davon.
 
-**Status:** v0.5.0. Neu gegenüber v0.4.0: Datenträgerliste in L, SMB- und
-sftp-Freigaben, Aushängen mit Alt-R.
+**Status:** v0.6.0. Neu gegenüber v0.5.0: Groß-/Kleinschreibung im Filter
+(F2), History-Fenster mit Markierungen und Lesezeichen, Umbenennen mit
+Nummern, Datum und Verkettung, Handbuch mit F1 (noch ein Gerüst).
 
 ## Bauen und starten
 
@@ -86,8 +87,8 @@ ZEDTEK verbunden noch von ihr unterstützt oder autorisiert.
   Änderungszeiten, aber nicht Eigentümer, erweiterte Attribute/ACLs, die
   Zeiten symbolischer Links und setuid/setgid/sticky von Dateien; Hardlinks
   werden zu einzelnen Dateien.
-- Umbenennen: Doppelpunkt-Paare, die `"alt"neu"`-Syntax mit Doppelpunkt-Form
-  und fortlaufende Nummerierung fehlen.
+- Umbenennen: `%v` (Datenträgername) und das Umschalten der Groß-/Klein-
+  schreibung mit Tab fehlen.
 - Kopieren/Verschieben: kein „As:“ (Umbenennen beim Kopieren) und keine
   Rückfrage je Datei bei vorhandenem Ziel; vorhandene Ziele bleiben getaggt
   und werden als Konflikt gemeldet.
@@ -100,9 +101,10 @@ ZEDTEK verbunden noch von ihr unterstützt oder autorisiert.
 - Die Maus wird nicht unterstützt. Windows-spezifische Funktionen
   (Laufwerke, ZAAP, Drucken usw.) sind nicht vorgesehen.
 - Die Eingabe-Verläufe liegen in `~/.config/tzreewin/history/` und bleiben
-  über Neustarts erhalten. Die Verlaufsliste mit Lesezeichen und dauerhaft
-  markierten Einträgen gibt es noch nicht; man blättert mit Pfeil hoch/runter
-  und F3.
+  über Neustarts erhalten. Im History-Fenster fehlen Suchen, Filtern und
+  Sortieren.
+- Die Verzeichnis-Lesezeichen (F11, `[` `]`) fehlen.
+- Das Handbuch ist erst ein Gerüst.
 - Alt-F5 (Entpacken) fängt GNOME/Mutter ab (Fenster wird
   verkleinert), die Taste kommt dort nie im Programm an; Alt-Shift-F5 tut
   dasselbe und funktioniert überall.
