@@ -34,6 +34,12 @@ editor = xed
 alt_editor = x-terminal-emulator -e nano
 ```
 
+## Farben
+
+`Strg-F10` öffnet den Farbbildschirm: Bereich wählen, `F5`/`F6` für Text- und
+Hintergrundfarbe, `F3` speichert. Beliebige Farbwerte lassen sich in
+`~/.config/tzreewin/colors` eintragen.
+
 ## Dokumentation
 
 `F1` öffnet das Handbuch (noch ein Gerüst), `Shift-F1` zeigt Version und

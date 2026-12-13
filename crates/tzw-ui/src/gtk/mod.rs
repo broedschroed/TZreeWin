@@ -70,6 +70,8 @@ pub struct RunConfig {
     pub settings_file: Option<PathBuf>,
     /// Where F1 puts the manual for the PDF viewer.
     pub manual_file: Option<PathBuf>,
+    /// The colors (Ctrl-F10); `None` keeps changes for this run only.
+    pub colors_file: Option<PathBuf>,
 }
 
 impl Default for RunConfig {
@@ -81,6 +83,7 @@ impl Default for RunConfig {
             config_file: None,
             settings_file: None,
             manual_file: None,
+            colors_file: None,
         }
     }
 }
@@ -117,6 +120,9 @@ fn build_window(gapp: &gtk4::Application, app: App, cfg: RunConfig) {
     }
     if let Some(file) = cfg.settings_file.clone() {
         session.use_settings_file(file);
+    }
+    if let Some(file) = cfg.colors_file.clone() {
+        session.use_colors_file(file);
     }
     if let Some(file) = cfg.manual_file.clone() {
         session.set_manual_file(file);

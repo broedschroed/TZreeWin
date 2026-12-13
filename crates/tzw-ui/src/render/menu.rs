@@ -13,7 +13,7 @@ use tzw_core::input::InputLine;
 use tzw_core::keys::Window;
 
 use super::{Held, Renderer};
-use crate::grid::{char_width, keep_end, str_width, Grid, Palette};
+use crate::grid::{char_width, keep_end, str_width, Grid, Palette, Style};
 
 /// Menu item: highlighted key, then the rest of the text.
 pub(super) type Item = (&'static str, &'static str);
@@ -347,7 +347,11 @@ impl Renderer<'_> {
         let shown = rows.len().clamp(1, room - 2);
         let bottom = r1 - 1;
         let top = bottom - shown - 1;
-        let (b, n) = (self.pal.border, self.pal.normal);
+        let n = self.pal.history;
+        let b = Style {
+            bg: n.bg,
+            ..self.pal.border
+        };
         for r in top..=bottom {
             self.g.fill(r, 0, cols, ' ', n);
         }

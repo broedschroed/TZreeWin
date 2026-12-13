@@ -56,6 +56,7 @@
 //! statistics panels (Current / Both, from 102 / 122 columns).
 
 mod browse;
+mod colors;
 mod dirwin;
 mod filewin;
 mod menu;
@@ -69,6 +70,7 @@ use tzw_core::keys::Window;
 use tzw_core::tree::DirId;
 use tzw_core::view::{FileRef, Stats, WindowKind};
 
+use crate::colors::{Editor, Item, Scheme};
 pub use crate::grid::{default_palette, Cell, Color};
 use crate::grid::{display_name, keep_end, keep_start, str_width, Grid, Palette, Style};
 
@@ -90,6 +92,10 @@ pub struct RenderCtx {
     pub disk_free: Option<u64>,
     /// Modifier held down right now: the bottom lines show its commands.
     pub held: Option<Held>,
+    /// The colors to draw with.
+    pub scheme: Scheme,
+    /// The open color screen (it covers everything).
+    pub colors: Option<Editor>,
 }
 
 /// A modifier that has its own command menu (manual 2.3, 2.4).
@@ -105,8 +111,12 @@ pub fn render(app: &App, cols: usize, rows: usize) -> Grid {
 }
 
 pub fn render_with(app: &App, cols: usize, rows: usize, ctx: &RenderCtx) -> Grid {
-    let pal = default_palette();
+    let pal = ctx.scheme.palette();
     let mut g = Grid::new(cols, rows, pal.normal);
+    if let Some(editor) = &ctx.colors {
+        colors::draw(&mut g, editor);
+        return g;
+    }
     if let (Some(v), false) = (app.viewer(), app.is_busy()) {
         viewer::draw(&mut g, &pal, v);
         return g;
@@ -356,6 +366,7 @@ impl Renderer<'_> {
         self.title_line();
         self.path_line();
         self.frame();
+        self.use_list_colors();
         match *self.app.window() {
             Window::File(kind) => self.file_window(kind),
             _ => {
@@ -372,6 +383,7 @@ impl Renderer<'_> {
     fn draw_side(&mut self) {
         self.side_path_line();
         self.side_frame();
+        self.use_list_colors();
         self.mode_label();
         self.hidden_indicator();
         if !self.dir_ok(self.pane.dir) {
@@ -643,6 +655,21 @@ impl Renderer<'_> {
             tagged
         } else {
             self.app.inactive_tagged(f)
+        }
+    }
+
+    /// Takes the colors of the drawn pane's window and paints the empty
+    /// list with them.
+    fn use_list_colors(&mut self) {
+        let area = match self.pane.window {
+            Window::File(WindowKind::Normal) => Item::File,
+            Window::File(_) => Item::Global,
+            _ => Item::Dir,
+        };
+        self.pal = self.ctx.scheme.palette_of(area);
+        for r in self.lay.top..self.lay.bottom {
+            self.g
+                .fill(r, self.lay.x0 + 1, self.lay.left_w, ' ', self.pal.list);
         }
     }
 

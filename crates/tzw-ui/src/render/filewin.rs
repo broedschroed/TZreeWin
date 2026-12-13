@@ -110,7 +110,8 @@ impl Renderer<'_> {
             "No files"
         };
         let w = self.lay.left_w.saturating_sub(2);
-        self.g.put_str(r, self.lay.x0 + 3, w, msg, self.pal.title);
+        self.g
+            .put_str(r, self.lay.x0 + 3, w, msg, self.pal.list_title);
     }
 
     /// The columns of a file line of width `w` behind the names.
@@ -167,22 +168,31 @@ impl Renderer<'_> {
         };
         let x = self.lay.x0 + 1;
         let w = self.lay.left_w;
+        let tagged = self.is_tagged(f, tree.is_tagged(e));
+        let tag_bg = self.pal.tag_bg.unwrap_or(self.pal.list.bg);
         let style = if current && self.active {
             self.pal.highlight
+        } else if tagged && self.pal.tagged_line {
+            Style {
+                bg: tag_bg,
+                ..self.pal.tag
+            }
         } else {
-            self.normal()
+            self.pal.list
         };
         self.g.fill(r, x, w, ' ', style);
-        let tagged = self.is_tagged(f, tree.is_tagged(e));
         let marker = current && !self.active;
         if tagged {
             let tag = if marker {
                 self.pal.highlight
             } else {
-                Style {
-                    bg: style.bg,
-                    ..self.pal.tag
-                }
+                // On the highlight bar the mark stands on the bar.
+                let bg = if current && self.active {
+                    style.bg
+                } else {
+                    tag_bg
+                };
+                Style { bg, ..self.pal.tag }
             };
             self.g.put(r, x + 1, '◆', tag);
         } else if marker {

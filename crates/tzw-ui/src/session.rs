@@ -101,6 +101,7 @@ use tzw_core::ops::{OpProgress, OpReport};
 use tzw_core::tree::{log_dir, CancelToken, DirId, LogOptions, Tree};
 use tzw_core::volumes::{NoVolumes, VolumeEvent, VolumeService};
 
+use crate::colors::{Editor, Outcome, Scheme};
 use crate::crash::panic_text;
 use crate::grid::{default_palette, Grid};
 use crate::render::{render_with, sync_size, RenderCtx};
@@ -229,6 +230,10 @@ pub struct Session {
     /// Starts programs (Open, Edit).
     launcher: Box<dyn Launcher>,
     config: Config,
+    /// The colors, their file and the open color screen.
+    scheme: Scheme,
+    colors_file: Option<PathBuf>,
+    color_screen: Option<Editor>,
     /// Where the manual is put for the PDF viewer.
     manual_file: Option<PathBuf>,
     /// Files handed to a program: read again when the window gets the focus.
@@ -259,6 +264,9 @@ impl Session {
             config: Config::default(),
             watched: Vec::new(),
             manual_file: None,
+            scheme: Scheme::default(),
+            colors_file: None,
+            color_screen: None,
             pending_logs: Vec::new(),
             volumes: Box::new(NoVolumes::default()),
             beep: false,
@@ -397,6 +405,43 @@ impl Session {
         catch_unwind(AssertUnwindSafe(|| self.app.refresh_paths(&self.watched))).unwrap_or(false)
     }
 
+    /// Takes the colors in `file` and writes them there when changed.
+    pub fn use_colors_file(&mut self, file: PathBuf) {
+        self.scheme = Scheme::load(&file);
+        self.colors_file = Some(file);
+    }
+
+    pub fn set_scheme(&mut self, scheme: Scheme) {
+        self.scheme = scheme;
+    }
+
+    /// A key while the color screen is open, or Ctrl-F10 opening it; `None`
+    /// if the key is for the program.
+    fn color_key(&mut self, k: Key) -> Option<Vec<Effect>> {
+        let Some(screen) = self.color_screen.as_mut() else {
+            let opens = k.code == KeyCode::F(10) && k.mods.ctrl && !k.mods.alt;
+            if !opens || self.app.is_busy() {
+                return None;
+            }
+            self.color_screen = Some(Editor::new(self.scheme.clone()));
+            return Some(vec![Effect::Redraw]);
+        };
+        match screen.key(k) {
+            Outcome::Changed => {}
+            Outcome::Beep => return Some(vec![Effect::Beep]),
+            Outcome::Cancel => self.color_screen = None,
+            Outcome::Save(scheme) => {
+                self.color_screen = None;
+                self.scheme = scheme;
+                let saved = self.colors_file.as_ref().map(|f| self.scheme.save(f));
+                if let Some(Err(e)) = saved {
+                    self.app.set_message(format!("Cannot save the colors: {e}"));
+                }
+            }
+        }
+        Some(vec![Effect::Redraw])
+    }
+
     /// The place F1 writes the manual to and opens it from.
     pub fn set_manual_file(&mut self, file: PathBuf) {
         self.manual_file = Some(file);
@@ -487,7 +532,13 @@ impl Session {
     /// Adjusts the App to the grid size and renders it; never unwinds (see
     /// [`Session::render_guarded_with`]).
     pub fn render_guarded(&mut self, cols: usize, rows: usize, ctx: &RenderCtx) -> Grid {
-        self.render_guarded_with(cols, rows, ctx, &mut |app, cols, rows, ctx| {
+        let mut ctx = ctx.clone();
+        ctx.scheme = match &self.color_screen {
+            Some(screen) => screen.draft.clone(),
+            None => self.scheme.clone(),
+        };
+        ctx.colors = self.color_screen.clone();
+        self.render_guarded_with(cols, rows, &ctx, &mut |app, cols, rows, ctx| {
             sync_size(app, cols, rows);
             render_with(app, cols, rows, ctx)
         })
@@ -921,6 +972,9 @@ impl Session {
     /// ([`App::open_viewer`]).
     pub fn handle_key(&mut self, k: Key) -> Vec<Effect> {
         self.run_fault_hook(Some(k));
+        if let Some(fx) = self.color_key(k) {
+            return fx;
+        }
         let plain_esc = k.code == KeyCode::Esc && !k.mods.ctrl && !k.mods.alt && !k.mods.shift;
         if let Some(op) = &self.op {
             if plain_esc && self.app.prompt().is_none() {

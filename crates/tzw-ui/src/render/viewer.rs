@@ -69,12 +69,15 @@ pub(super) fn draw(g: &mut Grid, pal: &Palette, v: &Viewer) {
     } else {
         0
     };
-    let hit_style = pal.highlight;
-    let other_style = pal.tag;
+    let hit_style = pal.hit;
+    let other_style = pal.other_hit;
+    for r in 2..2 + h {
+        g.fill(r, 1, w, ' ', pal.view);
+    }
     for (i, row) in view_rows.iter().enumerate() {
         let r = 2 + i;
         let cursor = v.line_mode() && i == v.cursor_row();
-        let base = if cursor { pal.highlight } else { pal.normal };
+        let base = if cursor { pal.highlight } else { pal.view };
         if cursor {
             g.fill(r, 1, w, ' ', base);
         }

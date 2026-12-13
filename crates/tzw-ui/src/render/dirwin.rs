@@ -64,7 +64,7 @@ impl Renderer<'_> {
             let style = if active && d == cur {
                 self.pal.highlight
             } else {
-                self.normal()
+                self.pal.list
             };
             self.g.put_str(r, x + used, w - used, &name, style);
             if !self.active && d == cur {

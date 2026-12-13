@@ -67,25 +67,25 @@ pub struct Palette {
     pub title: Style,
     /// Command letters in the menu lines.
     pub menu_key: Style,
+    /// Names in the list being drawn (directory or file window).
+    pub list: Style,
+    /// Messages in that list.
+    pub list_title: Style,
+    /// The tag color's own background; `None`: that of the line.
+    pub tag_bg: Option<Color>,
+    /// Tagged files are colored as a whole line.
+    pub tagged_line: bool,
+    /// History window and L list.
+    pub history: Style,
+    /// Text of the viewer.
+    pub view: Style,
+    pub hit: Style,
+    pub other_hit: Style,
 }
 
-/// The default colors (a dark blue background as in the original).
+/// The delivered colors (a dark blue background as in the original).
 pub fn default_palette() -> Palette {
-    let bg = Color::rgb(0, 0, 128);
-    let white = Color::rgb(230, 230, 230);
-    let normal = Style::new(white, bg, false);
-    Palette {
-        normal,
-        highlight: normal.inverted(),
-        tag: Style::new(Color::rgb(255, 255, 85), bg, true),
-        directory: Style::new(Color::rgb(85, 255, 255), bg, false),
-        border: Style::new(Color::rgb(170, 170, 170), bg, false),
-        filter_active: Style::new(Color::rgb(255, 85, 85), bg, true),
-        tags_only: Style::new(Color::rgb(255, 255, 85), bg, true),
-        error: Style::new(Color::rgb(255, 85, 85), bg, true),
-        title: Style::new(Color::rgb(255, 255, 255), bg, true),
-        menu_key: Style::new(Color::rgb(255, 255, 85), bg, true),
-    }
+    crate::colors::Scheme::default().palette()
 }
 
 /// Marks the second cell of a wide character.
@@ -118,6 +118,8 @@ pub struct Grid {
     pub cells: Vec<Cell>,
     /// Text cursor as `(row, col)` while an input line is open.
     pub cursor: Option<(usize, usize)>,
+    /// The background of the window, around and behind the cells.
+    pub base: Color,
 }
 
 impl Grid {
@@ -128,6 +130,7 @@ impl Grid {
             rows,
             cells: vec![Cell::new(' ', style); cols * rows],
             cursor: None,
+            base: style.bg,
         }
     }
 

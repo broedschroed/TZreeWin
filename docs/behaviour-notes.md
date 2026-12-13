@@ -88,6 +88,11 @@ the original are used or included.
 - Archives: viewing a member from a listing, archive tree view, RAR (no free
   library), pre-1970 times, members over 8 GiB, truncated plain TAR files at a
   member boundary are not detected.
+- Colors (3.7.8): one scheme with the areas of the Ctrl-F10 screen. Not as
+  in the original: no colors per Browse Window, menu (F9) or spinner, tag
+  colors are the same in all windows, no ZCOLORS.INI colorization by file
+  type, no export. Most areas inherit what lies below, so the delivered look
+  needs one background only.
 - Mouse is not supported. Windows-specific functions (drives, ZAAP,
   shortcuts, printing and similar) are out of scope.
 - Input histories (filter, Treespec, spell, destinations, rename, viewer

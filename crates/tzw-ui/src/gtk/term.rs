@@ -16,7 +16,7 @@ use gtk4::prelude::*;
 use gtk4::subclass::prelude::*;
 use gtk4::{gdk, glib, graphene, pango};
 
-use crate::grid::{default_palette, Color, Grid};
+use crate::grid::{Color, Grid};
 use crate::paint::{grid_size, row_runs};
 
 /// Produces the grid for `(cols, rows)`.
@@ -47,17 +47,16 @@ mod imp {
         fn snapshot(&self, snapshot: &gtk4::Snapshot) {
             let widget = self.obj();
             let (w, h) = (widget.width(), widget.height());
-            let pal = default_palette();
-            snapshot.append_color(
-                &rgba(pal.normal.bg),
-                &graphene::Rect::new(0.0, 0.0, w as f32, h as f32),
-            );
             let (cw, ch) = widget.cell_size();
             let (cols, rows) = grid_size(w, h, cw, ch);
             let grid = match self.source.borrow().as_ref() {
                 Some(src) => src(cols, rows),
                 None => return,
             };
+            snapshot.append_color(
+                &rgba(grid.base),
+                &graphene::Rect::new(0.0, 0.0, w as f32, h as f32),
+            );
             let layout = widget.create_pango_layout(None);
             let font = self.font.borrow();
             let bold = self.bold.borrow();
@@ -66,7 +65,7 @@ mod imp {
                 let (y0, y1) = (edge(r, ch), edge(r + 1, ch));
                 for run in row_runs(&grid, r) {
                     let (x0, x1) = (edge(run.col, cw), edge(run.col + run.cells, cw));
-                    if run.bg != pal.normal.bg {
+                    if run.bg != grid.base {
                         snapshot.append_color(
                             &rgba(run.bg),
                             &graphene::Rect::new(x0, y0, x1 - x0, y1 - y0),
