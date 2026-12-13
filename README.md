@@ -35,6 +35,11 @@ alt_editor = x-terminal-emulator -e nano
 
 ## Dokumentation
 
+`F1` öffnet das Handbuch (noch ein Gerüst), `Shift-F1` zeigt Version und
+Lizenz. Die Quelle ist `docs/handbuch/TZreeWin-Handbuch.fodt` (LibreOffice
+Writer); nach Änderungen `packaging/handbuch.sh` ausführen, dann neu
+installieren. Das PDF ist im Programm enthalten.
+
 - `docs/keymap-v1.md`: alle Tasten und ihr Stand.
 - `docs/behaviour-notes.md`: wo das Handbuch Lücken ließ oder TZreeWin
   bewusst abweicht, bekannte Lücken, Sicherheitsentscheidungen und offene

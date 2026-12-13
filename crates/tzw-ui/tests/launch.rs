@@ -198,3 +198,26 @@ fn command_lines_are_split_without_a_shell() {
     assert_eq!(split_command("  "), None);
     assert_eq!(split_command("a 'b"), None);
 }
+
+#[test]
+fn f1_opens_the_manual_in_the_pdf_viewer() {
+    let t = tempfile::tempdir().unwrap();
+    let cache = tempfile::tempdir().unwrap();
+    let manual = cache.path().join("tzreewin/TZreeWin-Handbuch.pdf");
+    let (mut s, calls) = session(t.path(), "");
+    s.set_manual_file(manual.clone());
+    s.handle_key(Key::plain(KeyCode::F(1)));
+    s.handle_key(Key::plain(KeyCode::F(1)));
+    let twice = [Call::Open(manual.clone()), Call::Open(manual.clone())];
+    assert_eq!(*calls.borrow(), twice);
+    assert!(fs::read(&manual).unwrap().starts_with(b"%PDF-"));
+}
+
+#[test]
+fn f1_says_so_when_there_is_nowhere_for_the_manual() {
+    let t = tempfile::tempdir().unwrap();
+    let (mut s, calls) = session(t.path(), "");
+    s.handle_key(Key::plain(KeyCode::F(1)));
+    assert!(calls.borrow().is_empty());
+    assert!(s.app().message().unwrap().contains("manual"));
+}

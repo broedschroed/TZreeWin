@@ -20,7 +20,6 @@ mod browse;
 mod dirops;
 mod drives;
 mod fileops;
-mod help;
 mod hidden;
 mod histwin;
 mod launch;
@@ -55,6 +54,13 @@ pub use launch::{LaunchKind, LaunchRequest};
 pub use prompt::{PathMode, Prompt, PromptKind};
 pub use split::Side;
 
+/// Shift-F1.
+const ABOUT: &str = concat!(
+    "TZreeWin ",
+    env!("CARGO_PKG_VERSION"),
+    "  -  GPL-3.0-or-later, no warranty  -  not connected with ZTreeWin"
+);
+
 /// What the caller (GUI) has to do after a key.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Effect {
@@ -84,6 +90,8 @@ pub enum Effect {
     /// Run a file operation (Copy, Move, Delete, Rename), see
     /// [`run_request`], [`App::take_tree_for_job`] and [`App::finish_job`].
     StartOp(OpRequest),
+    /// F1: show the manual.
+    OpenManual,
     /// Start a program (Open, Edit).
     Launch(LaunchRequest),
     /// Open the viewer on this file: the front end calls
@@ -225,8 +233,6 @@ pub struct App {
     volumes: Vec<crate::volumes::Volume>,
     /// The L list while the L prompt is open.
     log_list: Option<LogList>,
-    /// The first line of the open help window.
-    help_top: Option<usize>,
     /// What is being mounted (shown form), until its result comes.
     pending_mount: Option<String>,
     /// Alt-R on a drive that can be unmounted: the drive, the mount point
@@ -309,7 +315,6 @@ impl App {
             drive_places: HashMap::new(),
             volumes: Vec::new(),
             log_list: None,
-            help_top: None,
             pending_mount: None,
             release_unmount: None,
             queued_logs: Vec::new(),
@@ -715,8 +720,13 @@ impl App {
 
     pub fn handle_key(&mut self, k: Key) -> Vec<Effect> {
         self.message = None;
-        if let Some(fx) = self.help_key(k) {
-            return fx;
+        // F1 works everywhere and changes nothing that is open.
+        if k.code == crate::keys::KeyCode::F(1) && !k.mods.ctrl && !k.mods.alt {
+            if !k.mods.shift {
+                return vec![Effect::OpenManual];
+            }
+            self.set_message(ABOUT);
+            return redraw();
         }
         if self.is_busy() {
             return self.busy_key(k);

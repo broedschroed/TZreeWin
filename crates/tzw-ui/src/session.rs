@@ -90,7 +90,8 @@ use std::time::{Duration, Instant};
 use std::panic::{catch_unwind, AssertUnwindSafe};
 
 use crate::history::HistoryStore;
-use crate::launch::{self, Config, Launcher, SystemLauncher};
+use crate::launch::{self, Config, LaunchError, Launcher, SystemLauncher};
+use crate::manual;
 use crate::settings::Settings;
 use tzw_core::app::LaunchRequest;
 use tzw_core::app::{run_request, App, Effect, Notice, OpRequest, STALE_MSG};
@@ -228,6 +229,8 @@ pub struct Session {
     /// Starts programs (Open, Edit).
     launcher: Box<dyn Launcher>,
     config: Config,
+    /// Where the manual is put for the PDF viewer.
+    manual_file: Option<PathBuf>,
     /// Files handed to a program: read again when the window gets the focus.
     watched: Vec<PathBuf>,
     /// New drives (and network directories) whose one-level log waits for
@@ -255,6 +258,7 @@ impl Session {
             launcher: Box::new(SystemLauncher),
             config: Config::default(),
             watched: Vec::new(),
+            manual_file: None,
             pending_logs: Vec::new(),
             volumes: Box::new(NoVolumes::default()),
             beep: false,
@@ -391,6 +395,30 @@ impl Session {
     pub fn focus_gained(&mut self) -> bool {
         // Never unwinds into the GTK callback.
         catch_unwind(AssertUnwindSafe(|| self.app.refresh_paths(&self.watched))).unwrap_or(false)
+    }
+
+    /// The place F1 writes the manual to and opens it from.
+    pub fn set_manual_file(&mut self, file: PathBuf) {
+        self.manual_file = Some(file);
+    }
+
+    fn open_manual(&mut self) {
+        let Some(file) = self.manual_file.as_ref() else {
+            self.app
+                .set_message("No place for the manual (HOME is not set)");
+            return;
+        };
+        let message = match manual::put(file) {
+            Err(e) => format!("Cannot write the manual: {e}"),
+            Ok(()) => match self.launcher.open(file) {
+                Ok(()) => "Opening the manual ...".into(),
+                Err(LaunchError::NoApplication) => {
+                    format!("No PDF viewer; the manual is {}", file.display())
+                }
+                Err(LaunchError::Failed(e)) => format!("Cannot open the manual: {e}"),
+            },
+        };
+        self.app.set_message(message);
     }
 
     fn launch(&mut self, req: LaunchRequest) {
@@ -895,7 +923,7 @@ impl Session {
         self.run_fault_hook(Some(k));
         let plain_esc = k.code == KeyCode::Esc && !k.mods.ctrl && !k.mods.alt && !k.mods.shift;
         if let Some(op) = &self.op {
-            if plain_esc && self.app.prompt().is_none() && self.app.help().is_none() {
+            if plain_esc && self.app.prompt().is_none() {
                 op.cancel.cancel();
                 let status = op.status(None);
                 self.app.set_busy_status(status);
@@ -905,8 +933,7 @@ impl Session {
         }
         let esc_is_free = *self.app.window() == Window::Dir
             && self.app.prompt().is_none()
-            && self.app.browse().is_none()
-            && self.app.help().is_none();
+            && self.app.browse().is_none();
         if plain_esc && esc_is_free {
             if let Some(what) = self.app.mount_pending() {
                 let msg = format!("Cancelling the mount of {what} ...");
@@ -955,6 +982,10 @@ impl Session {
                 }
                 Effect::Unmount { path, name } => {
                     self.volumes.unmount(path, name);
+                    push_once(&mut out, Effect::Redraw);
+                }
+                Effect::OpenManual => {
+                    self.open_manual();
                     push_once(&mut out, Effect::Redraw);
                 }
                 Effect::Launch(req) => {

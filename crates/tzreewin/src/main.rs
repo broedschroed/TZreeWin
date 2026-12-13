@@ -135,6 +135,10 @@ fn main() -> ExitCode {
         history_dir: config_dir.as_ref().map(|d| d.join("history")),
         settings_file: config_dir.as_ref().map(|d| d.join("settings")),
         config_file: config_dir.map(|d| d.join("config")),
+        manual_file: tzw_ui::manual::cache_file(
+            std::env::var_os("XDG_CACHE_HOME"),
+            std::env::var_os("HOME"),
+        ),
     };
     // Every panic is reported on stderr and in the crash log; the UI
     // thread catches its own panics and keeps running.

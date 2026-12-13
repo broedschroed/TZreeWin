@@ -58,7 +58,8 @@ the start directory is logged; unlogged directories carry a `+`.
 | Esc while a log runs (Directory Window, no prompt or menu open) | Abort the background log (`*` relog or the start-up log). Elsewhere Esc keeps its normal meaning (close a file window, cancel a prompt); other keys keep working on the tree as it was before the log | 11 |
 | Keys while a file operation runs (busy screen) | Esc aborts the operation before the next file (files done stay done, the rest stay tagged), in any window, unless the quit confirmation is open. Q opens the quit confirmation; Y/Q aborts and quits as soon as the current file is finished (closing the window does the same). Every other key beeps with "File operation in progress". A log cannot start during an operation, and an operation requested while a log runs is refused with a message | 11b |
 | `[` `]` Alt-Left Alt-Right, Ctrl-`[` Ctrl-`]`, F11 | Bookmarks (1.3.5) | later |
-| F1, Alt-F1 | Help (own text, `crates/tzw-core/src/help.txt`), opened at the section for the current window or line, also in the viewer; Up/Down, PgUp/PgDn, Home/End scroll, Left/Right go from section to section, Esc, Enter or F1 close. Alt-F1 opens at "About" | extras |
+| F1 | **TZreeWin**: opens the manual (PDF, `docs/handbuch/`) in the desktop's PDF viewer, from everywhere including the viewer; not context sensitive | extras |
+| Shift-F1 | About: name, version and licence on the message line (the original uses Alt-F1, which Cinnamon takes for itself) | extras |
 | F3 | Directory Window: read the current directory and the logged part of its branch again. Tags of files still there stay; new subdirectories appear unlogged, vanished ones go (if the current directory is gone, the nearest one still there is read and highlighted). An unlogged directory is left alone. File Windows: read the directories the window lists (Branch, Showall, Global: all logged ones of its scope) again, without adding or removing subdirectories; tags and the highlighted file stay. In a Split Screen the directories of the other side are read too. Runs as a job (Esc aborts between directories); refused while a log runs | extras |
 | Shift-F3 | Directory Window: read only the current directory and its subdirectories | extras |
 | Alt-F3 | Relog | later |
@@ -263,7 +264,7 @@ starts binary files (NUL bytes or many control characters in the first
 | X, Alt-X | eXecute | later |
 | N / P / U, Alt-Home / Alt-End | Ctrl-View of tagged files | later |
 | Alt-Left / Alt-Right / Alt-Home | Autoview widths | later |
-| F1 | Help, at the viewer section | extras |
+| F1 | The manual | extras |
 | Alt-F5 / Alt-F6 / Alt-F7 / Alt-F8 / Alt-F9 | Foreground / background colour, maximize, window width / height cycle | later |
 
 ## Treespec (`\`, manual 1.3.3)

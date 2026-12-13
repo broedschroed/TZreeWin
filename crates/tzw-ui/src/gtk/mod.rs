@@ -68,6 +68,8 @@ pub struct RunConfig {
     /// The settings the program writes itself; `None` keeps them for this
     /// run only.
     pub settings_file: Option<PathBuf>,
+    /// Where F1 puts the manual for the PDF viewer.
+    pub manual_file: Option<PathBuf>,
 }
 
 impl Default for RunConfig {
@@ -78,6 +80,7 @@ impl Default for RunConfig {
             history_dir: None,
             config_file: None,
             settings_file: None,
+            manual_file: None,
         }
     }
 }
@@ -114,6 +117,9 @@ fn build_window(gapp: &gtk4::Application, app: App, cfg: RunConfig) {
     }
     if let Some(file) = cfg.settings_file.clone() {
         session.use_settings_file(file);
+    }
+    if let Some(file) = cfg.manual_file.clone() {
+        session.set_manual_file(file);
     }
     session.set_launcher(Box::new(launcher::DesktopLauncher));
     if let Some(file) = &cfg.config_file {

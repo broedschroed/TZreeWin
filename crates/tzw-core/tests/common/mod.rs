@@ -43,6 +43,7 @@ pub fn key(tok: &str) -> Key {
         "End" => KeyCode::End,
         "PgUp" => KeyCode::PgUp,
         "PgDn" => KeyCode::PgDn,
+        "F1" => KeyCode::F(1),
         "F2" => KeyCode::F(2),
         "F3" => KeyCode::F(3),
         "F4" => KeyCode::F(4),
