@@ -17,7 +17,7 @@ Status column:
 - A number (**6**, **11**, **11b**, **12**, **13**, **14**) names the
   development task that implemented the key; all of them are in v0.1.0.
 - **later** not implemented in v0.1.0 (deliberately deferred)
-- **8b** directory operations: added after v0.1.0
+- **8b** directory operations: added in v0.2.0
 - **9b** rename extras: not implemented, see `docs/behaviour-notes.md`
 
 The key table itself lives in `crates/tzw-core/src/keys.rs` (`BINDINGS`);
