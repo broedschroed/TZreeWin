@@ -5,8 +5,8 @@ tastaturgesteuerter, baumbasierter Dateimanager mit Split-Screen, geschrieben
 in Rust mit GTK 4. Er soll sich wie das Original verhalten (das Handbuch ist
 die Spezifikation), ist aber kein Teil davon.
 
-**Status:** v0.4.0. Neu gegenüber v0.3.0: mehrere Laufwerke (L, < >, Alt-R)
-mit Einhängepunkten als Grenzen.
+**Status:** v0.5.0. Neu gegenüber v0.4.0: Datenträgerliste in L, SMB- und
+sftp-Freigaben, Aushängen mit Alt-R.
 
 ## Bauen und starten
 
