@@ -37,6 +37,7 @@ const DIR_MENU: [&[Item]; 2] = [
         ("M", "kdir"),
         ("R", "ename"),
         ("D", "el"),
+        ("A", "ttrib"),
         ("Enter", " files"),
         ("\\", " treespec"),
         ("|", " spell"),
@@ -47,6 +48,7 @@ const DIR_MENU: [&[Item]; 2] = [
 
 const FILE_MENU: [&[Item]; 2] = [
     &[
+        ("A", "ttrib"),
         ("C", "opy"),
         ("D", "elete"),
         ("E", "dit"),
@@ -91,6 +93,7 @@ const DIR_CTRL: [&[Item]; 2] = [
 
 const DIR_ALT: [&[Item]; 2] = [
     &[
+        ("A", "ttrib"),
         ("E", "dit (alternate)"),
         ("F", "ile display"),
         ("G", "raft"),
@@ -103,6 +106,7 @@ const DIR_ALT: [&[Item]; 2] = [
 
 const FILE_CTRL: [&[Item]; 2] = [
     &[
+        ("A", "ttrib tagged"),
         ("C", "opy tagged"),
         ("D", "elete tagged"),
         ("E", "dit tagged"),
@@ -156,6 +160,9 @@ impl Renderer<'_> {
                 }
                 Some(PromptKind::MirrorDest { .. }) => {
                     "Enter accept  Esc cancel  F4 replace: Older Diff Always neVer  Up/Down history  Tab dirs"
+                }
+                Some(PromptKind::Attributes) => {
+                    "Enter accept  Esc cancel  Up/Down/F3 history  octal (644) or +x go-w u=rw,go=r"
                 }
                 Some(PromptKind::MakeDir) => {
                     "Enter accept   Esc cancel   / or \\ separate levels"

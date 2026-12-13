@@ -30,6 +30,7 @@ use std::path::PathBuf;
 
 use super::prompt::{history_key, is, menu_char, PathMode};
 use super::{beep, redraw, App, Effect, PromptKind};
+use crate::chmod::ChmodPlan;
 use crate::dirops::{DirAction, DirOp};
 use crate::keys::{Key, KeyCode, OpScope, Window};
 use crate::ops::{self, Conflict, DestLayout, OpKind, OpPlan, OpProgress, OpReport};
@@ -113,6 +114,8 @@ pub enum OpRequest {
     Dir(DirOp),
     /// Read directories again (F3, see [`crate::refresh`]).
     Refresh(RefreshPlan),
+    /// Change permissions (see [`crate::chmod`]).
+    Chmod(ChmodPlan),
     /// Extract `archives` (the files of `items`) into `dest` (created if
     /// missing).
     Unpack {
@@ -136,6 +139,7 @@ impl OpRequest {
             OpRequest::Pack { .. } => "archived",
             OpRequest::Unpack { .. } => "extracted",
             OpRequest::Refresh(_) => "refreshed",
+            OpRequest::Chmod(_) => "changed",
             OpRequest::Dir(op) => match op.action {
                 DirAction::Make(_) => "created",
                 DirAction::Rename(_) => "renamed",
@@ -158,6 +162,7 @@ impl OpRequest {
             OpRequest::Pack { .. } => "Archiving",
             OpRequest::Unpack { .. } => "Extracting",
             OpRequest::Refresh(_) => "Refreshing",
+            OpRequest::Chmod(_) => "Changing",
             OpRequest::Dir(op) => match op.action {
                 DirAction::Make(_) => "Creating",
                 DirAction::Rename(_) => "Renaming",
@@ -177,6 +182,7 @@ impl OpRequest {
             OpRequest::Rename { items, .. } => items.len(),
             OpRequest::Pack { items, .. } | OpRequest::Unpack { items, .. } => items.len(),
             OpRequest::Dir(_) | OpRequest::Refresh(_) => 1,
+            OpRequest::Chmod(plan) => plan.targets.len(),
         }
     }
 
@@ -211,6 +217,7 @@ pub fn run_request(
         }
         OpRequest::Dir(op) => crate::dirops::run(tree, op, cancel, progress),
         OpRequest::Refresh(plan) => crate::refresh::run(tree, plan, cancel, progress),
+        OpRequest::Chmod(plan) => crate::chmod::run(tree, plan, cancel, progress),
     }
 }
 
@@ -387,6 +394,7 @@ impl App {
         self.pane.prompt = None;
         self.op_draft = None;
         self.dir_draft = None;
+        self.attr_draft = None;
         self.job = Some(JobState {
             dirs,
             verb: req.verb(),
@@ -597,7 +605,8 @@ impl App {
     /// cancelled (its file references may be stale).
     pub(super) fn cancel_stale_draft(&mut self) {
         let file = self.op_draft.take().is_some();
-        if self.dir_draft.take().is_some() || file {
+        let attr = self.attr_draft.take().is_some();
+        if self.dir_draft.take().is_some() || file || attr {
             self.close_prompt();
             self.set_message(STALE_MSG);
             self.notice = Some(Notice::OpCancelledByRelog);

@@ -240,6 +240,10 @@ pub enum Command {
     ToggleHidden,
     /// Alt-F: the next display format of the file window.
     DisplayFormat,
+    /// A / Ctrl-A in a file window. `true` = tagged files.
+    Attributes(bool),
+    /// A / Alt-A in the directory window: the current directory.
+    DirAttributes,
     /// F8: split / unsplit the display (manual 1.8).
     Split,
     /// Tab in a Split Screen: move the highlight to the opposite side.
@@ -384,7 +388,11 @@ pub static BINDINGS: &[Binding] = &[
     b(D, Char('p'), A, Cmd::Prune),
     b(D, Char('g'), A, Cmd::Graft),
     b(D, Char('m'), A, Cmd::Mirror),
+    b(D, Char('a'), NO, Cmd::DirAttributes),
+    b(D, Char('a'), A, Cmd::DirAttributes),
     // File windows
+    b(Fw, Char('a'), NO, Cmd::Attributes(false)),
+    b(Fw, Char('a'), C, Cmd::Attributes(true)),
     b(Fw, Enter, NO, Cmd::CloseFiles),
     b(Fw, Esc, NO, Cmd::CloseFiles),
     b(Fw, Left, NO, Cmd::ScrollPageUp),

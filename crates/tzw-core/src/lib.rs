@@ -4,6 +4,7 @@
 
 pub mod app;
 pub mod attrs;
+pub mod chmod;
 pub mod dirops;
 pub mod filter;
 pub(crate) mod fsutil;

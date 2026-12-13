@@ -36,6 +36,7 @@ the original are used or included.
 | Hidden files | Windows has a Hidden attribute and its own commands for it | Ctrl-H hides names starting with `.` (a view setting, nothing is read again); revealed again for a start directory or Treespec target that is hidden; Esc in the Treespec takes that back | Linux convention | Unknown key for users of the original |
 | Display formats (Alt-F) | Four formats, two of them in several columns | Three single-column formats: name/size/date, with attributes, long name; in narrow windows time, then size width, then date give way | Multi-column formats not built | Fewer files per screen than the original can show |
 | Attributes shown | Read-only, Archive, System, Hidden | Unix type and permission bits as `ls -l` writes them | Linux | - |
+| Attributes (2.2, 2.5, 2.6) | Sets the four Windows attribute flags with `+A-R` | Sets Unix permissions, octal or chmod notation; symbolic links are skipped; Ctrl-A untags what it changed, like the other tagged commands; no recursion into directories | Linux | The original may keep the tags |
 | Esc during a log | Not specified | Aborts the background log only in the Directory Window with no prompt open | Avoid cancelling by accident | Low |
 
 ## 2. Known gaps and deferred features

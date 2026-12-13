@@ -15,6 +15,7 @@
 //! inactive side).
 
 mod archive;
+mod attributes;
 mod dirops;
 mod fileops;
 mod hidden;
@@ -126,6 +127,8 @@ pub struct Histories {
     pub edit: History,
     /// "Open with" command lines.
     pub open_with: History,
+    /// Mode inputs of the Attributes command.
+    pub attributes: History,
 }
 
 /// Default number of visible rows until the GUI reports the real size.
@@ -158,6 +161,8 @@ pub struct App {
     op_draft: Option<fileops::OpDraft>,
     /// Directory command between its key and its request.
     dir_draft: Option<dirops::DirDraft>,
+    /// Attributes command between its key and its request.
+    attr_draft: Option<attributes::AttrDraft>,
     /// The home directory, which Prune and Graft never touch.
     home: Option<PathBuf>,
     /// Files waiting for the answer of an Open/Edit prompt.
@@ -239,6 +244,7 @@ impl App {
             list_rebuilds: 0,
             op_draft: None,
             dir_draft: None,
+            attr_draft: None,
             home: std::env::var_os("HOME").map(PathBuf::from),
             pending_launch: Vec::new(),
             job: None,
@@ -290,6 +296,7 @@ impl App {
         self.pane.prompt = None;
         self.op_draft = None;
         self.dir_draft = None;
+        self.attr_draft = None;
         if self.is_busy() {
             // The tree is out on a job; finish_job rebuilds the lists.
             return;
@@ -666,6 +673,8 @@ impl App {
                 self.pane.display = self.pane.display.next();
                 redraw()
             }
+            Command::Attributes(tagged) => self.attributes_cmd(tagged),
+            Command::DirAttributes => self.dir_attributes_cmd(),
             Command::Split => self.toggle_split(),
             Command::SwitchSide => self.switch_side(),
             Command::Pack(tagged) => self.pack_cmd(tagged),

@@ -884,6 +884,7 @@ fn normal_menus_show_split_and_the_directory_commands_within_100_columns() {
         "Mkdir",
         "Rename",
         "Del",
+        "Attrib",
         "F3 refresh",
         "F8 split",
     ] {
@@ -893,7 +894,7 @@ fn normal_menus_show_split_and_the_directory_commands_within_100_columns() {
     assert!(!dir.contains("Alt-"), "{dir}");
     press(&mut app, &[key(KeyCode::Enter)]);
     let file = menu(&mut app, None);
-    for item in ["View", "| spell", "F3 refresh", "F8 split"] {
+    for item in ["Attrib", "View", "| spell", "F3 refresh", "F8 split"] {
         assert!(file.contains(item), "{item}: {file}");
     }
     assert!(!file.contains("Alt-"), "{file}");

@@ -52,6 +52,16 @@ fn open_flags(path: &Path, flags: libc::c_int) -> io::Result<OwnedFd> {
     cvt(unsafe { libc::open(c.as_ptr(), flags) }).map(owned)
 }
 
+/// A descriptor naming `name` in `dir` (or the path `name`) without opening
+/// it for reading or writing. A symbolic link is not followed: the
+/// descriptor names the link.
+pub fn open_entry(dir: Option<RawFd>, name: &OsStr) -> io::Result<OwnedFd> {
+    let c = cstr(name)?;
+    let flags = libc::O_PATH | libc::O_NOFOLLOW | libc::O_CLOEXEC;
+    // SAFETY: `c` is a live NUL-terminated string, `dir` is open.
+    cvt(unsafe { libc::openat(dir.unwrap_or(libc::AT_FDCWD), c.as_ptr(), flags) }).map(owned)
+}
+
 /// Opens the directory `name` in `dir`. A symbolic link is never followed.
 pub fn open_child(dir: RawFd, name: &OsStr) -> io::Result<OwnedFd> {
     open_child_flags(dir, name, DIR_FLAGS)

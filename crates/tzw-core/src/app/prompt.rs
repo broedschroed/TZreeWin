@@ -74,6 +74,8 @@ pub enum PromptKind {
     /// Directory window Alt-M: "Mirror X to:" with the replace option
     /// (F4) and whether parts of the branch are not logged.
     MirrorDest { replace: Conflict, unlogged: bool },
+    /// A / Ctrl-A / Alt-A: the new mode.
+    Attributes,
     /// Command for files no application is known for.
     OpenWith,
     /// Open or edit more than a few tagged files? Y / N.
@@ -130,7 +132,8 @@ impl Prompt {
             | PromptKind::ConfirmMany { .. }
             | PromptKind::MakeDir
             | PromptKind::DirRename
-            | PromptKind::DirDelete => self.info.clone(),
+            | PromptKind::DirDelete
+            | PromptKind::Attributes => self.info.clone(),
             PromptKind::Prune { unlogged } => format!(
                 "Prune {}{} - type PRUNE:",
                 self.info,
@@ -193,6 +196,7 @@ impl Prompt {
                 | PromptKind::PackName
                 | PromptKind::EditName { .. }
                 | PromptKind::OpenWith
+                | PromptKind::Attributes
                 | PromptKind::MakeDir
                 | PromptKind::DirRename
                 | PromptKind::Prune { .. }
@@ -350,6 +354,7 @@ impl App {
             PromptKind::ArchiveExists => self.archive_exists_key(k),
             PromptKind::EditName { alt } => self.edit_name_key(k, alt),
             PromptKind::OpenWith => self.open_with_key(k),
+            PromptKind::Attributes => self.attributes_key(k),
             PromptKind::ConfirmMany { edit } => self.confirm_many_key(k, edit),
             PromptKind::MakeDir => self.make_dir_key(k),
             PromptKind::DirRename => self.dir_rename_key(k),

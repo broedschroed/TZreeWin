@@ -44,6 +44,7 @@ the start directory is logged; unlogged directories carry a `+`.
 | Ctrl-`\` or Ctrl-`;` | Toggle between the two most recent Treespecs | 6 |
 | Ctrl-H | **TZreeWin extension**: show or not show hidden files and directories (names starting with `.`; shown by default, the choice is kept in `~/.config/tzreewin/settings`). While off, the bottom border says `hidden off`; hidden entries are in no list or count, are not tagged with the others and no command on listed files touches them; their tags stay. Prune, Graft, Mirror and renaming a directory take them along, and a directory with only hidden files is not empty. A highlight on something that disappears goes to the next visible file or the nearest visible directory. Going to a hidden directory by name (start directory, Treespec) shows them again without changing the stored choice | extras |
 | Alt-F | Next display format of the file window (also of the small file window): name, size, date and time - name, attributes, size, date and time - the name alone. Where the width is short the time of day goes first, then (with attributes) the size column gets narrower, then the date goes. Kept per side of a Split Screen, not across runs. The statistics box shows the attributes of the highlighted file or directory (`ls -l` style) | extras |
+| A | Attributes: File Windows of the highlighted file, Directory Window of the current directory (also Alt-A). The prompt shows the present mode and takes octal (`644`, three or four digits; three keep the set-id bits of a directory) or chmod notation (`[ugoa]` `+ - =` `r w x X s t`, clauses separated by `,`; without `ugoa` for everybody, the umask plays no part). Anything else changes nothing; an empty Enter closes. Own history. Symbolic links are never followed or changed; not recursive (use Branch and Ctrl-A) | extras |
 | F8 | Split / unsplit (1.8). Splitting puts a copy of the current state (window, directory, filter, highlight, tags) on the right; the highlight stays on the left. Unsplitting keeps the active side full width; tags unique to the other side are lost. Refused while a file operation runs | 13 |
 | Tab (Split Screen) | Move the highlight to the opposite side; that side is brought up to date (the side left behind is frozen, with a highlighted `►` or tag marking its current entry). Each side has its own directory, window, filter, Tags-Only state, highlight and tags (one tag bit per side on each file entry: a tag stays with its file through a rename on either side and goes with it when it is moved or deleted; an overwritten file loses the other side's tag). The sort order is common to both (original default 'Same'); the spell search strings are shared too in v1 (the manual keeps them per side). A Tags-Only list on the inactive side is rebuilt when Tab returns to it. Prompts and menus are modal: Tab goes to them | 13 |
 | Shift-F8 (statistics panels None/Current/Both in a Split Screen, 102/122 columns; also the "Swap" of the sides named in the first paragraph of manual 1.8), F8 in the menu line, per-side spell search strings, the Alt-Sort F8 'Same/Diff' setting, the Alt-F10 "Swap Tab & Ctrl-Tab" option, Ctrl-F6 Merge tags | Split Screen extras | later |
@@ -61,7 +62,7 @@ the start directory is logged; unlogged directories carry a `+`.
 | F4 | Cycle menus (GUI concern) | later |
 | `/` `?` | Extended statistics | later |
 | `<` `>` `L` Ctrl-L Alt-L | Disks / log drive | later |
-| E, X, O, P, Y, H, W, A, N, Z, Alt-Z, F7, F9, F12, Alt-F10 | Edit, eXecute, Open, Print, ZAAP, sHortcut, sWitch, Attributes, New date, Zlist, Autoview, Menu, Macros, Configuration | later |
+| E, X, O, P, Y, H, W, N, Z, Alt-Z, F7, F9, F12, Alt-F10 | Edit, eXecute, Open, Print, ZAAP, sHortcut, sWitch, New date, Zlist, Autoview, Menu, Macros, Configuration | later |
 | Shift-Esc | Clear spell search display | later |
 
 ## Directory Window
@@ -114,6 +115,7 @@ the start directory is logged; unlogged directories carry a `+`.
 | I | Invert menu: T or I = tag of the highlighted file, F = filter | 6 |
 | Ctrl-I | Invert menu: tags of all listed files, or filter | 6 |
 | Alt-T / Alt-U | Tag / untag menu: U or Up = this file and all above, D or Down = this file and all below | 6 (Up/Down only) |
+| Ctrl-A | Attributes of all tagged files listed. Changed files are untagged; skipped (symbolic links) and failed ones stay tagged | extras |
 | Ctrl-Enter, Ctrl-F4 | Tags-Only mode toggle / reduce (rule 1.7.1) | 6 |
 | Alt-S | Sort menu: N name, E ext, D or T date, S size, P path, O toggles order (also Up = ascending, Down = descending) | 6 |
 | `\` | Normal: Treespec; Branch/Showall/Global: Normal File Window of the highlighted file's directory | 6 |
