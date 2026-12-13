@@ -38,9 +38,9 @@ const DIR_MENU: [&[Item]; 2] = [
         ("R", "ename"),
         ("D", "el"),
         ("Enter", " files"),
-        ("^Enter", " tagged"),
         ("\\", " treespec"),
         ("|", " spell"),
+        ("F3", " refresh"),
         ("F8", " split"),
     ],
 ];
@@ -66,6 +66,7 @@ const FILE_MENU: [&[Item]; 2] = [
         ("^T/^U", " all"),
         ("\\", " treespec"),
         ("|", " spell"),
+        ("F3", " refresh"),
         ("F8", " split"),
     ],
 ];

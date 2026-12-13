@@ -233,6 +233,9 @@ pub enum Command {
     Graft,
     /// Alt-M in the directory window: copy the branch.
     Mirror,
+    /// F3 / Shift-F3: read again what is shown. `true` = only the next
+    /// level (directory window).
+    Refresh(bool),
     /// F8: split / unsplit the display (manual 1.8).
     Split,
     /// Tab in a Split Screen: move the highlight to the opposite side.
@@ -343,6 +346,8 @@ pub static BINDINGS: &[Binding] = &[
     b(Both, Char('\\'), C, Cmd::PreviousTreespec),
     b(Both, Char(';'), C, Cmd::PreviousTreespec),
     b(Both, Char('|'), NO, Cmd::SpellSearch),
+    b(Both, F(3), NO, Cmd::Refresh(false)),
+    b(D, F(3), S, Cmd::Refresh(true)),
     b(Both, F(8), NO, Cmd::Split),
     // Directory window
     b(D, Enter, NO, Cmd::OpenFiles(WindowKind::Normal)),

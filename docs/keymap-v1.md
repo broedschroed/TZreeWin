@@ -53,7 +53,9 @@ the start directory is logged; unlogged directories carry a `+`.
 | Keys while a file operation runs (busy screen) | Esc aborts the operation before the next file (files done stay done, the rest stay tagged), in any window, unless the quit confirmation is open. Q opens the quit confirmation; Y/Q aborts and quits as soon as the current file is finished (closing the window does the same). Every other key beeps with "File operation in progress". A log cannot start during an operation, and an operation requested while a log runs is refused with a message | 11b |
 | `[` `]` Alt-Left Alt-Right, Ctrl-`[` Ctrl-`]`, F11 | Bookmarks (1.3.5) | later |
 | F1, Alt-F1 | Help, About | later |
-| F3, Alt-F3 | Refresh / relog | later |
+| F3 | Directory Window: read the current directory and the logged part of its branch again. Tags of files still there stay; new subdirectories appear unlogged, vanished ones go (if the current directory is gone, the nearest one still there is read and highlighted). An unlogged directory is left alone. File Windows: read the directories the window lists (Branch, Showall, Global: all logged ones of its scope) again, without adding or removing subdirectories; tags and the highlighted file stay. In a Split Screen the directories of the other side are read too. Runs as a job (Esc aborts between directories); refused while a log runs | extras |
+| Shift-F3 | Directory Window: read only the current directory and its subdirectories | extras |
+| Alt-F3 | Relog | later |
 | F4 | Cycle menus (GUI concern) | later |
 | `/` `?` | Extended statistics | later |
 | `<` `>` `L` Ctrl-L Alt-L | Disks / log drive | later |

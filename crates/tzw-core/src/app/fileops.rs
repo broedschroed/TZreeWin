@@ -33,6 +33,7 @@ use super::{beep, redraw, App, Effect, PromptKind};
 use crate::dirops::{DirAction, DirOp};
 use crate::keys::{Key, KeyCode, OpScope, Window};
 use crate::ops::{self, Conflict, DestLayout, OpKind, OpPlan, OpProgress, OpReport};
+use crate::refresh::RefreshPlan;
 use crate::rename::{find_replace_ops, rename_tagged, try_apply_mask, valid_ops};
 use crate::tree::{CancelToken, DirId, Tree};
 use crate::view::{FileRef, WindowKind};
@@ -110,6 +111,8 @@ pub enum OpRequest {
     },
     /// Make, rename or delete a directory (see [`crate::dirops`]).
     Dir(DirOp),
+    /// Read directories again (F3, see [`crate::refresh`]).
+    Refresh(RefreshPlan),
     /// Extract `archives` (the files of `items`) into `dest` (created if
     /// missing).
     Unpack {
@@ -132,6 +135,7 @@ impl OpRequest {
             OpRequest::Rename { .. } => "renamed",
             OpRequest::Pack { .. } => "archived",
             OpRequest::Unpack { .. } => "extracted",
+            OpRequest::Refresh(_) => "refreshed",
             OpRequest::Dir(op) => match op.action {
                 DirAction::Make(_) => "created",
                 DirAction::Rename(_) => "renamed",
@@ -153,6 +157,7 @@ impl OpRequest {
             OpRequest::Rename { .. } => "Renaming",
             OpRequest::Pack { .. } => "Archiving",
             OpRequest::Unpack { .. } => "Extracting",
+            OpRequest::Refresh(_) => "Refreshing",
             OpRequest::Dir(op) => match op.action {
                 DirAction::Make(_) => "Creating",
                 DirAction::Rename(_) => "Renaming",
@@ -171,7 +176,7 @@ impl OpRequest {
             OpRequest::Files(p) => p.items.len(),
             OpRequest::Rename { items, .. } => items.len(),
             OpRequest::Pack { items, .. } | OpRequest::Unpack { items, .. } => items.len(),
-            OpRequest::Dir(_) => 1,
+            OpRequest::Dir(_) | OpRequest::Refresh(_) => 1,
         }
     }
 
@@ -180,10 +185,10 @@ impl OpRequest {
     }
 
     /// Number of files to be handled; `None` if it is not known in advance
-    /// (directory operations).
+    /// (directory operations, refresh).
     pub fn total(&self) -> Option<usize> {
         match self {
-            OpRequest::Dir(_) => None,
+            OpRequest::Dir(_) | OpRequest::Refresh(_) => None,
             _ => Some(self.len()),
         }
     }
@@ -205,6 +210,7 @@ pub fn run_request(
             super::archive::run_archive(tree, req, cancel, progress)
         }
         OpRequest::Dir(op) => crate::dirops::run(tree, op, cancel, progress),
+        OpRequest::Refresh(plan) => crate::refresh::run(tree, plan, cancel, progress),
     }
 }
 
@@ -290,6 +296,8 @@ pub(super) struct JobState {
     /// its parent).
     dirs: Vec<DirId>,
     status: String,
+    /// The highlighted file of the inactive side of a Split Screen.
+    other: Option<(DirId, OsString)>,
     /// [`OpRequest::total`] (for "N not done" after an abort).
     total: Option<usize>,
 }
@@ -371,6 +379,7 @@ impl App {
                 req.activity(),
                 op.name.to_string_lossy()
             ),
+            OpRequest::Refresh(_) => "Refreshing ... (Esc aborts)".into(),
             _ => format!("{} {} files ... (Esc aborts)", req.activity(), req.len()),
         };
         self.pane.prompt = None;
@@ -384,6 +393,7 @@ impl App {
             row: self.pane.file_row,
             total: req.total(),
             status,
+            other: self.inactive_current(),
         });
         let placeholder = Tree::new(self.tree.path(self.tree.root()));
         std::mem::replace(&mut self.tree, placeholder)
@@ -429,6 +439,9 @@ impl App {
         let Some(job) = job else {
             return;
         };
+        if let Some((dir, name)) = &job.other {
+            self.restore_inactive_current(*dir, name);
+        }
         let found = job.highlight.iter().find_map(|(dir, name)| {
             self.pane.files.iter().position(|r| {
                 r.dir == *dir
@@ -442,7 +455,12 @@ impl App {
         let len = self.pane.files.len();
         self.pane.file_row = found.unwrap_or_else(|| job.row.min(len.saturating_sub(1)));
         self.ensure_visible();
-        self.set_message(op_summary(job.verb, report, job.total, cancelled));
+        let message = if job.verb == "refreshed" {
+            crate::refresh::summary(report, cancelled)
+        } else {
+            op_summary(job.verb, report, job.total, cancelled)
+        };
+        self.set_message(message);
     }
 
     /// Keys while busy: Quit (with its confirmation) only.

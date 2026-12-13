@@ -9,6 +9,7 @@ pub(crate) mod fsutil;
 pub mod input;
 pub mod keys;
 pub mod ops;
+pub mod refresh;
 pub mod rename;
 pub mod tags;
 pub mod tree;

@@ -263,6 +263,45 @@ impl Tree {
         &mut self.dirs[d.0 as usize].files
     }
 
+    /// True if `d` still is a directory on disk and no component between
+    /// the root and it is a symbolic link (the root itself may be reached
+    /// through one: the user chose it).
+    pub fn is_real_dir(&self, d: DirId) -> bool {
+        match self.parent(d) {
+            None => fs::metadata(&self.root_path).is_ok_and(|m| m.is_dir()),
+            Some(p) => {
+                self.is_real_dir(p) && fs::symlink_metadata(self.path(d)).is_ok_and(|m| m.is_dir())
+            }
+        }
+    }
+
+    /// Reads the files of the logged directory `d` again, keeping the tags
+    /// of those still there. The subdirectories are neither added nor
+    /// removed. A directory that cannot be read lists nothing and counts as
+    /// unlogged; one that is gone (or became a link) likewise, without an
+    /// error.
+    pub(crate) fn reread_files(&mut self, d: DirId) {
+        let (mut files, logged) = if self.is_real_dir(d) {
+            let (files, _) = read_listing(self, d, &LogOptions::default(), &mut |_| {}, &mut 0);
+            (files, self.is_logged(d))
+        } else {
+            (Vec::new(), false)
+        };
+        let dir = &mut self.dirs[d.0 as usize];
+        let tags: HashMap<&OsStr, u8> = dir
+            .files
+            .iter()
+            .filter(|f| f.tags != 0)
+            .map(|f| (f.name.as_os_str(), f.tags))
+            .collect();
+        for f in &mut files {
+            f.tags = tags.get(f.name.as_os_str()).copied().unwrap_or(0);
+        }
+        dir.files = files;
+        dir.logged = logged;
+        self.structure_generation += 1;
+    }
+
     /// Full filesystem path of a directory.
     pub fn path(&self, d: DirId) -> PathBuf {
         let mut parts = Vec::new();
@@ -563,6 +602,43 @@ fn log_rec(
     if cancel.is_cancelled() {
         return;
     }
+    let (files, subdirs) = read_listing(tree, dir, opts, progress, count);
+    tree.dirs[dir.0 as usize].files = files;
+
+    // Reuse ids of already known children so relogging keeps their subtrees.
+    let old = std::mem::take(&mut tree.dirs[dir.0 as usize].children);
+    let mut children = Vec::with_capacity(subdirs.len());
+    for name in subdirs {
+        let id = old
+            .iter()
+            .copied()
+            .find(|c| tree.dir_name(*c) == name)
+            .unwrap_or_else(|| tree.add_dir(name, dir));
+        children.push(id);
+    }
+    tree.clear_detached(&old, &children);
+    tree.dirs[dir.0 as usize].children = children.clone();
+
+    if recursive {
+        for c in children {
+            if cancel.is_cancelled() {
+                return;
+            }
+            log_rec(tree, c, true, opts, cancel, progress, count);
+        }
+    }
+}
+
+/// Reads the directory `dir` from disk: its files (sorted, untagged) and
+/// the names of its subdirectories (sorted). Marks it logged if it could be
+/// listed; what cannot be read is recorded in [`Tree::errors`].
+fn read_listing(
+    tree: &mut Tree,
+    dir: DirId,
+    opts: &LogOptions,
+    progress: &mut dyn FnMut(u64),
+    count: &mut u64,
+) -> (Vec<FileEntry>, Vec<OsString>) {
     let path = tree.path(dir);
     let mut files = Vec::new();
     let mut subdirs: Vec<OsString> = Vec::new();
@@ -613,30 +689,7 @@ fn log_rec(
     }
     files.sort_by(|a, b| a.name.cmp(&b.name));
     subdirs.sort();
-    tree.dirs[dir.0 as usize].files = files;
-
-    // Reuse ids of already known children so relogging keeps their subtrees.
-    let old = std::mem::take(&mut tree.dirs[dir.0 as usize].children);
-    let mut children = Vec::with_capacity(subdirs.len());
-    for name in subdirs {
-        let id = old
-            .iter()
-            .copied()
-            .find(|c| tree.dir_name(*c) == name)
-            .unwrap_or_else(|| tree.add_dir(name, dir));
-        children.push(id);
-    }
-    tree.clear_detached(&old, &children);
-    tree.dirs[dir.0 as usize].children = children.clone();
-
-    if recursive {
-        for c in children {
-            if cancel.is_cancelled() {
-                return;
-            }
-            log_rec(tree, c, true, opts, cancel, progress, count);
-        }
-    }
+    (files, subdirs)
 }
 
 /// [`log_dir`] that keeps the tags of files that are still there.

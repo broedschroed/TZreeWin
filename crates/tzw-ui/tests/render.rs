@@ -879,14 +879,21 @@ fn normal_menus_show_split_and_the_directory_commands_within_100_columns() {
     };
     let dir = menu(&mut app, None);
     // The last item of each line: everything before it fitted too.
-    for item in ["- close", "Mkdir", "Rename", "Del", "F8 split"] {
+    for item in [
+        "- close",
+        "Mkdir",
+        "Rename",
+        "Del",
+        "F3 refresh",
+        "F8 split",
+    ] {
         assert!(dir.contains(item), "{item}: {dir}");
     }
     // Alt commands are listed only while Alt is held.
     assert!(!dir.contains("Alt-"), "{dir}");
     press(&mut app, &[key(KeyCode::Enter)]);
     let file = menu(&mut app, None);
-    for item in ["View", "| spell", "F8 split"] {
+    for item in ["View", "| spell", "F3 refresh", "F8 split"] {
         assert!(file.contains(item), "{item}: {file}");
     }
     assert!(!file.contains("Alt-"), "{file}");

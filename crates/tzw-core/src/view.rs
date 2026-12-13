@@ -63,7 +63,7 @@ pub struct Stats {
 }
 
 /// Directories shown by a window, in DFS order (attached directories only).
-fn visit_dirs(tree: &Tree, kind: WindowKind, cur: DirId) -> Vec<DirId> {
+pub(crate) fn visit_dirs(tree: &Tree, kind: WindowKind, cur: DirId) -> Vec<DirId> {
     match kind {
         WindowKind::Normal => vec![cur],
         WindowKind::Showall | WindowKind::Global => tree.attached_dirs(),

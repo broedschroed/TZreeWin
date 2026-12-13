@@ -153,6 +153,41 @@ impl App {
 
     // -- helpers ----------------------------------------------------------------
 
+    /// Directory and name of the highlighted file of the inactive side, to
+    /// find it again after its directory was read anew.
+    pub(super) fn inactive_current(&self) -> Option<(DirId, std::ffi::OsString)> {
+        let p = &self.split.as_ref()?.other;
+        if !matches!(p.window, Window::File(_)) {
+            return None;
+        }
+        let r = p.files.get(p.file_row)?;
+        if r.dir.0 as usize >= self.tree.dir_count() {
+            return None;
+        }
+        let f = self.tree.files(r.dir).get(r.idx)?;
+        Some((r.dir, f.name.clone()))
+    }
+
+    /// Highlights that file again on the inactive side, if it is listed.
+    pub(super) fn restore_inactive_current(&mut self, dir: DirId, name: &std::ffi::OsStr) {
+        let Some(s) = self.split.as_mut() else {
+            return;
+        };
+        let tree = &self.tree;
+        let found = s.other.files.iter().position(|r| {
+            r.dir == dir && tree.files(r.dir).get(r.idx).is_some_and(|f| f.name == name)
+        });
+        if let Some(i) = found {
+            s.other.file_row = i;
+        }
+    }
+
+    /// The window and current directory of the inactive side.
+    pub(super) fn inactive_scope(&self) -> Option<(Window, DirId)> {
+        let p = &self.split.as_ref()?.other;
+        Some((p.window, p.dir))
+    }
+
     /// Swaps the active and the inactive pane and list key and selects the
     /// other tag bit (without changing which side is marked active). O(1).
     fn exchange_sides(&mut self, s: &mut Split) {

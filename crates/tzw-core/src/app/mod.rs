@@ -20,6 +20,7 @@ mod fileops;
 mod launch;
 mod nav;
 pub(crate) mod prompt;
+mod refresh;
 mod split;
 mod tagging;
 mod treespec;
@@ -650,6 +651,7 @@ impl App {
             Command::Prune => self.prune_cmd(),
             Command::Graft => self.graft_cmd(),
             Command::Mirror => self.mirror_cmd(),
+            Command::Refresh(next_level) => self.refresh_cmd(next_level),
             Command::Split => self.toggle_split(),
             Command::SwitchSide => self.switch_side(),
             Command::Pack(tagged) => self.pack_cmd(tagged),
