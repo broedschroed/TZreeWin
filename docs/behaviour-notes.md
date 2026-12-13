@@ -36,6 +36,9 @@ the original are used or included.
 
 ## 2. Known gaps and deferred features
 
+- Older and Diff never replace a file with a symbolic link or a link with a
+  file (their times cannot be compared); such files are reported as
+  conflicts and stay tagged.
 - Tree outlining: `+`, `=`, `*`, `-`, `_` and Enter on an unlogged directory
   work. F5/F6 (collapse without releasing), Shift-Numpad-minus,
   Ctrl-Backspace, Ctrl-Left/Right in the directory window, the Alt-Log level

@@ -1550,3 +1550,42 @@ fn deleting_and_moving_many_files_of_one_directory_is_fast() {
         "Move of {N} files took {took:?}"
     );
 }
+
+/// The times and sizes of a link say nothing about a file, so "newer" and
+/// "different" never exchange the two.
+#[test]
+fn older_and_diff_do_not_exchange_a_link_and_a_file() {
+    use std::os::unix::fs::symlink;
+    for conflict in [Conflict::Newer, Conflict::Diff] {
+        let t = tempfile::tempdir().unwrap();
+        let p = t.path();
+        for d in ["src", "dst"] {
+            std::fs::create_dir(p.join(d)).unwrap();
+        }
+        // A newer link over a file, and a newer file over a link.
+        write(&p.join("dst/a"), b"precious");
+        set_mtime(&p.join("dst/a"), old_time());
+        symlink("elsewhere", p.join("src/a")).unwrap();
+        symlink("target", p.join("dst/b")).unwrap();
+        write(&p.join("src/b"), b"data");
+        set_mtime(
+            &p.join("src/b"),
+            SystemTime::now() + Duration::from_secs(3600),
+        );
+
+        let mut tree = logged(p);
+        let items = vec![fref(&tree, "src", "a"), fref(&tree, "src", "b")];
+        let report = go(
+            &mut tree,
+            &plan(OpKind::Copy, items, &p.join("dst"), conflict),
+        );
+
+        assert_eq!(report.done, 0, "{conflict:?}");
+        assert_eq!(report.conflicts.len(), 2, "{conflict:?}");
+        assert_eq!(std::fs::read(p.join("dst/a")).unwrap(), b"precious");
+        assert_eq!(
+            std::fs::read_link(p.join("dst/b")).unwrap(),
+            std::path::Path::new("target")
+        );
+    }
+}

@@ -753,6 +753,9 @@ pub(crate) fn decide(conflict: Conflict, src: &Metadata, dest: &Metadata) -> Dec
         Conflict::Skip => Decision::Skip,
         Conflict::Overwrite => Decision::Replace,
         Conflict::Rename => Decision::Rename,
+        // The times and sizes of a link say nothing about a file: leave
+        // both and report it.
+        Conflict::Newer | Conflict::Diff if src.is_symlink() != dest.is_symlink() => Decision::Ask,
         Conflict::Newer if mtime(dest) < mtime(src) => Decision::Replace,
         Conflict::Newer => Decision::Skip,
         Conflict::Diff if dest.len() != src.len() || mtime(dest) != mtime(src) => Decision::Replace,
