@@ -559,7 +559,8 @@ impl Session {
     pub fn poll(&mut self) -> bool {
         self.run_fault_hook(None);
         let viewer = self.app.viewer_tick();
-        self.poll_jobs() || viewer
+        let browse = self.app.browse_tick();
+        self.poll_jobs() || viewer || browse
     }
 
     fn poll_jobs(&mut self) -> bool {

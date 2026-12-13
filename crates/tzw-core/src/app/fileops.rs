@@ -360,6 +360,7 @@ impl App {
     /// placeholder as if it were the real tree. Renderers must check
     /// [`App::is_busy`] and draw a busy screen instead of the windows.
     pub fn take_tree_for_job(&mut self, req: &OpRequest) -> Tree {
+        self.close_browse();
         let mut highlight = Vec::new();
         if let Some(r) = self.current_file() {
             let name = self.tree.files(r.dir)[r.idx].name.clone();
@@ -567,6 +568,21 @@ impl App {
         }
     }
 
+    pub(super) fn op_draft_generation(&self) -> Option<u64> {
+        self.op_draft.as_ref().map(|d| d.generation)
+    }
+
+    /// After the Browse Window read directories: commands that were up to
+    /// date before still are.
+    pub(super) fn keep_drafts_fresh(&mut self, op: bool, dir: bool, generation: u64) {
+        if let Some(d) = self.op_draft.as_mut().filter(|_| op) {
+            d.generation = generation;
+        }
+        if dir {
+            self.set_dir_draft_generation(generation);
+        }
+    }
+
     /// (a) The tree structure is unchanged since the draft was made.
     fn draft_generation_ok(&self, d: &OpDraft) -> bool {
         d.generation == self.tree.structure_generation()
@@ -604,6 +620,10 @@ impl App {
     /// Called when a relog was installed: an open file operation prompt is
     /// cancelled (its file references may be stale).
     pub(super) fn cancel_stale_draft(&mut self) {
+        if self.op_draft.is_some() || self.dir_draft.is_some() || self.attr_draft.is_some() {
+            // The command goes, and the Browse Window opened from it.
+            self.close_browse();
+        }
         let file = self.op_draft.take().is_some();
         let attr = self.attr_draft.take().is_some();
         if self.dir_draft.take().is_some() || file || attr {

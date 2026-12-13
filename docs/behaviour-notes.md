@@ -37,6 +37,7 @@ the original are used or included.
 | Display formats (Alt-F) | Four formats, two of them in several columns | Three single-column formats: name/size/date, with attributes, long name; in narrow windows time, then size width, then date give way | Multi-column formats not built | Fewer files per screen than the original can show |
 | Attributes shown | Read-only, Archive, System, Hidden | Unix type and permission bits as `ls -l` writes them | Linux | - |
 | Attributes (2.2, 2.5, 2.6) | Sets the four Windows attribute flags with `+A-R` | Sets Unix permissions, octal or chmod notation; symbolic links are skipped; Ctrl-A untags what it changed, like the other tagged commands; no recursion into directories | Linux | The original may keep the tags |
+| Browse Window (1.9) | Opened with F2 from command lines that take a path | The tree only (no disk or file lists), for the directory inputs and Treespec; what `+` and `*` read stays logged; a root raised with Backspace is lowered again on closing; `*` can be stopped with Esc; an unreadable directory is not read | The main display stays as it was | Where the original starts or what it keeps after closing may differ |
 | Esc during a log | Not specified | Aborts the background log only in the Directory Window with no prompt open | Avoid cancelling by accident | Low |
 
 ## 2. Known gaps and deferred features

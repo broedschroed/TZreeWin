@@ -55,6 +55,7 @@
 //! volume ID and disk size (1.5); in a Split Screen the Shift-F8
 //! statistics panels (Current / Both, from 102 / 122 columns).
 
+mod browse;
 mod dirwin;
 mod filewin;
 mod menu;
@@ -128,6 +129,8 @@ pub fn render_with(app: &App, cols: usize, rows: usize, ctx: &RenderCtx) -> Grid
     };
     if app.is_busy() {
         r.draw_busy();
+    } else if let Some(b) = app.browse() {
+        r.draw_browse(b);
     } else if let Some(other) = app.inactive_pane() {
         r.title_line();
         let (left, right, left_active) = match app.active_side() {
@@ -188,6 +191,9 @@ pub fn page_rows_for(app: &App, cols: usize, rows: usize) -> usize {
         return 1;
     }
     let lay = Layout::new(cols, rows);
+    if app.browse().is_some() {
+        return lay.body_h();
+    }
     match app.pane().window {
         Window::File(_) => lay.body_h(),
         _ => lay.dir_h,
@@ -383,9 +389,12 @@ impl Renderer<'_> {
     /// `┤hidden off├` at the left of the bottom border while hidden files
     /// are not shown.
     fn hidden_indicator(&mut self) {
-        if self.app.tree().show_hidden() {
-            return;
+        if !self.app.tree().show_hidden() {
+            self.hidden_label();
         }
+    }
+
+    fn hidden_label(&mut self) {
         let (r, x) = (self.lay.bottom, self.lay.x0 + 1);
         let b = self.pal.border;
         let style = self.pal.filter_active;

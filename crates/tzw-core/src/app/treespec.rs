@@ -145,6 +145,20 @@ impl App {
         }
     }
 
+    /// Puts the directory picked in the Browse Window into the Treespec
+    /// line and goes there.
+    pub(super) fn treespec_take(&mut self, path: &str) {
+        let line = format!("{}/", path.trim_end_matches('/'));
+        match self.treespec_resolve(&line) {
+            Some(d) => {
+                self.set_line(&line);
+                self.set_completed(false);
+                self.go_to(d);
+            }
+            None => self.set_message("Cannot go to this directory"),
+        }
+    }
+
     /// Highlights a directory the user asked for by name; a hidden one
     /// shows hidden entries again.
     fn go_to(&mut self, d: DirId) {

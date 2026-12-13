@@ -328,6 +328,9 @@ impl App {
         let Some(kind) = self.pane.prompt.as_ref().map(|p| p.kind) else {
             return Vec::new();
         };
+        if is(k, KeyCode::F(2)) && !self.is_busy() {
+            return self.open_browse();
+        }
         match kind {
             PromptKind::Filter => self.filter_key(k),
             PromptKind::Treespec { .. } => self.treespec_key(k),

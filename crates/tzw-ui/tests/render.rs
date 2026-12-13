@@ -1133,3 +1133,45 @@ fn the_statistics_box_shows_the_attributes_of_the_highlighted_entry() {
     let text = rows_text(&draw(&mut app, 80, 24)).join("\n");
     assert!(text.contains("Current  -rw-r-----"), "{text}");
 }
+
+#[test]
+fn the_browse_window_has_its_own_colors_and_the_prompts_name_f2() {
+    let (_t, mut app) = sample();
+    let pal = default_palette();
+    press(&mut app, &[key(KeyCode::Down), alt_key('g')]);
+    let g = draw(&mut app, 80, 25);
+    assert!(
+        g.text_of_row(24).contains("F2 browse"),
+        "{}",
+        g.text_of_row(24)
+    );
+    press(&mut app, &[key(KeyCode::F(2))]);
+    let g = draw(&mut app, 80, 25);
+    let text = rows_text(&g).join("\n");
+    for item in ["docs", "sub", "src", "zeta", "Browse"] {
+        assert!(text.contains(item), "{item}: {text}");
+    }
+    assert!(!text.contains("a.txt"), "{text}");
+    assert!(g.text_of_row(23).starts_with("Graft docs to:"), "{text}");
+    for item in ["Enter", "Esc", "F4"] {
+        assert!(g.text_of_row(24).contains(item), "{item}: {text}");
+    }
+    // Window colors differ from the directory window; the bar stands out.
+    let row = find_row(&g, "src").unwrap();
+    assert_eq!(g.cell(row, 3).bg, pal.highlight.bg);
+    let bar = find_row(&g, "├──docs").unwrap();
+    let col = g.text_of_row(bar).chars().position(|c| c == 'd').unwrap();
+    assert_eq!(g.cell(bar, col).bg, pal.normal.bg);
+    assert!(g.cursor.is_none());
+    // The path line follows the bar.
+    assert!(g.text_of_row(1).contains("docs"), "{}", g.text_of_row(1));
+
+    press(&mut app, &[key(KeyCode::Esc), key(KeyCode::Esc)]);
+    press(&mut app, &[key(KeyCode::Char('\\'))]);
+    let g = draw(&mut app, 80, 25);
+    assert!(
+        g.text_of_row(24).contains("F2 browse"),
+        "{}",
+        g.text_of_row(24)
+    );
+}

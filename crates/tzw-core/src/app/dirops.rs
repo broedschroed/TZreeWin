@@ -37,6 +37,16 @@ pub(super) struct DirDraft {
 }
 
 impl App {
+    pub(super) fn dir_draft_generation(&self) -> Option<u64> {
+        self.dir_draft.as_ref().map(|d| d.generation)
+    }
+
+    pub(super) fn set_dir_draft_generation(&mut self, generation: u64) {
+        if let Some(d) = self.dir_draft.as_mut() {
+            d.generation = generation;
+        }
+    }
+
     /// A draft for the current directory; `None` with a message if it
     /// cannot be read.
     fn dir_draft_now(&mut self) -> Option<DirDraft> {

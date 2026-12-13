@@ -16,6 +16,7 @@
 
 mod archive;
 mod attributes;
+mod browse;
 mod dirops;
 mod fileops;
 mod hidden;
@@ -43,6 +44,7 @@ use crate::view::{
     collect_files, stats, stats_for, DisplayMode, FileRef, Sort, SortKey, Stats, WindowKind,
 };
 
+pub use browse::Browse;
 pub use fileops::{op_summary, run_request, Notice, OpRequest, RenameSpec, STALE_MSG};
 pub use launch::{LaunchKind, LaunchRequest};
 pub use prompt::{PathMode, Prompt, PromptKind};
@@ -161,6 +163,10 @@ pub struct App {
     op_draft: Option<fileops::OpDraft>,
     /// Directory command between its key and its request.
     dir_draft: Option<dirops::DirDraft>,
+    /// The open Browse Window.
+    browse: Option<Box<browse::Browse>>,
+    /// The last directory picked in it.
+    browse_last: Option<PathBuf>,
     /// Attributes command between its key and its request.
     attr_draft: Option<attributes::AttrDraft>,
     /// The home directory, which Prune and Graft never touch.
@@ -245,6 +251,8 @@ impl App {
             op_draft: None,
             dir_draft: None,
             attr_draft: None,
+            browse: None,
+            browse_last: None,
             home: std::env::var_os("HOME").map(PathBuf::from),
             pending_launch: Vec::new(),
             job: None,
@@ -284,6 +292,8 @@ impl App {
         self.cancel_stale_draft();
         self.tree.graft(at, sub);
         self.set_dir(self.pane.dir);
+        // The highlight of an open Browse Window may have vanished.
+        self.browse_show_cursor();
     }
 
     /// Puts the App into a safe state after an internal error (a panic
@@ -292,6 +302,7 @@ impl App {
     /// current directory to an attached one and rebuilds the file list
     /// from scratch (not while busy: the job's end does that). The tree itself is left alone (the caller relogs it).
     pub fn reset_after_error(&mut self) {
+        self.close_browse();
         self.close_viewer();
         self.pane.prompt = None;
         self.op_draft = None;
@@ -489,6 +500,11 @@ impl App {
 
     /// Number of visible rows of the active list (for paging and scrolling).
     pub fn set_page_rows(&mut self, rows: usize) {
+        if self.browse.is_some() {
+            // The lists of the main window keep their size and scrolling.
+            self.set_browse_page_rows(rows);
+            return;
+        }
         self.page_rows = rows.max(1);
         if !self.is_busy() {
             self.ensure_visible();
@@ -593,6 +609,9 @@ impl App {
         }
         if self.viewer.is_some() {
             return self.viewer_key(k);
+        }
+        if self.browse.is_some() {
+            return self.browse_key(k);
         }
         if self.pane.prompt.is_some() {
             return self.prompt_key(k);

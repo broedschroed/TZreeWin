@@ -44,7 +44,7 @@ impl Renderer<'_> {
                 self.g.put(r, x0 + 1, '+', self.pal.directory);
             }
             let w = self.lay.left_w - 1;
-            let prefix = branch_prefix(tree, d);
+            let prefix = branch_prefix(tree, d, |p| tree.visible_children(p).next_back());
             let used = self.g.put_str(r, x, w, &prefix, self.pal.directory);
             let name = if d == tree.root() {
                 display_name(tree.path(d).as_os_str())
@@ -88,15 +88,20 @@ fn walk_dirs(tree: &Tree, mut f: impl FnMut(usize, DirId) -> bool) {
 }
 
 /// Branch characters in front of a directory name: `│  ` or three spaces
-/// per ancestor level below the root, then `├──` or `└──` (last child).
-fn branch_prefix(tree: &Tree, d: DirId) -> String {
+/// per ancestor level below the root, then `├──` or `└──` (last child, as
+/// `last_child` of its parent says).
+pub(super) fn branch_prefix(
+    tree: &Tree,
+    d: DirId,
+    last_child: impl Fn(DirId) -> Option<DirId>,
+) -> String {
     let mut chain = Vec::new();
     let mut cur = d;
     while let Some(p) = tree.parent(cur) {
         chain.push((cur, p));
         cur = p;
     }
-    let is_last = |(c, p): (DirId, DirId)| tree.visible_children(p).next_back() == Some(c);
+    let is_last = |(c, p): (DirId, DirId)| last_child(p) == Some(c);
     let mut out = String::new();
     for (i, &link) in chain.iter().enumerate().rev() {
         out.push_str(match (i == 0, is_last(link)) {

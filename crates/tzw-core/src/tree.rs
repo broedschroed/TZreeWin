@@ -415,6 +415,31 @@ impl Tree {
         id
     }
 
+    /// Like [`Tree::add_child`] for a directory found on disk and not yet
+    /// read.
+    pub(crate) fn add_unlogged_child(&mut self, parent: DirId, name: &OsStr) -> DirId {
+        let id = self.add_child(parent, name);
+        self.dirs[id.0 as usize].logged = false;
+        id
+    }
+
+    /// Undoes [`Tree::raise_root`]: `old`, a directory below the root,
+    /// becomes the root again and everything outside its branch leaves the
+    /// tree.
+    pub(crate) fn lower_root(&mut self, old: DirId) {
+        let Some(parent) = self.parent(old) else {
+            return;
+        };
+        let path = self.path(old);
+        let former = self.top;
+        self.dirs[parent.0 as usize].children.retain(|c| *c != old);
+        self.dirs[old.0 as usize].parent = None;
+        self.top = old;
+        self.root_path = path;
+        self.clear_detached(&[former], &[]);
+        self.structure_generation += 1;
+    }
+
     /// Takes `d` with its branch out of its parent's list, to be put
     /// back with [`Tree::adopt_dir`] (it was moved) or [`Tree::drop_dir`].
     pub fn unlink_dir(&mut self, d: DirId) {

@@ -230,6 +230,27 @@ logged directory is rejected with a beep. Linux paths use `/`; both `\` and
 In the Normal File Window, Treespec switches to the Directory Window and
 stays there after Enter (not verified against the original).
 
+## Browse Window (F2, manual 1.9)
+
+F2 in an input line that takes a directory (Copy, Move, Graft, Mirror and
+Extract destinations, Treespec) shows the tree over the screen in inverted
+colors. It starts at the directory named by the line (or the nearest one
+above that exists); with a blank line at the directory last picked in this
+session, else at the current one. The main windows keep their directory,
+highlight and tags.
+
+| Key | Action | Status |
+|---|---|---|
+| Up, Down, Space, Home, End, PgUp, PgDn, Left, Right, Tab, Shift-Tab, Ctrl-Home, Ctrl-End, Shift-letter, digit | Move as in the Directory Window | extras |
+| Backspace | To the parent, also above the start of the tree (only while the window is open) | extras |
+| `+` `=` | Expand; reads the directory if it is not logged | extras |
+| `*` | Expand and log the whole branch; runs step by step, Esc stops it | extras |
+| `-` | Collapse in this window only; nothing is released | extras |
+| F4 | To the current directory | extras |
+| Ctrl-H | Show or hide dot files in this window only | extras |
+| Enter | Put the path into the input line (a Treespec also goes there) | extras |
+| Esc | Back to the input line, unchanged | extras |
+
 ## Input prompts (all text prompts, manual 2.1.3)
 
 Characters insert, Backspace, Del, Left, Right, Home, End, Ctrl-Left /

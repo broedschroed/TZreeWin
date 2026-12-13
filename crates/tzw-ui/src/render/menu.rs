@@ -152,14 +152,14 @@ impl Renderer<'_> {
         if let Some((label, line)) = self.app.input() {
             self.input_line(r1, &label, line);
             let hint = match self.app.prompt().map(|p| p.kind) {
-                Some(PromptKind::OpDest) => {
-                    "Enter accept   Esc cancel   Up/Down/F3 history   Tab/Shift-Tab directories"
-                }
-                Some(PromptKind::GraftDest) => {
-                    "Enter accept   Esc cancel   Up/Down/F3 history   Tab/Shift-Tab directories"
+                Some(PromptKind::OpDest | PromptKind::GraftDest) => {
+                    "Enter accept  Esc cancel  F2 browse  Up/Down/F3 history  Tab/Shift-Tab dirs"
                 }
                 Some(PromptKind::MirrorDest { .. }) => {
-                    "Enter accept  Esc cancel  F4 replace: Older Diff Always neVer  Up/Down history  Tab dirs"
+                    "Enter  Esc cancel  F2 browse  F4 replace: Older Diff Always neVer  Tab dirs"
+                }
+                Some(PromptKind::Treespec { .. }) => {
+                    "Enter accept  Esc cancel  F2 browse  Up/Down history"
                 }
                 Some(PromptKind::Attributes) => {
                     "Enter accept  Esc cancel  Up/Down/F3 history  octal (644) or +x go-w u=rw,go=r"
@@ -266,7 +266,7 @@ impl Renderer<'_> {
         );
     }
 
-    fn text(&mut self, r: usize, s: &str) {
+    pub(super) fn text(&mut self, r: usize, s: &str) {
         let w = self.lay.cols;
         self.g.put_str(r, 0, w, s, self.normal());
     }
