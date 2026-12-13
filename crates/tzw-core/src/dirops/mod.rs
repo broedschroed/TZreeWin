@@ -165,23 +165,26 @@ pub fn branch_logged(tree: &Tree, d: DirId) -> bool {
 /// Why `action` must not be done to directory `d` because of a mount
 /// point, as the tree's mount list says (read it again first): a mount
 /// point is never renamed, deleted, pruned, grafted or mirrored, and a
-/// branch holding one is never pruned or grafted.
+/// branch holding one is never renamed, pruned or grafted.
 pub fn mount_refusal(tree: &Tree, d: DirId, action: &DirAction) -> Option<String> {
     let path = tree.path(d);
     let real = fs::canonicalize(&path).unwrap_or(path);
     let mounts = tree.mounts();
-    let verb = match action {
+    let (verb, whole_branch) = match action {
         DirAction::Make(_) => return None,
-        DirAction::Rename(_) => "renamed",
-        DirAction::Delete => "deleted",
-        DirAction::Prune { .. } => "pruned",
-        DirAction::Graft { .. } => "grafted",
-        DirAction::Mirror { .. } => "mirrored",
+        DirAction::Rename(_) => ("renamed", true),
+        DirAction::Delete => ("deleted", false),
+        DirAction::Prune { .. } => ("pruned", true),
+        DirAction::Graft { .. } => ("grafted", true),
+        // A drive's top may be mirrored; what is mounted below it is
+        // left out.
+        DirAction::Mirror { .. } if tree.parent(d).is_none() => return None,
+        DirAction::Mirror { .. } => ("mirrored", false),
     };
-    if mounts.is_mount(&real) && (tree.parent(d).is_some() || verb != "mirrored") {
+    if mounts.is_mount(&real) {
         return Some(format!("A mount point is never {verb}"));
     }
-    if matches!(action, DirAction::Prune { .. } | DirAction::Graft { .. }) {
+    if whole_branch {
         if let Some(m) = mounts.within(&real).into_iter().find(|m| *m != real) {
             return Some(format!(
                 "Not {verb}: the branch holds the mount point {}",
@@ -245,9 +248,20 @@ pub fn run_with(
     env: &mut DirEnv,
 ) -> OpReport {
     let mut report = OpReport::default();
-    // Mounts may have come or gone since the question.
-    tree.reload_mounts();
+    // Mounts may have come or gone since the question: what lies under a
+    // changed one may be another filesystem now.
     let d = op.dir;
+    let mut paths: Vec<PathBuf> = Vec::new();
+    if (d.0 as usize) < tree.dir_count() {
+        paths.push(tree.path(d));
+    }
+    if let DirAction::Graft { dest, .. } | DirAction::Mirror { dest, .. } = &op.action {
+        paths.push(dest.clone());
+    }
+    if let Some(why) = tree.reload_mounts_for(&paths) {
+        fail(&mut report, PathBuf::from(&op.name), io::Error::other(why));
+        return report;
+    }
     let valid = (d.0 as usize) < tree.dir_count()
         && tree.is_attached(d)
         && tree.dir_name(d) == op.name.as_os_str();

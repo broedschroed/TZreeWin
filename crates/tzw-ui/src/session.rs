@@ -110,7 +110,7 @@ const PROGRESS_INTERVAL: Duration = Duration::from_millis(50);
 
 enum Msg {
     Progress(u64),
-    Done(Tree),
+    Done(Box<Tree>),
 }
 
 struct LogJob {
@@ -154,8 +154,11 @@ struct OpJob {
     subject: String,
     cancel: CancelToken,
     rx: Receiver<OpMsg>,
-    /// Root of the tree, to rebuild one if the worker vanished.
-    root: PathBuf,
+    /// The drives' tops in logging order, the current one and the mount
+    /// list, to rebuild the tree if the worker vanished.
+    drives: Vec<PathBuf>,
+    current: usize,
+    mounts: Mounts,
 }
 
 impl OpJob {
@@ -214,6 +217,8 @@ pub struct Session {
     config: Config,
     /// Files handed to a program: read again when the window gets the focus.
     watched: Vec<PathBuf>,
+    /// New drives whose log waits for the job running when they came.
+    pending_logs: Vec<DirId>,
 }
 
 impl Session {
@@ -232,6 +237,7 @@ impl Session {
             launcher: Box::new(SystemLauncher),
             config: Config::default(),
             watched: Vec::new(),
+            pending_logs: Vec::new(),
         }
     }
 
@@ -509,7 +515,7 @@ impl Session {
                 }
             };
             let tree = logger(&wpath, &wcancel, &mut progress);
-            let _ = tx.send(Msg::Done(tree));
+            let _ = tx.send(Msg::Done(Box::new(tree)));
         });
         let job = LogJob {
             dir,
@@ -546,7 +552,12 @@ impl Session {
             self.app.set_message("File operation in progress");
             return false;
         }
-        let root = self.app.tree().path(self.app.tree().root());
+        let before = self.app.tree();
+        let drives: Vec<PathBuf> = before.drives().iter().map(|&t| before.path(t)).collect();
+        let current = (before.drives().iter())
+            .position(|&t| t == before.root())
+            .unwrap_or(0);
+        let mounts = before.mounts().clone();
         let mut tree = self.app.take_tree_for_job(&req);
         let cancel = CancelToken::default();
         let (tx, rx) = channel();
@@ -559,7 +570,9 @@ impl Session {
             total: req.total().unwrap_or(0),
             cancel: cancel.clone(),
             rx,
-            root,
+            drives,
+            current,
+            mounts,
         };
         thread::spawn(move || {
             let mut last: Option<Instant> = None;
@@ -611,7 +624,8 @@ impl Session {
                     changed = true;
                 }
                 Ok(Msg::Done(tree)) => {
-                    self.finish(tree);
+                    self.finish(*tree);
+                    self.start_pending_log();
                     return true;
                 }
                 Err(TryRecvError::Empty) => return changed,
@@ -646,21 +660,42 @@ impl Session {
                         // The tree may have been left mid-update: relog the
                         // whole tree so it matches the disk again.
                         self.recover("File operation failed (internal error)");
+                    } else {
+                        self.start_pending_log();
                     }
                     return true;
                 }
                 Err(TryRecvError::Empty) => return changed,
                 Err(TryRecvError::Disconnected) => {
                     // Cannot happen (the worker catches panics), but never
-                    // leave the App busy: start over with a fresh log.
-                    let root = job.root.clone();
+                    // leave the App busy: start over with a fresh log of
+                    // every drive.
+                    let tree = lost_tree(&job.drives, job.current, job.mounts.clone());
                     self.op = None;
-                    self.app
-                        .finish_job(Tree::new(root), &OpReport::default(), true);
+                    self.app.finish_job(tree, &OpReport::default(), true);
                     self.quit = self.quit_after_op;
+                    let current = self.app.tree().root();
+                    let others = self.app.tree().drives().iter().copied();
+                    self.pending_logs.extend(others.filter(|&t| t != current));
                     self.recover("File operation failed (worker lost)");
                     return true;
                 }
+            }
+        }
+    }
+
+    /// Starts the log of the next new drive that waited for a job, if it
+    /// is still there and not logged.
+    fn start_pending_log(&mut self) {
+        if self.quit {
+            return;
+        }
+        while !self.pending_logs.is_empty() {
+            let d = self.pending_logs.remove(0);
+            let tree = self.app.tree();
+            if tree.drives().contains(&d) && !tree.is_logged(d) {
+                self.start_drive_log(d);
+                return;
             }
         }
     }
@@ -772,7 +807,12 @@ impl Session {
                     push_once(&mut out, Effect::Redraw);
                 }
                 Effect::LogDrive(d) => {
-                    self.start_drive_log(d);
+                    if self.job.is_some() || self.op.is_some() {
+                        // Logged once the running job is done.
+                        self.pending_logs.push(d);
+                    } else {
+                        self.start_drive_log(d);
+                    }
                     push_once(&mut out, Effect::Redraw);
                 }
                 Effect::Launch(req) => {
@@ -836,6 +876,24 @@ fn error_grid(cols: usize, rows: usize, msg: &str) -> Grid {
     g
 }
 
+/// A fresh tree with the drives `drives` (tops, in logging order), none
+/// logged, the one at `current` current.
+fn lost_tree(drives: &[PathBuf], current: usize, mounts: Mounts) -> Tree {
+    let first = drives
+        .first()
+        .cloned()
+        .unwrap_or_else(|| PathBuf::from("/"));
+    let mut tree = Tree::with_mounts(first, mounts);
+    let mut tops = vec![tree.root()];
+    for p in drives.iter().skip(1) {
+        tops.push(tree.add_drive(p.clone()));
+    }
+    if let Some(&t) = tops.get(current) {
+        tree.set_current_drive(t);
+    }
+    tree
+}
+
 fn push_once(out: &mut Vec<Effect>, fx: Effect) {
     if !out.contains(&fx) {
         out.push(fx);
@@ -871,4 +929,23 @@ fn logger(
         progress,
     );
     tree
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_lost_worker_keeps_every_drive() {
+        let t = tempfile::tempdir().unwrap();
+        let base = std::fs::canonicalize(t.path()).unwrap();
+        for d in ["a", "b", "c"] {
+            std::fs::create_dir(base.join(d)).unwrap();
+        }
+        let drives: Vec<PathBuf> = ["a", "b", "c"].iter().map(|d| base.join(d)).collect();
+        let tree = lost_tree(&drives, 1, Mounts::fixed(Vec::new()));
+        let paths: Vec<PathBuf> = tree.drives().iter().map(|&d| tree.path(d)).collect();
+        assert_eq!(paths, drives);
+        assert_eq!(tree.path(tree.root()), base.join("b"));
+    }
 }

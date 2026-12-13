@@ -150,6 +150,41 @@ fn top_name(path: &Path) -> OsString {
         .unwrap_or_else(|| path.as_os_str().to_owned())
 }
 
+/// What a change of the mount list did (see [`Tree::reload_mounts`]).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct MountChange {
+    /// The mount points that came, went or have something else mounted.
+    pub changed: Vec<PathBuf>,
+    /// Drives and directories whose content was dropped.
+    pub dropped: Vec<PathBuf>,
+    /// Tagged files among what was dropped.
+    pub untagged: usize,
+}
+
+impl MountChange {
+    pub fn is_empty(&self) -> bool {
+        self.changed.is_empty()
+    }
+
+    /// The message for the person; `None` if nothing was dropped.
+    pub fn message(&self) -> Option<String> {
+        let first = self.dropped.first()?;
+        let more = match self.dropped.len() {
+            1 => String::new(),
+            n => format!(" and {} more", n - 1),
+        };
+        let tags = match self.untagged {
+            0 => String::new(),
+            1 => ", 1 tagged file untagged".to_string(),
+            n => format!(", {n} tagged files untagged"),
+        };
+        Some(format!(
+            "Mounts changed: dropped what was read of {}{more}{tags}",
+            first.display()
+        ))
+    }
+}
+
 /// Arena-based directory tree. Directory ids are never reused: a directory
 /// that vanishes on a relog is detached (see [`Tree::is_attached`]) and
 /// emptied, its id stays valid but lists nothing.
@@ -165,6 +200,8 @@ pub struct Tree {
     current: usize,
     /// The mount points: boundaries between drives.
     mounts: Mounts,
+    /// The last change of the mount list not yet reported.
+    mount_note: Option<MountChange>,
     dirs: Vec<Dir>,
     errors: Vec<(PathBuf, io::Error)>,
     /// Bumped by every mutable access that may change which files exist or
@@ -192,6 +229,7 @@ impl Tree {
             drives: vec![DirId(0)],
             current: 0,
             mounts,
+            mount_note: None,
             dirs: vec![Dir {
                 name,
                 parent: None,
@@ -505,16 +543,79 @@ impl Tree {
         self.mounts_changed();
     }
 
-    /// Reads the mount list again. Logged content of what became a mount
-    /// point is dropped; a drive no longer separated from the one around it
-    /// by a mount point becomes part of it, so no directory is in two
-    /// drives. True if the list changed.
-    pub fn reload_mounts(&mut self) -> bool {
-        if !self.mounts.reload() {
-            return false;
+    /// Reads the mount list again. What was read at, below or above a mount
+    /// point that came, went or has something else mounted now belongs to
+    /// another filesystem: it is dropped (tags included), whole drives whose
+    /// top lies there are released (the last drive stays, emptied). Then a
+    /// drive no longer separated from the one around it by a mount point
+    /// becomes part of it, so no directory is in two drives. Returns what
+    /// changed (empty if nothing did); the same is kept for
+    /// [`Tree::take_mount_note`].
+    pub fn reload_mounts(&mut self) -> MountChange {
+        let changed = self.mounts.reload();
+        if changed.is_empty() {
+            return MountChange::default();
         }
+        let mut change = MountChange {
+            changed: changed.clone(),
+            ..MountChange::default()
+        };
+        for m in &changed {
+            // Drives at or below the changed point.
+            for t in self.drives.clone() {
+                let top = self.path(t);
+                let real = fs::canonicalize(&top).unwrap_or_else(|_| top.clone());
+                if !(top.starts_with(m) || real.starts_with(m)) {
+                    continue;
+                }
+                change.untagged += self.drive_tagged(t);
+                change.dropped.push(top);
+                if !self.release_drive(t) {
+                    self.release(t);
+                }
+            }
+            // A directory at the changed point inside a drive.
+            let hit = self
+                .drives
+                .clone()
+                .into_iter()
+                .find_map(|t| self.find_lexical(t, &self.path(t), m));
+            if let Some(d) = hit {
+                if self.is_logged(d) || !self.children(d).is_empty() {
+                    change.untagged += self.drive_tagged(d);
+                    change.dropped.push(self.path(d));
+                    self.release(d);
+                }
+            }
+        }
+        change.dropped.sort();
+        change.dropped.dedup();
         self.mounts_changed();
-        true
+        self.mount_note = Some(change.clone());
+        change
+    }
+
+    /// [`Tree::reload_mounts`] before writing at `paths`: the refusal if a
+    /// mount at, above or below one of them changed (since the command was
+    /// given, what is there may be another filesystem).
+    pub fn reload_mounts_for(&mut self, paths: &[PathBuf]) -> Option<String> {
+        let mut all: Vec<PathBuf> = paths.to_vec();
+        all.extend(
+            paths
+                .iter()
+                .map(|p| crate::mounts::real_as_far_as_possible(p)),
+        );
+        let change = self.reload_mounts();
+        let m = crate::mounts::touches(&change.changed, &all)?;
+        Some(format!(
+            "Not done: the mount at {} changed since the command was given",
+            m.display()
+        ))
+    }
+
+    /// What the last [`Tree::reload_mounts`] that found a change did, once.
+    pub fn take_mount_note(&mut self) -> Option<MountChange> {
+        self.mount_note.take()
     }
 
     fn mounts_changed(&mut self) {

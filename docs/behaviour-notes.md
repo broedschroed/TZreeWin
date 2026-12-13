@@ -146,12 +146,26 @@ the original are used or included.
 - Mount points: the mount list is read again before `+`, `*`, Enter on an
   unlogged directory, L, F3 and every directory command, and once more by
   the job itself before it touches anything. A mount point is never renamed,
-  deleted, pruned or grafted, and a branch holding one is never pruned or
-  grafted (refused before anything happens, in addition to the
+  deleted, pruned or grafted, and a branch holding one is never renamed,
+  pruned or grafted (refused before anything happens, in addition to the
   `RESOLVE_NO_XDEV` walks above). A log never reads a mount point's content
-  into the drive around it, so the same directory is never in two drives;
-  a mount that appears drops what was read below it, one that goes joins the
-  drive that was inside it to the one around it.
+  into the drive around it, so the same directory is never in two drives.
+- A mount is identified by mount id, device, mounted directory, filesystem
+  type and, where `statx` gives it (Linux 6.8 on), the mount id that is
+  never reused; that last one is not asked of network and FUSE
+  filesystems, which might not answer, and `statx` never triggers an
+  automount. A mount that appears, goes or is replaced drops everything read
+  at, below or above it, tags included, and releases drives whose top lies
+  there (the last drive stays, emptied and read again one level); a message
+  says what was dropped. Every writing job (delete, move, copy, rename,
+  chmod, pack, extract, directory commands) reads the mount list when it
+  runs and refuses if a mount at, below or above its sources or
+  destination changed; a change seen while a question is open cancels the
+  question. Tested with injected lists and, ignored by default, real bind
+  and tmpfs mounts (`dirops_mount`).
+- A drive's log refused because another job runs is started when that job
+  ends. If a file operation's worker were lost, the tree is rebuilt with all
+  drives, the current one relogged, the others logged one level after it.
 - Alt-R asks before releasing a drive that holds tagged files. A background
   log whose drive was released meanwhile is discarded.
 - Tags are per-entry side bits, so a tag cannot point to the wrong file after

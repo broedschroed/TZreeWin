@@ -129,17 +129,18 @@ fn global_shows_other_drives_with_their_full_path() {
 #[test]
 fn menus_list_log_drives_and_release() {
     let (_t, _base, mut app) = sample();
-    let g = draw(&mut app, 120, 30, None);
+    // At the default width of 100 columns.
+    let g = draw(&mut app, 100, 30, None);
     let menu = format!("{}\n{}", g.text_of_row(28), g.text_of_row(29));
     assert!(menu.contains("Log") && menu.contains("<> drive"), "{menu}");
     let g = draw(&mut app, 100, 30, Some(Held::Alt));
     let menu = g.text_of_row(28);
     assert!(menu.contains("Release drive"), "{menu}");
-    let g = draw(&mut app, 120, 30, Some(Held::Ctrl));
+    let g = draw(&mut app, 100, 30, Some(Held::Ctrl));
     let menu = format!("{}\n{}", g.text_of_row(28), g.text_of_row(29));
     assert!(!menu.contains("Release") && !menu.contains("Log"), "{menu}");
     app.handle_key(Key::plain(KeyCode::Enter));
-    let g = draw(&mut app, 130, 30, None);
+    let g = draw(&mut app, 100, 30, None);
     let menu = format!("{}\n{}", g.text_of_row(28), g.text_of_row(29));
     assert!(menu.contains("Log") && menu.contains("<> drive"), "{menu}");
     let g = draw(&mut app, 100, 30, Some(Held::Alt));

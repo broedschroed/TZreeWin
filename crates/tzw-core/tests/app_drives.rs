@@ -454,3 +454,161 @@ fn a_mount_appearing_later_is_honoured_before_a_prune() {
     assert!(base.join("r/p/2").exists() && base.join("r/p/m/1").exists());
     assert!(report.is_none_or(|r| r.done == 0));
 }
+
+// -- another filesystem mounted at the same place ------------------------------
+
+type Ids = std::sync::Arc<std::sync::Mutex<Vec<(PathBuf, String)>>>;
+
+/// base/r/{k/1, m/IMG_0001.JPG} with a mount (id "50 0:60") at r/m; the
+/// App shows the drive `start` (r or r/m), logged whole.
+fn swap_sample(start: &str) -> (tempfile::TempDir, PathBuf, Ids, App) {
+    use std::sync::{Arc, Mutex};
+    let t = tempfile::Builder::new().prefix("tzw").tempdir().unwrap();
+    let base = fs::canonicalize(t.path()).unwrap();
+    make(&base, &["r/k/1", "r/m/IMG_0001.JPG"]);
+    let ids: Ids = Arc::new(Mutex::new(vec![
+        (PathBuf::from("/"), "1 8:1".to_string()),
+        (base.join("r/m"), "50 0:60".to_string()),
+    ]));
+    let l2 = ids.clone();
+    let mounts = Mounts::identified(Arc::new(move || l2.lock().unwrap().clone()));
+    let mut tree = Tree::with_mounts(base.join(start), mounts);
+    let r = tree.root();
+    log_dir(
+        &mut tree,
+        r,
+        true,
+        &LogOptions::default(),
+        &CancelToken::default(),
+        &mut |_| {},
+    )
+    .unwrap();
+    (t, base, ids, App::new(tree))
+}
+
+fn tagged(app: &App) -> usize {
+    let t = app.tree();
+    t.drives().iter().map(|&d| t.drive_tagged(d)).sum()
+}
+
+fn swap(ids: &Ids, at: usize) {
+    ids.lock().unwrap()[at].1 = "51 0:61".into();
+}
+
+#[test]
+fn delete_confirmed_after_another_filesystem_was_mounted_deletes_nothing() {
+    let (_t, base, ids, mut app) = swap_sample("r/m");
+    press(&mut app, "Enter t");
+    assert_eq!(tagged(&app), 1);
+    press(&mut app, "C-d");
+    assert!(matches!(
+        app.prompt().map(|p| p.kind),
+        Some(PromptKind::DeleteConfirm)
+    ));
+    // Something else is mounted at r/m now, with a file of the same name.
+    swap(&ids, 1);
+    let report = act(&mut app, "y").expect("the request runs");
+    assert_eq!(report.done, 0);
+    assert!(report.failed[0].1.to_string().contains("mount"));
+    assert!(base.join("r/m/IMG_0001.JPG").exists());
+    // What was read there is gone with its tag.
+    assert_eq!(tagged(&app), 0);
+}
+
+#[test]
+fn a_mount_swapped_between_the_question_and_the_work_stops_the_work() {
+    let (_t, base, ids, mut app) = swap_sample("r/m");
+    press(&mut app, "Enter t C-d");
+    let fx = press(&mut app, "y");
+    assert!(fx.iter().any(|e| matches!(e, Effect::StartOp(_))));
+    swap(&ids, 1);
+    let report = run_effects(&mut app, fx).expect("the request runs");
+    assert_eq!(report.done, 0);
+    assert!(base.join("r/m/IMG_0001.JPG").exists());
+}
+
+#[test]
+fn a_swapped_mount_releases_the_drive_shown_and_says_so() {
+    let (_t, base, ids, mut app) = swap_sample("r");
+    // r/m as a drive of its own, with a tagged file, and current.
+    let fx = log_path(&mut app, base.join("r/m").to_str().unwrap());
+    run_logs(&mut app, &fx);
+    press(&mut app, "Enter t");
+    press(&mut app, "Esc");
+    assert_eq!(drive_paths(&app), vec![base.join("r"), base.join("r/m")]);
+    swap(&ids, 1);
+    press(&mut app, "F3");
+    assert_eq!(drive_paths(&app), vec![base.join("r")]);
+    assert_eq!(here(&app), base.join("r"));
+    let msg = app.message().unwrap();
+    assert!(
+        msg.contains("r/m") && msg.contains("1 tagged file"),
+        "{msg}"
+    );
+}
+
+#[test]
+fn a_swapped_mount_under_the_last_drive_reads_it_again_untagged() {
+    let (_t, base, ids, mut app) = swap_sample("r/m");
+    press(&mut app, "Enter t Esc");
+    swap(&ids, 1);
+    press(&mut app, "F3");
+    assert_eq!(drive_paths(&app), vec![base.join("r/m")]);
+    let t = app.tree();
+    let top = t.root();
+    assert!(t.is_logged(top));
+    assert_eq!(t.files(top).len(), 1);
+    assert_eq!(tagged(&app), 0);
+    assert!(app.message().unwrap().contains("untagged"));
+}
+
+#[test]
+fn treespec_leaves_a_mounted_area_for_the_drive_of_the_other_area() {
+    let t = tempfile::Builder::new().prefix("tzw").tempdir().unwrap();
+    let base = fs::canonicalize(t.path()).unwrap();
+    make(&base, &["home/u/1", "etc/x/2"]);
+    // base/home is mounted: the root cannot be raised over it.
+    let mounts = Mounts::fixed(vec![base.join("home")]);
+    let mut tree = Tree::with_mounts(base.join("home"), mounts);
+    let r = tree.root();
+    log_dir(
+        &mut tree,
+        r,
+        true,
+        &LogOptions::default(),
+        &CancelToken::default(),
+        &mut |_| {},
+    )
+    .unwrap();
+    let mut app = App::new(tree);
+    press(&mut app, "\\");
+    press(
+        &mut app,
+        "Backspace Backspace Backspace Backspace Backspace e t c / x Enter",
+    );
+    assert_eq!(here(&app), base.join("etc/x"));
+    assert_eq!(drive_paths(&app), vec![base.join("home"), base.clone()]);
+    assert_eq!(app.tree().path(app.tree().root()), base);
+    // The other area's drive shows the mount point as a door.
+    let home = dir_at(&app, &base.join("home"));
+    assert!(app.tree().is_door(home));
+    // And back: Treespec into the first area switches to its drive.
+    press(
+        &mut app,
+        "\\ Backspace Backspace Backspace Backspace Backspace Backspace h o m e / u Enter",
+    );
+    assert_eq!(here(&app), base.join("home/u"));
+    assert_eq!(app.tree().path(app.tree().root()), base.join("home"));
+}
+
+#[test]
+fn the_common_listing_shows_other_drives_with_their_full_path() {
+    let (_t, base, mut app) = sample();
+    log_path(&mut app, base.join("b").to_str().unwrap());
+    press(&mut app, "<");
+    let all = common::listed(&app);
+    assert!(all.contains(&"x/".to_string()), "{all:?}");
+    let b = base.join("b");
+    assert!(all.contains(&format!("{}/", b.display())), "{all:?}");
+    assert!(all.contains(&format!("{}/y+/", b.display())), "{all:?}");
+}

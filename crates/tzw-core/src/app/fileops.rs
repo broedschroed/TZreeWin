@@ -174,6 +174,61 @@ impl OpRequest {
         }
     }
 
+    /// The paths the request reads or writes: the directories of its files
+    /// and its destination.
+    pub fn paths(&self, tree: &Tree) -> Vec<PathBuf> {
+        let dir_of =
+            |r: &FileRef| ((r.dir.0 as usize) < tree.dir_count()).then(|| tree.path(r.dir));
+        let mut out: Vec<PathBuf> = Vec::new();
+        match self {
+            OpRequest::Files(p) => {
+                out.extend(p.items.iter().filter_map(dir_of));
+                if p.kind != OpKind::Delete {
+                    out.push(p.dest.clone());
+                }
+            }
+            OpRequest::Rename { items, .. } => out.extend(items.iter().filter_map(dir_of)),
+            OpRequest::Pack {
+                items,
+                sources,
+                out: archive,
+                ..
+            } => {
+                out.extend(items.iter().filter_map(dir_of));
+                out.extend(sources.iter().map(|(f, _)| f.clone()));
+                out.push(archive.clone());
+            }
+            OpRequest::Unpack {
+                items,
+                archives,
+                dest,
+                ..
+            } => {
+                out.extend(items.iter().filter_map(dir_of));
+                out.extend(archives.iter().cloned());
+                out.push(dest.clone());
+            }
+            OpRequest::Dir(op) => {
+                if (op.dir.0 as usize) < tree.dir_count() {
+                    out.push(tree.path(op.dir));
+                }
+                if let DirAction::Graft { dest, .. } | DirAction::Mirror { dest, .. } = &op.action {
+                    out.push(dest.clone());
+                }
+            }
+            OpRequest::Refresh(_) => {}
+            OpRequest::Chmod(plan) => out.extend(
+                plan.targets
+                    .iter()
+                    .filter(|t| (t.dir.0 as usize) < tree.dir_count())
+                    .map(|t| tree.path(t.dir)),
+            ),
+        }
+        out.sort();
+        out.dedup();
+        out
+    }
+
     /// Number of files in the request (1 for a directory operation, whose
     /// files are not counted in advance).
     pub fn len(&self) -> usize {
@@ -209,6 +264,18 @@ pub fn run_request(
     cancel: &CancelToken,
     progress: &mut dyn FnMut(OpProgress),
 ) -> OpReport {
+    // Mounts may have come, gone or been swapped since the command was
+    // given: nothing is written where what was read may be another
+    // filesystem now.
+    if !matches!(req, OpRequest::Refresh(_)) {
+        let paths = req.paths(tree);
+        if let Some(why) = tree.reload_mounts_for(&paths) {
+            let mut report = OpReport::default();
+            let first = paths.into_iter().next().unwrap_or_default();
+            report.failed.push((first, std::io::Error::other(why)));
+            return report;
+        }
+    }
     match req {
         OpRequest::Files(plan) => ops::run(tree, plan, cancel, progress),
         OpRequest::Rename { items, spec } => rename_tagged(tree, items, |n| spec.apply(n), cancel),
@@ -478,7 +545,13 @@ impl App {
         } else {
             op_summary(job.verb, report, job.total, cancelled)
         };
-        self.set_message(message);
+        // The job read the mounts again; what changed was dropped there.
+        self.message = None;
+        self.after_mount_change();
+        match self.message.take() {
+            Some(m) if !m.is_empty() => self.set_message(format!("{message}. {m}")),
+            _ => self.set_message(message),
+        }
     }
 
     /// Keys while busy: Quit (with its confirmation) only.

@@ -241,21 +241,104 @@ fn mounts_appearing_and_vanishing_never_put_a_directory_in_two_drives() {
     log(&mut tree, x, true);
     tree.set_tag(x, 0, true);
     tree.set_current_drive(x);
-    // The mount goes: the drive is part of the one around it now.
+    // The mount goes: what was read below it was another filesystem, so
+    // the drive goes with its tags and the one around it stays.
     list.lock().unwrap().clear();
-    assert!(tree.reload_mounts());
+    let change = tree.reload_mounts();
+    assert_eq!(change.changed, vec![base.join("r/m")]);
+    assert_eq!(change.dropped, vec![base.join("r/m/x")]);
+    assert_eq!(change.untagged, 1);
+    assert!(change.message().unwrap().contains("1 tagged file untagged"));
     assert_eq!(tree.drives(), &[r]);
     assert_eq!(tree.root(), r);
-    assert_eq!(dir(&tree, r, "m/x"), x);
-    assert!(tree.is_tagged(&tree.files(x)[0]));
+    assert!(!tree.is_attached(x));
     // It comes back: what was read below it is dropped there.
     let m = dir(&tree, r, "m");
-    log(&mut tree, m, false);
+    log(&mut tree, m, true);
+    assert!(!tree.files(dir(&tree, r, "m/x")).is_empty());
     list.lock().unwrap().push(base.join("r/m"));
-    assert!(tree.reload_mounts());
+    assert!(!tree.reload_mounts().is_empty());
     assert!(tree.is_door(m));
     assert!(!tree.is_logged(m) && tree.children(m).is_empty());
-    assert!(!tree.is_attached(x));
+    assert!(tree.take_mount_note().is_some());
+    assert!(tree.take_mount_note().is_none());
+}
+
+type Ids = Arc<Mutex<Vec<(PathBuf, String)>>>;
+
+fn identified(list: Vec<(PathBuf, &str)>) -> (Ids, Mounts) {
+    let ids: Ids = Arc::new(Mutex::new(
+        list.into_iter().map(|(p, i)| (p, i.to_string())).collect(),
+    ));
+    let l2 = ids.clone();
+    (
+        ids,
+        Mounts::identified(Arc::new(move || l2.lock().unwrap().clone())),
+    )
+}
+
+#[test]
+fn another_filesystem_at_the_same_mount_point_drops_its_drive() {
+    let (_t, base) = tmp();
+    make(&base, &["r/m/IMG_0001.JPG", "r/k/1"]);
+    let (ids, mounts) = identified(vec![(base.join("r/m"), "50 0:60")]);
+    let mut tree = Tree::with_mounts(base.join("r"), mounts);
+    let r = tree.root();
+    log(&mut tree, r, true);
+    let m = tree.add_drive(base.join("r/m"));
+    log(&mut tree, m, true);
+    tree.set_tag(m, 0, true);
+    tree.set_current_drive(m);
+    assert!(tree.reload_mounts().is_empty());
+    // Something else is mounted there now: same path, other mount.
+    ids.lock().unwrap()[0].1 = "51 0:61".into();
+    let change = tree.reload_mounts();
+    assert_eq!(change.changed, vec![base.join("r/m")]);
+    assert_eq!(change.untagged, 1);
+    assert_eq!(tree.drives(), &[r]);
+    assert_eq!(tree.root(), r);
+    assert!(!tree.is_attached(m));
+    // The drive around it never read the door.
+    assert!(tree.is_door(dir(&tree, r, "m")));
+    assert_eq!(tree.files(dir(&tree, r, "k")).len(), 1);
+}
+
+#[test]
+fn a_mount_above_the_only_drive_empties_it_but_keeps_it() {
+    let (_t, base) = tmp();
+    make(&base, &["r/k/IMG_0001.JPG", "r/2"]);
+    let (ids, mounts) = identified(vec![(PathBuf::from("/"), "1 8:1")]);
+    let mut tree = Tree::with_mounts(base.join("r"), mounts);
+    let r = tree.root();
+    log(&mut tree, r, true);
+    let k = dir(&tree, r, "k");
+    tree.set_tag(k, 0, true);
+    ids.lock().unwrap().push((base.clone(), "70 0:80".into()));
+    let change = tree.reload_mounts();
+    assert_eq!(change.dropped, vec![base.join("r")]);
+    assert_eq!(change.untagged, 1);
+    assert_eq!(tree.drives(), &[r]);
+    assert!(!tree.is_logged(r));
+    assert!(tree.children(r).is_empty() && tree.files(r).is_empty());
+}
+
+#[test]
+fn a_mount_above_one_of_several_drives_releases_that_drive() {
+    let (_t, base) = tmp();
+    make(&base, &["a/1", "b/c/2"]);
+    let (ids, mounts) = identified(vec![(PathBuf::from("/"), "1 8:1")]);
+    let mut tree = Tree::with_mounts(base.join("a"), mounts);
+    let a = tree.root();
+    log(&mut tree, a, true);
+    let c = tree.add_drive(base.join("b/c"));
+    log(&mut tree, c, true);
+    tree.set_current_drive(c);
+    ids.lock().unwrap().push((base.join("b"), "71 0:81".into()));
+    let change = tree.reload_mounts();
+    assert_eq!(change.dropped, vec![base.join("b/c")]);
+    assert_eq!(tree.drives(), &[a]);
+    assert_eq!(tree.root(), a);
+    assert_eq!(tree.files(a).len(), 1);
 }
 
 #[test]
@@ -324,4 +407,26 @@ fn mirror_does_not_copy_across_a_mount_point() {
         assert!(report.failed[0].1.to_string().contains("mount point"));
         assert!(base.join("r/s/k").exists() && base.join("r/s/m/inner").exists());
     }
+}
+
+#[test]
+fn a_directory_holding_a_mount_point_is_not_renamed() {
+    use tzw_core::dirops::{self, ident_at, DirAction, DirOp};
+    let (_t, base) = tmp();
+    make(&base, &["r/s/m/inner", "r/s/k"]);
+    let mounts = Mounts::fixed(vec![base.join("r/s/m")]);
+    let mut tree = Tree::with_mounts(base.join("r"), mounts);
+    let r = tree.root();
+    log(&mut tree, r, true);
+    let s = child(&tree, r, "s");
+    let op = DirOp {
+        dir: s,
+        name: "s".into(),
+        ident: ident_at(&base.join("r/s")).unwrap(),
+        action: DirAction::Rename("t".into()),
+    };
+    let report = dirops::run(&mut tree, &op, &CancelToken::default(), &mut |_| {});
+    assert_eq!(report.done, 0);
+    assert!(report.failed[0].1.to_string().contains("mount point"));
+    assert!(base.join("r/s/m/inner").exists());
 }

@@ -437,8 +437,11 @@ impl App {
 
     /// Ends the draft with its request.
     fn finish_dir(&mut self, action: DirAction) -> Vec<Effect> {
-        // A mount may have come since the question.
-        self.tree.reload_mounts();
+        // A mount may have come since the question: then the question
+        // was about what may be another filesystem now, and it goes.
+        if self.mounts_now() {
+            return beep();
+        }
         if let Some(d) = self.dir_draft.as_ref().map(|d| d.dir) {
             if (d.0 as usize) < self.tree.dir_count() {
                 if let Some(why) = dirops::mount_refusal(&self.tree, d, &action) {

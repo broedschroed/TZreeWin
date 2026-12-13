@@ -189,14 +189,14 @@ pub fn disk(root: &Path) -> Vec<String> {
 }
 
 /// What the tree lists below its root, in the format of [`disk`]; unlogged
-/// directories end in `+/`.
+/// directories end in `+/`. What other drives list has its full path.
 pub fn listed(app: &App) -> Vec<String> {
     let t = app.tree();
     let base = root_of(app);
     let mut out = Vec::new();
     for d in t.attached_dirs() {
         let p = t.path(d);
-        let rel = p.strip_prefix(&base).unwrap().to_path_buf();
+        let rel = p.strip_prefix(&base).map_or(p.clone(), Path::to_path_buf);
         if d != t.root() {
             let mark = if t.is_logged(d) { "/" } else { "+/" };
             out.push(format!("{}{mark}", rel.display()));

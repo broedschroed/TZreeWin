@@ -60,8 +60,12 @@ impl App {
             if let Some(found) = hit {
                 break found;
             }
-            if self.is_busy() || !self.tree.raise_root() {
+            if self.is_busy() {
                 return None;
+            }
+            if !self.tree.raise_root() {
+                let real = std::fs::canonicalize(path).ok()?;
+                return self.area_dir(&real);
             }
         };
         for name in path.strip_prefix(&root).ok()?.iter() {
@@ -145,11 +149,25 @@ impl App {
                     return Some(t);
                 }
             }
-            if !text.starts_with('/') || self.is_busy() || !self.tree.raise_root() {
+            if !text.starts_with('/') || self.is_busy() {
                 return None;
+            }
+            if !self.tree.raise_root() {
+                // Above a mount point: another mounted area.
+                return self.treespec_other_area(text);
             }
         };
         self.treespec_descend(root, rest)
+    }
+
+    /// A line leading out of the drive's mounted area: the drive of the
+    /// area it leads to, logged if there is none yet.
+    fn treespec_other_area(&mut self, text: &str) -> Option<DirId> {
+        let cut = text.rfind('/')? + 1;
+        let (dir_text, rest) = text.split_at(cut);
+        let real = std::fs::canonicalize(dir_text).ok()?;
+        let d = self.area_dir(&real)?;
+        self.treespec_descend(d, rest)
     }
 
     /// Follows the names of `rest` down from `cur`.

@@ -805,3 +805,38 @@ fn l_logs_a_new_drive_in_the_background_one_level_deep() {
     assert!(matches!(s.app().window(), Window::Dir));
     let _ = Effect::Redraw;
 }
+
+#[test]
+fn a_drive_logged_while_another_log_runs_is_logged_afterwards() {
+    use tzw_core::mounts::Mounts;
+    let t = tempfile::tempdir().unwrap();
+    let base = fs::canonicalize(t.path()).unwrap();
+    for p in ["a/x", "b/y"] {
+        fs::create_dir_all(base.join(p)).unwrap();
+    }
+    fs::write(base.join("b/one"), b"1").unwrap();
+    let tree = Tree::with_mounts(base.join("a"), Mounts::fixed(Vec::new()));
+    let mut s = Session::new(App::new(tree));
+    let root = s.app().tree().root();
+    let started = Arc::new(AtomicBool::new(false));
+    s.start_job_with(root, true, blocking_logger(1, started.clone()));
+    wait_for(&mut s, |_| started.load(Ordering::SeqCst));
+    s.handle_key(Key::char('l'));
+    for c in base.join("b").to_str().unwrap().chars() {
+        s.handle_key(Key::char(c));
+    }
+    s.handle_key(Key::plain(KeyCode::Enter));
+    assert_eq!(s.app().tree().drives().len(), 2);
+    // The first log ends; the new drive is logged after it.
+    s.handle_key(Key::plain(KeyCode::Esc));
+    wait_idle(&mut s);
+    let tree = s.app().tree();
+    let b = tree
+        .drives()
+        .iter()
+        .copied()
+        .find(|&d| tree.path(d) == base.join("b"))
+        .expect("the drive stays");
+    assert!(tree.is_logged(b), "logged after the other log");
+    assert_eq!(tree.files(b).len(), 1);
+}

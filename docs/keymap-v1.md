@@ -87,12 +87,21 @@ is never read there (not by `+`, `*`, F3, Treespec, Browse or the file
 windows). `+`, `*` or Enter on it log it as a drive of its own, or switch to
 that drive if it is logged, as L does; Treespec continues there. A drive is
 never raised (Treespec, Backspace in Browse) above a mount point and never
-takes in a drive beyond one. Rename and delete of a mount point, and prune
-and graft of it or of a branch holding one, are refused with a message before
+takes in a drive beyond one; a Treespec line leading out of the mounted
+area switches to the drive of the area it leads to, logging it one level
+if there is none. Rename and delete of a mount point, and rename, prune and
+graft of it or of a branch holding one, are refused with a message before
 anything happens; the mount list is read again before each of these
 commands and once more when the job runs. Mirror leaves mount points out.
-When a mount appears, what was read below it is dropped; when one goes away,
-a drive that was inside it becomes part of the drive around it.
+
+A mount is known by what is mounted, not only by its path, so another
+filesystem mounted at the same place counts as a change. When a mount
+appears, goes or is replaced, everything read at, below or above it is
+dropped with its tags (a message says what), drives whose top lies there
+are released, and the last drive stays, read again. Every file and
+directory operation reads the mount list once more when it runs and does
+nothing if a mount at, below or above its sources or destination changed;
+an open question is cancelled when a change is seen.
 
 ## Directory Window
 
@@ -243,7 +252,9 @@ what was logged below stays. The higher root remains after Esc. A line
 leading into another drive goes to that drive. Raising a root over another
 drive makes that drive part of it, but only once the line leads somewhere
 else: while the line is just a common parent on the way (`/`, `/home/`) the
-highlight stays where it is. A root is never raised above a mount point.
+highlight stays where it is. A root is never raised above a mount point; a
+line leading beyond one goes to the drive of that mounted area (logged one
+level if new).
 
 The input line starts with the current path plus `/`. Every edit navigates
 immediately to the directory matching the line; an edit that matches no

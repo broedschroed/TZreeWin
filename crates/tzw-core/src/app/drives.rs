@@ -72,15 +72,44 @@ impl App {
     }
 
     /// Reads the mount list again and brings the lists up to date if it
-    /// changed.
-    pub(super) fn mounts_now(&mut self) {
+    /// changed. True if it changed.
+    pub(super) fn mounts_now(&mut self) -> bool {
         if self.is_busy() {
-            return;
+            return false;
         }
-        if self.tree.reload_mounts() {
-            self.cancel_stale_draft();
-            self.set_dir(self.pane.dir);
-            self.fit_inactive();
+        if self.tree.reload_mounts().is_empty() {
+            return false;
+        }
+        // A command prepared before reads what may be another filesystem.
+        self.cancel_stale_draft();
+        self.close_prompt();
+        self.after_mount_change();
+        true
+    }
+
+    /// After the tree dropped what was read under a changed mount: a valid
+    /// place on each side, the emptied last drive read again, and the
+    /// message.
+    pub(super) fn after_mount_change(&mut self) {
+        let Some(change) = self.tree.take_mount_note() else {
+            return;
+        };
+        if !self.tree.is_attached(self.pane.dir) {
+            let place = self.place_on(self.tree.root());
+            self.pane.dir = place;
+            self.pane.file_row = 0;
+            self.pane.scroll = 0;
+            self.clear_list();
+        }
+        let d = self.tree.nearest_visible(self.pane.dir);
+        let top = self.tree.top_of(d);
+        if !self.tree.is_logged(top) {
+            self.expand(top);
+        }
+        self.set_dir(d);
+        self.fit_inactive();
+        if let Some(msg) = change.message() {
+            self.set_message(msg);
         }
     }
 
@@ -203,6 +232,27 @@ impl App {
             };
         }
         Some(cur)
+    }
+
+    /// The directory at the real path `real` (logging the levels on the
+    /// way); a drive for its mounted area is logged one level first if no
+    /// drive holds it.
+    pub(super) fn area_dir(&mut self, real: &Path) -> Option<DirId> {
+        if self.tree.drive_for(real).is_none() {
+            self.mounts_now();
+            if self.tree.drive_for(real).is_none() {
+                let top = self
+                    .tree
+                    .mounts()
+                    .innermost(real)
+                    .unwrap_or(real)
+                    .to_owned();
+                self.cancel_stale_draft();
+                let t = self.tree.add_drive(top);
+                self.expand(t);
+            }
+        }
+        self.find_on_drives(real)
     }
 
     /// `+`, Enter or `*` on a mount point: its own drive.
