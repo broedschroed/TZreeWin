@@ -238,6 +238,8 @@ pub enum Command {
     Refresh(bool),
     /// Ctrl-H: show or hide hidden files (TZreeWin extension).
     ToggleHidden,
+    /// Alt-F: the next display format of the file window.
+    DisplayFormat,
     /// F8: split / unsplit the display (manual 1.8).
     Split,
     /// Tab in a Split Screen: move the highlight to the opposite side.
@@ -351,6 +353,7 @@ pub static BINDINGS: &[Binding] = &[
     b(Both, F(3), NO, Cmd::Refresh(false)),
     b(D, F(3), S, Cmd::Refresh(true)),
     b(Both, Char('h'), C, Cmd::ToggleHidden),
+    b(Both, Char('f'), A, Cmd::DisplayFormat),
     b(Both, F(8), NO, Cmd::Split),
     // Directory window
     b(D, Enter, NO, Cmd::OpenFiles(WindowKind::Normal)),

@@ -3,6 +3,7 @@
 //! Right-hand boxes: FILE filter box (1.4), DISK spec box (1.5) and the
 //! statistics panel (1.6.1).
 
+use tzw_core::attrs::mode_string;
 use tzw_core::keys::Window;
 use tzw_core::view::WindowKind;
 
@@ -92,11 +93,11 @@ impl Renderer<'_> {
         }
         // Current directory with the size of its files, or current file.
         let cur_dir = self.pane.dir;
-        let (name, bytes) = match self
+        let (name, bytes, mode) = match self
             .current_file()
             .and_then(|f| tree.files(f.dir).get(f.idx))
         {
-            Some(e) => (display_name(&e.name), e.size),
+            Some(e) => (display_name(&e.name), e.size, e.mode),
             None => {
                 let name = if cur_dir == tree.root() {
                     display_name(tree.path(cur_dir).as_os_str())
@@ -104,10 +105,17 @@ impl Renderer<'_> {
                     display_name(tree.dir_name(cur_dir))
                 };
                 let shown = tree.files(cur_dir).iter().filter(|e| tree.shows_file(e));
-                (name, shown.map(|e| e.size).sum())
+                (name, shown.map(|e| e.size).sum(), tree.dir_mode(cur_dir))
             }
         };
-        rows.push((" Current".into(), None, head));
+        // The attributes share the heading line: the panel has no line to
+        // spare at the smallest size.
+        let attributes = if mode == 0 {
+            String::new()
+        } else {
+            mode_string(mode)
+        };
+        rows.push((format!(" Current  {attributes}"), None, head));
         rows.push((
             format!("  {}", keep_start(&name, w - 3)),
             None,

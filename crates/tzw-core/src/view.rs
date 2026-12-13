@@ -21,6 +21,29 @@ pub enum WindowKind {
     Global,
 }
 
+/// How much a file window says about a file (Alt-F, "Alt-File display").
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum DisplayMode {
+    /// Name, size, date and time.
+    #[default]
+    Standard,
+    /// Name, attributes, size, date and time.
+    Attributes,
+    /// The name alone, over the whole width.
+    LongName,
+}
+
+impl DisplayMode {
+    /// The format Alt-F switches to.
+    pub fn next(self) -> DisplayMode {
+        match self {
+            DisplayMode::Standard => DisplayMode::Attributes,
+            DisplayMode::Attributes => DisplayMode::LongName,
+            DisplayMode::LongName => DisplayMode::Standard,
+        }
+    }
+}
+
 /// Sort criteria (manual: Alt-Sort).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SortKey {

@@ -92,6 +92,7 @@ const DIR_CTRL: [&[Item]; 2] = [
 const DIR_ALT: [&[Item]; 2] = [
     &[
         ("E", "dit (alternate)"),
+        ("F", "ile display"),
         ("G", "raft"),
         ("M", "irror"),
         ("P", "rune"),
@@ -130,7 +131,7 @@ const FILE_ALT: [&[Item]; 2] = [
         ("T", "ag"),
         ("U", "ntag"),
     ],
-    &[("F5", " extract")],
+    &[("F5", " extract"), ("F", "ile display")],
 ];
 
 /// Width of the menu titles (`DIR`, `FILE`, `COMMANDS`).

@@ -196,10 +196,10 @@ fn directory_keys_skip_hidden_directories() {
 
 #[test]
 fn a_treespec_into_a_hidden_directory_shows_hidden_entries_again() {
-    let (t, mut app) = sample();
+    let (_t, mut app) = sample();
     press(&mut app, HIDE);
-    press(&mut app, "\\");
-    set_line(&mut app, &format!("{}/d/", t.path().display()));
+    // The line starts with the path of the root.
+    press(&mut app, "\\ d /");
     assert!(!app.tree().show_hidden());
     app.handle_key(Key::char('.'));
     assert!(app.tree().show_hidden());
@@ -215,7 +215,7 @@ fn a_treespec_into_a_hidden_directory_shows_hidden_entries_again() {
     assert_eq!(app.cursor().dir, app.tree().root());
 
     press(&mut app, "\\");
-    set_line(&mut app, &format!("{}/d/.git/", t.path().display()));
+    press(&mut app, "d / . g i t /");
     press(&mut app, "Enter");
     assert!(app.tree().show_hidden());
     assert_eq!(app.cursor().dir, find(&app, "d/.git").unwrap());
@@ -225,10 +225,9 @@ fn a_treespec_into_a_hidden_directory_shows_hidden_entries_again() {
 
 #[test]
 fn tab_in_a_treespec_cycles_through_visible_directories_only() {
-    let (t, mut app) = sample();
+    let (_t, mut app) = sample();
     press(&mut app, HIDE);
-    press(&mut app, "\\");
-    set_line(&mut app, &format!("{}/d/", t.path().display()));
+    press(&mut app, "\\ d /");
     press(&mut app, "Tab");
     assert_eq!(app.cursor().dir, find(&app, "d/sub").unwrap());
     press(&mut app, "Tab");

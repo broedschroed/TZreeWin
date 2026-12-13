@@ -6,9 +6,10 @@
 
 use std::time::SystemTime;
 
+use tzw_core::attrs::mode_string;
 use tzw_core::filter::Date;
 use tzw_core::tree::DirId;
-use tzw_core::view::{FileRef, SortKey, WindowKind};
+use tzw_core::view::{DisplayMode, FileRef, SortKey, WindowKind};
 
 use super::Renderer;
 use crate::grid::{display_name, keep_start, Style};
@@ -20,6 +21,10 @@ const SIZE_W: usize = 13;
 const DATE_W: usize = 16;
 /// `YYYY-MM-DD` (narrow windows).
 const DAY_W: usize = 10;
+/// Size column where the attributes leave little room (`1,023 K`).
+const SMALL_SIZE_W: usize = 7;
+/// `-rwxr-xr-x`.
+const ATTR_W: usize = 10;
 
 impl Renderer<'_> {
     /// Files of the current directory under the directory window; no
@@ -108,8 +113,48 @@ impl Renderer<'_> {
         self.g.put_str(r, self.lay.x0 + 3, w, msg, self.pal.title);
     }
 
-    /// One file line at row `r`: blank, tag diamond, name, size, date and
-    /// time, optionally the directory relative to the root. `current`: the
+    /// The columns of a file line of width `w` behind the names.
+    fn columns(&self, w: usize) -> Columns {
+        // Blank and diamond in front, one blank behind.
+        let room = |c: &Columns| w.saturating_sub(2 + c.tail());
+        let columns = |attrs, size_w, date_w| Columns {
+            attrs,
+            size_w,
+            date_w,
+        };
+        match self.pane.display {
+            DisplayMode::LongName => columns(false, 0, 0),
+            // The time of day is dropped if fewer than 16 columns would
+            // remain for the names (narrow split sides).
+            DisplayMode::Standard => {
+                let full = columns(false, SIZE_W, DATE_W);
+                if room(&full) >= 16 {
+                    full
+                } else {
+                    columns(false, SIZE_W, DAY_W)
+                }
+            }
+            // First the time of day goes, then the size gets narrower,
+            // last the date goes too.
+            DisplayMode::Attributes => {
+                let full = columns(true, SIZE_W, DATE_W);
+                if room(&full) >= 16 {
+                    return full;
+                }
+                [
+                    columns(true, SIZE_W, DAY_W),
+                    columns(true, SMALL_SIZE_W, DAY_W),
+                    columns(true, SIZE_W, 0),
+                ]
+                .into_iter()
+                .find(|c| room(c) >= 12)
+                .unwrap_or_else(|| columns(true, SMALL_SIZE_W, 0))
+            }
+        }
+    }
+
+    /// One file line at row `r`: blank, tag diamond, name, the columns of
+    /// the display format, optionally the directory relative to the root. `current`: the
     /// highlighted file (highlight bar on the active side; on the inactive
     /// side of a split a highlighted `►`, or the highlighted tag diamond).
     fn file_row(&mut self, r: usize, f: FileRef, show_dir: bool, current: bool) {
@@ -143,17 +188,11 @@ impl Renderer<'_> {
         } else if marker {
             self.g.put(r, x + 1, '►', self.pal.highlight);
         }
-        // name | ' ' size | ' ' date | ' ' [dir ' ']. The time of day is
-        // dropped if fewer than 16 columns would remain for the names
-        // (narrow split sides, manual 2.5 display formats).
-        let date_w = if w.saturating_sub(2 + 1 + SIZE_W + 1 + DATE_W + 1) >= 16 {
-            DATE_W
-        } else {
-            DAY_W
-        };
-        let tail = 1 + SIZE_W + 1 + date_w + 1;
-        let text_w = w.saturating_sub(2 + tail).max(3);
-        let (name_w, dir_w) = if show_dir {
+        // name [' ' dir] | [' ' attributes] | [' ' size] | [' ' date] | ' '
+        let cols = self.columns(w);
+        let text_w = w.saturating_sub(2 + cols.tail()).max(3);
+        // The long name format has the name only.
+        let (name_w, dir_w) = if show_dir && cols.size_w > 0 {
             let n = (text_w * 3 / 5).max(1);
             (n, text_w - n - 1)
         } else {
@@ -164,18 +203,28 @@ impl Renderer<'_> {
         self.g
             .put_str(r, nx, name_w, &keep_start(&name, name_w), style);
         let mut cx = nx + name_w;
-        if show_dir {
+        if dir_w > 0 {
             let rel = rel_dir(self, f.dir);
             self.g
                 .put_str(r, cx + 1, dir_w, &keep_start(&rel, dir_w), style);
             cx += 1 + dir_w;
         }
-        let size = size_text(e.size, SIZE_W);
-        let sx = cx + 1 + SIZE_W - size.len();
-        self.g.put_str(r, sx, SIZE_W, &size, style);
-        let date = format_time(e.mtime, self.ctx.utc_offset_secs);
-        let date: String = date.chars().take(date_w).collect();
-        self.g.put_str(r, cx + 2 + SIZE_W, date_w, &date, style);
+        if cols.attrs {
+            self.g
+                .put_str(r, cx + 1, ATTR_W, &mode_string(e.mode), style);
+            cx += 1 + ATTR_W;
+        }
+        if cols.size_w > 0 {
+            let size = size_text(e.size, cols.size_w);
+            let sx = cx + 1 + cols.size_w.saturating_sub(size.len());
+            self.g.put_str(r, sx, cols.size_w, &size, style);
+            cx += 1 + cols.size_w;
+        }
+        if cols.date_w > 0 {
+            let date = format_time(e.mtime, self.ctx.utc_offset_secs);
+            let date: String = date.chars().take(cols.date_w).collect();
+            self.g.put_str(r, cx + 1, cols.date_w, &date, style);
+        }
     }
 
     /// The `SpW` indicator (1.0): sort letter (lower case ascending, upper
@@ -196,6 +245,27 @@ impl Renderer<'_> {
             c.to_ascii_uppercase()
         };
         format!("{c}{}W", if path_mode { 'p' } else { '-' })
+    }
+}
+
+/// Widths of the columns behind the names of a file line.
+struct Columns {
+    attrs: bool,
+    /// 0: no size column.
+    size_w: usize,
+    /// 0: no date column.
+    date_w: usize,
+}
+
+impl Columns {
+    /// Columns used behind the names, each with its blank, and the blank at
+    /// the end of the line.
+    fn tail(&self) -> usize {
+        let with_blank = |w: usize| if w > 0 { w + 1 } else { 0 };
+        with_blank(if self.attrs { ATTR_W } else { 0 })
+            + with_blank(self.size_w)
+            + with_blank(self.date_w)
+            + 1
     }
 }
 

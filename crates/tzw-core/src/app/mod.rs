@@ -38,7 +38,9 @@ use crate::keys::{Command, Key, KeyMap, Window};
 use crate::ops::OpKind;
 use crate::tree::{log_dir, CancelToken, LogOptions};
 use crate::tree::{DirId, Tree};
-use crate::view::{collect_files, stats, stats_for, FileRef, Sort, SortKey, Stats, WindowKind};
+use crate::view::{
+    collect_files, stats, stats_for, DisplayMode, FileRef, Sort, SortKey, Stats, WindowKind,
+};
 
 pub use fileops::{op_summary, run_request, Notice, OpRequest, RenameSpec, STALE_MSG};
 pub use launch::{LaunchKind, LaunchRequest};
@@ -100,6 +102,8 @@ pub struct Pane {
     pub filter_text: String,
     pub sort: Sort,
     pub tags_only: bool,
+    /// The file window's display format (Alt-F).
+    pub display: DisplayMode,
     /// First visible row of the active list.
     pub scroll: usize,
     /// Open prompt or menu, if any.
@@ -221,6 +225,7 @@ impl App {
                     ascending: true,
                 },
                 tags_only: false,
+                display: DisplayMode::default(),
                 scroll: 0,
                 prompt: None,
             },
@@ -657,6 +662,10 @@ impl App {
             Command::Mirror => self.mirror_cmd(),
             Command::Refresh(next_level) => self.refresh_cmd(next_level),
             Command::ToggleHidden => self.toggle_hidden(),
+            Command::DisplayFormat => {
+                self.pane.display = self.pane.display.next();
+                redraw()
+            }
             Command::Split => self.toggle_split(),
             Command::SwitchSide => self.switch_side(),
             Command::Pack(tagged) => self.pack_cmd(tagged),

@@ -64,6 +64,9 @@ struct Dir {
     files: Vec<FileEntry>,
     /// True once the files and subdirectory names have been read (1.1).
     logged: bool,
+    /// `st_mode` of the directory when it was last read or listed; 0 if
+    /// not known.
+    mode: u32,
 }
 
 /// Arena-based directory tree. Directory ids are never reused: a directory
@@ -103,6 +106,7 @@ impl Tree {
                 children: Vec::new(),
                 files: Vec::new(),
                 logged: false,
+                mode: 0,
             }],
             errors: Vec::new(),
             structure_generation: 0,
@@ -171,6 +175,17 @@ impl Tree {
         self.tag_generation
     }
 
+    /// `st_mode` of directory `d` as last read, 0 if not known.
+    pub fn dir_mode(&self, d: DirId) -> u32 {
+        self.dirs[d.0 as usize].mode
+    }
+
+    /// Records a changed mode of directory `d`.
+    pub(crate) fn set_dir_mode(&mut self, d: DirId, mode: u32) {
+        self.structure_generation += 1;
+        self.dirs[d.0 as usize].mode = mode;
+    }
+
     /// True if the files and subdirectory names of `d` are in memory. An
     /// unlogged directory is shown with `+` and lists nothing (manual 1.1).
     pub fn is_logged(&self, d: DirId) -> bool {
@@ -211,6 +226,7 @@ impl Tree {
             children: Vec::new(),
             files: Vec::new(),
             logged: false,
+            mode: 0,
         });
         self.top = top;
         self.root_path = parent;
@@ -389,6 +405,7 @@ impl Tree {
         let id = self.add_dir(name.to_owned(), parent);
         // Just created, so there is nothing unread in it.
         self.dirs[id.0 as usize].logged = true;
+        self.dirs[id.0 as usize].mode = fs::symlink_metadata(self.path(id)).map_or(0, |m| m.mode());
         let pos = self
             .children(parent)
             .iter()
@@ -461,6 +478,9 @@ impl Tree {
             let s = &mut sub.dirs[src.0 as usize];
             self.dirs[dst.0 as usize].files = std::mem::take(&mut s.files);
             self.dirs[dst.0 as usize].logged = s.logged;
+            if s.mode != 0 {
+                self.dirs[dst.0 as usize].mode = s.mode;
+            }
             let src_children = std::mem::take(&mut s.children);
             let old = std::mem::take(&mut self.dirs[dst.0 as usize].children);
             let mut children = Vec::with_capacity(src_children.len());
@@ -549,6 +569,7 @@ impl Tree {
             children: Vec::new(),
             files: Vec::new(),
             logged: false,
+            mode: 0,
         });
         id
     }
@@ -625,12 +646,13 @@ fn log_rec(
     // Reuse ids of already known children so relogging keeps their subtrees.
     let old = std::mem::take(&mut tree.dirs[dir.0 as usize].children);
     let mut children = Vec::with_capacity(subdirs.len());
-    for name in subdirs {
+    for (name, mode) in subdirs {
         let id = old
             .iter()
             .copied()
             .find(|c| tree.dir_name(*c) == name)
             .unwrap_or_else(|| tree.add_dir(name, dir));
+        tree.dirs[id.0 as usize].mode = mode;
         children.push(id);
     }
     tree.clear_detached(&old, &children);
@@ -655,12 +677,15 @@ fn read_listing(
     opts: &LogOptions,
     progress: &mut dyn FnMut(u64),
     count: &mut u64,
-) -> (Vec<FileEntry>, Vec<OsString>) {
+) -> (Vec<FileEntry>, Vec<(OsString, u32)>) {
     let path = tree.path(dir);
     let mut files = Vec::new();
-    let mut subdirs: Vec<OsString> = Vec::new();
+    let mut subdirs: Vec<(OsString, u32)> = Vec::new();
     let listing = fs::read_dir(&path);
     tree.dirs[dir.0 as usize].logged = listing.is_ok();
+    if let Ok(m) = fs::metadata(&path) {
+        tree.dirs[dir.0 as usize].mode = m.mode();
+    }
     match listing {
         Err(e) => tree.errors.push((path.clone(), e)),
         Ok(rd) => {
@@ -689,7 +714,7 @@ fn read_listing(
                     false
                 };
                 if is_dir {
-                    subdirs.push(entry.file_name());
+                    subdirs.push((entry.file_name(), meta.mode()));
                 } else {
                     files.push(FileEntry {
                         name: entry.file_name(),

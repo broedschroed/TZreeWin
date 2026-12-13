@@ -1041,3 +1041,94 @@ fn the_ctrl_menus_name_the_hidden_files_key() {
         assert!(file.contains(item), "{item}: {file}");
     }
 }
+
+fn alt_key(c: char) -> Key {
+    Key::alt(KeyCode::Char(c))
+}
+
+fn chmod(p: &Path, mode: u32) {
+    use std::os::unix::fs::PermissionsExt;
+    fs::set_permissions(p, fs::Permissions::from_mode(mode)).unwrap();
+}
+
+/// A file with a long name, mode 0640, in a directory of mode 0750.
+fn formats() -> (tempfile::TempDir, App) {
+    let t = tempfile::tempdir().unwrap();
+    fs::create_dir(t.path().join("docs")).unwrap();
+    let name = "docs/a_rather_long_file_name_to_show_in_full_length_please.text";
+    write(&t.path().join(name), 1234);
+    chmod(&t.path().join(name), 0o640);
+    chmod(&t.path().join("docs"), 0o750);
+    let mut app = logged_app(t.path());
+    press(&mut app, &[key(KeyCode::Down)]);
+    (t, app)
+}
+
+fn file_line(g: &Grid) -> String {
+    g.text_of_row(find_row(g, "a_rather").unwrap())
+}
+
+#[test]
+fn alt_f_shows_attributes_and_then_only_the_long_name() {
+    let (_t, mut app) = formats();
+    press(&mut app, &[key(KeyCode::Enter)]);
+    let line = file_line(&draw(&mut app, 100, 30));
+    assert!(line.contains("1,234"), "{line}");
+    assert!(line.contains("2026-01-02 03:04"), "{line}");
+    assert!(!line.contains("-rw-r-----  "), "{line}");
+
+    press(&mut app, &[alt_key('f')]);
+    let line = file_line(&draw(&mut app, 100, 30));
+    let at = |s: &str| line.find(s).unwrap_or_else(|| panic!("{s}: {line}"));
+    assert!(at("a_rather") < at("-rw-r-----"), "{line}");
+    assert!(at("-rw-r-----") < at("1,234"), "{line}");
+    assert!(at("1,234") < at("2026-01-02 03:04"), "{line}");
+    // Not enough room: the time of day goes first.
+    let line = file_line(&draw(&mut app, 80, 25));
+    assert!(line.contains("-rw-r-----"), "{line}");
+    assert!(line.contains("2026-01-02"), "{line}");
+    assert!(!line.contains("03:04"), "{line}");
+
+    press(&mut app, &[alt_key('f')]);
+    let line = file_line(&draw(&mut app, 100, 30));
+    assert!(
+        line.contains("a_rather_long_file_name_to_show_in_full_length_please.text"),
+        "{line}"
+    );
+    assert!(!line.contains("1,234"), "{line}");
+    assert!(!line.contains("2026"), "{line}");
+
+    press(&mut app, &[alt_key('f')]);
+    assert!(file_line(&draw(&mut app, 100, 30)).contains("1,234"));
+}
+
+#[test]
+fn narrow_split_sides_keep_name_and_attributes() {
+    let (_t, mut app) = formats();
+    press(
+        &mut app,
+        &[key(KeyCode::Enter), alt_key('f'), key(KeyCode::F(8))],
+    );
+    // 80 columns: no date either; 100: the date without the time of day;
+    // 140: everything.
+    for (cols, date, time) in [(80, false, false), (100, true, false), (140, true, true)] {
+        let g = draw(&mut app, cols, 30);
+        let line = file_line(&g);
+        assert_eq!(line.matches("-rw-r-----").count(), 2, "{cols}: {line}");
+        assert_eq!(line.matches("a_rather_lon").count(), 2, "{cols}: {line}");
+        assert_eq!(line.matches("1,234").count(), 2, "{cols}: {line}");
+        assert_eq!(line.contains("2026-01-02"), date, "{cols}: {line}");
+        assert_eq!(line.contains("03:04"), time, "{cols}: {line}");
+    }
+}
+
+#[test]
+fn the_statistics_box_shows_the_attributes_of_the_highlighted_entry() {
+    let (_t, mut app) = formats();
+    // The directory.
+    let text = rows_text(&draw(&mut app, 80, 24)).join("\n");
+    assert!(text.contains("Current  drwxr-x---"), "{text}");
+    press(&mut app, &[key(KeyCode::Enter)]);
+    let text = rows_text(&draw(&mut app, 80, 24)).join("\n");
+    assert!(text.contains("Current  -rw-r-----"), "{text}");
+}
