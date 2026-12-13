@@ -22,7 +22,10 @@ pub struct Branch {
 pub struct RefreshPlan {
     /// The logged part of this branch; new subdirectories appear unlogged,
     /// vanished ones leave the tree.
-    pub branch: Option<Branch>,
+    pub branches: Vec<Branch>,
+    /// One level of these (logged) directories: their files, and new and
+    /// vanished subdirectories.
+    pub levels: Vec<DirId>,
     /// Only the files of these (logged) directories; no subdirectory is
     /// added or removed.
     pub files: Vec<DirId>,
@@ -43,8 +46,16 @@ pub fn run(
         cancel,
         progress,
     };
-    if let Some(b) = plan.branch {
+    for &b in &plan.branches {
         run.branch(tree, b);
+    }
+    for &d in &plan.levels {
+        if cancel.is_cancelled() {
+            break;
+        }
+        if tree.is_attached(d) && tree.is_logged(d) {
+            run.level(tree, d);
+        }
     }
     for &d in &plan.files {
         if cancel.is_cancelled() {
@@ -101,6 +112,14 @@ impl Run<'_> {
         });
     }
 
+    /// Reads one level of `d`, once.
+    fn level(&mut self, tree: &mut Tree, d: DirId) {
+        if !self.read.contains(&d) && tree.is_real_dir(d) {
+            relog_keep_tags(tree, d, false);
+            self.done(tree, d);
+        }
+    }
+
     fn branch(&mut self, tree: &mut Tree, b: Branch) {
         let mut top = b.dir;
         while !tree.is_real_dir(top) {
@@ -122,9 +141,8 @@ impl Run<'_> {
             if self.cancel.is_cancelled() {
                 return;
             }
-            if tree.is_logged(d) && tree.is_real_dir(d) {
-                relog_keep_tags(tree, d, false);
-                self.done(tree, d);
+            if tree.is_logged(d) {
+                self.level(tree, d);
             }
             if level < depth {
                 stack.extend(tree.children(d).iter().rev().map(|&c| (c, level + 1)));

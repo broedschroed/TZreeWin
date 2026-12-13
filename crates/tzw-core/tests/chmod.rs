@@ -20,11 +20,17 @@ fn octal() {
     check("0755", FILE, 0o755);
     check("4755", FILE, 0o4755);
     check("1777", DIR, 0o1777);
-    // Three digits clear the special bits of a file, but keep the set-id
-    // bits of a directory, as chmod does.
+    // Up to four digits clear the special bits of a file, but keep the
+    // set-id bits of a directory, as chmod does; five digits clear them.
     check("755", FILE | 0o6755, 0o755);
+    check("0755", FILE | 0o6755, 0o755);
     check("755", DIR | 0o3755, 0o2755);
-    check("0755", DIR | 0o2755, 0o755);
+    check("0755", DIR | 0o6755, 0o6755);
+    check("1755", DIR | 0o2755, 0o3755);
+    check("00755", DIR | 0o6755, 0o755);
+    check("02755", DIR | 0o4755, 0o2755);
+    check("00644", FILE | 0o4755, 0o644);
+    check("g-s", DIR | 0o2755, 0o755);
 }
 
 #[test]
@@ -63,6 +69,8 @@ fn invalid_input_is_refused() {
         "77",
         "888",
         "12345",
+        "000755",
+        "0o755",
         "0o644",
         "+",
         "u",

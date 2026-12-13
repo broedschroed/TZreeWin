@@ -23,7 +23,8 @@ const LINK_REASON: &str = "symbolic link not changed";
 /// A parsed mode input.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ModeSpec {
-    /// Three or four octal digits; `full` if four were given.
+    /// Three or four octal digits, or five with a leading `0`; `full` for
+    /// five, which also clears the set-id bits of a directory.
     Octal { bits: u32, full: bool },
     /// The actions of chmod notation, in order.
     Symbolic(Vec<Action>),
@@ -48,20 +49,20 @@ const OTHER: u32 = 0o1007;
 const ALL: u32 = USER | GROUP | OTHER;
 
 impl ModeSpec {
-    /// Parses `644`, `0755` or `[ugoa]*([+-=][rwxXst]*)+` clauses separated
+    /// Parses `644`, `0755`, `00755` or `[ugoa]*([+-=][rwxXst]*)+` clauses separated
     /// by commas; `None` for anything else. Without `ugoa` a clause is for
     /// everybody (the umask plays no part).
     pub fn parse(text: &str) -> Option<ModeSpec> {
         if text.starts_with(|c: char| c.is_ascii_digit()) {
             let digits = text.len();
-            if !(3..=4).contains(&digits) || !text.bytes().all(|b| (b'0'..=b'7').contains(&b)) {
+            let full = digits == 5 && text.starts_with('0');
+            if !(full || (3..=4).contains(&digits))
+                || !text.bytes().all(|b| (b'0'..=b'7').contains(&b))
+            {
                 return None;
             }
             let bits = u32::from_str_radix(text, 8).ok()?;
-            return Some(ModeSpec::Octal {
-                bits,
-                full: digits == 4,
-            });
+            return Some(ModeSpec::Octal { bits, full });
         }
         let mut actions = Vec::new();
         for clause in text.split(',') {

@@ -377,3 +377,38 @@ fn an_unreadable_parent_does_not_take_the_tree_and_its_tags_away() {
     assert_eq!(tags(&app), 1);
     assert_eq!(app.tree().path(app.tree().root()), base.join("start"));
 }
+
+/// Two directories whose lossy names are the same.
+fn twins() -> (tempfile::TempDir, PathBuf, App) {
+    let t = tempfile::Builder::new().prefix("tzw").tempdir().unwrap();
+    let base = fs::canonicalize(t.path()).unwrap();
+    for n in [b"a\xfe", b"a\xff"] {
+        fs::create_dir_all(base.join(OsStr::from_bytes(n)).join("in")).unwrap();
+    }
+    let app = app_on(&base);
+    (t, base, app)
+}
+
+#[test]
+fn a_treespec_takes_exactly_the_directory_picked_among_equal_lossy_names() {
+    let (_t, base, mut app) = twins();
+    let second = base.join(OsStr::from_bytes(b"a\xff"));
+    press(&mut app, "\\ F2 Down Tab Enter");
+    assert_eq!(app.tree().path(app.cursor().dir), second);
+    // Typing below the picked directory stays below it.
+    press(&mut app, "i");
+    assert_eq!(app.tree().path(app.cursor().dir), second.join("in"));
+    press(&mut app, "Enter");
+    assert_eq!(app.tree().path(app.cursor().dir), second.join("in"));
+    // So does taking it from the history.
+    press(&mut app, "Home \\ Up");
+    assert_eq!(app.tree().path(app.cursor().dir), second.join("in"));
+}
+
+#[test]
+fn a_typed_lossy_name_that_fits_two_directories_leads_nowhere() {
+    let (_t, _base, mut app) = twins();
+    press(&mut app, "\\ a");
+    let fx = app.handle_key(tzw_core::keys::Key::char('\u{fffd}'));
+    assert_eq!(fx, [Effect::Beep]);
+}

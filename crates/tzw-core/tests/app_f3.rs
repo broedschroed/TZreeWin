@@ -8,7 +8,7 @@ mod common;
 use std::ffi::OsStr;
 use std::fs;
 use std::os::unix::ffi::OsStrExt;
-use std::os::unix::fs::symlink;
+use std::os::unix::fs::{symlink, PermissionsExt};
 
 use common::*;
 use tzw_core::app::{App, Effect};
@@ -215,4 +215,124 @@ fn f3_in_an_input_line_stays_the_history() {
     let fx = press(&mut app, "F3");
     assert!(!fx.iter().any(|e| matches!(e, Effect::StartOp(_))));
     assert_eq!(app.input().unwrap().1.text, "a");
+}
+
+fn chmod(p: &std::path::Path, mode: u32) {
+    fs::set_permissions(p, fs::Permissions::from_mode(mode)).unwrap();
+}
+
+/// `d` cannot be listed with `mode` while F3 runs; nothing of it is lost.
+#[track_caller]
+fn unlistable_keeps_everything(mode: u32, keys: &str) {
+    let (t, mut app) = sample();
+    go(&mut app, "d");
+    press(&mut app, "C-t");
+    let tags = tagged(&app);
+    let before = listed(&app);
+    press(&mut app, keys);
+    chmod(&t.path().join("d"), mode);
+    act(&mut app, "F3");
+    chmod(&t.path().join("d"), 0o755);
+    assert_eq!(listed(&app), before, "mode {mode:o} {keys}");
+    assert_eq!(tagged(&app), tags, "mode {mode:o} {keys}");
+    assert!(app.tree().is_logged(find(&app, "d").unwrap()));
+    let m = app.message().unwrap();
+    assert!(m.contains("could not be read"), "{m}");
+}
+
+#[test]
+fn f3_keeps_what_it_knows_of_a_directory_that_cannot_be_listed() {
+    // Written to but not read, not even searched, listed but not examined.
+    for mode in [0o311, 0o000, 0o600] {
+        unlistable_keeps_everything(mode, "");
+        unlistable_keeps_everything(mode, "Enter");
+    }
+}
+
+#[test]
+fn f3_goes_on_below_a_directory_that_cannot_be_listed() {
+    let (t, mut app) = sample();
+    go(&mut app, "d");
+    press(&mut app, "C-t");
+    make(t.path(), &["d/sub/s2"]);
+    fs::remove_dir_all(t.path().join("d/old")).unwrap();
+    chmod(&t.path().join("d"), 0o311);
+    act(&mut app, "F3");
+    chmod(&t.path().join("d"), 0o755);
+    let now = listed(&app);
+    assert!(now.contains(&"d/sub/s2".into()), "{now:?}");
+    assert!(now.contains(&"d/keep".into()), "{now:?}");
+    // What really vanished still goes.
+    assert!(find(&app, "d/old").is_none(), "{now:?}");
+    assert!(tagged(&app).contains(&"d/sub/s1".into()));
+}
+
+#[test]
+fn logging_an_unlistable_parent_above_a_raised_root_keeps_the_tree() {
+    let t = tempfile::tempdir().unwrap();
+    make(t.path(), &["locked/start/sub/f"]);
+    let base = fs::canonicalize(t.path()).unwrap().join("locked");
+    let mut app = app_on(&base.join("start"));
+    press(&mut app, "C-t");
+    chmod(&base, 0o100);
+    // Treespec: delete the last name, the root is raised to the parent.
+    press(
+        &mut app,
+        "\\ Backspace Backspace Backspace Backspace Backspace Backspace",
+    );
+    let parent = app.tree().root();
+    assert_eq!(app.tree().path(parent), base);
+    // Enter logs it.
+    press(&mut app, "Enter");
+    chmod(&base, 0o700);
+    assert!(find(&app, "start/sub").is_some());
+    assert_eq!(tagged(&app), ["start/sub/f"]);
+    assert_eq!(app.message(), Some("Cannot read this directory"));
+}
+
+#[test]
+fn a_log_result_does_not_empty_a_directory_that_cannot_be_listed() {
+    let (t, mut app) = sample();
+    go(&mut app, "d");
+    press(&mut app, "C-t");
+    let tags = tagged(&app);
+    let before = listed(&app);
+    let d = app.cursor().dir;
+    chmod(&t.path().join("d"), 0o000);
+    let fresh = logged(&t.path().join("d"), true);
+    app.install_log(d, fresh);
+    chmod(&t.path().join("d"), 0o755);
+    assert_eq!(listed(&app), before);
+    assert_eq!(tagged(&app), tags);
+}
+
+#[test]
+fn file_window_f3_drops_a_subdirectory_replaced_by_a_file() {
+    let (t, mut app) = sample();
+    go(&mut app, "d");
+    press(&mut app, "Enter");
+    fs::remove_dir_all(t.path().join("d/sub")).unwrap();
+    make(t.path(), &["d/sub"]);
+    act(&mut app, "F3");
+    assert!(find(&app, "d/sub").is_none());
+    assert!(listed(&app).contains(&"d/sub".into()));
+    assert!(find(&app, "d/old").is_some());
+}
+
+#[test]
+fn f3_brings_an_inactive_directory_window_up_to_date() {
+    let (t, mut app) = sample();
+    // The other side stays a Directory Window on the root.
+    press(&mut app, "F8 Tab");
+    let there = app.cursor().dir;
+    assert_eq!(there, app.tree().root());
+    press(&mut app, "Tab");
+    go(&mut app, "d");
+    press(&mut app, "Enter");
+    make(t.path(), &["d/new_dir/", "beside/"]);
+    fs::remove_dir_all(t.path().join("d/old")).unwrap();
+    act(&mut app, "F3");
+    assert!(find(&app, "d/new_dir").is_some());
+    assert!(find(&app, "beside").is_some());
+    assert!(find(&app, "d/old").is_none());
 }

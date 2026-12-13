@@ -5,6 +5,9 @@
 //! edit navigates to the matching directory, edits leading nowhere are
 //! rejected with a beep.
 
+use std::path::{Path, PathBuf};
+
+use super::fileops::is_lossy;
 use super::prompt::{history_key, is, plain_char, Prompt, PromptKind};
 use super::{beep, redraw, App, Effect};
 use crate::keys::{Key, KeyCode, Window};
@@ -17,29 +20,73 @@ impl App {
         self.tree.path(d).to_string_lossy().into_owned()
     }
 
-    /// Path of `d` with a trailing `/`.
-    fn path_slash(&self, d: DirId) -> String {
+    /// Path of `d` with a trailing `/`, for the input line.
+    fn path_slash(&mut self, d: DirId) -> String {
         let mut s = self.path_text(d);
         if !s.ends_with('/') {
             s.push('/');
         }
+        self.remember_line(&s, d);
         s
     }
 
+    /// A line that does not spell its directory exactly (a name that is not
+    /// UTF-8) is remembered with it.
+    fn remember_line(&mut self, text: &str, d: DirId) {
+        let path = self.tree.path(d);
+        if is_lossy(text.trim_end_matches('/'), &path) {
+            self.raw_dests.insert(text.to_string(), path);
+        }
+    }
+
+    /// The remembered directory a line starts with, and what follows it.
+    fn remembered<'a>(&self, text: &'a str) -> Option<(PathBuf, &'a str)> {
+        self.raw_dests
+            .iter()
+            .filter(|(k, _)| text == k.as_str() || (k.ends_with('/') && text.starts_with(*k)))
+            .max_by_key(|(k, _)| k.len())
+            .map(|(k, p)| (p.clone(), &text[k.len()..]))
+    }
+
+    /// The directory at exactly `path`, logging (and raising the root) as
+    /// need be.
+    fn exact_dir(&mut self, path: &Path) -> Option<DirId> {
+        while !path.starts_with(self.tree.path(self.tree.root())) {
+            if self.is_busy() || !self.tree.raise_root() {
+                return None;
+            }
+        }
+        let root = self.tree.path(self.tree.root());
+        let mut cur = self.tree.root();
+        for name in path.strip_prefix(&root).ok()?.iter() {
+            if !self.tree.is_logged(cur) {
+                self.expand(cur);
+            }
+            cur = (self.tree.children(cur).iter().copied())
+                .find(|&c| self.tree.dir_name(c) == name)?;
+        }
+        Some(cur)
+    }
+
     /// Child of `d` matching `part`: exact name, else the first name starting
-    /// with `part`, else the first starting with it case-insensitively.
+    /// with `part`, else the first starting with it case-insensitively. A
+    /// `part` with a replacement character must fit one name only: it may
+    /// stand for different bytes.
     fn child_matching(&self, d: DirId, part: &str) -> Option<DirId> {
         let kids = self.tree.children(d);
         let name = |c: &DirId| self.tree.dir_name(*c).to_string_lossy().into_owned();
         let lower = part.to_lowercase();
-        kids.iter()
-            .find(|c| name(c) == part)
-            .or_else(|| kids.iter().find(|c| name(c).starts_with(part)))
-            .or_else(|| {
-                kids.iter()
-                    .find(|c| name(c).to_lowercase().starts_with(&lower))
-            })
-            .copied()
+        let tiers: [&dyn Fn(&str) -> bool; 3] = [&|n| n == part, &|n| n.starts_with(part), &|n| {
+            n.to_lowercase().starts_with(&lower)
+        }];
+        for fits in tiers {
+            let mut hits = kids.iter().filter(|c| fits(&name(c)));
+            if let Some(&first) = hits.next() {
+                let ambiguous = part.contains('\u{fffd}') && hits.next().is_some();
+                return (!ambiguous).then_some(first);
+            }
+        }
+        None
     }
 
     /// The directory a Treespec line leads to, if any.
@@ -47,6 +94,10 @@ impl App {
     /// A line leading above the root raises the root (the tree begins at
     /// the start directory, not at `/`).
     fn treespec_resolve(&mut self, text: &str) -> Option<DirId> {
+        if let Some((path, rest)) = self.remembered(text) {
+            let dir = self.exact_dir(&path)?;
+            return self.treespec_descend(dir, rest);
+        }
         let (root, rest) = loop {
             let root = self.tree.root();
             let root_text = self.path_text(root);
@@ -62,7 +113,11 @@ impl App {
                 return None;
             }
         };
-        let mut cur = root;
+        self.treespec_descend(root, rest)
+    }
+
+    /// Follows the names of `rest` down from `cur`.
+    fn treespec_descend(&mut self, mut cur: DirId, rest: &str) -> Option<DirId> {
         for part in rest.split('/').filter(|p| !p.is_empty()) {
             if !self.tree.is_logged(cur) {
                 self.expand(cur);
@@ -147,8 +202,11 @@ impl App {
 
     /// Puts the directory picked in the Browse Window into the Treespec
     /// line and goes there.
-    pub(super) fn treespec_take(&mut self, path: &str) {
-        let line = format!("{}/", path.trim_end_matches('/'));
+    pub(super) fn treespec_take(&mut self, path: &Path) {
+        let line = format!("{}/", path.to_string_lossy().trim_end_matches('/'));
+        if is_lossy(line.trim_end_matches('/'), path) {
+            self.raw_dests.insert(line.clone(), path.to_owned());
+        }
         match self.treespec_resolve(&line) {
             Some(d) => {
                 self.set_line(&line);
@@ -240,6 +298,7 @@ impl App {
                 return beep();
             };
             let t = self.path_text(d);
+            self.remember_line(&t, d);
             self.set_line(&t);
             self.set_completed(true);
             self.set_dir(d);

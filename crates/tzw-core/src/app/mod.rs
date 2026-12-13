@@ -710,7 +710,8 @@ impl App {
         if self.is_busy() {
             return;
         }
-        // Unreadable directories are recorded in the tree and stay unlogged.
+        // What cannot be read is recorded in the tree and stays as it was.
+        let before = self.tree.errors().len();
         let _ = log_dir(
             &mut self.tree,
             d,
@@ -719,7 +720,9 @@ impl App {
             &CancelToken::default(),
             &mut |_| {},
         );
-        if !self.tree.is_logged(d) {
+        let path = self.tree.path(d);
+        let failed = self.tree.errors()[before..].iter().any(|(p, _)| *p == path);
+        if failed || !self.tree.is_logged(d) {
             self.set_message("Cannot read this directory");
         }
         self.refresh();

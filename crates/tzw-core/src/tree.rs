@@ -2,7 +2,7 @@
 
 //! The logged directory tree: an arena of directories with their files.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::ffi::{OsStr, OsString};
 use std::fs;
 use std::io;
@@ -67,6 +67,77 @@ struct Dir {
     /// `st_mode` of the directory when it was last read or listed; 0 if
     /// not known.
     mode: u32,
+    /// What the last listing could not tell, for [`Tree::graft`].
+    missed: Missed,
+}
+
+/// The entries of a directory a listing could not report on. What the tree
+/// already knows of them stays.
+#[derive(Debug, Clone, Default)]
+enum Missed {
+    #[default]
+    Nothing,
+    /// Entries that were listed but could not be examined.
+    Names(HashSet<OsString>),
+    /// The directory could not be listed, or not to the end.
+    Everything,
+}
+
+impl Missed {
+    fn covers(&self, name: &OsStr) -> bool {
+        match self {
+            Missed::Nothing => false,
+            Missed::Names(n) => n.contains(name),
+            Missed::Everything => true,
+        }
+    }
+
+    fn add(&mut self, name: OsString) {
+        match self {
+            Missed::Nothing => *self = Missed::Names(HashSet::from([name])),
+            Missed::Names(n) => {
+                n.insert(name);
+            }
+            Missed::Everything => {}
+        }
+    }
+}
+
+/// What [`read_listing`] found.
+struct Listing {
+    /// Sorted, untagged.
+    files: Vec<FileEntry>,
+    /// Names and modes of the subdirectories, sorted.
+    subdirs: Vec<(OsString, u32)>,
+    missed: Missed,
+    /// The new logged state; `None` if it stays as it was.
+    logged: Option<bool>,
+}
+
+/// True if the error says that there is no such entry (any more), as opposed
+/// to one that cannot be looked at.
+fn is_gone(e: &io::Error) -> bool {
+    matches!(
+        e.kind(),
+        io::ErrorKind::NotFound | io::ErrorKind::NotADirectory
+    )
+}
+
+/// Adds the files of `old` the listing could not report on and that are not
+/// known to be gone.
+fn keep_missed_files(dir: &Path, old: Vec<FileEntry>, new: &mut Listing) {
+    let listed: HashSet<&OsStr> = (new.files.iter().map(|f| f.name.as_os_str()))
+        .chain(new.subdirs.iter().map(|(n, _)| n.as_os_str()))
+        .collect();
+    let kept: Vec<FileEntry> = old
+        .into_iter()
+        .filter(|f| new.missed.covers(&f.name) && !listed.contains(f.name.as_os_str()))
+        .filter(|f| !fs::symlink_metadata(dir.join(&f.name)).is_err_and(|e| is_gone(&e)))
+        .collect();
+    if !kept.is_empty() {
+        new.files.extend(kept);
+        new.files.sort_by(|a, b| a.name.cmp(&b.name));
+    }
 }
 
 /// Arena-based directory tree. Directory ids are never reused: a directory
@@ -107,6 +178,7 @@ impl Tree {
                 files: Vec::new(),
                 logged: false,
                 mode: 0,
+                missed: Missed::Nothing,
             }],
             errors: Vec::new(),
             structure_generation: 0,
@@ -227,6 +299,7 @@ impl Tree {
             files: Vec::new(),
             logged: false,
             mode: 0,
+            missed: Missed::Nothing,
         });
         self.top = top;
         self.root_path = parent;
@@ -308,31 +381,94 @@ impl Tree {
         }
     }
 
-    /// Reads the files of the logged directory `d` again, keeping the tags
-    /// of those still there. The subdirectories are neither added nor
-    /// removed. A directory that cannot be read lists nothing and counts as
-    /// unlogged; one that is gone (or became a link) likewise, without an
-    /// error.
-    pub(crate) fn reread_files(&mut self, d: DirId) {
-        let (mut files, logged) = if self.is_real_dir(d) {
-            let (files, _) = read_listing(self, d, &LogOptions::default(), &mut |_| {}, &mut 0);
-            (files, self.is_logged(d))
-        } else {
-            (Vec::new(), false)
+    /// Adds the directories of `old` (children of `path`) the listing could
+    /// not report on and that are not known to be gone.
+    fn keep_missed_children(
+        &self,
+        path: &Path,
+        old: &[DirId],
+        missed: &Missed,
+        children: &mut Vec<DirId>,
+    ) {
+        let before = children.len();
+        for &c in old {
+            let name = self.dir_name(c);
+            if !missed.covers(name) || children.iter().any(|&n| self.dir_name(n) == name) {
+                continue;
+            }
+            match fs::symlink_metadata(path.join(name)) {
+                Ok(m) if !m.is_dir() => {}
+                Err(e) if is_gone(&e) => {}
+                _ => children.push(c),
+            }
+        }
+        if children.len() > before {
+            children.sort_by(|a, b| self.dir_name(*a).cmp(self.dir_name(*b)));
+        }
+    }
+
+    /// Like [`Tree::is_real_dir`], but an error if that cannot be found out.
+    fn real_dir_state(&self, d: DirId) -> io::Result<bool> {
+        let meta = match self.parent(d) {
+            None => fs::metadata(&self.root_path),
+            Some(p) => {
+                if !self.real_dir_state(p)? {
+                    return Ok(false);
+                }
+                fs::symlink_metadata(self.path(d))
+            }
         };
-        let dir = &mut self.dirs[d.0 as usize];
-        let tags: HashMap<&OsStr, u8> = dir
-            .files
+        match meta {
+            Ok(m) => Ok(m.is_dir()),
+            Err(e) if is_gone(&e) => Ok(false),
+            Err(e) => Err(e),
+        }
+    }
+
+    /// Reads the files of the logged directory `d` again, keeping the tags
+    /// of those still there. Subdirectories are neither added nor removed,
+    /// except one that is a file now. What cannot be read stays as it was;
+    /// a directory that is gone (or became a link) lists nothing and counts
+    /// as unlogged.
+    pub(crate) fn reread_files(&mut self, d: DirId) {
+        self.structure_generation += 1;
+        let path = self.path(d);
+        match self.real_dir_state(d) {
+            Ok(true) => {}
+            Ok(false) => {
+                let dir = &mut self.dirs[d.0 as usize];
+                dir.files = Vec::new();
+                dir.logged = false;
+                return;
+            }
+            Err(e) => {
+                self.errors.push((path, e));
+                return;
+            }
+        }
+        let mut new = read_listing(self, d, &LogOptions::default(), &mut |_| {}, &mut 0);
+        let old = std::mem::take(&mut self.dirs[d.0 as usize].files);
+        let tags: HashMap<OsString, u8> = old
             .iter()
             .filter(|f| f.tags != 0)
-            .map(|f| (f.name.as_os_str(), f.tags))
+            .map(|f| (f.name.clone(), f.tags))
             .collect();
-        for f in &mut files {
-            f.tags = tags.get(f.name.as_os_str()).copied().unwrap_or(0);
+        keep_missed_files(&path, old, &mut new);
+        for f in &mut new.files {
+            f.tags = tags.get(&f.name).copied().unwrap_or(0);
         }
-        dir.files = files;
-        dir.logged = logged;
-        self.structure_generation += 1;
+        // A subdirectory that is a file now must not stay in the tree.
+        if new.logged != Some(false) {
+            let children = self.dirs[d.0 as usize].children.clone();
+            let (replaced, kept): (Vec<DirId>, Vec<DirId>) = children.into_iter().partition(|&c| {
+                new.files
+                    .binary_search_by(|f| f.name.as_os_str().cmp(self.dir_name(c)))
+                    .is_ok()
+            });
+            self.clear_detached(&replaced, &kept);
+            self.dirs[d.0 as usize].children = kept;
+        }
+        self.dirs[d.0 as usize].files = new.files;
     }
 
     /// Full filesystem path of a directory.
@@ -500,9 +636,25 @@ impl Tree {
         self.structure_generation += 1;
         let mut stack = vec![(at, sub.root())];
         while let Some((dst, src)) = stack.pop() {
+            let path = self.path(dst);
+            let subdirs = (sub.dirs[src.0 as usize].children.iter())
+                .map(|c| (sub.dirs[c.0 as usize].name.clone(), 0))
+                .collect();
             let s = &mut sub.dirs[src.0 as usize];
-            self.dirs[dst.0 as usize].files = std::mem::take(&mut s.files);
-            self.dirs[dst.0 as usize].logged = s.logged;
+            let mut new = Listing {
+                files: std::mem::take(&mut s.files),
+                subdirs,
+                missed: std::mem::take(&mut s.missed),
+                logged: None,
+            };
+            let old_files = std::mem::take(&mut self.dirs[dst.0 as usize].files);
+            keep_missed_files(&path, old_files, &mut new);
+            self.dirs[dst.0 as usize].files = new.files;
+            let s = &mut sub.dirs[src.0 as usize];
+            // A directory the log could not list stays as logged as it was.
+            let unlisted = matches!(new.missed, Missed::Everything);
+            self.dirs[dst.0 as usize].logged =
+                s.logged || (unlisted && self.dirs[dst.0 as usize].logged);
             if s.mode != 0 {
                 self.dirs[dst.0 as usize].mode = s.mode;
             }
@@ -519,6 +671,7 @@ impl Tree {
                 children.push(id);
                 stack.push((id, sc));
             }
+            self.keep_missed_children(&path, &old, &new.missed, &mut children);
             self.clear_detached(&old, &children);
             self.dirs[dst.0 as usize].children = children;
         }
@@ -576,7 +729,7 @@ impl Tree {
         if old.is_empty() {
             return;
         }
-        let kept: std::collections::HashSet<DirId> = kept.iter().copied().collect();
+        let kept: HashSet<DirId> = kept.iter().copied().collect();
         let mut stack: Vec<DirId> = old.iter().copied().filter(|d| !kept.contains(d)).collect();
         while let Some(d) = stack.pop() {
             let dir = &mut self.dirs[d.0 as usize];
@@ -595,6 +748,7 @@ impl Tree {
             files: Vec::new(),
             logged: false,
             mode: 0,
+            missed: Missed::Nothing,
         });
         id
     }
@@ -665,13 +819,16 @@ fn log_rec(
     if cancel.is_cancelled() {
         return;
     }
-    let (files, subdirs) = read_listing(tree, dir, opts, progress, count);
-    tree.dirs[dir.0 as usize].files = files;
+    let path = tree.path(dir);
+    let mut new = read_listing(tree, dir, opts, progress, count);
+    let old_files = std::mem::take(&mut tree.dirs[dir.0 as usize].files);
+    keep_missed_files(&path, old_files, &mut new);
+    tree.dirs[dir.0 as usize].files = new.files;
 
     // Reuse ids of already known children so relogging keeps their subtrees.
     let old = std::mem::take(&mut tree.dirs[dir.0 as usize].children);
-    let mut children = Vec::with_capacity(subdirs.len());
-    for (name, mode) in subdirs {
+    let mut children = Vec::with_capacity(new.subdirs.len());
+    for (name, mode) in new.subdirs {
         let id = old
             .iter()
             .copied()
@@ -680,6 +837,7 @@ fn log_rec(
         tree.dirs[id.0 as usize].mode = mode;
         children.push(id);
     }
+    tree.keep_missed_children(&path, &old, &new.missed, &mut children);
     tree.clear_detached(&old, &children);
     tree.dirs[dir.0 as usize].children = children.clone();
 
@@ -693,31 +851,39 @@ fn log_rec(
     }
 }
 
-/// Reads the directory `dir` from disk: its files (sorted, untagged) and
-/// the names of its subdirectories (sorted). Marks it logged if it could be
-/// listed; what cannot be read is recorded in [`Tree::errors`].
+/// Reads the directory `dir` from disk and records its new logged state and
+/// mode. What cannot be read is recorded in [`Tree::errors`].
 fn read_listing(
     tree: &mut Tree,
     dir: DirId,
     opts: &LogOptions,
     progress: &mut dyn FnMut(u64),
     count: &mut u64,
-) -> (Vec<FileEntry>, Vec<(OsString, u32)>) {
+) -> Listing {
     let path = tree.path(dir);
     let mut files = Vec::new();
     let mut subdirs: Vec<(OsString, u32)> = Vec::new();
-    let listing = fs::read_dir(&path);
-    tree.dirs[dir.0 as usize].logged = listing.is_ok();
+    let mut missed = Missed::Nothing;
+    let mut logged = Some(true);
     if let Ok(m) = fs::metadata(&path) {
         tree.dirs[dir.0 as usize].mode = m.mode();
     }
-    match listing {
-        Err(e) => tree.errors.push((path.clone(), e)),
+    match fs::read_dir(&path) {
+        Err(e) => {
+            if is_gone(&e) {
+                logged = Some(false);
+            } else {
+                logged = None;
+                missed = Missed::Everything;
+            }
+            tree.errors.push((path.clone(), e));
+        }
         Ok(rd) => {
             for entry in rd {
                 let entry = match entry {
                     Ok(e) => e,
                     Err(e) => {
+                        missed = Missed::Everything;
                         tree.errors.push((path.clone(), e));
                         continue;
                     }
@@ -726,6 +892,9 @@ fn read_listing(
                 let meta = match fs::symlink_metadata(&epath) {
                     Ok(m) => m,
                     Err(e) => {
+                        if !is_gone(&e) {
+                            missed.add(entry.file_name());
+                        }
                         tree.errors.push((epath, e));
                         continue;
                     }
@@ -756,7 +925,17 @@ fn read_listing(
     }
     files.sort_by(|a, b| a.name.cmp(&b.name));
     subdirs.sort();
-    (files, subdirs)
+    let d = &mut tree.dirs[dir.0 as usize];
+    if let Some(l) = logged {
+        d.logged = l;
+    }
+    d.missed = missed.clone();
+    Listing {
+        files,
+        subdirs,
+        missed,
+        logged,
+    }
 }
 
 /// [`log_dir`] that keeps the tags of files that are still there.

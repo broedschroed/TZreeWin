@@ -1175,3 +1175,26 @@ fn the_browse_window_has_its_own_colors_and_the_prompts_name_f2() {
         g.text_of_row(24)
     );
 }
+
+#[test]
+fn the_long_name_format_keeps_the_directory_column_across_directories() {
+    let t = tempfile::tempdir().unwrap();
+    for d in ["one", "two"] {
+        fs::create_dir(t.path().join(d)).unwrap();
+        write(&t.path().join(d).join("same_name"), 1234);
+    }
+    let mut app = logged_app(t.path());
+    press(
+        &mut app,
+        &[key(KeyCode::Char('b')), alt_key('f'), alt_key('f')],
+    );
+    let g = draw(&mut app, 100, 30);
+    let lines: Vec<String> = rows_text(&g)
+        .into_iter()
+        .filter(|l| l.starts_with('│') && l.contains("same_name"))
+        .collect();
+    for (line, dir) in lines.iter().zip(["one", "two"]) {
+        assert!(line.contains(dir), "{lines:?}");
+        assert!(!line.contains("1,234"), "{lines:?}");
+    }
+}

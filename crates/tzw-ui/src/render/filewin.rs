@@ -191,9 +191,11 @@ impl Renderer<'_> {
         // name [' ' dir] | [' ' attributes] | [' ' size] | [' ' date] | ' '
         let cols = self.columns(w);
         let text_w = w.saturating_sub(2 + cols.tail()).max(3);
-        // The long name format has the name only.
-        let (name_w, dir_w) = if show_dir && cols.size_w > 0 {
-            let n = (text_w * 3 / 5).max(1);
+        // Lists across directories say where a file is in every format; the
+        // long name format leaves the name more of the line.
+        let (name_w, dir_w) = if show_dir {
+            let long = self.pane.display == DisplayMode::LongName;
+            let n = if long { text_w * 3 / 4 } else { text_w * 3 / 5 }.max(1);
             (n, text_w - n - 1)
         } else {
             (text_w, 0)

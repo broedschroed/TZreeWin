@@ -20,7 +20,7 @@ impl App {
                     self.set_message("The directory is not logged (+ logs it)");
                     return beep();
                 }
-                plan.branch = Some(Branch {
+                plan.branches.push(Branch {
                     dir,
                     next_level_only,
                 });
@@ -30,7 +30,15 @@ impl App {
         if let Some((window, dir)) = self.inactive_scope() {
             let kind = match window {
                 Window::File(k) => k,
-                _ => WindowKind::Normal,
+                _ => {
+                    // It shows the tree: subdirectories come and go there.
+                    plan.levels = plan.files.clone();
+                    plan.branches.push(Branch {
+                        dir,
+                        next_level_only,
+                    });
+                    WindowKind::Normal
+                }
             };
             for d in self.listed_dirs(kind, dir) {
                 if !plan.files.contains(&d) {

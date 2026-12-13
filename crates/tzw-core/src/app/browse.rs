@@ -204,10 +204,7 @@ impl App {
     /// Reads one level of `d`, unless it is logged already (reading it again
     /// would drop its tags).
     fn browse_log(&mut self, d: DirId) -> bool {
-        // What cannot be listed stays as it is: logging it would take the
-        // directories already known below it (a raised root's old root) out
-        // of the tree, with their tags.
-        if self.tree.is_logged(d) || fs::read_dir(self.tree.path(d)).is_err() {
+        if self.tree.is_logged(d) {
             return false;
         }
         let _ = log_dir(
@@ -317,7 +314,7 @@ impl App {
             self.pane.prompt.as_ref().map(|p| p.kind),
             Some(PromptKind::Treespec { .. })
         ) {
-            self.treespec_take(&text);
+            self.treespec_take(&path);
             return redraw();
         }
         if is_lossy(&text, &path) {
