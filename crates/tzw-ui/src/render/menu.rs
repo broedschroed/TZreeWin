@@ -121,7 +121,7 @@ const FILE_CTRL: [&[Item]; 2] = [
         ("I", "nvert all"),
         ("Enter", " tags-only"),
         ("F5", " pack"),
-        ("\\", " last treespec"),
+        ("\\", " last spec"),
     ],
 ];
 
