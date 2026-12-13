@@ -235,6 +235,8 @@ pub struct Session {
     pending_logs: Vec<DirId>,
     /// Lists, mounts and unmounts volumes and shares.
     volumes: Box<dyn VolumeService>,
+    /// A beep a poll asks for (see [`Session::take_beep`]).
+    beep: bool,
 }
 
 impl Session {
@@ -255,6 +257,7 @@ impl Session {
             watched: Vec::new(),
             pending_logs: Vec::new(),
             volumes: Box::new(NoVolumes::default()),
+            beep: false,
         }
     }
 
@@ -284,8 +287,10 @@ impl Session {
                     let fx = self.app.mount_finished(result);
                     self.volumes.list();
                     for e in fx {
-                        if let Effect::LogDrive(d) = e {
-                            self.log_level(d);
+                        match e {
+                            Effect::LogDrive(d) => self.log_level(d),
+                            Effect::Beep => self.beep = true,
+                            _ => {}
                         }
                     }
                 }
@@ -299,6 +304,18 @@ impl Session {
         }
         self.start_queued_logs();
         any
+    }
+
+    /// True once after a [`Session::poll`] that wants a beep (a mount
+    /// failed).
+    pub fn take_beep(&mut self) -> bool {
+        std::mem::take(&mut self.beep)
+    }
+
+    /// For the start only, once the volume service has reported the
+    /// shares: they are no change to what was just read.
+    pub fn accept_mounts(&mut self) {
+        self.app.accept_mounts();
     }
 
     /// Logs one level of `d` in the background, now or after the running
@@ -892,6 +909,21 @@ impl Session {
                 let msg = format!("Cancelling the mount of {what} ...");
                 self.volumes.cancel_mount();
                 self.app.set_message(msg);
+                return vec![Effect::Redraw];
+            }
+            // A read on a dead server may never come back to look at the
+            // token: a log of a share is dropped, its thread left to end by
+            // itself.
+            let abandoned = (self.job.as_ref())
+                .filter(|j| self.app.tree().mounts().is_remote(&j.path))
+                .map(|j| {
+                    j.cancel.cancel();
+                    format!("Abandoned the log of {}", j.shown)
+                });
+            if let Some(msg) = abandoned {
+                self.job = None;
+                self.app.set_message(msg);
+                self.start_pending_log();
                 return vec![Effect::Redraw];
             }
             if let Some(job) = &self.job {

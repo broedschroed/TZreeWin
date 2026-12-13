@@ -199,6 +199,15 @@ the original are used or included.
   it is dropped and writing operations given before refuse). When the
   identity cannot be known, the share is dropped and read again rather
   than trusted.
+- In an address an `@` normally belongs to the path when it comes after the
+  first `/` (`smb://server/share/@eaDir`). If a password was typed, the user
+  info ends at the last `@`; write an `@` in the path as `%40` then.
+- Alt-R offers to unmount only if no other drive lies on that share or
+  stick. Noticing that something is busy is partial: the system refuses for
+  open files on a share, not for a shell or program whose current directory
+  is there.
+- Esc during the log of a share drops the log at once; a read hung on a dead
+  server is left to end by itself.
 - Passwords typed into an address are handed to the first password
   question of that mount and dropped; history, settings, messages, headers
   and the debug output of effects never contain them. Unmounting passes no

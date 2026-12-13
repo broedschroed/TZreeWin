@@ -8,6 +8,7 @@ use std::cell::RefCell;
 use std::fs;
 use std::path::PathBuf;
 use std::rc::Rc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -18,7 +19,7 @@ use tzw_core::tree::{log_dir, CancelToken, LogOptions, Tree};
 use tzw_core::volumes::{
     MountRequest, UnmountError, Volume, VolumeEvent, VolumeKind, VolumeService,
 };
-use tzw_ui::session::Session;
+use tzw_ui::session::{Logger, Session};
 
 #[derive(Default)]
 struct Calls {
@@ -271,4 +272,49 @@ fn a_change_the_service_reports_drops_a_vanished_share() {
     w.s.poll();
     assert_eq!(w.s.app().tree().drives().len(), 1);
     assert!(w.calls.borrow().lists > lists, "listed again");
+}
+
+#[test]
+fn esc_abandons_a_read_hung_on_a_dead_share() {
+    let mut w = world();
+    w.s.poll();
+    w.s.handle_key(Key::char('l'));
+    type_line(&mut w.s, "smb://srv/data");
+    enter(&mut w.s);
+    wait_idle(&mut w.s);
+    w.s.handle_key(Key::plain(KeyCode::Down));
+    let d = w.s.app().pane().dir;
+    // A read that never looks at the cancel token, like one in the kernel.
+    let release = Arc::new(AtomicBool::new(false));
+    let r2 = release.clone();
+    let hung: Logger = Box::new(move |path, _, _| {
+        while !r2.load(Ordering::SeqCst) {
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        Tree::new(path.to_path_buf())
+    });
+    assert!(w.s.start_drive_log_with(d, hung));
+    w.s.handle_key(Key::plain(KeyCode::Esc));
+    // Without waiting for the hung read; what was queued behind it runs.
+    wait_idle(&mut w.s);
+    w.s.handle_key(Key::char('+'));
+    wait_idle(&mut w.s);
+    assert!(w.s.app().tree().is_logged(d));
+    release.store(true, Ordering::SeqCst);
+}
+
+#[test]
+fn a_failed_mount_beeps() {
+    let mut w = world();
+    w.s.handle_key(Key::char('l'));
+    type_line(&mut w.s, "sftp://h/x");
+    enter(&mut w.s);
+    assert!(!w.s.take_beep());
+    w.calls
+        .borrow_mut()
+        .events
+        .push(VolumeEvent::Mounted(Err("no route".into())));
+    w.s.poll();
+    assert!(w.s.take_beep());
+    assert!(!w.s.take_beep(), "once");
 }

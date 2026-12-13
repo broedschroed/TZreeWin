@@ -437,3 +437,106 @@ fn a_password_with_a_slash_is_kept_nowhere_and_a_mistyped_one_hidden() {
     let hist = w.app.histories().log.entries().to_vec();
     assert!(hist.iter().all(|h| !h.contains("pa/ss")), "{hist:?}");
 }
+
+/// No directory anywhere in the tree is called `..`, `.` or `name`.
+fn assert_no_dir_called(app: &App, name: &str) {
+    let t = app.tree();
+    for d in t.attached_dirs() {
+        let n = t.dir_name(d);
+        assert!(n != ".." && n != "." && n != name, "{:?}", t.path(d));
+    }
+}
+
+fn log(w: &mut World, text: &str) {
+    // The share is known, so its address needs no mount.
+    let v = volumes(w);
+    w.app.set_volumes(v);
+    press(&mut w.app, "l");
+    set_line(&mut w.app, text);
+    let fx = press(&mut w.app, "Enter");
+    run_logs(&mut w.app, &fx);
+}
+
+#[test]
+fn dot_dot_on_a_share_makes_no_directory_called_dot_dot() {
+    let mut w = world();
+    log(&mut w, "smb://srv/data");
+    let share = w.share.display().to_string();
+    log(&mut w, &format!("{share}/d/../d"));
+    assert_eq!(here(&w.app), w.share.join("d"));
+    log(&mut w, "smb://srv/data/d/../d");
+    assert_eq!(here(&w.app), w.share.join("d"));
+    // The Treespec route, from one share into another.
+    let other = w.gvfs.join("smb-share:server=srv,share=other");
+    make(&other, &["x/1"]);
+    w.shares.lock().unwrap().push((other.clone(), 2));
+    press(&mut w.app, "\\");
+    set_line(&mut w.app, &format!("{}/x/../x/", other.display()));
+    let fx = press(&mut w.app, "Enter");
+    run_logs(&mut w.app, &fx);
+    assert_no_dir_called(&w.app, "..");
+}
+
+#[test]
+fn a_link_on_a_share_does_not_become_a_second_directory() {
+    let mut w = world();
+    std::os::unix::fs::symlink("d", w.share.join("ln")).unwrap();
+    log(&mut w, "smb://srv/data");
+    log(&mut w, "smb://srv/data/ln");
+    assert_no_dir_called(&w.app, "ln");
+}
+
+#[test]
+fn alt_r_does_not_unmount_what_another_drive_lies_on() {
+    let mut w = world();
+    make(&w.share, &["e/2"]);
+    let share = w.share.display().to_string();
+    log(&mut w, &format!("{share}/d"));
+    log(&mut w, &format!("{share}/e"));
+    assert_eq!(drive_paths(&w.app).len(), 3);
+    let v = volumes(&w);
+    w.app.set_volumes(v);
+    let fx = press(&mut w.app, "A-r");
+    assert!(w.app.prompt().is_none(), "nothing to ask");
+    assert!(!fx.iter().any(|e| matches!(e, Effect::Unmount { .. })));
+    assert_eq!(drive_paths(&w.app).len(), 2);
+    let msg = w.app.message().unwrap().to_string();
+    assert!(msg.contains("stays mounted"), "{msg}");
+}
+
+#[test]
+fn a_disk_entry_puts_its_path_into_the_history_not_its_name() {
+    let mut w = world();
+    open_l(&mut w);
+    press(&mut w.app, "Up Up Up");
+    let fx = press(&mut w.app, "Enter");
+    run_logs(&mut w.app, &fx);
+    let hist = w.app.histories().log.entries().to_vec();
+    assert_eq!(
+        hist.last().unwrap(),
+        &w.base.join("stick").display().to_string()
+    );
+}
+
+#[test]
+fn what_was_typed_comes_back_after_looking_at_the_list() {
+    let mut w = world();
+    open_l(&mut w);
+    set_line(&mut w.app, "smb://ty");
+    press(&mut w.app, "Up Up Down Down");
+    assert_eq!(w.app.log_list().unwrap().selected, None);
+    assert_eq!(w.app.input().unwrap().1.text, "smb://ty");
+}
+
+/// The front end learns who the shares are after the tree was made: that
+/// is no change.
+#[test]
+fn identities_learnt_at_startup_drop_nothing() {
+    let mut w = world();
+    let share = w.share.display().to_string();
+    log(&mut w, &share);
+    w.shares.lock().unwrap()[0].1 = 7;
+    w.app.accept_mounts();
+    w.app.mounts_changed_elsewhere();
+    assert_eq!(drive_paths(&w.app).len(), 2);
+}

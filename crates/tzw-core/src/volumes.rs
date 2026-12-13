@@ -50,12 +50,7 @@ impl Address {
                 "{scheme}:// cannot be mounted (only smb:// and sftp://)"
             )));
         }
-        // The user info may hold anything, `/` and `@` included: it ends at
-        // the last `@`. (An `@` in a path must be written `%40`.)
-        let (userinfo, after) = match rest.rfind('@') {
-            Some(i) => (Some(&rest[..i]), &rest[i + 1..]),
-            None => (None, rest),
-        };
+        let (userinfo, after) = split_userinfo(rest);
         let (hostport, path) = match after.find('/') {
             Some(i) => (&after[..i], &after[i..]),
             None => (after, ""),
@@ -143,6 +138,35 @@ impl fmt::Debug for Address {
         };
         write!(f, "Address({}{pw})", self.shown())
     }
+}
+
+/// `rest` (what follows `://`) split into the user info, if any, and the
+/// server with its path.
+///
+/// Normally the user info ends before the first `/`, and an `@` further on
+/// belongs to the path (`@eaDir`). A password may hold a `/`, though: when
+/// the first part looks as if one was typed (a `:` that is no port) and an
+/// `@` follows, the user info ends at the last `@`. In doubt more is hidden.
+fn split_userinfo(rest: &str) -> (Option<&str>, &str) {
+    let first = &rest[..rest.find('/').unwrap_or(rest.len())];
+    let password_typed = match first.rfind('@') {
+        Some(i) => first[..i].contains(':') || odd_colon(&first[i + 1..]),
+        None => !first.starts_with('[') && first.contains(':') && rest.contains('@'),
+    };
+    let at = if password_typed {
+        rest.rfind('@')
+    } else {
+        first.rfind('@')
+    };
+    match at {
+        Some(i) => (Some(&rest[..i]), &rest[i + 1..]),
+        None => (None, rest),
+    }
+}
+
+/// A `:` in a server name that introduces no port number.
+fn odd_colon(hostport: &str) -> bool {
+    !hostport.starts_with('[') && split_port(hostport).0.contains(':')
 }
 
 /// `host:port` (also `[v6]:port`) split; the port only if it is a number.
@@ -332,6 +356,65 @@ impl VolumeService for NoVolumes {
     }
 }
 
+/// `path` (`/a/./b/../c/`) with `.` and `..` resolved by name (`/a/c`);
+/// `None` if it leads above its start.
+fn normalise(path: &str) -> Option<String> {
+    let mut parts: Vec<&str> = Vec::new();
+    for c in path.split('/') {
+        match c {
+            "" | "." => {}
+            ".." => {
+                parts.pop()?;
+            }
+            c => parts.push(c),
+        }
+    }
+    Some(parts.iter().map(|c| format!("/{c}")).collect())
+}
+
+/// Undoes `%XX` escapes (bytes that do not make UTF-8 are replaced).
+pub fn percent_decode(s: &str) -> String {
+    let b = s.as_bytes();
+    let mut out = Vec::with_capacity(b.len());
+    let hex = |c: u8| (c as char).to_digit(16);
+    let mut i = 0;
+    while i < b.len() {
+        if b[i] == b'%' && i + 2 < b.len() {
+            if let (Some(h), Some(l)) = (hex(b[i + 1]), hex(b[i + 2])) {
+                out.push((h * 16 + l) as u8);
+                i += 3;
+                continue;
+            }
+        }
+        out.push(b[i]);
+        i += 1;
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+/// Escapes what would end or split a user name in an address.
+fn percent_encode(s: &str) -> String {
+    let mut out = String::new();
+    for c in s.chars() {
+        if "@/:;%#? ".contains(c) {
+            out.push_str(&format!("%{:02X}", c as u32));
+        } else {
+            out.push(c);
+        }
+    }
+    out
+}
+
+/// `text` for a message when it is no valid address or path: what comes
+/// before an `@` may hold a password, so only what follows the last `@`
+/// is shown.
+pub fn mask_secret(text: &str) -> String {
+    match text.rfind('@') {
+        Some(i) => format!("\u{2026}@{}", &text[i + 1..]),
+        None => text.to_owned(),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -391,6 +474,20 @@ mod tests {
         assert_eq!(mask_secret("/home/x"), "/home/x");
     }
 
+    /// Folders such as `@eaDir` are common on network drives.
+    #[test]
+    fn an_at_sign_in_a_path_is_no_user_info() {
+        for text in [
+            "smb://srv/data/@eaDir",
+            "smb://bob@srv/data/@eaDir",
+            "sftp://h/mail@x/y",
+            "smb://bob@srv/mail@x",
+        ] {
+            assert_eq!(ok(text).shown(), text);
+            assert_eq!(ok(text).password(), None, "{text}");
+        }
+    }
+
     #[test]
     fn address_paths_are_normalised() {
         assert_eq!(ok("smb://srv/data/d/../e").shown(), "smb://srv/data/e");
@@ -420,64 +517,5 @@ mod tests {
         );
         assert_eq!(address_within("smb://srv/database", "smb://srv/data"), None);
         assert_eq!(address_within("sftp://srv/data", "smb://srv/data"), None);
-    }
-}
-
-/// `path` (`/a/./b/../c/`) with `.` and `..` resolved by name (`/a/c`);
-/// `None` if it leads above its start.
-fn normalise(path: &str) -> Option<String> {
-    let mut parts: Vec<&str> = Vec::new();
-    for c in path.split('/') {
-        match c {
-            "" | "." => {}
-            ".." => {
-                parts.pop()?;
-            }
-            c => parts.push(c),
-        }
-    }
-    Some(parts.iter().map(|c| format!("/{c}")).collect())
-}
-
-/// Undoes `%XX` escapes (bytes that do not make UTF-8 are replaced).
-fn percent_decode(s: &str) -> String {
-    let b = s.as_bytes();
-    let mut out = Vec::with_capacity(b.len());
-    let hex = |c: u8| (c as char).to_digit(16);
-    let mut i = 0;
-    while i < b.len() {
-        if b[i] == b'%' && i + 2 < b.len() {
-            if let (Some(h), Some(l)) = (hex(b[i + 1]), hex(b[i + 2])) {
-                out.push((h * 16 + l) as u8);
-                i += 3;
-                continue;
-            }
-        }
-        out.push(b[i]);
-        i += 1;
-    }
-    String::from_utf8_lossy(&out).into_owned()
-}
-
-/// Escapes what would end or split a user name in an address.
-fn percent_encode(s: &str) -> String {
-    let mut out = String::new();
-    for c in s.chars() {
-        if "@/:;%#? ".contains(c) {
-            out.push_str(&format!("%{:02X}", c as u32));
-        } else {
-            out.push(c);
-        }
-    }
-    out
-}
-
-/// `text` for a message when it is no valid address or path: what comes
-/// before an `@` may hold a password, so only what follows the last `@`
-/// is shown.
-pub fn mask_secret(text: &str) -> String {
-    match text.rfind('@') {
-        Some(i) => format!("\u{2026}@{}", &text[i + 1..]),
-        None => text.to_owned(),
     }
 }

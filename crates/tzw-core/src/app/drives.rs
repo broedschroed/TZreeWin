@@ -182,8 +182,14 @@ impl App {
             new.selected = (old.selected)
                 .and_then(|i| old.entries.get(i))
                 .and_then(|e| new.entries.iter().position(|n| n.action == e.action));
+            new.typed = old.typed;
             self.log_list = Some(new);
         }
+    }
+
+    /// For the start only: see [`Tree::accept_mounts`].
+    pub fn accept_mounts(&mut self) {
+        self.tree.accept_mounts();
     }
 
     /// The volumes and shares as last listed.
@@ -273,18 +279,23 @@ impl App {
         LogList {
             entries,
             selected: None,
+            typed: String::new(),
         }
     }
 
     /// Up / Down in the L list: moves the selection; the line shows what
     /// is selected. Down from the last entry goes back to the line.
     fn log_select(&mut self, up: bool) -> Vec<Effect> {
+        let line = self.line_text();
         let Some(list) = self.log_list.as_mut() else {
             return Vec::new();
         };
         let n = list.entries.len();
         if n == 0 {
             return beep();
+        }
+        if list.selected.is_none() {
+            list.typed = line;
         }
         list.selected = match (list.selected, up) {
             (None, true) => Some(n - 1),
@@ -296,7 +307,7 @@ impl App {
         let text = (list.selected)
             .and_then(|i| list.entries.get(i))
             .map(LogEntry::line_text)
-            .unwrap_or_default();
+            .unwrap_or_else(|| list.typed.clone());
         self.set_line(&text);
         redraw()
     }
@@ -350,7 +361,13 @@ impl App {
                 redraw()
             }
             LogAction::Path(path) => {
-                self.histories.log.push(&e.label);
+                // A share by its address, a disk by where it is (its name
+                // would be read as a directory later).
+                if e.kind == LogEntryKind::Share {
+                    self.histories.log.push(&e.label);
+                } else {
+                    self.histories.log.push(&path.display().to_string());
+                }
                 let real = if self.tree.mounts().is_remote(&path) {
                     path
                 } else {
@@ -541,6 +558,11 @@ impl App {
             }
             return redraw();
         }
+        if self.tree.drive_for(&lexical(real)).is_some() {
+            let shown = self.shown_path(real);
+            self.set_message(format!("{shown} is not a directory"));
+            return beep();
+        }
         self.cancel_stale_draft();
         self.remember_place();
         let top = self.tree.add_drive(real.to_owned());
@@ -552,6 +574,8 @@ impl App {
     /// The directory at the real path `real` on the drive holding it,
     /// logging the levels on the way; `None` if no drive holds it.
     fn find_on_drives(&mut self, real: &Path) -> Option<DirId> {
+        // No directory may ever be called `..`.
+        let real = &lexical(real);
         let (top, rel) = self.tree.drive_for(real)?;
         // On a network drive the levels on the way are not read (they
         // would be in the background, too late for the way down).
@@ -569,6 +593,9 @@ impl App {
                 .find(|&c| self.tree.dir_name(c) == name)
             {
                 Some(c) => c,
+                // Listed, but not as a directory (a link on a share, which
+                // is taken by its name only).
+                None if (self.tree.files(cur).iter()).any(|f| f.name == name) => return None,
                 // Made since its parent was read.
                 None if self.tree.is_logged(cur) || remote => {
                     self.tree.add_unlogged_child(cur, name)
@@ -644,7 +671,8 @@ impl App {
             n => format!(" with {n} tagged files"),
         };
         let shown = self.shown_path(&self.tree.path(top));
-        if let Some((point, name)) = self.unmount_target(top) {
+        let target = self.unmount_target(top);
+        if let Some((point, name)) = target.filter(|(p, _)| !self.other_drive_on(top, p)) {
             let info = format!("Release {shown}{tags} - unmount {name} too? (Y/N)");
             self.release_unmount = Some((top, point, name));
             self.open_info(PromptKind::ReleaseDrive { unmount: true }, "", info);
@@ -679,6 +707,12 @@ impl App {
             let name = m.address_of(&point)?;
             Some((point, name))
         })
+    }
+
+    /// True if a drive other than that of `top` lies on the mount at
+    /// `point`.
+    fn other_drive_on(&self, top: DirId, point: &Path) -> bool {
+        (self.tree.drives().iter()).any(|&t| t != top && self.tree.path(t).starts_with(point))
     }
 
     pub(super) fn release_drive_key(&mut self, k: Key, unmount: bool) -> Vec<Effect> {
@@ -722,6 +756,9 @@ impl App {
     fn release_drive_now(&mut self, top: DirId) -> Vec<Effect> {
         let path = self.tree.path(top);
         let shown = self.shown_path(&path);
+        let kept = (self.unmount_target(top))
+            .filter(|(p, _)| self.other_drive_on(top, p))
+            .map(|(_, name)| name);
         self.cancel_stale_draft();
         if !self.tree.release_drive(top) {
             return beep();
@@ -734,7 +771,10 @@ impl App {
         self.pane.scroll = 0;
         self.clear_list();
         self.refresh();
-        self.set_message(format!("Released {shown}"));
+        self.set_message(match kept {
+            Some(name) => format!("Released {shown}; {name} stays mounted: another drive is on it"),
+            None => format!("Released {shown}"),
+        });
         redraw()
     }
 }
@@ -793,6 +833,8 @@ enum LogAction {
 pub struct LogList {
     pub entries: Vec<LogEntry>,
     pub selected: Option<usize>,
+    /// What was typed before the selection took over the line.
+    typed: String,
 }
 
 /// `path` with `.` and `..` taken out by their names, without asking the

@@ -150,10 +150,12 @@ fn build_window(gapp: &gtk4::Application, app: App, cfg: RunConfig) {
     session
         .borrow_mut()
         .set_volume_service(Box::new(volumes::GioVolumes::new(&window)));
+    session.borrow_mut().accept_mounts();
 
     let keys = gtk4::EventControllerKey::new();
     keys.set_propagation_phase(gtk4::PropagationPhase::Capture);
     let last_beep = Rc::new(Cell::new(None::<Instant>));
+    let timer_beep = last_beep.clone();
     {
         let session = session.clone();
         let view = view.clone();
@@ -229,7 +231,11 @@ fn build_window(gapp: &gtk4::Application, app: App, cfg: RunConfig) {
             let (Some(view), Some(window)) = (view.upgrade(), window.upgrade()) else {
                 return glib::ControlFlow::Break;
             };
-            if session.borrow_mut().poll_guarded() {
+            let changed = session.borrow_mut().poll_guarded();
+            if session.borrow_mut().take_beep() {
+                beep(&view, &timer_beep);
+            }
+            if changed {
                 if session.borrow().quit_requested() {
                     // Quit was confirmed during a file operation that is
                     // now back.
@@ -246,7 +252,7 @@ fn build_window(gapp: &gtk4::Application, app: App, cfg: RunConfig) {
         let view = view.downgrade();
         let session = session.clone();
         let mut root = root;
-        let asking = Rc::new(Cell::new(false));
+        let asking = Rc::new(RefCell::new(SpaceQuery::default()));
         glib::timeout_add_local(Duration::from_secs(1), move || {
             let Some(view) = view.upgrade() else {
                 return glib::ControlFlow::Break;
@@ -263,11 +269,18 @@ fn build_window(gapp: &gtk4::Application, app: App, cfg: RunConfig) {
             if *ctx.borrow() != before {
                 view.queue_draw();
             }
-            if !asking.get() {
-                asking.set(true);
+            let (ask, forget) = asking.borrow_mut().tick(&root);
+            if forget && ctx.borrow().disk_free.is_some() {
+                ctx.borrow_mut().disk_free = None;
+                view.queue_draw();
+            }
+            if ask {
                 let (ctx, asking, view) = (ctx.clone(), asking.clone(), view.downgrade());
+                let asked = root.clone();
                 ask_disk_free(&root, move |free| {
-                    asking.set(false);
+                    if !asking.borrow_mut().answered(&asked) {
+                        return;
+                    }
                     if ctx.borrow().disk_free != free {
                         ctx.borrow_mut().disk_free = free;
                         if let Some(v) = view.upgrade() {
@@ -298,6 +311,40 @@ fn update_title(window: &gtk4::ApplicationWindow, session: &Session) {
     let title = window_title(session.app());
     if window.title().as_deref() != Some(title.as_str()) {
         window.set_title(Some(&title));
+    }
+}
+
+/// Which drive the free space is being asked for. A query on a dead share
+/// may never answer: it must not keep other drives from being asked, and a
+/// late answer must not be shown for another drive.
+#[derive(Debug, Default)]
+struct SpaceQuery {
+    shown: PathBuf,
+    pending: Option<PathBuf>,
+}
+
+impl SpaceQuery {
+    /// For the drive at `root`: whether to ask now, and whether what is
+    /// shown belongs to another drive.
+    fn tick(&mut self, root: &Path) -> (bool, bool) {
+        let forget = self.shown != root;
+        if forget {
+            self.shown = root.to_owned();
+        }
+        let ask = self.pending.as_deref() != Some(root);
+        if ask {
+            self.pending = Some(root.to_owned());
+        }
+        (ask, forget)
+    }
+
+    /// True if the answer for `asked` is the one still waited for.
+    fn answered(&mut self, asked: &Path) -> bool {
+        let wanted = self.pending.as_deref() == Some(asked) && self.shown == asked;
+        if wanted {
+            self.pending = None;
+        }
+        wanted
     }
 }
 
@@ -340,4 +387,21 @@ fn ask_disk_free(root: &Path, done: impl FnOnce(Option<u64>) + 'static) {
             done(free);
         },
     );
+}
+
+#[cfg(test)]
+mod space_tests {
+    use super::*;
+
+    #[test]
+    fn a_query_that_never_answers_blocks_no_other_drive() {
+        let mut q = SpaceQuery::default();
+        let (share, home) = (Path::new("/share"), Path::new("/home"));
+        assert_eq!(q.tick(share), (true, true));
+        assert_eq!(q.tick(share), (false, false), "one at a time");
+        assert_eq!(q.tick(home), (true, true));
+        assert!(!q.answered(share), "late, for another drive");
+        assert!(q.answered(home));
+        assert_eq!(q.tick(home), (true, false), "asked again");
+    }
 }

@@ -23,7 +23,7 @@
 
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::rc::{Rc, Weak};
 
 use gtk4::prelude::*;
@@ -47,8 +47,8 @@ struct Inner {
     next_serial: Cell<u64>,
     /// The volumes that are not mounted, by the id given in the last list.
     unmounted: RefCell<HashMap<String, gio::Volume>>,
-    /// The running mount.
-    cancel: RefCell<Option<gio::Cancellable>>,
+    /// The running mount and its questions.
+    cancel: RefCell<Option<(gio::Cancellable, gtk4::MountOperation)>>,
 }
 
 impl GioVolumes {
@@ -110,7 +110,7 @@ impl Inner {
     /// Tells the mount list which GVfs shares are mounted now.
     fn report_shares(&self) {
         let shares: Vec<(PathBuf, u64)> = (self.monitor.mounts().iter())
-            .filter(|m| !m.root().has_uri_scheme("file"))
+            .filter(|m| !m.is_shadowed() && !m.root().has_uri_scheme("file"))
             .filter_map(|m| Some((m.root().path()?, self.serial_of(m))))
             .collect();
         tzw_core::mounts::set_gvfs_shares(shares);
@@ -138,7 +138,7 @@ impl Inner {
                     VolumeKind::Device
                 },
                 path: Some(path),
-                address: share.then(|| without_password(&root.uri())),
+                address: share.then(|| shown_address(&root.uri())),
                 id: String::new(),
                 can_unmount: m.can_unmount() && (share || removable),
                 removable,
@@ -146,11 +146,15 @@ impl Inner {
         }
         let mut unmounted = self.unmounted.borrow_mut();
         unmounted.clear();
-        for (i, v) in self.monitor.volumes().into_iter().enumerate() {
+        for v in self.monitor.volumes() {
             if v.get_mount().is_some() || !v.can_mount() {
                 continue;
             }
-            let id = format!("v{i}");
+            let id = volume_id(
+                v.identifier("unix-device").as_deref(),
+                v.uuid().as_deref(),
+                &v.name(),
+            );
             out.push(Volume {
                 name: v.name().to_string(),
                 kind: VolumeKind::Device,
@@ -186,13 +190,14 @@ impl VolumeService for GioVolumes {
             return;
         }
         let cancel = gio::Cancellable::new();
-        *inner.cancel.borrow_mut() = Some(cancel.clone());
         let op = inner.operation();
+        refuse_when_cancelled(&op, &cancel);
+        *inner.cancel.borrow_mut() = Some((cancel.clone(), op.clone()));
         let weak = Rc::downgrade(inner);
         match req {
             MountRequest::Address(a) => {
                 prefill(&op, &a);
-                let file = gio::File::for_uri(&a.shown());
+                let file = gio::File::for_uri(&uri_of(&a.shown()));
                 let f2 = file.clone();
                 file.mount_enclosing_volume(
                     gio::MountMountFlags::NONE,
@@ -250,16 +255,24 @@ impl VolumeService for GioVolumes {
     }
 
     fn cancel_mount(&mut self) {
-        if let Some(c) = self.inner.cancel.borrow().as_ref() {
-            c.cancel();
-        }
+        // Cloned first: what follows runs handlers, also those that clear
+        // the field.
+        let running = self.inner.cancel.borrow().clone();
+        let Some((cancel, op)) = running else {
+            return;
+        };
+        cancel.cancel();
+        // Cancelling the call alone leaves GVfs with the question open:
+        // answer it, and close the dialog.
+        op.reply(gio::MountOperationResult::Aborted);
+        op.emit_by_name::<()>("aborted", &[]);
     }
 
     fn unmount(&mut self, path: PathBuf, name: String) {
         let inner = &self.inner;
         let mount = (inner.monitor.mounts().into_iter())
-            .filter(|m| m.root().path().is_some_and(|p| same_or_below(&path, &p)))
-            .max_by_key(|m| m.root().path().map_or(0, |p| p.as_os_str().len()));
+            // Exactly this one: a mount further up is another thing.
+            .find(|m| !m.is_shadowed() && m.root().path().as_deref() == Some(path.as_path()));
         let Some(mount) = mount else {
             inner.push(VolumeEvent::Unmounted {
                 name,
@@ -342,14 +355,76 @@ fn mount_error(e: &glib::Error) -> String {
     }
 }
 
-/// `uri` with a password in it left out.
-fn without_password(uri: &str) -> String {
-    match Address::parse(uri) {
-        Some(Ok(a)) => a.shown(),
-        _ => uri.trim_end_matches('/').to_owned(),
-    }
+/// A mount operation whose mount was cancelled answers every later
+/// question with no, without showing a dialog.
+fn refuse_when_cancelled(op: &gtk4::MountOperation, cancel: &gio::Cancellable) {
+    let c = cancel.clone();
+    op.connect_ask_password(move |op, _, _, _, _| {
+        if c.is_cancelled() {
+            op.reply(gio::MountOperationResult::Aborted);
+            op.stop_signal_emission_by_name("ask-password");
+        }
+    });
+    // Without a typed binding (it passes a string list): by name.
+    let c = cancel.clone();
+    op.connect_local("ask-question", false, move |args| {
+        if let Ok(op) = args[0].get::<gio::MountOperation>() {
+            if c.is_cancelled() {
+                op.reply(gio::MountOperationResult::Aborted);
+                op.stop_signal_emission_by_name("ask-question");
+            }
+        }
+        None
+    });
 }
 
-fn same_or_below(path: &Path, point: &Path) -> bool {
-    path.starts_with(point)
+/// The address of a mounted share as shown and remembered: without password
+/// and readable.
+fn shown_address(uri: &str) -> String {
+    let bare = match Address::parse(uri) {
+        Some(Ok(a)) => a.shown(),
+        _ => uri.trim_end_matches('/').to_owned(),
+    };
+    tzw_core::volumes::percent_decode(&bare)
+}
+
+/// A readable address as GIO takes it: spaces, `#`, `?` and letters beyond
+/// ASCII escaped, escapes already there left alone.
+fn uri_of(address: &str) -> String {
+    glib::Uri::escape_string(address, Some(":/@;%[]!$&'()*+,="), false).to_string()
+}
+
+/// Names a volume that is not mounted by what it is, not by its place in
+/// the list.
+fn volume_id(device: Option<&str>, uuid: Option<&str>, name: &str) -> String {
+    format!(
+        "{}\n{}\n{name}",
+        device.unwrap_or_default(),
+        uuid.unwrap_or_default()
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn addresses_are_readable_and_escaped_for_gio() {
+        assert_eq!(
+            shown_address("smb://bob:pw@srv/b%C3%BCcher%20alt/"),
+            "smb://bob@srv/bücher alt"
+        );
+        assert_eq!(
+            uri_of("smb://bob@srv/bücher alt/#1"),
+            "smb://bob@srv/b%C3%BCcher%20alt/%231"
+        );
+        assert_eq!(uri_of("sftp://[::1]:22/a%20b"), "sftp://[::1]:22/a%20b");
+    }
+
+    #[test]
+    fn a_volume_is_named_by_what_it_is() {
+        let a = volume_id(Some("/dev/sdb1"), None, "Stick");
+        assert_ne!(a, volume_id(Some("/dev/sdc1"), None, "Stick"));
+        assert_eq!(a, volume_id(Some("/dev/sdb1"), None, "Stick"));
+    }
 }

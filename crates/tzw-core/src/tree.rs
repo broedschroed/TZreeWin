@@ -614,6 +614,13 @@ impl Tree {
         ))
     }
 
+    /// Takes the mount list as it is now for what the tree was read under,
+    /// dropping nothing. Only for the start, when the front end has just
+    /// learnt the identities of the shares.
+    pub fn accept_mounts(&mut self) {
+        self.mounts.reload();
+    }
+
     /// What the last [`Tree::reload_mounts`] that found a change did, once.
     pub fn take_mount_note(&mut self) -> Option<MountChange> {
         self.mount_note.take()
