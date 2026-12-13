@@ -409,11 +409,14 @@ impl App {
         let real = match std::fs::canonicalize(&path) {
             Ok(r) if r.is_dir() => r,
             Ok(_) => {
-                self.set_message(format!("{text} is not a directory"));
+                let shown = crate::volumes::mask_secret(text);
+                self.set_message(format!("{shown} is not a directory"));
                 return beep();
             }
             Err(e) => {
-                self.set_message(format!("{text} is not a directory: {e}"));
+                // A mistyped address may hold a password.
+                let shown = crate::volumes::mask_secret(text);
+                self.set_message(format!("{shown} is not a directory: {e}"));
                 return beep();
             }
         };

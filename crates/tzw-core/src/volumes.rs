@@ -50,33 +50,37 @@ impl Address {
                 "{scheme}:// cannot be mounted (only smb:// and sftp://)"
             )));
         }
-        let (authority, path) = match rest.find('/') {
-            Some(i) => (&rest[..i], &rest[i..]),
-            None => (rest, ""),
+        // The user info may hold anything, `/` and `@` included: it ends at
+        // the last `@`. (An `@` in a path must be written `%40`.)
+        let (userinfo, after) = match rest.rfind('@') {
+            Some(i) => (Some(&rest[..i]), &rest[i + 1..]),
+            None => (None, rest),
         };
-        let (userinfo, hostport) = match authority.rfind('@') {
-            Some(i) => (Some(&authority[..i]), &authority[i + 1..]),
-            None => (None, authority),
+        let (hostport, path) = match after.find('/') {
+            Some(i) => (&after[..i], &after[i..]),
+            None => (after, ""),
         };
         let (mut domain, mut user, mut password) = (None, None, None);
         if let Some(info) = userinfo {
             let (name, pw) = match info.split_once(':') {
-                Some((n, p)) => (n, Some(p.to_owned())),
+                Some((n, p)) => (n, Some(percent_decode(p))),
                 None => (info, None),
             };
             password = pw;
             let (d, u) = match name.split_once(';') {
-                Some((d, u)) => (Some(d.to_owned()), u),
-                None => (None, name),
+                Some((d, u)) => (Some(percent_decode(d)), percent_decode(u)),
+                None => (None, percent_decode(name)),
             };
             domain = d.filter(|d| !d.is_empty());
-            user = Some(u.to_owned()).filter(|u| !u.is_empty());
+            user = Some(u).filter(|u| !u.is_empty());
         }
         let (host, port) = split_port(hostport);
         if host.is_empty() {
             return Some(Err(format!("{scheme}:// needs a server name")));
         }
-        let path = path.trim_end_matches('/');
+        let Some(path) = normalise(path) else {
+            return Some(Err(format!("{scheme}:// address leads above its top")));
+        };
         Some(Ok(Address {
             scheme,
             domain,
@@ -94,10 +98,10 @@ impl Address {
         let mut out = format!("{}://", self.scheme);
         if let Some(u) = &self.user {
             if let Some(d) = &self.domain {
-                out.push_str(d);
+                out.push_str(&percent_encode(d));
                 out.push(';');
             }
-            out.push_str(u);
+            out.push_str(&percent_encode(u));
             out.push('@');
         }
         out.push_str(&self.host);
@@ -357,6 +361,45 @@ mod tests {
         assert_eq!(ok("smb://srv").shown(), "smb://srv");
     }
 
+    /// No password survives in any shown form, whatever it holds.
+    #[test]
+    fn passwords_with_separators_never_survive() {
+        for pw in [
+            "pa/ss", "p@ss", "p#ss", "p?ss", "p:ss", "a/b@c", "/", "@@", "x%2Fy", "%40",
+        ] {
+            for scheme in ["smb", "sftp"] {
+                let text = format!("{scheme}://bob:{pw}@srv2/data/sub");
+                let a = ok(&text);
+                let shown = a.shown();
+                assert_eq!(shown, format!("{scheme}://bob@srv2/data/sub"), "{text}");
+                assert_eq!(
+                    format!("{a:?}"),
+                    format!("Address({shown} (with password))")
+                );
+                let decoded = pw.replace("%2F", "/").replace("%40", "@");
+                assert_eq!(a.password(), Some(decoded.as_str()), "{text}");
+            }
+        }
+        // Percent-encoded user info is decoded, and shown encoded again.
+        let a = ok("smb://b%40ob:s%2Fx@srv/d");
+        assert_eq!(a.user(), Some("b@ob"));
+        assert_eq!(a.password(), Some("s/x"));
+        assert_eq!(a.shown(), "smb://b%40ob@srv/d");
+        // A message about a mistyped address hides what may be a password.
+        let m = mask_secret("smb:/bob:pa/ss@srv/x");
+        assert!(!m.contains("pa/ss") && !m.contains("bob:"), "{m}");
+        assert_eq!(mask_secret("/home/x"), "/home/x");
+    }
+
+    #[test]
+    fn address_paths_are_normalised() {
+        assert_eq!(ok("smb://srv/data/d/../e").shown(), "smb://srv/data/e");
+        assert_eq!(ok("smb://srv/data/./e/").shown(), "smb://srv/data/e");
+        assert_eq!(ok("sftp://h/a/b/..").shown(), "sftp://h/a");
+        assert!(Address::parse("smb://srv/data/../..").unwrap().is_err());
+        assert!(Address::parse("sftp://h/..").unwrap().is_err());
+    }
+
     #[test]
     fn what_is_no_address_or_cannot_be_mounted() {
         assert!(Address::parse("/home/x").is_none());
@@ -377,5 +420,64 @@ mod tests {
         );
         assert_eq!(address_within("smb://srv/database", "smb://srv/data"), None);
         assert_eq!(address_within("sftp://srv/data", "smb://srv/data"), None);
+    }
+}
+
+/// `path` (`/a/./b/../c/`) with `.` and `..` resolved by name (`/a/c`);
+/// `None` if it leads above its start.
+fn normalise(path: &str) -> Option<String> {
+    let mut parts: Vec<&str> = Vec::new();
+    for c in path.split('/') {
+        match c {
+            "" | "." => {}
+            ".." => {
+                parts.pop()?;
+            }
+            c => parts.push(c),
+        }
+    }
+    Some(parts.iter().map(|c| format!("/{c}")).collect())
+}
+
+/// Undoes `%XX` escapes (bytes that do not make UTF-8 are replaced).
+fn percent_decode(s: &str) -> String {
+    let b = s.as_bytes();
+    let mut out = Vec::with_capacity(b.len());
+    let hex = |c: u8| (c as char).to_digit(16);
+    let mut i = 0;
+    while i < b.len() {
+        if b[i] == b'%' && i + 2 < b.len() {
+            if let (Some(h), Some(l)) = (hex(b[i + 1]), hex(b[i + 2])) {
+                out.push((h * 16 + l) as u8);
+                i += 3;
+                continue;
+            }
+        }
+        out.push(b[i]);
+        i += 1;
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+/// Escapes what would end or split a user name in an address.
+fn percent_encode(s: &str) -> String {
+    let mut out = String::new();
+    for c in s.chars() {
+        if "@/:;%#? ".contains(c) {
+            out.push_str(&format!("%{:02X}", c as u32));
+        } else {
+            out.push(c);
+        }
+    }
+    out
+}
+
+/// `text` for a message when it is no valid address or path: what comes
+/// before an `@` may hold a password, so only what follows the last `@`
+/// is shown.
+pub fn mask_secret(text: &str) -> String {
+    match text.rfind('@') {
+        Some(i) => format!("\u{2026}@{}", &text[i + 1..]),
+        None => text.to_owned(),
     }
 }

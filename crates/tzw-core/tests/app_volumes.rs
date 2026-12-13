@@ -413,3 +413,27 @@ fn the_address_of_a_share_drive() {
     );
     assert!(m.address_of(Path::new("/")).is_none());
 }
+
+#[test]
+fn a_password_with_a_slash_is_kept_nowhere_and_a_mistyped_one_hidden() {
+    let mut w = world();
+    press(&mut w.app, "l");
+    set_line(&mut w.app, "smb://bob:pa/ss@srv2/data");
+    let fx = press(&mut w.app, "Enter");
+    assert!(fx.iter().any(|e| matches!(e, Effect::Mount(_))));
+    assert!(!format!("{fx:?}").contains("pa/ss"));
+    let msg = w.app.message().unwrap_or_default().to_string();
+    assert!(
+        !msg.contains("pa/ss") && msg.contains("smb://bob@srv2/data"),
+        "{msg}"
+    );
+    w.app.mount_finished(Err("no".into()));
+    // One slash only: no address, a path that does not exist.
+    press(&mut w.app, "l");
+    set_line(&mut w.app, "smb:/bob:pa/ss@srv/x");
+    press(&mut w.app, "Enter");
+    let msg = w.app.message().unwrap_or_default().to_string();
+    assert!(!msg.contains("pa/ss") && !msg.contains("bob:"), "{msg}");
+    let hist = w.app.histories().log.entries().to_vec();
+    assert!(hist.iter().all(|h| !h.contains("pa/ss")), "{hist:?}");
+}
