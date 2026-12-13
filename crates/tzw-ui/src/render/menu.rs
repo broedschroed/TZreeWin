@@ -41,7 +41,6 @@ const DIR_MENU: [&[Item]; 2] = [
         ("^Enter", " tagged"),
         ("\\", " treespec"),
         ("|", " spell"),
-        ("Alt-S", " sort"),
         ("F8", " split"),
     ],
 ];
@@ -65,7 +64,6 @@ const FILE_MENU: [&[Item]; 2] = [
         ("Enter/Esc", " dirs"),
         ("^Enter", " tags-only"),
         ("^T/^U", " all"),
-        ("Alt-S", " sort"),
         ("\\", " treespec"),
         ("|", " spell"),
         ("F8", " split"),
