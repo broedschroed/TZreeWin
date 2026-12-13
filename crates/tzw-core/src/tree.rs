@@ -352,7 +352,7 @@ impl Tree {
         let Some(parent) = self.path(top).parent().map(Path::to_owned) else {
             return false;
         };
-        let Ok(base) = fs::canonicalize(&parent) else {
+        let Some(base) = self.real_of(&parent) else {
             return false;
         };
         self.drives
@@ -368,7 +368,7 @@ impl Tree {
         let i = self.drives.iter().position(|&t| t == top)?;
         let old_path = self.path(top);
         let parent = old_path.parent().map(Path::to_owned)?;
-        if let Ok(real) = fs::canonicalize(&old_path) {
+        if let Some(real) = self.real_of(&old_path) {
             if self.mounts.is_mount(&real) {
                 return None;
             }
@@ -464,7 +464,11 @@ impl Tree {
     pub fn add_drive(&mut self, path: PathBuf) -> DirId {
         self.structure_generation += 1;
         let top = DirId(self.dirs.len() as u32);
-        let mode = fs::metadata(&path).map_or(0, |m| m.mode());
+        let mode = if self.mounts.is_remote(&path) {
+            0
+        } else {
+            fs::metadata(&path).map_or(0, |m| m.mode())
+        };
         self.dirs.push(Dir {
             name: top_name(&path),
             parent: None,
@@ -520,7 +524,7 @@ impl Tree {
     /// with no mount point on the way. The current drive is tried first.
     pub fn drive_for(&self, real: &Path) -> Option<(DirId, PathBuf)> {
         self.drive_order().into_iter().find_map(|t| {
-            let top = fs::canonicalize(self.path(t)).ok()?;
+            let top = self.real_of(&self.path(t))?;
             let rel = real.strip_prefix(&top).ok()?;
             (!self.mounts.boundary_between(&top, real)).then(|| (t, rel.to_owned()))
         })
@@ -565,7 +569,7 @@ impl Tree {
             // Drives at or below the changed point.
             for t in self.drives.clone() {
                 let top = self.path(t);
-                let real = fs::canonicalize(&top).unwrap_or_else(|_| top.clone());
+                let real = self.real_of(&top).unwrap_or_else(|| top.clone());
                 if !(top.starts_with(m) || real.starts_with(m)) {
                     continue;
                 }
@@ -601,11 +605,7 @@ impl Tree {
     /// given, what is there may be another filesystem).
     pub fn reload_mounts_for(&mut self, paths: &[PathBuf]) -> Option<String> {
         let mut all: Vec<PathBuf> = paths.to_vec();
-        all.extend(
-            paths
-                .iter()
-                .map(|p| crate::mounts::real_as_far_as_possible(p)),
-        );
+        all.extend(paths.iter().map(|p| self.mounts.real_as_far_as_possible(p)));
         let change = self.reload_mounts();
         let m = crate::mounts::touches(&change.changed, &all)?;
         Some(format!(
@@ -651,7 +651,7 @@ impl Tree {
     /// The real path of drive `t`'s top relative to `base` if the drive
     /// lies strictly inside `base` with no mount point on the way.
     fn absorbable(&self, base: &Path, t: DirId) -> Option<PathBuf> {
-        let real = fs::canonicalize(self.path(t)).ok()?;
+        let real = self.real_of(&self.path(t))?;
         let rel = real.strip_prefix(base).ok()?;
         if rel.as_os_str().is_empty() || self.mounts.boundary_between(base, &real) {
             return None;
@@ -662,7 +662,7 @@ impl Tree {
     /// Makes every other drive inside the drive of `top` (same mounted
     /// area) a part of it, in place of the directory of its name.
     fn absorb_into(&mut self, top: DirId) {
-        let Ok(base) = fs::canonicalize(self.path(top)) else {
+        let Some(base) = self.real_of(&self.path(top)) else {
             return;
         };
         let others: Vec<(DirId, PathBuf)> = self
@@ -896,11 +896,22 @@ impl Tree {
         {
             return Some(d);
         }
-        let real = fs::canonicalize(path).ok()?;
+        let real = self.real_of(path)?;
         order.iter().find_map(|&t| {
-            let top = fs::canonicalize(self.path(t)).ok()?;
+            let top = self.real_of(&self.path(t))?;
             self.find_lexical(t, &top, &real)
         })
+    }
+
+    /// The real path of `path` (links resolved); on a network filesystem
+    /// `path` as it is, as resolving it there may block for long (see
+    /// [`Mounts::is_remote`]).
+    pub fn real_of(&self, path: &Path) -> Option<PathBuf> {
+        if self.mounts.is_remote(path) {
+            Some(path.to_owned())
+        } else {
+            fs::canonicalize(path).ok()
+        }
     }
 
     /// The drives, the current one first.

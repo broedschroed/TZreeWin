@@ -17,7 +17,9 @@ impl App {
             Window::File(kind) => plan.files = self.listed_dirs(kind, self.pane.dir),
             _ => {
                 let dir = self.pane.dir;
-                if self.tree.is_real_dir(dir) && !self.any_logged(dir) {
+                // Not asked of a network directory: the answer may take long.
+                let remote = self.tree.mounts().is_remote(&self.tree.path(dir));
+                if !self.any_logged(dir) && (remote || self.tree.is_real_dir(dir)) {
                     self.set_message("The directory is not logged (+ logs it)");
                     return beep();
                 }

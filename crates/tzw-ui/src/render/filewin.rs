@@ -279,7 +279,7 @@ fn rel_dir(r: &Renderer<'_>, d: DirId) -> String {
     let own = r.pane.dir;
     let top = tree.top_of(d);
     if (own.0 as usize) < tree.dir_count() && tree.top_of(own) != top {
-        return display_name(tree.path(d).as_os_str());
+        return super::shown_path(tree, &tree.path(d));
     }
     let root = tree.path(top);
     let p = tree.path(d);

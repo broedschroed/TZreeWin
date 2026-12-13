@@ -82,8 +82,9 @@ pub enum PromptKind {
     ConfirmMany { edit: bool },
     /// L: the directory to log as a drive.
     Log,
-    /// Alt-R on a drive with tagged files: Y / N.
-    ReleaseDrive,
+    /// Alt-R on a drive with tagged files: Y / N; on a drive that can be
+    /// unmounted (`unmount`): Y release and unmount, N release only, Esc.
+    ReleaseDrive { unmount: bool },
 }
 
 /// Alt-Copy/Move source path mode (manual 3.1.3).
@@ -129,7 +130,7 @@ impl Prompt {
             PromptKind::Sort { .. } => "Sort: Name  Ext  Date  Size  Path  Order".into(),
             PromptKind::QuitConfirm => "Quit TZreeWin? (Y/N)".into(),
             PromptKind::Log => "Log drive (directory):".into(),
-            PromptKind::ReleaseDrive => self.info.clone(),
+            PromptKind::ReleaseDrive { .. } => self.info.clone(),
             PromptKind::OpDest
             | PromptKind::Rename
             | PromptKind::DeleteConfirm
@@ -372,7 +373,7 @@ impl App {
             PromptKind::Prune { .. } => self.prune_key(k),
             PromptKind::GraftDest | PromptKind::MirrorDest { .. } => self.dir_dest_key(k),
             PromptKind::Log => self.log_key(k),
-            PromptKind::ReleaseDrive => self.release_drive_key(k),
+            PromptKind::ReleaseDrive { unmount } => self.release_drive_key(k, unmount),
         }
     }
 

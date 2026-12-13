@@ -218,6 +218,11 @@ impl App {
         if self.tree.is_logged(d) {
             return false;
         }
+        if self.tree.mounts().is_remote(&self.tree.path(d)) {
+            // Read in the background (see App::expand).
+            self.expand(d);
+            return true;
+        }
         let _ = log_dir(
             &mut self.tree,
             d,

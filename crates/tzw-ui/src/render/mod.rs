@@ -209,7 +209,7 @@ pub fn current_path(app: &App) -> String {
     let tree = app.tree();
     if app.is_busy() {
         // Only the root of the placeholder tree is valid.
-        return display_name(tree.path(tree.root()).as_os_str());
+        return shown_path(tree, &tree.path(tree.root()));
     }
     // Avoids App::cursor in the directory window, which builds the whole
     // directory row list.
@@ -224,7 +224,7 @@ pub fn current_path(app: &App) -> String {
         },
         None => tree.path(app.pane().dir),
     };
-    display_name(path.as_os_str())
+    shown_path(tree, &path)
 }
 
 /// Full path of a pane's current file (file windows) or directory.
@@ -243,7 +243,13 @@ fn pane_path(app: &App, pane: &Pane) -> String {
         None if ok(pane.dir) => tree.path(pane.dir),
         None => tree.path(tree.root()),
     };
-    display_name(path.as_os_str())
+    shown_path(tree, &path)
+}
+
+/// `path` as shown: a path on a network share as its address
+/// (`smb://server/share/dir`), not the GVfs directory.
+pub(crate) fn shown_path(tree: &tzw_core::tree::Tree, path: &std::path::Path) -> String {
+    (tree.mounts().address_of(path)).unwrap_or_else(|| display_name(path.as_os_str()))
 }
 
 fn too_small(g: &mut Grid, pal: &Palette) {
@@ -500,11 +506,12 @@ impl Renderer<'_> {
     }
 
     fn title_line(&mut self) {
-        let root = self.app.tree().path(self.app.tree().root());
+        let tree = self.app.tree();
+        let root = tree.path(tree.root());
         let title = format!(
             "TZreeWin ver {} - {}",
             tzw_core::version(),
-            display_name(root.as_os_str())
+            shown_path(tree, &root)
         );
         let title = keep_end(&title, self.lay.cols);
         let c = (self.lay.cols - str_width(&title)) / 2;

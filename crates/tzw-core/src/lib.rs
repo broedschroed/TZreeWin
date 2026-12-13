@@ -19,6 +19,7 @@ pub mod tags;
 pub mod tree;
 pub mod view;
 pub mod viewer;
+pub mod volumes;
 pub mod width;
 
 /// Returns the crate version.

@@ -64,6 +64,17 @@
 //! Directory operations (make, rename, delete, prune, graft, mirror) are
 //! operation jobs too.
 //!
+//! # Volumes and shares
+//!
+//! The L list, mounting and unmounting go through a
+//! [`VolumeService`] (GIO in the GTK build, [`NoVolumes`] otherwise, a fake
+//! in tests): [`Effect::ListVolumes`], [`Effect::Mount`] and
+//! [`Effect::Unmount`] are handed to it, and [`Session::poll`] gives its
+//! results back to the App. Nothing here waits for a server. Esc in the
+//! Directory Window (nothing else open) cancels a running mount first.
+//! Directories on network drives are read one level at a time in the
+//! background (the App queues them, [`App::take_queued_logs`]).
+//!
 //! # Viewer
 //!
 //! [`Effect::OpenViewer`] opens the App's viewer ([`App::open_viewer`]);
@@ -87,6 +98,7 @@ use tzw_core::keys::{Key, KeyCode, Window};
 use tzw_core::mounts::Mounts;
 use tzw_core::ops::{OpProgress, OpReport};
 use tzw_core::tree::{log_dir, CancelToken, DirId, LogOptions, Tree};
+use tzw_core::volumes::{NoVolumes, VolumeEvent, VolumeService};
 
 use crate::crash::panic_text;
 use crate::grid::{default_palette, Grid};
@@ -116,6 +128,8 @@ enum Msg {
 struct LogJob {
     dir: DirId,
     path: PathBuf,
+    /// The path as shown (a share as its address).
+    shown: String,
     /// Install a cancelled result anyway (initial log).
     keep_partial: bool,
     /// A one-level log of a new drive: installed with
@@ -135,8 +149,7 @@ impl LogJob {
         };
         format!(
             "{what} {} ... {} files (Esc aborts)",
-            self.path.display(),
-            self.files
+            self.shown, self.files
         )
     }
 }
@@ -217,8 +230,11 @@ pub struct Session {
     config: Config,
     /// Files handed to a program: read again when the window gets the focus.
     watched: Vec<PathBuf>,
-    /// New drives whose log waits for the job running when they came.
+    /// New drives (and network directories) whose one-level log waits for
+    /// the job running when they came.
     pending_logs: Vec<DirId>,
+    /// Lists, mounts and unmounts volumes and shares.
+    volumes: Box<dyn VolumeService>,
 }
 
 impl Session {
@@ -238,6 +254,72 @@ impl Session {
             config: Config::default(),
             watched: Vec::new(),
             pending_logs: Vec::new(),
+            volumes: Box::new(NoVolumes::default()),
+        }
+    }
+
+    /// Uses `service` for volumes and shares and asks it for the list
+    /// (Alt-R needs to know what can be unmounted).
+    pub fn set_volume_service(&mut self, mut service: Box<dyn VolumeService>) {
+        service.list();
+        self.volumes = service;
+    }
+
+    /// Hands the service's results to the App; true if any came.
+    fn poll_volumes(&mut self) -> bool {
+        let events = self.volumes.take_events();
+        let any = !events.is_empty();
+        for ev in events {
+            match ev {
+                VolumeEvent::Listed(list) => self.app.set_volumes(list),
+                VolumeEvent::Changed => {
+                    // Not while an operation has the tree: it checks the
+                    // mounts itself before it writes and when it is back.
+                    if self.op.is_none() {
+                        self.app.mounts_changed_elsewhere();
+                    }
+                    self.volumes.list();
+                }
+                VolumeEvent::Mounted(result) => {
+                    let fx = self.app.mount_finished(result);
+                    self.volumes.list();
+                    for e in fx {
+                        if let Effect::LogDrive(d) = e {
+                            self.log_level(d);
+                        }
+                    }
+                }
+                VolumeEvent::Unmounted { name, result } => {
+                    // While an operation runs the mount list is read when
+                    // it is back.
+                    self.app.unmount_finished(&name, result);
+                    self.volumes.list();
+                }
+            }
+        }
+        self.start_queued_logs();
+        any
+    }
+
+    /// Logs one level of `d` in the background, now or after the running
+    /// job.
+    fn log_level(&mut self, d: DirId) {
+        if self.job.is_some() || self.op.is_some() {
+            if !self.pending_logs.contains(&d) {
+                self.pending_logs.push(d);
+            }
+        } else {
+            self.start_drive_log(d);
+        }
+    }
+
+    /// The network directories the App queued: read in the background.
+    fn start_queued_logs(&mut self) {
+        if self.op.is_some() {
+            return;
+        }
+        for d in self.app.take_queued_logs() {
+            self.log_level(d);
         }
     }
 
@@ -519,6 +601,7 @@ impl Session {
         });
         let job = LogJob {
             dir,
+            shown: self.app.shown_path(&path),
             path,
             keep_partial,
             level: false,
@@ -604,7 +687,9 @@ impl Session {
         self.run_fault_hook(None);
         let viewer = self.app.viewer_tick();
         let browse = self.app.browse_tick();
-        self.poll_jobs() || viewer || browse
+        let jobs = self.poll_jobs();
+        let volumes = self.poll_volumes();
+        jobs || viewer || browse || volumes
     }
 
     fn poll_jobs(&mut self) -> bool {
@@ -694,7 +779,7 @@ impl Session {
         while !self.pending_logs.is_empty() {
             let d = self.pending_logs.remove(0);
             let tree = self.app.tree();
-            if tree.drives().contains(&d) && !tree.is_logged(d) {
+            if tree.is_attached(d) && !tree.is_logged(d) {
                 self.start_drive_log(d);
                 return;
             }
@@ -726,7 +811,7 @@ impl Session {
         let cancelled = job.cancel.is_cancelled();
         if cancelled && !job.keep_partial {
             self.app
-                .set_message(format!("Log of {} aborted", job.path.display()));
+                .set_message(format!("Log of {} aborted", job.shown));
             if let Some(n) = note {
                 self.app.set_message(format!(
                     "{n}; relog aborted - the tree may not match the disk"
@@ -758,7 +843,7 @@ impl Session {
         let stale =
             (self.app.take_notice() == Some(Notice::OpCancelledByRelog)).then_some(STALE_MSG);
         let msg = if let Some(e) = root_error {
-            format!("Cannot read {}: {e}", job.path.display())
+            format!("Cannot read {}: {e}", job.shown)
         } else {
             let mut m = if cancelled {
                 format!("Log aborted: {files} files logged")
@@ -799,8 +884,16 @@ impl Session {
                 return vec![Effect::Redraw];
             }
         }
-        let esc_is_free = *self.app.window() == Window::Dir && self.app.prompt().is_none();
+        let esc_is_free = *self.app.window() == Window::Dir
+            && self.app.prompt().is_none()
+            && self.app.browse().is_none();
         if plain_esc && esc_is_free {
+            if let Some(what) = self.app.mount_pending() {
+                let msg = format!("Cancelling the mount of {what} ...");
+                self.volumes.cancel_mount();
+                self.app.set_message(msg);
+                return vec![Effect::Redraw];
+            }
             if let Some(job) = &self.job {
                 job.cancel.cancel();
                 let status = job.status();
@@ -816,12 +909,17 @@ impl Session {
                     push_once(&mut out, Effect::Redraw);
                 }
                 Effect::LogDrive(d) => {
-                    if self.job.is_some() || self.op.is_some() {
-                        // Logged once the running job is done.
-                        self.pending_logs.push(d);
-                    } else {
-                        self.start_drive_log(d);
-                    }
+                    // Logged once the running job is done, if one runs.
+                    self.log_level(d);
+                    push_once(&mut out, Effect::Redraw);
+                }
+                Effect::ListVolumes => self.volumes.list(),
+                Effect::Mount(req) => {
+                    self.volumes.mount(req);
+                    push_once(&mut out, Effect::Redraw);
+                }
+                Effect::Unmount { path, name } => {
+                    self.volumes.unmount(path, name);
                     push_once(&mut out, Effect::Redraw);
                 }
                 Effect::Launch(req) => {
@@ -854,6 +952,7 @@ impl Session {
                 other => push_once(&mut out, other),
             }
         }
+        self.start_queued_logs();
         // The key cleared the App's message; keep showing the progress
         // (the viewer screen shows only its own messages).
         if self.app.message().is_none() {

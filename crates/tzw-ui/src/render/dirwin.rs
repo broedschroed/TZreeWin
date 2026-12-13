@@ -56,7 +56,7 @@ impl Renderer<'_> {
             let prefix = branch_prefix(tree, d, |p| tree.visible_children(p).next_back());
             let used = self.g.put_str(r, x, w, &prefix, self.pal.directory);
             let name = if tree.parent(d).is_none() {
-                display_name(tree.path(d).as_os_str())
+                super::shown_path(tree, &tree.path(d))
             } else {
                 display_name(tree.dir_name(d))
             };

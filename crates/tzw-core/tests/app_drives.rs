@@ -245,7 +245,7 @@ fn alt_r_releases_the_current_drive_and_asks_if_files_are_tagged() {
     press(&mut app, "A-r");
     assert!(matches!(
         app.prompt().map(|p| p.kind),
-        Some(PromptKind::ReleaseDrive)
+        Some(PromptKind::ReleaseDrive { unmount: false })
     ));
     press(&mut app, "n");
     assert_eq!(drive_paths(&app).len(), 2);

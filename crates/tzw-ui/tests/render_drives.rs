@@ -147,3 +147,54 @@ fn menus_list_log_drives_and_release() {
     assert!(g.text_of_row(28).contains("Release drive"));
     let _ = Mods::default();
 }
+
+#[test]
+fn l_shows_the_list_above_the_input_line() {
+    use tzw_core::volumes::{Volume, VolumeKind};
+    let (_t, base, mut app) = sample();
+    app.handle_key(Key::char('l'));
+    app.set_volumes(vec![Volume {
+        name: "Backup disk".into(),
+        kind: VolumeKind::Device,
+        path: None,
+        address: None,
+        id: "v".into(),
+        can_unmount: false,
+        removable: true,
+    }]);
+    app.handle_key(Key::plain(KeyCode::Up));
+    let g = draw(&mut app, 100, 30, None);
+    let rows: Vec<String> = (0..g.rows).map(|r| g.text_of_row(r)).collect();
+    let line = rows.iter().position(|r| r.contains("Log drive")).unwrap();
+    assert_eq!(line, 28);
+    let at = |s: &str| rows.iter().position(|r| r.contains(s)).unwrap();
+    assert!(at("Drives, volumes and shares") < at(&base.join("one").display().to_string()));
+    assert!(
+        at("Backup disk") == line - 2,
+        "the last entry next to the line"
+    );
+    assert!(rows[line - 2].contains("mount") && rows[line - 2].contains("not mounted"));
+}
+
+#[test]
+fn a_share_is_shown_by_its_address() {
+    use std::sync::Arc;
+    let t = tempfile::Builder::new().prefix("tzw").tempdir().unwrap();
+    let base = fs::canonicalize(t.path()).unwrap();
+    let gvfs = base.join("gvfs");
+    let share = gvfs.join("sftp:host=example,user=u");
+    fs::create_dir_all(share.join("home")).unwrap();
+    let g2 = gvfs.clone();
+    let mounts = Mounts::identified(Arc::new(move || {
+        vec![(g2.clone(), "50 0:60 / fuse.gvfsd-fuse".to_string())]
+    }));
+    let mut app = App::new(logged(&share, mounts));
+    let g = draw(&mut app, 100, 30, None);
+    assert!(
+        g.text_of_row(0).contains("sftp://u@example"),
+        "{}",
+        g.text_of_row(0)
+    );
+    assert!(g.text_of_row(1).contains("sftp://u@example"));
+    assert!(!text(&g).contains("sftp:host"));
+}

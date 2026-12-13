@@ -46,6 +46,7 @@ use crate::view::{
 };
 
 pub use browse::Browse;
+pub use drives::{LogEntry, LogEntryKind, LogList};
 pub use fileops::{op_summary, run_request, Notice, OpRequest, RenameSpec, STALE_MSG};
 pub use launch::{LaunchKind, LaunchRequest};
 pub use prompt::{PathMode, Prompt, PromptKind};
@@ -62,9 +63,21 @@ pub enum Effect {
     Beep,
     /// Log this directory and its whole branch (in the background).
     StartLog(DirId),
-    /// Log one level of this new drive (in the background) and install it
-    /// with [`App::install_level`].
+    /// Log one level of this directory (a new drive, or a directory on a
+    /// network drive) in the background and install it with
+    /// [`App::install_level`].
     LogDrive(DirId),
+    /// List the volumes and shares (L): the front end asks its
+    /// [`crate::volumes::VolumeService`] and gives the list to
+    /// [`App::set_volumes`].
+    ListVolumes,
+    /// Mount this (asynchronously); the result goes to
+    /// [`App::mount_finished`]. The request may hold a password: it is
+    /// never printed (its `Debug` leaves it out).
+    Mount(crate::volumes::MountRequest),
+    /// Unmount what is mounted at `path` (never by force); the result goes
+    /// to [`App::unmount_finished`].
+    Unmount { path: PathBuf, name: String },
     /// Run a file operation (Copy, Move, Delete, Rename), see
     /// [`run_request`], [`App::take_tree_for_job`] and [`App::finish_job`].
     StartOp(OpRequest),
@@ -203,6 +216,18 @@ pub struct App {
     /// Where the highlight was on each drive (by its top) when it was
     /// left.
     drive_places: HashMap<DirId, DirId>,
+    /// The volumes and shares as the front end last listed them.
+    volumes: Vec<crate::volumes::Volume>,
+    /// The L list while the L prompt is open.
+    log_list: Option<LogList>,
+    /// What is being mounted (shown form), until its result comes.
+    pending_mount: Option<String>,
+    /// Alt-R on a drive that can be unmounted: the drive, the mount point
+    /// and its name, while the question is open.
+    release_unmount: Option<(DirId, PathBuf, String)>,
+    /// Directories on network drives to be read one level in the
+    /// background (see [`App::take_queued_logs`]).
+    queued_logs: Vec<DirId>,
 }
 
 /// Everything [`Pane::files`] depends on. The tag generation only matters
@@ -274,6 +299,11 @@ impl App {
             listing: None,
             hidden_preference: true,
             drive_places: HashMap::new(),
+            volumes: Vec::new(),
+            log_list: None,
+            pending_mount: None,
+            release_unmount: None,
+            queued_logs: Vec::new(),
         };
         app.refresh();
         app
@@ -326,7 +356,10 @@ impl App {
             return false;
         }
         let path = self.tree.path(at);
-        let paths = [crate::mounts::real_as_far_as_possible(&path), path.clone()];
+        let paths = [
+            self.tree.mounts().real_as_far_as_possible(&path),
+            path.clone(),
+        ];
         let changed = self.tree.mounts().changed_since(sub.mounts());
         if let Some(m) = crate::mounts::touches(&changed, &paths) {
             self.set_message(format!(
@@ -777,9 +810,24 @@ impl App {
 
     /// Logs one level of `d` (`+`, manual 1.1): its files and the names of
     /// its subdirectories. Deeper levels already logged stay. Reading one
-    /// directory is quick enough to do at once.
+    /// local directory is quick enough to do at once; one on a network
+    /// filesystem is queued for the background instead (see
+    /// [`App::take_queued_logs`]).
     pub(super) fn expand(&mut self, d: DirId) {
         if self.is_busy() {
+            return;
+        }
+        let path = self.tree.path(d);
+        if self.tree.mounts().is_remote(&path) {
+            // A network directory may take long or hang: read it in the
+            // background.
+            if !self.queued_logs.contains(&d) {
+                self.queued_logs.push(d);
+            }
+            self.set_message(format!(
+                "Reading {} in the background ...",
+                self.shown_path(&path)
+            ));
             return;
         }
         // What cannot be read is recorded in the tree and stays as it was.

@@ -32,7 +32,9 @@ impl Renderer<'_> {
 
         // DISK spec box: name of the current drive's top and the free space.
         let tree = self.app.tree();
-        let root = display_name(tree.dir_name(tree.root()));
+        let drive = tree.root();
+        let root = (tree.mounts().address_of(&tree.path(drive)))
+            .unwrap_or_else(|| display_name(tree.dir_name(drive)));
         let used = self.g.put_str(top + 2, x, w, " DISK  ", title);
         let root = keep_start(&root, w - used - 1);
         self.g
@@ -100,7 +102,7 @@ impl Renderer<'_> {
             Some(e) => (display_name(&e.name), e.size, e.mode),
             None => {
                 let name = if tree.parent(cur_dir).is_none() {
-                    display_name(tree.path(cur_dir).as_os_str())
+                    super::shown_path(tree, &tree.path(cur_dir))
                 } else {
                     display_name(tree.dir_name(cur_dir))
                 };

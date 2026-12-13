@@ -430,3 +430,46 @@ fn a_directory_holding_a_mount_point_is_not_renamed() {
     assert!(report.failed[0].1.to_string().contains("mount point"));
     assert!(base.join("r/s/m/inner").exists());
 }
+
+/// A network drive is never resolved on the disk (a dead server would
+/// block): its paths are taken as they are. Here the share does not even
+/// exist, which a resolving lookup could not get past.
+#[test]
+fn a_network_drive_is_found_without_touching_the_disk() {
+    let (_t, base) = tmp();
+    let gvfs = base.join("gvfs");
+    let share = gvfs.join("smb-share:server=s,share=d");
+    let mounts = Mounts::identified(Arc::new({
+        let gvfs = gvfs.clone();
+        move || vec![(gvfs.clone(), "50 0:60 / fuse.gvfsd-fuse".to_string())]
+    }));
+    fs::create_dir(base.join("a")).unwrap();
+    let mut tree = Tree::with_mounts(base.join("a"), mounts);
+    let top = tree.add_drive(share.clone());
+    let (t, rel) = tree.drive_for(&share.join("x/y")).expect("found");
+    assert_eq!(t, top);
+    assert_eq!(rel, PathBuf::from("x/y"));
+    // A mount change elsewhere keeps it.
+    assert!(tree.reload_mounts().is_empty());
+    assert_eq!(tree.drives().len(), 2);
+}
+
+/// The share directly below the GVfs mount is a drive of its own: logging
+/// the GVfs directory shows it as a door and never reads it.
+#[test]
+fn a_share_is_a_door_in_the_gvfs_directory() {
+    let (_t, base) = tmp();
+    let gvfs = base.join("gvfs");
+    make(&gvfs, &["smb-share:server=s,share=d/secret.txt"]);
+    let mounts = Mounts::identified(Arc::new({
+        let gvfs = gvfs.clone();
+        move || vec![(gvfs.clone(), "50 0:60 / fuse.gvfsd-fuse".to_string())]
+    }));
+    let mut tree = Tree::with_mounts(gvfs.clone(), mounts);
+    let root = tree.root();
+    log(&mut tree, root, true);
+    let share = child(&tree, root, "smb-share:server=s,share=d");
+    assert!(tree.is_door(share));
+    assert!(!tree.is_logged(share));
+    assert!(tree.files(share).is_empty());
+}

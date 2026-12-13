@@ -17,7 +17,7 @@ impl Renderer<'_> {
         let tree = app.tree();
         let (cols, top, bottom) = (self.lay.cols, self.lay.top, self.lay.bottom);
 
-        let path = display_name(tree.path(b.dir).as_os_str());
+        let path = super::shown_path(tree, &tree.path(b.dir));
         let w = cols - 2;
         self.g
             .put_str(1, 2, w, &keep_end(&path, w), self.pal.normal);
@@ -62,7 +62,7 @@ impl Renderer<'_> {
             let w = cols - 3;
             let used = self.g.put_str(r, 2, w, &prefix, window);
             let name = if tree.parent(d).is_none() {
-                display_name(tree.path(d).as_os_str())
+                super::shown_path(tree, &tree.path(d))
             } else {
                 display_name(tree.dir_name(d))
             };

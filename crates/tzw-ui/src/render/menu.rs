@@ -8,12 +8,12 @@
 //! While Ctrl or Alt is held, the lines list that modifier's commands.
 //! Only commands bound in the v1 keymap are listed (`docs/keymap-v1.md`).
 
-use tzw_core::app::PromptKind;
+use tzw_core::app::{LogEntryKind, LogList, PromptKind};
 use tzw_core::input::InputLine;
 use tzw_core::keys::Window;
 
 use super::{Held, Renderer};
-use crate::grid::{char_width, str_width, Grid, Palette};
+use crate::grid::{char_width, keep_end, str_width, Grid, Palette};
 
 /// Menu item: highlighted key, then the rest of the text.
 pub(super) type Item = (&'static str, &'static str);
@@ -153,6 +153,9 @@ impl Renderer<'_> {
             return;
         }
         if let Some((label, line)) = self.app.input() {
+            if let Some(list) = self.app.log_list() {
+                self.log_list_box(r1, list);
+            }
             self.input_line(r1, &label, line);
             let hint = match self.app.prompt().map(|p| p.kind) {
                 Some(PromptKind::OpDest | PromptKind::GraftDest) => {
@@ -165,7 +168,7 @@ impl Renderer<'_> {
                     "Enter accept  Esc cancel  F2 browse  Up/Down history"
                 }
                 Some(PromptKind::Log) => {
-                    "Enter log  Esc cancel  F2 browse  Up/Down/F3 history  ~ home"
+                    "Up/Down choose  Enter log  Esc cancel  F2 browse  F3 last  path, smb:// or sftp://"
                 }
                 Some(PromptKind::Attributes) => {
                     "Enter accept  Esc cancel  Up/Down/F3 history  octal (644) or +x go-w u=rw,go=r"
@@ -194,9 +197,12 @@ impl Renderer<'_> {
                 | PromptKind::ConfirmMany { .. }
                 | PromptKind::DeleteConfirm
                 | PromptKind::DirDelete
-                | PromptKind::ReleaseDrive
+                | PromptKind::ReleaseDrive { unmount: false }
                 | PromptKind::ArchiveExists => {
                     "Y yes   N or Esc cancel"
+                }
+                PromptKind::ReleaseDrive { unmount: true } => {
+                    "Y release and unmount   N release only   Esc cancel"
                 }
                 PromptKind::SourcePaths { .. } => {
                     "F full  C current  R relative  P cycle  Enter accept  Esc cancel"
@@ -273,6 +279,78 @@ impl Renderer<'_> {
         );
     }
 
+    /// The L list in a box just above the input line `r1`: as many
+    /// entries as fit, the selected one highlighted and in view (the last
+    /// ones, next to the line, while none is).
+    fn log_list_box(&mut self, r1: usize, list: &LogList) {
+        let cols = self.lay.cols;
+        // Rows 0 and 1 (title, path) stay.
+        let room = r1.saturating_sub(2);
+        if room < 3 || cols < 20 {
+            return;
+        }
+        let shown = list.entries.len().clamp(1, room - 2);
+        let bottom = r1 - 1;
+        let top = bottom - shown - 1;
+        let (b, n) = (self.pal.border, self.pal.normal);
+        for r in top..=bottom {
+            self.g.fill(r, 0, cols, ' ', n);
+        }
+        self.g.put(top, 0, '┌', b);
+        self.g.fill(top, 1, cols - 2, '─', b);
+        self.g.put(top, cols - 1, '┐', b);
+        self.g.put_str(
+            top,
+            2,
+            cols - 4,
+            " Drives, volumes and shares ",
+            self.pal.title,
+        );
+        self.g.put(bottom, 0, '└', b);
+        self.g.fill(bottom, 1, cols - 2, '─', b);
+        self.g.put(bottom, cols - 1, '┘', b);
+        if list.entries.is_empty() {
+            self.g.put(top + 1, 0, '│', b);
+            self.g.put(top + 1, cols - 1, '│', b);
+            self.g
+                .put_str(top + 1, 2, cols - 4, "(nothing to offer yet)", n);
+            return;
+        }
+        let len = list.entries.len();
+        let first = match list.selected {
+            Some(i) if i < len.saturating_sub(shown) => i,
+            _ => len - shown,
+        }
+        .min(len - shown);
+        let w = cols - 4;
+        for (row, i) in (first..first + shown).enumerate() {
+            let r = top + 1 + row;
+            let e = &list.entries[i];
+            self.g.put(r, 0, '│', b);
+            self.g.put(r, cols - 1, '│', b);
+            let style = if list.selected == Some(i) {
+                self.pal.highlight
+            } else {
+                n
+            };
+            let kind = match e.kind {
+                LogEntryKind::Drive => "drive",
+                LogEntryKind::Volume => "disk",
+                LogEntryKind::Mountable => "mount",
+                LogEntryKind::Share => "share",
+                LogEntryKind::Recent => "recent",
+            };
+            let label_w = (w * 3 / 5).max(10);
+            let text = format!(
+                "{kind:<7}{:<label_w$}  {}",
+                keep_end(&e.label, label_w),
+                e.detail
+            );
+            self.g.fill(r, 1, cols - 2, ' ', style);
+            self.g.put_str(r, 2, w, &keep_end_or_start(&text, w), style);
+        }
+    }
+
     pub(super) fn text(&mut self, r: usize, s: &str) {
         let w = self.lay.cols;
         self.g.put_str(r, 0, w, s, self.normal());
@@ -289,6 +367,20 @@ impl Renderer<'_> {
         let cols = self.lay.cols;
         draw_input_line(self.g, &self.pal, r, cols, label, line);
     }
+}
+
+/// `text` cut at its end to `cols` columns.
+fn keep_end_or_start(text: &str, cols: usize) -> String {
+    let mut out = String::new();
+    let mut width = 0;
+    for c in text.chars() {
+        width += char_width(c);
+        if width > cols {
+            break;
+        }
+        out.push(c);
+    }
+    out
 }
 
 /// `text` if it fits into `cols` columns, else `...` and its end.

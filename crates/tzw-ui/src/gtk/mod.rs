@@ -12,8 +12,12 @@
 //! Timers on the main loop: every 50 ms [`Session::poll`] picks up log and
 //! file operation progress and results, continues pending viewer work
 //! (and closes the window when a quit
-//! confirmed during an operation can happen); every second the clock, UTC offset and free disk
-//! space for the [`RenderCtx`] are refreshed.
+//! confirmed during an operation can happen) and hands on the results of
+//! the volume service ([`volumes::GioVolumes`]: the L list, mounting and
+//! unmounting through GIO/GVfs); every second the clock, UTC offset and
+//! free disk space for the [`RenderCtx`] are refreshed. The free space is
+//! asked asynchronously and not asked again while an answer is pending,
+//! so a share whose server is gone cannot block the window.
 //!
 //! Panics: a panic unwinding into a GTK callback would abort the process
 //! (window gone, tags lost, a running operation killed mid-file). Keys,
@@ -26,6 +30,7 @@
 mod keymap;
 mod launcher;
 mod term;
+mod volumes;
 
 use std::cell::{Cell, RefCell};
 use std::panic::{catch_unwind, AssertUnwindSafe};
@@ -116,7 +121,7 @@ fn build_window(gapp: &gtk4::Application, app: App, cfg: RunConfig) {
     }
     let session = Rc::new(RefCell::new(session));
     let ctx = Rc::new(RefCell::new(RenderCtx::default()));
-    update_clock(&mut ctx.borrow_mut(), &root);
+    update_clock(&mut ctx.borrow_mut());
 
     let view = TermView::new(&cfg.font);
     {
@@ -141,6 +146,10 @@ fn build_window(gapp: &gtk4::Application, app: App, cfg: RunConfig) {
         .mnemonics_visible(false)
         .child(&view)
         .build();
+
+    session
+        .borrow_mut()
+        .set_volume_service(Box::new(volumes::GioVolumes::new(&window)));
 
     let keys = gtk4::EventControllerKey::new();
     keys.set_propagation_phase(gtk4::PropagationPhase::Capture);
@@ -237,6 +246,7 @@ fn build_window(gapp: &gtk4::Application, app: App, cfg: RunConfig) {
         let view = view.downgrade();
         let session = session.clone();
         let mut root = root;
+        let asking = Rc::new(Cell::new(false));
         glib::timeout_add_local(Duration::from_secs(1), move || {
             let Some(view) = view.upgrade() else {
                 return glib::ControlFlow::Break;
@@ -249,11 +259,22 @@ fn build_window(gapp: &gtk4::Application, app: App, cfg: RunConfig) {
             let before = ctx.borrow().clone();
             // A failure here must not take the window down (a panic in a
             // GTK callback aborts the process); keep the old values.
-            let _ = catch_unwind(AssertUnwindSafe(|| {
-                update_clock(&mut ctx.borrow_mut(), &root)
-            }));
+            let _ = catch_unwind(AssertUnwindSafe(|| update_clock(&mut ctx.borrow_mut())));
             if *ctx.borrow() != before {
                 view.queue_draw();
+            }
+            if !asking.get() {
+                asking.set(true);
+                let (ctx, asking, view) = (ctx.clone(), asking.clone(), view.downgrade());
+                ask_disk_free(&root, move |free| {
+                    asking.set(false);
+                    if ctx.borrow().disk_free != free {
+                        ctx.borrow_mut().disk_free = free;
+                        if let Some(v) = view.upgrade() {
+                            v.queue_draw();
+                        }
+                    }
+                });
             }
             glib::ControlFlow::Continue
         });
@@ -293,22 +314,30 @@ fn beep(view: &TermView, last: &Cell<Option<Instant>>) {
     view.display().beep();
 }
 
-/// Local date and time, UTC offset and free space of the disk of `root`.
-fn update_clock(ctx: &mut RenderCtx, root: &Path) {
+/// Local date, time and UTC offset.
+fn update_clock(ctx: &mut RenderCtx) {
     if let Ok(now) = glib::DateTime::now_local() {
         if let Ok(s) = now.format("%Y-%m-%d %H:%M") {
             ctx.datetime = s.to_string();
         }
         ctx.utc_offset_secs = now.utc_offset().as_seconds();
     }
-    ctx.disk_free = disk_free(root);
 }
 
-fn disk_free(root: &Path) -> Option<u64> {
+/// Asks for the free space of the disk of `root` without waiting; `done`
+/// gets the answer on the main loop.
+fn ask_disk_free(root: &Path, done: impl FnOnce(Option<u64>) + 'static) {
     let file = gio::File::for_path(PathBuf::from(root));
-    let info = file
-        .query_filesystem_info(gio::FILE_ATTRIBUTE_FILESYSTEM_FREE, gio::Cancellable::NONE)
-        .ok()?;
-    info.has_attribute(gio::FILE_ATTRIBUTE_FILESYSTEM_FREE)
-        .then(|| info.attribute_uint64(gio::FILE_ATTRIBUTE_FILESYSTEM_FREE))
+    file.query_filesystem_info_async(
+        gio::FILE_ATTRIBUTE_FILESYSTEM_FREE,
+        glib::Priority::LOW,
+        gio::Cancellable::NONE,
+        move |res| {
+            let free = res.ok().and_then(|info| {
+                info.has_attribute(gio::FILE_ATTRIBUTE_FILESYSTEM_FREE)
+                    .then(|| info.attribute_uint64(gio::FILE_ATTRIBUTE_FILESYSTEM_FREE))
+            });
+            done(free);
+        },
+    );
 }
