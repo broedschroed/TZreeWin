@@ -460,11 +460,15 @@ fn ctrl_commands_without_tagged_files_beep() {
 fn file_commands_are_not_bound_in_the_directory_window() {
     let (_t, mut app) = sample();
     press(&mut app, "Esc");
-    for k in ["c", "m", "d", "r", "C-c", "Delete"] {
+    // M, D, Del and R are the directory commands there (tests/app_dirops.rs);
+    // on the root they have nothing to do with the files either.
+    for k in ["c", "d", "r", "C-c", "C-d", "C-r", "Delete"] {
         let fx = press(&mut app, k);
         no_start_op(&fx);
         assert!(app.prompt().is_none(), "{k}");
     }
+    press(&mut app, "m");
+    assert_eq!(app.prompt().map(|p| p.kind), Some(PromptKind::MakeDir));
 }
 
 // ---------------------------------------------------------------------------

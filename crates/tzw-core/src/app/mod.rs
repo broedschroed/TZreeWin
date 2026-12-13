@@ -15,6 +15,7 @@
 //! inactive side).
 
 mod archive;
+mod dirops;
 mod fileops;
 mod launch;
 mod nav;
@@ -149,6 +150,8 @@ pub struct App {
     list_rebuilds: u64,
     /// File operation command between its key and its request.
     op_draft: Option<fileops::OpDraft>,
+    /// Directory command between its key and its request.
+    dir_draft: Option<dirops::DirDraft>,
     /// Files waiting for the answer of an Open/Edit prompt.
     pending_launch: Vec<PathBuf>,
     /// Set while the tree is out on a job (busy state).
@@ -224,6 +227,7 @@ impl App {
             list_key: None,
             list_rebuilds: 0,
             op_draft: None,
+            dir_draft: None,
             pending_launch: Vec::new(),
             job: None,
             raw_dests: HashMap::new(),
@@ -272,6 +276,7 @@ impl App {
         self.close_viewer();
         self.pane.prompt = None;
         self.op_draft = None;
+        self.dir_draft = None;
         if self.is_busy() {
             // The tree is out on a job; finish_job rebuilds the lists.
             return;
@@ -630,6 +635,9 @@ impl App {
             Command::Move(scope) => self.copy_move(OpKind::Move, scope),
             Command::Delete(tagged) => self.delete_cmd(tagged),
             Command::Rename(tagged) => self.rename_cmd(tagged),
+            Command::MakeDir => self.make_dir_cmd(),
+            Command::DirRename => self.dir_rename_cmd(),
+            Command::DirDelete => self.dir_delete_cmd(),
             Command::Split => self.toggle_split(),
             Command::SwitchSide => self.switch_side(),
             Command::Pack(tagged) => self.pack_cmd(tagged),

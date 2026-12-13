@@ -868,3 +868,30 @@ fn ctrl_and_alt_show_their_own_commands() {
     let prompt = menu(&mut app, Some(Held::Ctrl));
     assert!(!prompt.contains("CTRL"), "{prompt}");
 }
+
+#[test]
+fn normal_menus_show_split_and_the_directory_commands_within_100_columns() {
+    let (_t, mut app) = sample();
+    let menu = |app: &mut App, held| {
+        app.set_page_rows(page_rows_for(app, 100, 30));
+        let g = render_with(app, 100, 30, &RenderCtx { held, ..ctx() });
+        format!("{}\n{}", g.text_of_row(28), g.text_of_row(29))
+    };
+    let dir = menu(&mut app, None);
+    // The last item of each line: everything before it fitted too.
+    for item in [
+        "- close",
+        "Mkdir",
+        "Rename",
+        "Del",
+        "Alt-S sort",
+        "F8 split",
+    ] {
+        assert!(dir.contains(item), "{item}: {dir}");
+    }
+    press(&mut app, &[key(KeyCode::Enter)]);
+    let file = menu(&mut app, None);
+    for item in ["View", "| spell", "F8 split"] {
+        assert!(file.contains(item), "{item}: {file}");
+    }
+}

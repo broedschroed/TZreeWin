@@ -30,6 +30,7 @@ use std::path::PathBuf;
 
 use super::prompt::{history_key, is, menu_char, PathMode};
 use super::{beep, redraw, App, Effect, PromptKind};
+use crate::dirops::{DirAction, DirOp};
 use crate::keys::{Key, KeyCode, OpScope, Window};
 use crate::ops::{self, Conflict, DestLayout, OpKind, OpPlan, OpProgress, OpReport};
 use crate::rename::{find_replace_ops, rename_tagged, try_apply_mask, valid_ops};
@@ -107,6 +108,8 @@ pub enum OpRequest {
         format: tzw_archive::Format,
         overwrite: bool,
     },
+    /// Make, rename or delete a directory (see [`crate::dirops`]).
+    Dir(DirOp),
     /// Extract `archives` (the files of `items`) into `dest` (created if
     /// missing).
     Unpack {
@@ -129,6 +132,11 @@ impl OpRequest {
             OpRequest::Rename { .. } => "renamed",
             OpRequest::Pack { .. } => "archived",
             OpRequest::Unpack { .. } => "extracted",
+            OpRequest::Dir(op) => match op.action {
+                DirAction::Make(_) => "created",
+                DirAction::Rename(_) => "renamed",
+                DirAction::Delete => "deleted",
+            },
         }
     }
 
@@ -143,15 +151,22 @@ impl OpRequest {
             OpRequest::Rename { .. } => "Renaming",
             OpRequest::Pack { .. } => "Archiving",
             OpRequest::Unpack { .. } => "Extracting",
+            OpRequest::Dir(op) => match op.action {
+                DirAction::Make(_) => "Creating",
+                DirAction::Rename(_) => "Renaming",
+                DirAction::Delete => "Deleting",
+            },
         }
     }
 
-    /// Number of files in the request.
+    /// Number of files in the request (1 for a directory operation, whose
+    /// files are not counted in advance).
     pub fn len(&self) -> usize {
         match self {
             OpRequest::Files(p) => p.items.len(),
             OpRequest::Rename { items, .. } => items.len(),
             OpRequest::Pack { items, .. } | OpRequest::Unpack { items, .. } => items.len(),
+            OpRequest::Dir(_) => 1,
         }
     }
 
@@ -175,6 +190,7 @@ pub fn run_request(
         OpRequest::Pack { .. } | OpRequest::Unpack { .. } => {
             super::archive::run_archive(tree, req, cancel, progress)
         }
+        OpRequest::Dir(op) => crate::dirops::run(tree, op, cancel, progress),
     }
 }
 
@@ -255,6 +271,10 @@ pub(super) struct JobState {
     /// Names the highlighted file may have afterwards, in order.
     highlight: Vec<(DirId, OsString)>,
     row: usize,
+    /// Directory operations: where the highlight goes, first that is
+    /// still in the tree (the directory, its next and previous sibling,
+    /// its parent).
+    dirs: Vec<DirId>,
     status: String,
     /// Number of files in the request (for "N not done" after an abort).
     total: usize,
@@ -319,15 +339,37 @@ impl App {
             }
             highlight.push((r.dir, name));
         }
+        let dirs = match req {
+            OpRequest::Dir(op) => [
+                Some(op.dir),
+                self.sibling_of(op.dir, true),
+                self.sibling_of(op.dir, false),
+                self.tree.parent(op.dir),
+            ]
+            .into_iter()
+            .flatten()
+            .collect(),
+            _ => Vec::new(),
+        };
+        let status = match req {
+            OpRequest::Dir(op) => format!(
+                "{} {} ... (Esc aborts)",
+                req.activity(),
+                op.name.to_string_lossy()
+            ),
+            _ => format!("{} {} files ... (Esc aborts)", req.activity(), req.len()),
+        };
         self.pane.prompt = None;
         self.op_draft = None;
+        self.dir_draft = None;
         self.job = Some(JobState {
+            dirs,
             verb: req.verb(),
             tag_side: self.tree.tag_side(),
             highlight,
             row: self.pane.file_row,
             total: req.len(),
-            status: format!("{} {} files ... (Esc aborts)", req.activity(), req.len()),
+            status,
         });
         let placeholder = Tree::new(self.tree.path(self.tree.root()));
         std::mem::replace(&mut self.tree, placeholder)
@@ -348,6 +390,16 @@ impl App {
         self.invalidate_inactive();
         *self.stats_cache.borrow_mut() = None;
         let mut d = self.pane.dir;
+        // After a directory operation the highlight stays on the directory
+        // while it exists (Make leaves it where it was).
+        if let Some(c) = job.as_ref().and_then(|j| {
+            j.dirs
+                .iter()
+                .copied()
+                .find(|c| (c.0 as usize) < self.tree.dir_count() && self.tree.is_attached(*c))
+        }) {
+            d = c;
+        }
         if d.0 as usize >= self.tree.dir_count() {
             // A fresh tree (the job's tree was lost): only the root exists.
             d = self.tree.root();
@@ -503,7 +555,8 @@ impl App {
     /// Called when a relog was installed: an open file operation prompt is
     /// cancelled (its file references may be stale).
     pub(super) fn cancel_stale_draft(&mut self) {
-        if self.op_draft.take().is_some() {
+        let file = self.op_draft.take().is_some();
+        if self.dir_draft.take().is_some() || file {
             self.close_prompt();
             self.set_message(STALE_MSG);
             self.notice = Some(Notice::OpCancelledByRelog);

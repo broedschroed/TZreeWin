@@ -59,7 +59,7 @@ use super::prompt::is;
 use super::{beep, redraw, App, Effect, OpRequest, PromptKind};
 use crate::keys::{Key, KeyCode, OpScope};
 use crate::ops::{add_dest_entry, locate_dir, untag_entry, Conflict, OpProgress, OpReport};
-use crate::tree::{log_dir, CancelToken, DirId, LogOptions, Tree};
+use crate::tree::{relog_keep_tags, CancelToken, DirId, Tree};
 use crate::view::FileRef;
 use crate::viewer::{Mode, Viewer};
 
@@ -864,58 +864,6 @@ fn refresh_dest(tree: &mut Tree, dest: &Path, tops: &[PathBuf]) {
     for t in tops {
         if let Some(c) = children.get(t.as_os_str()) {
             relog_keep_tags(tree, *c, true);
-        }
-    }
-}
-
-/// [`log_dir`] that keeps the tags of files that are still there.
-fn relog_keep_tags(tree: &mut Tree, dir: DirId, recursive: bool) {
-    fn walk(tree: &Tree, d: DirId, recursive: bool, out: &mut Vec<DirId>) {
-        out.push(d);
-        if recursive {
-            for c in tree.children(d) {
-                walk(tree, *c, true, out);
-            }
-        }
-    }
-    let mut dirs = Vec::new();
-    walk(tree, dir, recursive, &mut dirs);
-    let mut tags: HashMap<PathBuf, u8> = HashMap::new();
-    for d in dirs {
-        let base = tree.path(d);
-        for f in tree.files(d) {
-            if f.tags != 0 {
-                tags.insert(base.join(&f.name), f.tags);
-            }
-        }
-    }
-    let _ = log_dir(
-        tree,
-        dir,
-        recursive,
-        &LogOptions::default(),
-        &CancelToken::default(),
-        &mut |_| {},
-    );
-    if tags.is_empty() {
-        return;
-    }
-    let mut dirs = Vec::new();
-    walk(tree, dir, recursive, &mut dirs);
-    for d in dirs {
-        let base = tree.path(d);
-        let hits: Vec<(usize, u8)> = tree
-            .files(d)
-            .iter()
-            .enumerate()
-            .filter_map(|(i, f)| tags.get(&base.join(&f.name)).map(|t| (i, *t)))
-            .collect();
-        if hits.is_empty() {
-            continue;
-        }
-        let files = tree.files_mut(d);
-        for (i, t) in hits {
-            files[i].tags = t;
         }
     }
 }

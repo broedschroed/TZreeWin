@@ -220,6 +220,13 @@ pub enum Command {
     Delete(bool),
     /// R / Ctrl-R in a file window (manual 3.3). `true` = tagged files.
     Rename(bool),
+    /// M in the directory window: make a directory.
+    MakeDir,
+    /// R in the directory window: rename the current directory.
+    DirRename,
+    /// D, Del in the directory window: delete the current (empty)
+    /// directory.
+    DirDelete,
     /// F8: split / unsplit the display (manual 1.8).
     Split,
     /// Tab in a Split Screen: move the highlight to the opposite side.
@@ -353,6 +360,10 @@ pub static BINDINGS: &[Binding] = &[
     b(D, Char('='), NO, Cmd::Expand),
     b(D, Char('-'), NO, Cmd::Release),
     b(D, Char('_'), NO, Cmd::Release),
+    b(D, Char('m'), NO, Cmd::MakeDir),
+    b(D, Char('r'), NO, Cmd::DirRename),
+    b(D, Char('d'), NO, Cmd::DirDelete),
+    b(D, Delete, NO, Cmd::DirDelete),
     // File windows
     b(Fw, Enter, NO, Cmd::CloseFiles),
     b(Fw, Esc, NO, Cmd::CloseFiles),

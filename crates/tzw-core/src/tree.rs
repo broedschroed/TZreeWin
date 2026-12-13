@@ -2,6 +2,7 @@
 
 //! The logged directory tree: an arena of directories with their files.
 
+use std::collections::HashMap;
 use std::ffi::{OsStr, OsString};
 use std::fs;
 use std::io;
@@ -341,6 +342,20 @@ impl Tree {
         id
     }
 
+    /// Gives `d` a new name (after it was renamed on disk); its id, content
+    /// and tags stay. False for the root, which cannot be renamed.
+    pub fn rename_dir(&mut self, d: DirId, name: OsString) -> bool {
+        let Some(parent) = self.parent(d) else {
+            return false;
+        };
+        self.structure_generation += 1;
+        self.dirs[d.0 as usize].name = name;
+        let mut children = std::mem::take(&mut self.dirs[parent.0 as usize].children);
+        children.sort_by(|a, b| self.dir_name(*a).cmp(self.dir_name(*b)));
+        self.dirs[parent.0 as usize].children = children;
+        true
+    }
+
     /// Replaces the content of `at` (files and the whole branch below it)
     /// with `sub`, a tree logged separately whose root is the same
     /// directory (e.g. by a background thread, so this tree is never seen
@@ -586,6 +601,58 @@ fn log_rec(
                 return;
             }
             log_rec(tree, c, true, opts, cancel, progress, count);
+        }
+    }
+}
+
+/// [`log_dir`] that keeps the tags of files that are still there.
+pub(crate) fn relog_keep_tags(tree: &mut Tree, dir: DirId, recursive: bool) {
+    fn walk(tree: &Tree, d: DirId, recursive: bool, out: &mut Vec<DirId>) {
+        out.push(d);
+        if recursive {
+            for c in tree.children(d) {
+                walk(tree, *c, true, out);
+            }
+        }
+    }
+    let mut dirs = Vec::new();
+    walk(tree, dir, recursive, &mut dirs);
+    let mut tags: HashMap<PathBuf, u8> = HashMap::new();
+    for d in dirs {
+        let base = tree.path(d);
+        for f in tree.files(d) {
+            if f.tags != 0 {
+                tags.insert(base.join(&f.name), f.tags);
+            }
+        }
+    }
+    let _ = log_dir(
+        tree,
+        dir,
+        recursive,
+        &LogOptions::default(),
+        &CancelToken::default(),
+        &mut |_| {},
+    );
+    if tags.is_empty() {
+        return;
+    }
+    let mut dirs = Vec::new();
+    walk(tree, dir, recursive, &mut dirs);
+    for d in dirs {
+        let base = tree.path(d);
+        let hits: Vec<(usize, u8)> = tree
+            .files(d)
+            .iter()
+            .enumerate()
+            .filter_map(|(i, f)| tags.get(&base.join(&f.name)).map(|t| (i, *t)))
+            .collect();
+        if hits.is_empty() {
+            continue;
+        }
+        let files = tree.files_mut(d);
+        for (i, t) in hits {
+            files[i].tags = t;
         }
     }
 }

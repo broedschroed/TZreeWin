@@ -3,6 +3,7 @@
 //! TZreeWin core logic (no GUI dependencies).
 
 pub mod app;
+pub mod dirops;
 pub mod filter;
 pub(crate) mod fsutil;
 pub mod input;

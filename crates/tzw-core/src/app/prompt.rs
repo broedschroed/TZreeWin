@@ -57,6 +57,12 @@ pub enum PromptKind {
     ArchiveExists,
     /// `E` / Alt-E in the directory window: the file to edit.
     EditName { alt: bool },
+    /// Directory window M: the directories to create.
+    MakeDir,
+    /// Directory window R: the new name of the current directory.
+    DirRename,
+    /// Directory window D: "Delete directory X?" Y / N.
+    DirDelete,
     /// Command for files no application is known for.
     OpenWith,
     /// Open or edit more than a few tagged files? Y / N.
@@ -110,7 +116,10 @@ impl Prompt {
             | PromptKind::DeleteConfirm
             | PromptKind::PackName
             | PromptKind::OpenWith
-            | PromptKind::ConfirmMany { .. } => self.info.clone(),
+            | PromptKind::ConfirmMany { .. }
+            | PromptKind::MakeDir
+            | PromptKind::DirRename
+            | PromptKind::DirDelete => self.info.clone(),
             PromptKind::EditName { alt: false } => "Edit file:".into(),
             PromptKind::EditName { alt: true } => "Edit file (alternate editor):".into(),
             PromptKind::MakePath => {
@@ -153,6 +162,8 @@ impl Prompt {
                 | PromptKind::PackName
                 | PromptKind::EditName { .. }
                 | PromptKind::OpenWith
+                | PromptKind::MakeDir
+                | PromptKind::DirRename
         )
     }
 }
@@ -306,6 +317,9 @@ impl App {
             PromptKind::EditName { alt } => self.edit_name_key(k, alt),
             PromptKind::OpenWith => self.open_with_key(k),
             PromptKind::ConfirmMany { edit } => self.confirm_many_key(k, edit),
+            PromptKind::MakeDir => self.make_dir_key(k),
+            PromptKind::DirRename => self.dir_rename_key(k),
+            PromptKind::DirDelete => self.dir_delete_key(k),
         }
     }
 

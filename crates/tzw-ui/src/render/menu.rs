@@ -34,11 +34,15 @@ const DIR_MENU: [&[Item]; 2] = [
         ("-", " close"),
     ],
     &[
+        ("M", "kdir"),
+        ("R", "ename"),
+        ("D", "el"),
         ("Enter", " files"),
-        ("^Enter", " tags-only"),
+        ("^Enter", " tagged"),
         ("\\", " treespec"),
         ("|", " spell"),
         ("Alt-S", " sort"),
+        ("F8", " split"),
     ],
 ];
 
@@ -64,6 +68,7 @@ const FILE_MENU: [&[Item]; 2] = [
         ("Alt-S", " sort"),
         ("\\", " treespec"),
         ("|", " spell"),
+        ("F8", " split"),
     ],
 ];
 
@@ -132,6 +137,9 @@ impl Renderer<'_> {
                 Some(PromptKind::OpDest) => {
                     "Enter accept   Esc cancel   Up/Down/F3 history   Tab/Shift-Tab directories"
                 }
+                Some(PromptKind::MakeDir) => {
+                    "Enter accept   Esc cancel   / or \\ separate levels"
+                }
                 Some(PromptKind::PackName) => {
                     "Enter accept   Esc cancel   Tab/Shift-Tab type: .zip .tar .tar.gz .tar.xz .tar.bz2 .7z"
                 }
@@ -152,6 +160,7 @@ impl Renderer<'_> {
                 | PromptKind::FileExists
                 | PromptKind::ConfirmMany { .. }
                 | PromptKind::DeleteConfirm
+                | PromptKind::DirDelete
                 | PromptKind::ArchiveExists => {
                     "Y yes   N or Esc cancel"
                 }
