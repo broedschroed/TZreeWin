@@ -757,3 +757,51 @@ fn the_hidden_files_setting_survives_a_restart() {
     s.handle_key(Key::plain(KeyCode::Down));
     assert_eq!(fs::read_to_string(&file).unwrap(), "show_hidden = false\n");
 }
+
+#[test]
+fn l_logs_a_new_drive_in_the_background_one_level_deep() {
+    use tzw_core::mounts::Mounts;
+    let t = tempfile::tempdir().unwrap();
+    let base = fs::canonicalize(t.path()).unwrap();
+    for p in ["a/x", "b/y/z", "b/m/in"] {
+        fs::create_dir_all(base.join(p)).unwrap();
+    }
+    fs::write(base.join("b/one"), b"1").unwrap();
+    fs::write(base.join("b/m/in/two"), b"2").unwrap();
+    let mut tree = Tree::with_mounts(base.join("a"), Mounts::fixed(vec![base.join("b/m")]));
+    let r = tree.root();
+    log_dir(
+        &mut tree,
+        r,
+        true,
+        &LogOptions::default(),
+        &CancelToken::default(),
+        &mut |_| {},
+    )
+    .unwrap();
+    let mut s = Session::new(App::new(tree));
+    s.handle_key(Key::char('l'));
+    for c in base.join("b").to_str().unwrap().chars() {
+        s.handle_key(Key::char(c));
+    }
+    s.handle_key(Key::plain(KeyCode::Enter));
+    assert!(s.busy(), "logged in the background");
+    wait_idle(&mut s);
+    let app = s.app();
+    let tree = app.tree();
+    assert_eq!(tree.drives().len(), 2);
+    let top = tree.root();
+    assert_eq!(tree.path(top), base.join("b"));
+    assert_eq!(tree.files(top).len(), 1);
+    let y = tree.find_dir(&base.join("b/y")).unwrap();
+    assert!(!tree.is_logged(y), "one level only");
+    // `*` on the drive does not enter the mount point.
+    s.handle_key(Key::char('*'));
+    wait_idle(&mut s);
+    let tree = s.app().tree();
+    let m = tree.find_dir(&base.join("b/m")).unwrap();
+    assert!(tree.is_door(m) && !tree.is_logged(m) && tree.children(m).is_empty());
+    assert!(tree.is_logged(tree.find_dir(&base.join("b/y/z")).unwrap()));
+    assert!(matches!(s.app().window(), Window::Dir));
+    let _ = Effect::Redraw;
+}

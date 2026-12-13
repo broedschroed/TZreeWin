@@ -255,6 +255,14 @@ pub enum Command {
     /// "Alt-F5 Extract"); Ctrl-Shift-F5 (TZreeWin extension): extract the
     /// tagged archives. `true` = tagged files.
     Unpack(bool),
+    /// L: log a directory as a drive (manual 2.8).
+    Log,
+    /// `<` or `,`: the previous logged drive.
+    PrevDrive,
+    /// `>` or `.`: the next logged drive.
+    NextDrive,
+    /// Alt-R: release the current drive.
+    ReleaseDrive,
 }
 
 /// Which files a Copy or Move command works on.
@@ -359,6 +367,12 @@ pub static BINDINGS: &[Binding] = &[
     b(Both, Char('h'), C, Cmd::ToggleHidden),
     b(Both, Char('f'), A, Cmd::DisplayFormat),
     b(Both, F(8), NO, Cmd::Split),
+    b(Both, Char('l'), NO, Cmd::Log),
+    b(Both, Char('<'), NO, Cmd::PrevDrive),
+    b(Both, Char(','), NO, Cmd::PrevDrive),
+    b(Both, Char('>'), NO, Cmd::NextDrive),
+    b(Both, Char('.'), NO, Cmd::NextDrive),
+    b(Both, Char('r'), A, Cmd::ReleaseDrive),
     // Directory window
     b(D, Enter, NO, Cmd::OpenFiles(WindowKind::Normal)),
     b(D, Char('b'), NO, Cmd::OpenFiles(WindowKind::Branch)),

@@ -84,6 +84,7 @@ use crate::settings::Settings;
 use tzw_core::app::LaunchRequest;
 use tzw_core::app::{run_request, App, Effect, Notice, OpRequest, STALE_MSG};
 use tzw_core::keys::{Key, KeyCode, Window};
+use tzw_core::mounts::Mounts;
 use tzw_core::ops::{OpProgress, OpReport};
 use tzw_core::tree::{log_dir, CancelToken, DirId, LogOptions, Tree};
 
@@ -117,6 +118,9 @@ struct LogJob {
     path: PathBuf,
     /// Install a cancelled result anyway (initial log).
     keep_partial: bool,
+    /// A one-level log of a new drive: installed with
+    /// [`App::install_level`].
+    level: bool,
     cancel: CancelToken,
     rx: Receiver<Msg>,
     files: u64,
@@ -140,7 +144,7 @@ impl LogJob {
 enum OpMsg {
     Progress(OpProgress),
     /// The tree, the report, and whether the runner panicked.
-    Done(Tree, OpReport, bool),
+    Done(Box<Tree>, OpReport, bool),
 }
 
 struct OpJob {
@@ -440,13 +444,39 @@ impl Session {
     /// keeps what it reached. False if a job is already running.
     pub fn start_initial_log(&mut self) -> bool {
         let root = self.app.tree().root();
-        self.start_job_with(root, true, Box::new(shallow_logger))
+        let logger = self.logger(false);
+        self.start_job_with(root, true, logger)
     }
 
     /// Starts relogging `dir` and its branch. False (with a message) if a
     /// job is already running.
     pub fn start_log(&mut self, dir: DirId) -> bool {
-        self.start_job_with(dir, false, Box::new(default_logger))
+        let logger = self.logger(true);
+        self.start_job_with(dir, false, logger)
+    }
+
+    /// Starts logging one level of the new drive `top` (L); a cancelled
+    /// log keeps what it reached. False (with a message) if a job is
+    /// already running.
+    pub fn start_drive_log(&mut self, top: DirId) -> bool {
+        let logger = self.logger(false);
+        self.start_drive_log_with(top, logger)
+    }
+
+    /// [`Session::start_drive_log`] with a custom logger (test hook).
+    #[doc(hidden)]
+    pub fn start_drive_log_with(&mut self, top: DirId, logger: Logger) -> bool {
+        let started = self.start_job_with(top, true, logger);
+        if let (true, Some(job)) = (started, self.job.as_mut()) {
+            job.level = true;
+        }
+        started
+    }
+
+    /// The default logger, with the App's mount list.
+    fn logger(&self, recursive: bool) -> Logger {
+        let mounts = self.app.tree().mounts().clone();
+        Box::new(move |path, cancel, progress| logger(path, recursive, &mounts, cancel, progress))
     }
 
     /// [`Session::start_log`] with a custom logger (test hook).
@@ -485,6 +515,7 @@ impl Session {
             dir,
             path,
             keep_partial,
+            level: false,
             cancel,
             rx,
             files: 0,
@@ -543,8 +574,8 @@ impl Session {
                 runner(&mut tree, &req, &cancel, &mut progress)
             }));
             let msg = match result {
-                Ok(report) => OpMsg::Done(tree, report, false),
-                Err(_) => OpMsg::Done(tree, OpReport::default(), true),
+                Ok(report) => OpMsg::Done(Box::new(tree), report, false),
+                Err(_) => OpMsg::Done(Box::new(tree), OpReport::default(), true),
             };
             // The UI may have quit; nothing to report to then.
             let _ = tx.send(msg);
@@ -609,7 +640,7 @@ impl Session {
                 Ok(OpMsg::Done(tree, report, panicked)) => {
                     let cancelled = job.cancel.is_cancelled();
                     self.op = None;
-                    self.app.finish_job(tree, &report, cancelled);
+                    self.app.finish_job(*tree, &report, cancelled);
                     self.quit = self.quit_after_op;
                     if panicked {
                         // The tree may have been left mid-update: relog the
@@ -643,7 +674,8 @@ impl Session {
         }
         let root = self.app.tree().root();
         self.log_note = Some(what.to_string());
-        self.start_job_with(root, false, Box::new(shallow_logger));
+        let logger = self.logger(false);
+        self.start_job_with(root, false, logger);
         let status = self.job.as_ref().map(LogJob::status).unwrap_or_default();
         self.app.set_message(format!(
             "{what}; relogging the tree (tags cleared): {status}"
@@ -673,7 +705,11 @@ impl Session {
             .map(|(_, e)| e.to_string());
         let unreadable = tree.errors().len();
         let files = count_files(&tree);
-        self.app.install_log(job.dir, tree);
+        if job.level {
+            self.app.install_level(job.dir, tree);
+        } else {
+            self.app.install_log(job.dir, tree);
+        }
         // install_log cancels an open file operation prompt; keep its reason.
         let stale =
             (self.app.take_notice() == Some(Notice::OpCancelledByRelog)).then_some(STALE_MSG);
@@ -733,6 +769,10 @@ impl Session {
             match fx {
                 Effect::StartLog(d) => {
                     self.start_log(d);
+                    push_once(&mut out, Effect::Redraw);
+                }
+                Effect::LogDrive(d) => {
+                    self.start_drive_log(d);
                     push_once(&mut out, Effect::Redraw);
                 }
                 Effect::Launch(req) => {
@@ -809,23 +849,17 @@ fn count_files(tree: &Tree) -> usize {
         .sum()
 }
 
-/// Logs the whole branch at `path` (`*`).
-fn default_logger(path: &Path, cancel: &CancelToken, progress: &mut dyn FnMut(u64)) -> Tree {
-    logger(path, true, cancel, progress)
-}
-
-/// Logs one level: what the program starts with (manual 1.1).
-fn shallow_logger(path: &Path, cancel: &CancelToken, progress: &mut dyn FnMut(u64)) -> Tree {
-    logger(path, false, cancel, progress)
-}
-
+/// Logs the branch at `path` (`*`), or one level of it (what the program
+/// starts with, manual 1.1, and a new drive). Mount points inside it are
+/// not entered (see [`tzw_core::mounts`]).
 fn logger(
     path: &Path,
     recursive: bool,
+    mounts: &Mounts,
     cancel: &CancelToken,
     progress: &mut dyn FnMut(u64),
 ) -> Tree {
-    let mut tree = Tree::new(path.to_path_buf());
+    let mut tree = Tree::with_mounts(path.to_path_buf(), mounts.clone());
     let root = tree.root();
     // log_dir records unreadable directories in the tree and never fails.
     let _ = log_dir(

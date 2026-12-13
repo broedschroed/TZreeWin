@@ -11,6 +11,7 @@ use crate::view::{visit_dirs, WindowKind};
 
 impl App {
     pub(super) fn refresh_cmd(&mut self, next_level_only: bool) -> Vec<Effect> {
+        self.mounts_now();
         let mut plan = RefreshPlan::default();
         match self.pane.window {
             Window::File(kind) => plan.files = self.listed_dirs(kind, self.pane.dir),

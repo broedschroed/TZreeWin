@@ -178,10 +178,10 @@ impl App {
             }
         };
         let base = self.tree.path(self.pane.dir);
-        let root = self.tree.path(self.tree.root());
         let sources = items
             .iter()
             .map(|r| {
+                let root = self.tree.path(self.tree.top_of(r.dir));
                 let p = self.file_path(*r);
                 let rel = p
                     .strip_prefix(&base)

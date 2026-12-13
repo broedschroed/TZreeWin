@@ -53,13 +53,15 @@ impl Renderer<'_> {
         for (i, &d) in rows.iter().enumerate().skip(scroll).take(h) {
             let r = top + i - scroll;
             let collapsed = app.browse_collapsed(d) && app.browse_last_child(d).is_some();
-            if !tree.is_logged(d) || collapsed {
+            if tree.is_door(d) {
+                self.g.put(r, 1, super::dirwin::DOOR, window);
+            } else if !tree.is_logged(d) || collapsed {
                 self.g.put(r, 1, '+', window);
             }
             let prefix = branch_prefix(tree, d, |p: DirId| app.browse_last_child(p));
             let w = cols - 3;
             let used = self.g.put_str(r, 2, w, &prefix, window);
-            let name = if d == tree.root() {
+            let name = if tree.parent(d).is_none() {
                 display_name(tree.path(d).as_os_str())
             } else {
                 display_name(tree.dir_name(d))
@@ -97,7 +99,7 @@ impl Renderer<'_> {
             Some(m) => self.text(rows - 1, m),
             None => self.text(
                 rows - 1,
-                "Enter select  Esc back  F4 current  + expand  * all  - collapse  Backspace up",
+                "Enter select  Esc back  F4 current  + expand  * all  - collapse  Backspace up  <> drive",
             ),
         }
     }

@@ -271,10 +271,17 @@ impl Columns {
     }
 }
 
-/// Directory of a file relative to the tree root (`.` for the root).
+/// Directory of a file relative to the top of its drive (`.` for the
+/// top); the full path for a file of another drive than the one the side
+/// shows (Global).
 fn rel_dir(r: &Renderer<'_>, d: DirId) -> String {
     let tree = r.app.tree();
-    let root = tree.path(tree.root());
+    let own = r.pane.dir;
+    let top = tree.top_of(d);
+    if (own.0 as usize) < tree.dir_count() && tree.top_of(own) != top {
+        return display_name(tree.path(d).as_os_str());
+    }
+    let root = tree.path(top);
     let p = tree.path(d);
     match p.strip_prefix(&root) {
         Ok(rel) if !rel.as_os_str().is_empty() => display_name(rel.as_os_str()),

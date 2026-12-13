@@ -14,7 +14,11 @@ the original are used or included.
 |---|---|---|---|---|
 | Filter: trailing `*` | The option for a trailing star in a name spec defaults to "no" (options in the filter section, 2.x) | Same default as the original (`A*` is not read as `A*.*`); one constant, `parse_with_options` exists | Spec demands identical behaviour; the original plan hard-wired "yes" | Users may expect `A*` to match more; trivially flippable |
 | Filter: two-digit years | Silent | 70-99 mean 19xx, 00-69 mean 20xx | Needed some rule | Wrong century for odd dates |
-| Showall / Branch / Global (1.2.2) | Showall covers all logged directories; Branch is the current directory plus its descendants | Showall = every logged directory of the tree; Branch = current plus logged descendants; Global = same as Showall in v1 | Manual over the plan's summary | Global and Showall are indistinguishable until several disks exist |
+| Showall / Branch / Global (1.2.2) | Showall covers the logged directories of the current disk, Global those of all logged disks; Branch is the current directory plus its descendants | Showall = every logged directory of the current drive; Branch = current plus logged descendants; Global = all drives | Manual | - |
+| Drives (2.8) | Disks are logged with L, switched with `<` `>`, released with Alt-Release | A drive is any local directory logged with L, one level deep in the background; one tree with several tops; no directory belongs to two drives (real paths are compared; a path inside a drive goes there, a path around drives joins them into one, keeping tags and logged state); every mount point is a boundary between drives, its content is read only by its own drive; Alt-R releases the current drive (asks if tagged files would go), the last stays | Linux has no drive letters; a directory twice in memory would show files twice in Global and could be tagged and changed twice | The new drive's path is its real path (links resolved) |
+| Treespec over another drive | Not stated | Raising the root over another drive joins them, but not while the line is only a common parent on the way to a drive | Typing a path from `/` would otherwise join every drive | A common parent cannot be reached with Treespec while that would join drives; L reaches it |
+| Drive order and switching | `<` `>` cycle through the logged disks | Order of logging; a drive that took others in by L is placed last, a drive raised by Treespec keeps its place; the window kind stays when switching | Guess | - |
+| Browse Window and drives (1.9) | `<` `>` switch drives, L logs one in the window | `<` `>` work; L is not available in the window; Backspace does not raise a top over another drive | Lowering a raised root on closing could not separate joined drives again | - |
 | Quit (2.2, 2.5) | Q asks for confirmation | Q opens a confirmation, Y or Q confirms, anything else cancels | Identical behaviour wanted | One extra keypress if wrong |
 | Treespec after Enter in a Normal File Window | Not described | Switches to the Directory Window and stays there | Guess | Differs from original if it behaves otherwise |
 | Copy/Move direction of Ctrl and Alt (3.1.x) | Ctrl variants copy flat; Alt variants keep the folder structure | Ctrl = flat, Alt = keep structure (Full/Current/Relative paths) | Manual authority (the plan had them reversed) | Low |
@@ -93,6 +97,11 @@ the original are used or included.
   190 ms per 200,000 files on a rebuild; per-key work in the Directory Window
   grows with the number of directories.
 
+- Drives, stage 1: no volume list, no mounting or unmounting, no smb or
+  sftp addresses (stage 2 of `docs/superpowers/specs/2026-12-13-drives-design.md`).
+  L in the Browse Window, Ctrl-L and Alt-L are not built. After an internal
+  error only the current drive is logged again.
+
 ## 3. Design decisions with safety impact
 
 - No-replace move: `renameat2` with `RENAME_NOREPLACE` (see rulings); a file
@@ -134,6 +143,17 @@ the original are used or included.
 - Nesting deeper than 256 levels is left alone with a message.
 - The bind mount cases are tested by `dirops_mount` tests that are ignored by
   default: `unshare -rm cargo test -p tzw-core --test dirops_mount -- --ignored`.
+- Mount points: the mount list is read again before `+`, `*`, Enter on an
+  unlogged directory, L, F3 and every directory command, and once more by
+  the job itself before it touches anything. A mount point is never renamed,
+  deleted, pruned or grafted, and a branch holding one is never pruned or
+  grafted (refused before anything happens, in addition to the
+  `RESOLVE_NO_XDEV` walks above). A log never reads a mount point's content
+  into the drive around it, so the same directory is never in two drives;
+  a mount that appears drops what was read below it, one that goes joins the
+  drive that was inside it to the one around it.
+- Alt-R asks before releasing a drive that holds tagged files. A background
+  log whose drive was released meanwhile is discarded.
 - Tags are per-entry side bits, so a tag cannot point to the wrong file after
   an insert or removal.
 - Archive extraction: every file is created relative to an opened directory
@@ -174,5 +194,9 @@ unit and headless tests only. Please try, in a real window:
   searching a huge file), bookmarks, Line mode, archive member list.
 - Split screen: F8, Tab, separate directories, filters and tags, copy to
   the other side, unsplit.
+- Drives: L of a USB stick and of a directory on another disk, `<` `>` with
+  both sides of a split screen on different drives, copy and move between
+  them, Global, Alt-R with tagged files; a mount point inside a drive (`»`),
+  `+` on it, a stick mounted or unmounted while logged.
 - Anything that feels slower than the original on a large tree, and any
   deviation from the manual; note it here as an issue.

@@ -35,14 +35,9 @@ impl Tree {
 
     /// The shown directories in display order ([`Tree::attached_dirs`]
     /// without hidden branches).
+    /// Of the current drive only.
     pub fn visible_dirs(&self) -> Vec<DirId> {
-        let mut out = Vec::with_capacity(self.dir_count());
-        let mut stack = vec![self.root()];
-        while let Some(d) = stack.pop() {
-            out.push(d);
-            stack.extend(self.visible_children(d).rev());
-        }
-        out
+        self.visible_dirs_of(self.root())
     }
 
     /// True if `d` or a directory between it and the root has a hidden

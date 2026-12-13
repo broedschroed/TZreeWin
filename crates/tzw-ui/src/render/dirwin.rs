@@ -15,10 +15,16 @@ impl Renderer<'_> {
         let tree = app.tree();
         let h = self.lay.dir_h;
         let cur = self.pane.dir;
+        // The drive this side shows.
+        let top = if (cur.0 as usize) < tree.dir_count() {
+            tree.top_of(cur)
+        } else {
+            tree.root()
+        };
         // Two walks over the directories in display order, without building
         // the whole row list: position and count, then the visible slice.
         let (mut row, mut len) = (0, 0);
-        walk_dirs(tree, |i, d| {
+        walk_dirs(tree, top, |i, d| {
             if d == cur {
                 row = i;
             }
@@ -27,7 +33,7 @@ impl Renderer<'_> {
         });
         let scroll = self.scroll_for(len, row, h);
         let mut dirs = Vec::with_capacity(h);
-        walk_dirs(tree, |i, d| {
+        walk_dirs(tree, top, |i, d| {
             if i >= scroll {
                 dirs.push(d);
             }
@@ -39,14 +45,17 @@ impl Renderer<'_> {
         for (i, &d) in dirs.iter().enumerate() {
             let r = self.lay.top + i;
             let x = x0 + 2;
-            // Column 1 holds the logged-state symbol (1.1).
-            if !tree.is_logged(d) {
+            // Column 1 holds the logged-state symbol (1.1); a mount point
+            // is a door to a drive of its own.
+            if tree.is_door(d) {
+                self.g.put(r, x0 + 1, DOOR, self.pal.directory);
+            } else if !tree.is_logged(d) {
                 self.g.put(r, x0 + 1, '+', self.pal.directory);
             }
             let w = self.lay.left_w - 1;
             let prefix = branch_prefix(tree, d, |p| tree.visible_children(p).next_back());
             let used = self.g.put_str(r, x, w, &prefix, self.pal.directory);
-            let name = if d == tree.root() {
+            let name = if tree.parent(d).is_none() {
                 display_name(tree.path(d).as_os_str())
             } else {
                 display_name(tree.dir_name(d))
@@ -72,11 +81,14 @@ impl Renderer<'_> {
     }
 }
 
+/// The mark of a mount point in the logged-state column.
+pub(super) const DOOR: char = '»';
+
 /// Calls `f(row, dir)` for the directories in display order (depth first,
 /// children in tree order, as [`tzw_core::app::App::dir_rows`]) until `f`
 /// returns false.
-fn walk_dirs(tree: &Tree, mut f: impl FnMut(usize, DirId) -> bool) {
-    let mut stack = vec![tree.root()];
+fn walk_dirs(tree: &Tree, top: DirId, mut f: impl FnMut(usize, DirId) -> bool) {
+    let mut stack = vec![top];
     let mut i = 0;
     while let Some(d) = stack.pop() {
         if !f(i, d) {

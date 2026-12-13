@@ -18,6 +18,7 @@ mod archive;
 mod attributes;
 mod browse;
 mod dirops;
+mod drives;
 mod fileops;
 mod hidden;
 mod launch;
@@ -61,6 +62,9 @@ pub enum Effect {
     Beep,
     /// Log this directory and its whole branch (in the background).
     StartLog(DirId),
+    /// Log one level of this new drive (in the background) and install it
+    /// with [`App::install_level`].
+    LogDrive(DirId),
     /// Run a file operation (Copy, Move, Delete, Rename), see
     /// [`run_request`], [`App::take_tree_for_job`] and [`App::finish_job`].
     StartOp(OpRequest),
@@ -131,6 +135,8 @@ pub struct Histories {
     pub open_with: History,
     /// Mode inputs of the Attributes command.
     pub attributes: History,
+    /// Directories logged with L.
+    pub log: History,
 }
 
 /// Default number of visible rows until the GUI reports the real size.
@@ -194,6 +200,9 @@ pub struct App {
     listing: Option<archive::Listing>,
     /// See [`App::hidden_preference`].
     hidden_preference: bool,
+    /// Where the highlight was on each drive (by its top) when it was
+    /// left.
+    drive_places: HashMap<DirId, DirId>,
 }
 
 /// Everything [`Pane::files`] depends on. The tag generation only matters
@@ -264,6 +273,7 @@ impl App {
             split: None,
             listing: None,
             hidden_preference: true,
+            drive_places: HashMap::new(),
         };
         app.refresh();
         app
@@ -289,10 +299,27 @@ impl App {
     /// directory vanished with the relog, the highlight moves to its nearest
     /// ancestor that still exists.
     pub fn install_log(&mut self, at: DirId, sub: Tree) {
+        if !self.tree.is_attached(at) {
+            // Its drive was released meanwhile.
+            return;
+        }
         self.cancel_stale_draft();
         self.tree.graft(at, sub);
         self.set_dir(self.pane.dir);
         // The highlight of an open Browse Window may have vanished.
+        self.browse_show_cursor();
+    }
+
+    /// Installs `sub`, a log of one level of `at` (a new drive), like
+    /// [`App::install_log`], but what is known below the subdirectories of
+    /// `at` stays (see [`Tree::graft_level`]).
+    pub fn install_level(&mut self, at: DirId, sub: Tree) {
+        if !self.tree.is_attached(at) {
+            return;
+        }
+        self.cancel_stale_draft();
+        self.tree.graft_level(at, sub);
+        self.set_dir(self.pane.dir);
         self.browse_show_cursor();
     }
 
@@ -534,6 +561,7 @@ impl App {
         if self.is_busy() {
             return; // the tree is a placeholder
         }
+        self.sync_drive();
         let (kind, tags_only) = match self.pane.window {
             Window::File(k) => (k, self.pane.tags_only),
             _ => (WindowKind::Normal, false),
@@ -666,11 +694,25 @@ impl App {
             Command::Edit(tagged) => self.launch_cmd(LaunchKind::Edit, tagged),
             Command::AltEdit => self.launch_cmd(LaunchKind::AltEdit, false),
             Command::EditName(alt) => self.edit_name_cmd(alt),
-            Command::LogBranch => vec![Effect::StartLog(self.pane.dir)],
+            Command::LogBranch => {
+                self.mounts_now();
+                if self.tree.is_door(self.pane.dir) {
+                    return self.enter_door(self.pane.dir);
+                }
+                vec![Effect::StartLog(self.pane.dir)]
+            }
             Command::Expand => {
+                self.mounts_now();
+                if self.tree.is_door(self.pane.dir) {
+                    return self.enter_door(self.pane.dir);
+                }
                 self.expand(self.pane.dir);
                 redraw()
             }
+            Command::Log => self.log_cmd(),
+            Command::PrevDrive => self.switch_drive(false),
+            Command::NextDrive => self.switch_drive(true),
+            Command::ReleaseDrive => self.release_drive_cmd(),
             Command::Release => self.release(),
             Command::Treespec => self.treespec(),
             Command::PreviousTreespec => self.previous_treespec(),
@@ -742,6 +784,10 @@ impl App {
     fn open_files(&mut self, kind: WindowKind) -> Vec<Effect> {
         // Enter on an unlogged directory logs it first (manual 1.1).
         if kind == WindowKind::Normal && !self.tree.is_logged(self.pane.dir) {
+            self.mounts_now();
+            if self.tree.is_door(self.pane.dir) {
+                return self.enter_door(self.pane.dir);
+            }
             self.expand(self.pane.dir);
             return redraw();
         }

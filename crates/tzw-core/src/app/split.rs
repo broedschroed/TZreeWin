@@ -206,6 +206,8 @@ impl App {
         std::mem::swap(&mut self.pane, &mut s.other);
         std::mem::swap(&mut self.list_key, &mut s.other_list_key);
         s.other_listed_tagged.set(None);
+        // Each side may show another drive.
+        self.sync_drive();
     }
 
     /// Moves the active pane's directory to the nearest existing ancestor

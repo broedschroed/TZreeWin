@@ -1,0 +1,456 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+//! Drives in the App: L (Log), `<` `>`, Alt-R, Global, Treespec, Browse,
+//! split screen and mount points. Everything happens in temporary
+//! directories; mounts are given as a list.
+
+mod common;
+
+use std::fs;
+use std::path::{Path, PathBuf};
+
+use common::*;
+use tzw_core::app::{App, Effect, PromptKind};
+use tzw_core::keys::Window;
+use tzw_core::mounts::Mounts;
+use tzw_core::tree::{log_dir, CancelToken, DirId, LogOptions, Tree};
+use tzw_core::view::WindowKind;
+
+/// base/a/{x/1, 2}, base/b/{y/3}, base/c/4
+fn sample() -> (tempfile::TempDir, PathBuf, App) {
+    let t = tempfile::Builder::new().prefix("tzw").tempdir().unwrap();
+    let base = fs::canonicalize(t.path()).unwrap();
+    make(&base, &["a/x/1", "a/2", "b/y/3", "c/4", "f"]);
+    let mut tree = Tree::with_mounts(base.join("a"), Mounts::fixed(Vec::new()));
+    let r = tree.root();
+    log_dir(
+        &mut tree,
+        r,
+        true,
+        &LogOptions::default(),
+        &CancelToken::default(),
+        &mut |_| {},
+    )
+    .unwrap();
+    (t, base, App::new(tree))
+}
+
+/// Carries out the drive logs among `fx` as the session does.
+fn run_logs(app: &mut App, fx: &[Effect]) {
+    for e in fx {
+        if let Effect::LogDrive(d) = e {
+            let mut sub = Tree::with_mounts(app.tree().path(*d), app.tree().mounts().clone());
+            let top = sub.root();
+            log_dir(
+                &mut sub,
+                top,
+                false,
+                &LogOptions::default(),
+                &CancelToken::default(),
+                &mut |_| {},
+            )
+            .unwrap();
+            app.install_level(*d, sub);
+        }
+    }
+}
+
+/// L, the path, Enter; runs the log.
+fn log_path(app: &mut App, path: &str) -> Vec<Effect> {
+    press(app, "l");
+    assert!(matches!(
+        app.prompt().map(|p| p.kind),
+        Some(PromptKind::Log)
+    ));
+    set_line(app, path);
+    let fx = app.handle_key(key("Enter"));
+    run_logs(app, &fx);
+    fx
+}
+
+fn here(app: &App) -> PathBuf {
+    app.tree().path(app.pane().dir)
+}
+
+fn drive_paths(app: &App) -> Vec<PathBuf> {
+    let t = app.tree();
+    t.drives().iter().map(|&d| t.path(d)).collect()
+}
+
+fn listed(app: &App) -> Vec<String> {
+    let t = app.tree();
+    app.visible_files()
+        .iter()
+        .map(|r| t.files(r.dir)[r.idx].name.to_string_lossy().into_owned())
+        .collect()
+}
+
+fn dir_at(app: &App, path: &Path) -> DirId {
+    app.tree().find_dir(path).expect("in the tree")
+}
+
+#[test]
+fn l_logs_a_new_drive_one_level_and_makes_it_current() {
+    let (_t, base, mut app) = sample();
+    let fx = log_path(&mut app, base.join("b").to_str().unwrap());
+    assert!(fx.iter().any(|e| matches!(e, Effect::LogDrive(_))));
+    assert_eq!(drive_paths(&app), vec![base.join("a"), base.join("b")]);
+    assert_eq!(here(&app), base.join("b"));
+    assert_eq!(app.tree().path(app.tree().root()), base.join("b"));
+    let y = dir_at(&app, &base.join("b/y"));
+    assert!(!app.tree().is_logged(y), "one level only");
+    assert_eq!(
+        app.histories().log.entries().last().unwrap(),
+        base.join("b").to_str().unwrap()
+    );
+    // The directory window lists only the current drive.
+    let t = app.tree();
+    assert!(app
+        .dir_rows()
+        .iter()
+        .all(|&d| t.drive_of(d) == Some(t.root())));
+}
+
+#[test]
+fn l_works_in_file_windows_and_expands_the_home_directory() {
+    let (_t, base, mut app) = sample();
+    app.set_home_dir(Some(base.clone()));
+    press(&mut app, "Enter");
+    assert!(matches!(app.window(), Window::File(_)));
+    log_path(&mut app, "~/c");
+    assert_eq!(here(&app), base.join("c"));
+    assert_eq!(listed(&app), vec!["4"]);
+}
+
+#[test]
+fn l_on_a_file_or_a_missing_path_changes_nothing() {
+    let (_t, base, mut app) = sample();
+    let before = app.pane().dir;
+    let fx = log_path(&mut app, base.join("f").to_str().unwrap());
+    assert!(fx.contains(&Effect::Beep));
+    assert!(app.message().unwrap().contains("not a directory"));
+    log_path(&mut app, base.join("nothing").to_str().unwrap());
+    assert_eq!(drive_paths(&app), vec![base.join("a")]);
+    assert_eq!(app.pane().dir, before);
+    assert!(app.prompt().is_none());
+}
+
+#[test]
+fn l_inside_a_drive_goes_there_and_l_on_a_drive_switches_to_it() {
+    let (_t, base, mut app) = sample();
+    fs::create_dir_all(base.join("a/x/deep/er")).unwrap();
+    let fx = log_path(&mut app, base.join("a/x/deep/er").to_str().unwrap());
+    assert!(!fx.iter().any(|e| matches!(e, Effect::LogDrive(_))));
+    assert_eq!(drive_paths(&app), vec![base.join("a")]);
+    assert_eq!(here(&app), base.join("a/x/deep/er"));
+    log_path(&mut app, base.join("b").to_str().unwrap());
+    log_path(&mut app, &format!("{}/", base.join("a").display()));
+    assert_eq!(drive_paths(&app).len(), 2);
+    assert_eq!(here(&app), base.join("a"));
+}
+
+#[test]
+fn a_symlinked_path_is_no_second_copy() {
+    let (_t, base, mut app) = sample();
+    std::os::unix::fs::symlink(base.join("a/x"), base.join("link")).unwrap();
+    log_path(&mut app, base.join("link").to_str().unwrap());
+    assert_eq!(drive_paths(&app), vec![base.join("a")]);
+    assert_eq!(here(&app), base.join("a/x"));
+}
+
+#[test]
+fn l_around_drives_makes_one_drive_keeping_tags() {
+    let (_t, base, mut app) = sample();
+    log_path(&mut app, base.join("b").to_str().unwrap());
+    press(&mut app, "Down Enter t Esc");
+    let y = dir_at(&app, &base.join("b/y"));
+    assert!(app.tree().is_logged(y));
+    log_path(&mut app, base.to_str().unwrap());
+    assert_eq!(drive_paths(&app), vec![base.clone()]);
+    let t = app.tree();
+    assert_eq!(t.find_dir(&base.join("b/y")), Some(y));
+    assert!(t.is_tagged(&t.files(y)[0]));
+    assert!(t.is_logged(dir_at(&app, &base.join("a/x"))));
+}
+
+#[test]
+fn angle_keys_cycle_through_the_drives_and_each_keeps_its_place() {
+    let (_t, base, mut app) = sample();
+    // One drive: nothing happens.
+    assert!(press(&mut app, ">").is_empty());
+    press(&mut app, "Down");
+    assert_eq!(here(&app), base.join("a/x"));
+    log_path(&mut app, base.join("b").to_str().unwrap());
+    log_path(&mut app, base.join("c").to_str().unwrap());
+    press(&mut app, "<");
+    assert_eq!(here(&app), base.join("b"));
+    press(&mut app, "<");
+    assert_eq!(here(&app), base.join("a/x"), "back where it was");
+    press(&mut app, "<");
+    assert_eq!(here(&app), base.join("c"), "wraps around");
+    press(&mut app, ".");
+    assert_eq!(here(&app), base.join("a/x"));
+    press(&mut app, ",");
+    assert_eq!(here(&app), base.join("c"));
+    press(&mut app, ">");
+    assert_eq!(app.tree().path(app.tree().root()), base.join("a"));
+}
+
+#[test]
+fn showall_covers_the_current_drive_and_global_all_of_them() {
+    let (_t, base, mut app) = sample();
+    log_path(&mut app, base.join("b").to_str().unwrap());
+    press(&mut app, "*");
+    let y = dir_at(&app, &base.join("b/y"));
+    app.install_log(y, {
+        let mut s = Tree::with_mounts(base.join("b/y"), Mounts::fixed(Vec::new()));
+        let r = s.root();
+        log_dir(
+            &mut s,
+            r,
+            true,
+            &LogOptions::default(),
+            &CancelToken::default(),
+            &mut |_| {},
+        )
+        .unwrap();
+        s
+    });
+    press(&mut app, "s");
+    assert_eq!(listed(&app), vec!["3"]);
+    press(&mut app, "Esc g");
+    assert_eq!(listed(&app), vec!["1", "2", "3"]);
+    // In a file window the other drive's list comes with < >.
+    press(&mut app, "Esc s >");
+    assert_eq!(app.window(), &Window::File(WindowKind::Showall));
+    assert_eq!(listed(&app), vec!["1", "2"]);
+}
+
+#[test]
+fn alt_r_releases_the_current_drive_and_asks_if_files_are_tagged() {
+    let (_t, base, mut app) = sample();
+    assert_eq!(
+        press(&mut app, "A-r"),
+        vec![Effect::Beep],
+        "the last drive stays"
+    );
+    log_path(&mut app, base.join("b").to_str().unwrap());
+    log_path(&mut app, base.join("c").to_str().unwrap());
+    press(&mut app, "<");
+    // b, untagged: released at once; the next drive becomes current.
+    press(&mut app, "A-r");
+    assert_eq!(drive_paths(&app), vec![base.join("a"), base.join("c")]);
+    assert_eq!(here(&app), base.join("c"));
+    press(&mut app, "Enter t Esc");
+    press(&mut app, "A-r");
+    assert!(matches!(
+        app.prompt().map(|p| p.kind),
+        Some(PromptKind::ReleaseDrive)
+    ));
+    press(&mut app, "n");
+    assert_eq!(drive_paths(&app).len(), 2);
+    press(&mut app, "A-r y");
+    assert_eq!(drive_paths(&app), vec![base.join("a")]);
+    assert_eq!(here(&app), base.join("a"));
+}
+
+#[test]
+fn split_sides_show_different_drives_and_survive_a_release() {
+    let (_t, base, mut app) = sample();
+    log_path(&mut app, base.join("b").to_str().unwrap());
+    press(&mut app, "F8 Tab <");
+    assert_eq!(here(&app), base.join("a"));
+    let other = app.inactive_pane().unwrap().dir;
+    assert_eq!(app.tree().path(other), base.join("b"));
+    // Tab makes the other side's drive current.
+    press(&mut app, "Tab");
+    assert_eq!(app.tree().path(app.tree().root()), base.join("b"));
+    press(&mut app, "Tab");
+    assert_eq!(app.tree().path(app.tree().root()), base.join("a"));
+    // The left side shows b; release b from the right side.
+    press(&mut app, "> A-r");
+    assert_eq!(drive_paths(&app), vec![base.join("a")]);
+    let t = app.tree();
+    let other = app.inactive_pane().unwrap().dir;
+    assert!(t.is_attached(other));
+    assert_eq!(t.drive_of(other), Some(t.root()));
+    press(&mut app, "Tab");
+    assert_eq!(here(&app), base.join("a"));
+}
+
+#[test]
+fn treespec_into_another_drive_switches_to_it() {
+    let (_t, base, mut app) = sample();
+    log_path(&mut app, base.join("b").to_str().unwrap());
+    press(&mut app, "<");
+    press(&mut app, "\\");
+    // Back to the common parent: that would take in the other drive, so
+    // the highlight stays on this one.
+    press(&mut app, "Backspace Backspace");
+    assert_eq!(drive_paths(&app).len(), 2);
+    assert_eq!(here(&app), base.join("a"));
+    press(&mut app, "b / y Enter");
+    assert_eq!(here(&app), base.join("b/y"));
+    assert_eq!(app.tree().path(app.tree().root()), base.join("b"));
+    assert_eq!(drive_paths(&app).len(), 2);
+    // A directory above both: the root is raised over the other drive,
+    // which becomes part of it.
+    let y = app.pane().dir;
+    press(
+        &mut app,
+        "\\ Backspace Backspace Backspace Backspace c Enter",
+    );
+    assert_eq!(here(&app), base.join("c"));
+    assert_eq!(drive_paths(&app), vec![base.clone()]);
+    assert_eq!(app.tree().find_dir(&base.join("b/y")), Some(y));
+}
+
+#[test]
+fn browse_switches_drives_with_the_angle_keys() {
+    let (_t, base, mut app) = sample();
+    log_path(&mut app, base.join("b").to_str().unwrap());
+    press(&mut app, "<");
+    press(&mut app, "\\ F2");
+    let b = app.browse().expect("browse");
+    assert_eq!(app.tree().path(b.dir), base.join("a"));
+    press(&mut app, ">");
+    assert_eq!(app.tree().path(app.browse().unwrap().dir), base.join("b"));
+    assert!(app.browse_rows().contains(&dir_at(&app, &base.join("b/y"))));
+    press(&mut app, "<");
+    assert_eq!(app.tree().path(app.browse().unwrap().dir), base.join("a"));
+}
+
+/// A tree of base/r with base/r/m listed as mounted.
+fn mounted() -> (tempfile::TempDir, PathBuf, App) {
+    let t = tempfile::Builder::new().prefix("tzw").tempdir().unwrap();
+    let base = fs::canonicalize(t.path()).unwrap();
+    make(&base, &["r/m/in/1", "r/m/2", "r/k/3", "r/k/sub/4"]);
+    let mounts = Mounts::fixed(vec![base.join("r/m")]);
+    let mut tree = Tree::with_mounts(base.join("r"), mounts);
+    let r = tree.root();
+    log_dir(
+        &mut tree,
+        r,
+        true,
+        &LogOptions::default(),
+        &CancelToken::default(),
+        &mut |_| {},
+    )
+    .unwrap();
+    (t, base, App::new(tree))
+}
+
+#[test]
+fn plus_or_enter_on_a_mount_point_logs_it_as_a_drive() {
+    for k in ["+", "Enter", "*"] {
+        let (_t, base, mut app) = mounted();
+        press(&mut app, "End");
+        assert_eq!(here(&app), base.join("r/m"));
+        assert!(app.tree().is_door(app.pane().dir));
+        let fx = press(&mut app, k);
+        run_logs(&mut app, &fx);
+        assert_eq!(
+            drive_paths(&app),
+            vec![base.join("r"), base.join("r/m")],
+            "{k}"
+        );
+        assert_eq!(here(&app), base.join("r/m"));
+        assert_eq!(app.window(), &Window::Dir);
+        assert!(app.tree().is_logged(app.pane().dir));
+        // Again from the other drive: it only switches.
+        press(&mut app, "<");
+        assert_eq!(here(&app), base.join("r/m"), "where it was");
+        press(&mut app, k);
+        assert_eq!(drive_paths(&app).len(), 2);
+        assert_eq!(app.tree().path(app.tree().root()), base.join("r/m"));
+    }
+}
+
+#[test]
+fn l_inside_a_mounted_area_uses_its_own_drive() {
+    let (_t, base, mut app) = mounted();
+    log_path(&mut app, base.join("r/m/in").to_str().unwrap());
+    assert_eq!(drive_paths(&app), vec![base.join("r"), base.join("r/m/in")]);
+    log_path(&mut app, base.join("r/m").to_str().unwrap());
+    assert_eq!(drive_paths(&app), vec![base.join("r"), base.join("r/m")]);
+    // Global does not list the mounted files twice.
+    press(&mut app, "g");
+    assert_eq!(listed(&app), vec!["1", "2", "3", "4"]);
+}
+
+#[test]
+fn mount_points_are_never_renamed_deleted_pruned_or_grafted() {
+    let (_t, base, mut app) = mounted();
+    press(&mut app, "End");
+    assert_eq!(here(&app), base.join("r/m"));
+    for k in ["r", "d", "A-p", "A-g"] {
+        assert_eq!(press(&mut app, k), vec![Effect::Beep], "{k}");
+        assert!(app.prompt().is_none());
+        assert!(app.message().unwrap().contains("mount point"), "{k}");
+    }
+    assert!(base.join("r/m/2").exists());
+}
+
+#[test]
+fn a_branch_holding_a_mount_point_is_not_pruned_or_grafted() {
+    let t = tempfile::Builder::new().prefix("tzw").tempdir().unwrap();
+    let base = fs::canonicalize(t.path()).unwrap();
+    make(&base, &["r/p/m/1", "r/p/2", "r/q/"]);
+    let mounts = Mounts::fixed(vec![base.join("r/p/m")]);
+    let mut tree = Tree::with_mounts(base.join("r"), mounts);
+    let r = tree.root();
+    log_dir(
+        &mut tree,
+        r,
+        true,
+        &LogOptions::default(),
+        &CancelToken::default(),
+        &mut |_| {},
+    )
+    .unwrap();
+    let mut app = App::new(tree);
+    press(&mut app, "Down");
+    assert_eq!(here(&app), base.join("r/p"));
+    assert_eq!(press(&mut app, "A-p"), vec![Effect::Beep]);
+    assert!(app.message().unwrap().contains("mount point"));
+    assert_eq!(press(&mut app, "A-g"), vec![Effect::Beep]);
+    assert!(base.join("r/p/2").exists() && base.join("r/p/m/1").exists());
+}
+
+#[test]
+fn a_mount_appearing_later_is_honoured_before_a_prune() {
+    use std::sync::{Arc, Mutex};
+    let t = tempfile::Builder::new().prefix("tzw").tempdir().unwrap();
+    let base = fs::canonicalize(t.path()).unwrap();
+    make(&base, &["r/p/m/1", "r/p/2"]);
+    let list = Arc::new(Mutex::new(Vec::<PathBuf>::new()));
+    let l2 = list.clone();
+    let mounts = Mounts::from_source(Arc::new(move || l2.lock().unwrap().clone()));
+    let mut tree = Tree::with_mounts(base.join("r"), mounts);
+    let r = tree.root();
+    log_dir(
+        &mut tree,
+        r,
+        true,
+        &LogOptions::default(),
+        &CancelToken::default(),
+        &mut |_| {},
+    )
+    .unwrap();
+    let mut app = App::new(tree);
+    press(&mut app, "Down");
+    list.lock().unwrap().push(base.join("r/p/m"));
+    assert_eq!(press(&mut app, "A-p"), vec![Effect::Beep]);
+    // Also when it appears after the question.
+    list.lock().unwrap().clear();
+    press(&mut app, "A-p");
+    assert!(matches!(
+        app.prompt().map(|p| p.kind),
+        Some(PromptKind::Prune { .. })
+    ));
+    set_line(&mut app, "prune");
+    list.lock().unwrap().push(base.join("r/p/m"));
+    let report = act(&mut app, "Enter");
+    assert!(base.join("r/p/2").exists() && base.join("r/p/m/1").exists());
+    assert!(report.is_none_or(|r| r.done == 0));
+}

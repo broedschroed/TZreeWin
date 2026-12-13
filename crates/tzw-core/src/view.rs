@@ -89,7 +89,9 @@ pub struct Stats {
 pub(crate) fn visit_dirs(tree: &Tree, kind: WindowKind, cur: DirId) -> Vec<DirId> {
     match kind {
         WindowKind::Normal => vec![cur],
-        WindowKind::Showall | WindowKind::Global => tree.visible_dirs(),
+        // Showall: the drive of `cur`; Global: all drives.
+        WindowKind::Showall => tree.visible_dirs_of(tree.top_of(cur)),
+        WindowKind::Global => tree.visible_dirs_all(),
         WindowKind::Branch => {
             let mut out = Vec::new();
             let mut stack = vec![cur];
@@ -183,8 +185,8 @@ fn cmp_ext_name(a: &FileEntry, b: &FileEntry) -> Ordering {
 /// Lists, filters and sorts the files for a window.
 ///
 /// `Branch` follows the manual (1.2.2): the current directory plus all its
-/// logged subdirectories. `Showall` and `Global` list every logged file; with
-/// a single tree in v1 they are identical.
+/// logged subdirectories. `Showall` lists every logged file of the drive of
+/// `cur`, `Global` those of all drives.
 pub fn collect_files(
     tree: &Tree,
     kind: WindowKind,
@@ -300,8 +302,11 @@ pub fn stats_for(
     };
     match kind {
         WindowKind::Normal => visit(cur),
-        WindowKind::Showall | WindowKind::Global => {
-            tree.visible_dirs().into_iter().for_each(&mut visit);
+        WindowKind::Showall => {
+            (tree.visible_dirs_of(tree.top_of(cur)).into_iter()).for_each(&mut visit);
+        }
+        WindowKind::Global => {
+            tree.visible_dirs_all().into_iter().for_each(&mut visit);
         }
         WindowKind::Branch => {
             let mut stack = vec![cur];

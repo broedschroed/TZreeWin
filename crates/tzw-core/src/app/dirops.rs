@@ -69,6 +69,19 @@ impl App {
         }
     }
 
+    /// Refuses `action` on the current directory where a mount point
+    /// forbids it (the mount list read again first).
+    fn mount_ok(&mut self, action: &DirAction) -> bool {
+        self.mounts_now();
+        match dirops::mount_refusal(&self.tree, self.pane.dir, action) {
+            Some(why) => {
+                self.set_message(why);
+                false
+            }
+            None => true,
+        }
+    }
+
     /// Refuses the command for the root of the tree.
     fn not_root(&mut self, verb: &str) -> bool {
         if self.tree.parent(self.pane.dir).is_some() {
@@ -106,7 +119,7 @@ impl App {
     }
 
     pub(super) fn dir_rename_cmd(&mut self) -> Vec<Effect> {
-        if !self.not_root("renamed") {
+        if !self.mount_ok(&DirAction::Rename(Default::default())) || !self.not_root("renamed") {
             return beep();
         }
         let Some(draft) = self.dir_draft_now() else {
@@ -119,7 +132,7 @@ impl App {
     }
 
     pub(super) fn dir_delete_cmd(&mut self) -> Vec<Effect> {
-        if !self.not_root("deleted") {
+        if !self.mount_ok(&DirAction::Delete) || !self.not_root("deleted") {
             return beep();
         }
         let Some(draft) = self.dir_draft_now() else {
@@ -141,7 +154,7 @@ impl App {
     }
 
     pub(super) fn prune_cmd(&mut self) -> Vec<Effect> {
-        if !self.not_root("pruned") {
+        if !self.mount_ok(&DirAction::Prune { home: None }) || !self.not_root("pruned") {
             return beep();
         }
         let Some(draft) = self.dir_draft_now() else {
@@ -178,7 +191,11 @@ impl App {
     }
 
     pub(super) fn graft_cmd(&mut self) -> Vec<Effect> {
-        if !self.not_root("moved") {
+        let graft = DirAction::Graft {
+            dest: PathBuf::new(),
+            home: None,
+        };
+        if !self.mount_ok(&graft) || !self.not_root("moved") {
             return beep();
         }
         let Some(draft) = self.dir_draft_now() else {
@@ -192,6 +209,14 @@ impl App {
     }
 
     pub(super) fn mirror_cmd(&mut self) -> Vec<Effect> {
+        let mirror = DirAction::Mirror {
+            dest: PathBuf::new(),
+            below: Vec::new(),
+            replace: Conflict::Newer,
+        };
+        if !self.mount_ok(&mirror) {
+            return beep();
+        }
         let Some(mut draft) = self.dir_draft_now() else {
             return beep();
         };
@@ -412,6 +437,15 @@ impl App {
 
     /// Ends the draft with its request.
     fn finish_dir(&mut self, action: DirAction) -> Vec<Effect> {
+        // A mount may have come since the question.
+        self.tree.reload_mounts();
+        if let Some(d) = self.dir_draft.as_ref().map(|d| d.dir) {
+            if (d.0 as usize) < self.tree.dir_count() {
+                if let Some(why) = dirops::mount_refusal(&self.tree, d, &action) {
+                    return self.fail_dir(why);
+                }
+            }
+        }
         let d = match self.fresh_dir() {
             Ok(d) => d,
             Err(fx) => return fx,

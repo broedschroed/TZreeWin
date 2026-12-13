@@ -12,6 +12,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::SystemTime;
 
+use crate::mounts::Mounts;
+
 /// Index of a directory inside a [`Tree`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct DirId(pub u32);
@@ -140,14 +142,29 @@ fn keep_missed_files(dir: &Path, old: Vec<FileEntry>, new: &mut Listing) {
     }
 }
 
+/// The name of a top directory at `path`: its last component, else the
+/// whole path (`/`).
+fn top_name(path: &Path) -> OsString {
+    path.file_name()
+        .map(OsStr::to_owned)
+        .unwrap_or_else(|| path.as_os_str().to_owned())
+}
+
 /// Arena-based directory tree. Directory ids are never reused: a directory
 /// that vanishes on a relog is detached (see [`Tree::is_attached`]) and
 /// emptied, its id stays valid but lists nothing.
 #[derive(Debug)]
 pub struct Tree {
-    root_path: PathBuf,
-    /// The topmost directory; changes with [`Tree::raise_root`].
-    top: DirId,
+    /// The path of every directory without a parent (the tops of the
+    /// drives, and former tops), by id.
+    top_paths: HashMap<DirId, PathBuf>,
+    /// The logged drives in the order they were logged: their topmost
+    /// directories. Never empty. No directory belongs to two of them.
+    drives: Vec<DirId>,
+    /// Index into `drives` of the current drive (see [`Tree::root`]).
+    current: usize,
+    /// The mount points: boundaries between drives.
+    mounts: Mounts,
     dirs: Vec<Dir>,
     errors: Vec<(PathBuf, io::Error)>,
     /// Bumped by every mutable access that may change which files exist or
@@ -164,13 +181,17 @@ pub struct Tree {
 impl Tree {
     /// Creates a tree containing only the (not yet logged) root directory.
     pub fn new(root: PathBuf) -> Tree {
-        let name = root
-            .file_name()
-            .map(OsStr::to_owned)
-            .unwrap_or_else(|| root.as_os_str().to_owned());
+        Tree::with_mounts(root, Mounts::system())
+    }
+
+    /// [`Tree::new`] with the mount list `mounts`.
+    pub fn with_mounts(root: PathBuf, mounts: Mounts) -> Tree {
+        let name = top_name(&root);
         Tree {
-            root_path: root,
-            top: DirId(0),
+            top_paths: HashMap::from([(DirId(0), root)]),
+            drives: vec![DirId(0)],
+            current: 0,
+            mounts,
             dirs: vec![Dir {
                 name,
                 parent: None,
@@ -275,25 +296,52 @@ impl Tree {
         self.clear_detached(&old, &[]);
     }
 
+    /// The topmost directory of the current drive.
     pub fn root(&self) -> DirId {
-        self.top
+        self.drives[self.current]
     }
 
-    /// Makes the parent of the root directory the new root, logged one
-    /// level, with the tree so far below it (ids, files and tags stay).
-    /// False at `/`.
+    /// Makes the parent of the current drive's topmost directory its new
+    /// top, logged one level, with the tree so far below it (ids, files
+    /// and tags stay). Drives below the new top in the same mounted area
+    /// become part of it. False at `/` and at a mount point.
     pub fn raise_root(&mut self) -> bool {
-        let Some(parent) = self.root_path.parent().map(Path::to_owned) else {
+        self.raise_drive(self.root(), true).is_some()
+    }
+
+    /// True if raising the drive of `top` would take in another drive.
+    pub fn raise_takes_drive(&self, top: DirId) -> bool {
+        let Some(parent) = self.path(top).parent().map(Path::to_owned) else {
             return false;
         };
-        let old = self.top;
-        let name = parent
-            .file_name()
-            .map(OsStr::to_owned)
-            .unwrap_or_else(|| parent.as_os_str().to_owned());
-        let top = DirId(self.dirs.len() as u32);
+        let Ok(base) = fs::canonicalize(&parent) else {
+            return false;
+        };
+        self.drives
+            .iter()
+            .filter(|&&t| t != top)
+            .any(|&t| self.absorbable(&base, t).is_some())
+    }
+
+    /// [`Tree::raise_root`] for the drive whose top is `top`; with
+    /// `absorb` false it refuses (`None`) where it would take in another
+    /// drive. The new top.
+    pub fn raise_drive(&mut self, top: DirId, absorb: bool) -> Option<DirId> {
+        let i = self.drives.iter().position(|&t| t == top)?;
+        let old_path = self.path(top);
+        let parent = old_path.parent().map(Path::to_owned)?;
+        if let Ok(real) = fs::canonicalize(&old_path) {
+            if self.mounts.is_mount(&real) {
+                return None;
+            }
+        }
+        if !absorb && self.raise_takes_drive(top) {
+            return None;
+        }
+        let old = top;
+        let new = DirId(self.dirs.len() as u32);
         self.dirs.push(Dir {
-            name,
+            name: top_name(&parent),
             parent: None,
             children: Vec::new(),
             files: Vec::new(),
@@ -301,13 +349,13 @@ impl Tree {
             mode: 0,
             missed: Missed::Nothing,
         });
-        self.top = top;
-        self.root_path = parent;
-        self.dirs[old.0 as usize].parent = Some(top);
+        self.top_paths.insert(new, parent);
+        self.drives[i] = new;
+        self.dirs[old.0 as usize].parent = Some(new);
         // An unreadable parent stays unlogged and lists only the old root.
         let _ = log_dir(
             self,
-            top,
+            new,
             false,
             &LogOptions::default(),
             &CancelToken::default(),
@@ -315,7 +363,7 @@ impl Tree {
         );
         // The listing made a fresh entry for the old root: put it back.
         let old_name = self.dirs[old.0 as usize].name.clone();
-        let mut children = std::mem::take(&mut self.dirs[top.0 as usize].children);
+        let mut children = std::mem::take(&mut self.dirs[new.0 as usize].children);
         match children
             .iter()
             .position(|c| self.dirs[c.0 as usize].name == old_name)
@@ -326,8 +374,244 @@ impl Tree {
                 children.insert(i, old);
             }
         }
-        self.dirs[top.0 as usize].children = children;
+        self.dirs[new.0 as usize].children = children;
+        self.absorb_into(new);
+        Some(self.top_of(new))
+    }
+
+    // -- drives -------------------------------------------------------------
+
+    /// The logged drives in the order they were logged: their topmost
+    /// directories.
+    pub fn drives(&self) -> &[DirId] {
+        &self.drives
+    }
+
+    /// The topmost directory above `d` (`d` itself for a top).
+    pub fn top_of(&self, d: DirId) -> DirId {
+        let mut cur = d;
+        while let Some(p) = self.parent(cur) {
+            cur = p;
+        }
+        cur
+    }
+
+    /// The drive `d` belongs to (its top), if it is attached.
+    pub fn drive_of(&self, d: DirId) -> Option<DirId> {
+        if d.0 as usize >= self.dirs.len() {
+            return None;
+        }
+        let top = self.top_of(d);
+        self.drives.contains(&top).then_some(top)
+    }
+
+    /// Makes the drive whose top is `top` the current one (see
+    /// [`Tree::root`]). False if it is no drive.
+    pub fn set_current_drive(&mut self, top: DirId) -> bool {
+        match self.drives.iter().position(|&t| t == top) {
+            Some(i) => {
+                self.current = i;
+                true
+            }
+            None => false,
+        }
+    }
+
+    /// Adds a drive at `path` (a real path, not yet logged) after the
+    /// others and returns its top. Drives below it in the same mounted
+    /// area become part of it, with their ids, logged state and tags. The
+    /// caller makes sure that no drive holds `path` already (see
+    /// [`Tree::drive_for`]). The current drive stays current unless it was
+    /// taken in.
+    pub fn add_drive(&mut self, path: PathBuf) -> DirId {
+        self.structure_generation += 1;
+        let top = DirId(self.dirs.len() as u32);
+        let mode = fs::metadata(&path).map_or(0, |m| m.mode());
+        self.dirs.push(Dir {
+            name: top_name(&path),
+            parent: None,
+            children: Vec::new(),
+            files: Vec::new(),
+            logged: false,
+            mode,
+            missed: Missed::Nothing,
+        });
+        self.top_paths.insert(top, path);
+        self.drives.push(top);
+        self.absorb_into(top);
+        top
+    }
+
+    /// Takes the drive whose top is `top` out of the tree with everything
+    /// logged of it. False for the last drive and for what is no drive. The
+    /// drive after it (or the one before, for the last) becomes current
+    /// if it was the current one.
+    pub fn release_drive(&mut self, top: DirId) -> bool {
+        if self.drives.len() < 2 {
+            return false;
+        }
+        let Some(i) = self.drives.iter().position(|&t| t == top) else {
+            return false;
+        };
+        let cur = self.root();
+        self.structure_generation += 1;
+        self.drives.remove(i);
+        self.clear_detached(&[top], &[]);
+        self.dirs[top.0 as usize].logged = false;
+        self.current = if cur == top {
+            i.min(self.drives.len() - 1)
+        } else {
+            self.drives.iter().position(|&t| t == cur).unwrap_or(0)
+        };
         true
+    }
+
+    /// Number of files of the drive of `top` tagged on either side.
+    pub fn drive_tagged(&self, top: DirId) -> usize {
+        let mut n = 0;
+        let mut stack = vec![top];
+        while let Some(d) = stack.pop() {
+            n += self.files(d).iter().filter(|f| f.tags != 0).count();
+            stack.extend(self.children(d).iter().copied());
+        }
+        n
+    }
+
+    /// The drive holding the directory at the real path `real` and the
+    /// names leading from its top down to it: a drive whose top contains it
+    /// with no mount point on the way. The current drive is tried first.
+    pub fn drive_for(&self, real: &Path) -> Option<(DirId, PathBuf)> {
+        self.drive_order().into_iter().find_map(|t| {
+            let top = fs::canonicalize(self.path(t)).ok()?;
+            let rel = real.strip_prefix(&top).ok()?;
+            (!self.mounts.boundary_between(&top, real)).then(|| (t, rel.to_owned()))
+        })
+    }
+
+    /// True if `d` is a mount point inside a drive: shown there, but its
+    /// content belongs to a drive of its own and is never read here.
+    pub fn is_door(&self, d: DirId) -> bool {
+        self.parent(d).is_some() && self.mounts.is_mount(&self.path(d))
+    }
+
+    /// The mount list.
+    pub fn mounts(&self) -> &Mounts {
+        &self.mounts
+    }
+
+    /// Uses the mount list `mounts` (see [`Tree::reload_mounts`]).
+    pub fn set_mounts(&mut self, mounts: Mounts) {
+        self.mounts = mounts;
+        self.mounts_changed();
+    }
+
+    /// Reads the mount list again. Logged content of what became a mount
+    /// point is dropped; a drive no longer separated from the one around it
+    /// by a mount point becomes part of it, so no directory is in two
+    /// drives. True if the list changed.
+    pub fn reload_mounts(&mut self) -> bool {
+        if !self.mounts.reload() {
+            return false;
+        }
+        self.mounts_changed();
+        true
+    }
+
+    fn mounts_changed(&mut self) {
+        self.structure_generation += 1;
+        let points: Vec<PathBuf> = self.mounts.points().map(Path::to_owned).collect();
+        for m in points {
+            let hit = self
+                .drives
+                .clone()
+                .into_iter()
+                .find_map(|t| self.find_lexical(t, &self.path(t), &m));
+            if let Some(d) = hit {
+                if self.parent(d).is_some() && (self.is_logged(d) || !self.children(d).is_empty()) {
+                    self.release(d);
+                }
+            }
+        }
+        loop {
+            let before = self.drives.len();
+            for t in self.drives.clone() {
+                if self.drives.contains(&t) {
+                    self.absorb_into(t);
+                }
+            }
+            if self.drives.len() == before {
+                break;
+            }
+        }
+    }
+
+    /// The real path of drive `t`'s top relative to `base` if the drive
+    /// lies strictly inside `base` with no mount point on the way.
+    fn absorbable(&self, base: &Path, t: DirId) -> Option<PathBuf> {
+        let real = fs::canonicalize(self.path(t)).ok()?;
+        let rel = real.strip_prefix(base).ok()?;
+        if rel.as_os_str().is_empty() || self.mounts.boundary_between(base, &real) {
+            return None;
+        }
+        Some(rel.to_owned())
+    }
+
+    /// Makes every other drive inside the drive of `top` (same mounted
+    /// area) a part of it, in place of the directory of its name.
+    fn absorb_into(&mut self, top: DirId) {
+        let Ok(base) = fs::canonicalize(self.path(top)) else {
+            return;
+        };
+        let others: Vec<(DirId, PathBuf)> = self
+            .drives
+            .iter()
+            .filter(|&&t| t != top)
+            .filter_map(|&t| Some((t, self.absorbable(&base, t)?)))
+            .collect();
+        for (t, rel) in others {
+            let names: Vec<OsString> = rel.iter().map(OsStr::to_owned).collect();
+            let Some((last, way)) = names.split_last() else {
+                continue;
+            };
+            let mut cur = top;
+            for name in way {
+                cur = match self
+                    .children(cur)
+                    .iter()
+                    .copied()
+                    .find(|&c| self.dir_name(c) == name)
+                {
+                    Some(c) => c,
+                    None => self.add_unlogged_child(cur, name),
+                };
+            }
+            let current = self.root();
+            self.structure_generation += 1;
+            self.drives.retain(|&d| d != t);
+            self.dirs[t.0 as usize].name = last.clone();
+            self.adopt_dir(t, cur);
+            let keep = if current == t { top } else { current };
+            self.current = self.drives.iter().position(|&d| d == keep).unwrap_or(0);
+        }
+    }
+
+    /// The shown directories of the drive of `top` in display order.
+    pub fn visible_dirs_of(&self, top: DirId) -> Vec<DirId> {
+        let mut out = Vec::new();
+        let mut stack = vec![top];
+        while let Some(d) = stack.pop() {
+            out.push(d);
+            stack.extend(self.visible_children(d).rev());
+        }
+        out
+    }
+
+    /// The shown directories of all drives, drive after drive.
+    pub fn visible_dirs_all(&self) -> Vec<DirId> {
+        self.drives
+            .iter()
+            .flat_map(|&t| self.visible_dirs_of(t))
+            .collect()
     }
 
     pub fn dir_name(&self, d: DirId) -> &OsStr {
@@ -374,7 +658,7 @@ impl Tree {
     /// through one: the user chose it).
     pub fn is_real_dir(&self, d: DirId) -> bool {
         match self.parent(d) {
-            None => fs::metadata(&self.root_path).is_ok_and(|m| m.is_dir()),
+            None => fs::metadata(self.path(d)).is_ok_and(|m| m.is_dir()),
             Some(p) => {
                 self.is_real_dir(p) && fs::symlink_metadata(self.path(d)).is_ok_and(|m| m.is_dir())
             }
@@ -410,7 +694,7 @@ impl Tree {
     /// Like [`Tree::is_real_dir`], but an error if that cannot be found out.
     fn real_dir_state(&self, d: DirId) -> io::Result<bool> {
         let meta = match self.parent(d) {
-            None => fs::metadata(&self.root_path),
+            None => fs::metadata(self.path(d)),
             Some(p) => {
                 if !self.real_dir_state(p)? {
                     return Ok(false);
@@ -431,6 +715,9 @@ impl Tree {
     /// a directory that is gone (or became a link) lists nothing and counts
     /// as unlogged.
     pub(crate) fn reread_files(&mut self, d: DirId) {
+        if self.is_door(d) {
+            return;
+        }
         self.structure_generation += 1;
         let path = self.path(d);
         match self.real_dir_state(d) {
@@ -479,7 +766,7 @@ impl Tree {
             parts.push(self.dir_name(cur));
             cur = p;
         }
-        let mut path = self.root_path.clone();
+        let mut path = self.top_paths.get(&cur).cloned().unwrap_or_default();
         path.extend(parts.into_iter().rev());
         path
     }
@@ -499,17 +786,30 @@ impl Tree {
     /// The path is compared lexically below the root path; if that fails,
     /// both are canonicalized (so symlinked or `..` spellings still match).
     pub fn find_dir(&self, path: &Path) -> Option<DirId> {
-        if let Some(d) = self.find_lexical(&self.root_path, path) {
+        let order = self.drive_order();
+        if let Some(d) = order
+            .iter()
+            .find_map(|&t| self.find_lexical(t, &self.path(t), path))
+        {
             return Some(d);
         }
-        let root = fs::canonicalize(&self.root_path).ok()?;
-        let path = fs::canonicalize(path).ok()?;
-        self.find_lexical(&root, &path)
+        let real = fs::canonicalize(path).ok()?;
+        order.iter().find_map(|&t| {
+            let top = fs::canonicalize(self.path(t)).ok()?;
+            self.find_lexical(t, &top, &real)
+        })
     }
 
-    fn find_lexical(&self, root: &Path, path: &Path) -> Option<DirId> {
+    /// The drives, the current one first.
+    fn drive_order(&self) -> Vec<DirId> {
+        let mut v = vec![self.root()];
+        v.extend(self.drives.iter().copied().filter(|&t| t != self.root()));
+        v
+    }
+
+    fn find_lexical(&self, top: DirId, root: &Path, path: &Path) -> Option<DirId> {
         let rel = path.strip_prefix(root).ok()?;
-        let mut cur = self.root();
+        let mut cur = top;
         for comp in rel.components() {
             match comp {
                 Component::CurDir => {}
@@ -567,11 +867,14 @@ impl Tree {
             return;
         };
         let path = self.path(old);
-        let former = self.top;
+        let former = self.top_of(old);
+        let Some(i) = self.drives.iter().position(|&t| t == former) else {
+            return;
+        };
         self.dirs[parent.0 as usize].children.retain(|c| *c != old);
         self.dirs[old.0 as usize].parent = None;
-        self.top = old;
-        self.root_path = path;
+        self.drives[i] = old;
+        self.top_paths.insert(old, path);
         self.clear_detached(&[former], &[]);
         self.structure_generation += 1;
     }
@@ -636,6 +939,10 @@ impl Tree {
         self.structure_generation += 1;
         let mut stack = vec![(at, sub.root())];
         while let Some((dst, src)) = stack.pop() {
+            if self.is_door(dst) {
+                // A mount point's content belongs to a drive of its own.
+                continue;
+            }
             let path = self.path(dst);
             let subdirs = (sub.dirs[src.0 as usize].children.iter())
                 .map(|c| (sub.dirs[c.0 as usize].name.clone(), 0))
@@ -679,6 +986,67 @@ impl Tree {
         self.structure_generation += 1;
     }
 
+    /// Like [`Tree::graft`] for `sub`, a log of one level of `at`: the
+    /// files and the list of subdirectories of `at` are replaced, but what
+    /// is known below the subdirectories stays (as [`log_dir`] without
+    /// recursion does). New subdirectories are unlogged.
+    pub fn graft_level(&mut self, at: DirId, mut sub: Tree) {
+        if self.is_door(at) {
+            return;
+        }
+        self.structure_generation += 1;
+        let path = self.path(at);
+        let src = sub.root();
+        let subdirs: Vec<(OsString, u32)> = (sub.dirs[src.0 as usize].children.iter())
+            .map(|c| {
+                let d = &sub.dirs[c.0 as usize];
+                (d.name.clone(), d.mode)
+            })
+            .collect();
+        let s = &mut sub.dirs[src.0 as usize];
+        let mut new = Listing {
+            files: std::mem::take(&mut s.files),
+            subdirs,
+            missed: std::mem::take(&mut s.missed),
+            logged: None,
+        };
+        let (logged, mode) = (s.logged, s.mode);
+        let old_files = std::mem::take(&mut self.dirs[at.0 as usize].files);
+        let tags: HashMap<OsString, u8> = old_files
+            .iter()
+            .filter(|f| f.tags != 0)
+            .map(|f| (f.name.clone(), f.tags))
+            .collect();
+        keep_missed_files(&path, old_files, &mut new);
+        for f in &mut new.files {
+            f.tags = tags.get(&f.name).copied().unwrap_or(f.tags);
+        }
+        self.dirs[at.0 as usize].files = new.files;
+        let unlisted = matches!(new.missed, Missed::Everything);
+        self.dirs[at.0 as usize].logged = logged || (unlisted && self.dirs[at.0 as usize].logged);
+        if mode != 0 {
+            self.dirs[at.0 as usize].mode = mode;
+        }
+        let old = std::mem::take(&mut self.dirs[at.0 as usize].children);
+        let mut children = Vec::with_capacity(new.subdirs.len());
+        for (name, mode) in new.subdirs {
+            let id = old
+                .iter()
+                .copied()
+                .find(|c| self.dir_name(*c) == name)
+                .unwrap_or_else(|| self.add_dir(name, at));
+            if mode != 0 {
+                self.dirs[id.0 as usize].mode = mode;
+            }
+            children.push(id);
+        }
+        self.keep_missed_children(&path, &old, &new.missed, &mut children);
+        self.clear_detached(&old, &children);
+        self.dirs[at.0 as usize].children = children;
+        self.errors.append(&mut sub.errors);
+        self.structure_generation += 1;
+    }
+
     /// True if `d` is still reachable from the root, i.e. it was not
     /// detached by a relog that no longer found it on disk.
     pub fn is_attached(&self, d: DirId) -> bool {
@@ -689,7 +1057,7 @@ impl Tree {
             }
             cur = p;
         }
-        cur == self.root()
+        self.drives.contains(&cur)
     }
 
     /// The nearest directory at or above `d` that is attached (see
@@ -713,7 +1081,7 @@ impl Tree {
     /// arena ids, wherever all logged directories are meant.
     pub fn attached_dirs(&self) -> Vec<DirId> {
         let mut out = Vec::with_capacity(self.dirs.len());
-        let mut stack = vec![self.root()];
+        let mut stack: Vec<DirId> = self.drives.iter().rev().copied().collect();
         while let Some(d) = stack.pop() {
             out.push(d);
             stack.extend(self.children(d).iter().rev().copied());
@@ -816,7 +1184,7 @@ fn log_rec(
     progress: &mut dyn FnMut(u64),
     count: &mut u64,
 ) {
-    if cancel.is_cancelled() {
+    if cancel.is_cancelled() || tree.is_door(dir) {
         return;
     }
     let path = tree.path(dir);
@@ -936,6 +1304,23 @@ fn read_listing(
         missed,
         logged,
     }
+}
+
+/// Logs one level of `d` into a tree of its own and installs it with
+/// [`Tree::graft_level`], as a background log does: what is known below
+/// the subdirectories of `d` stays.
+pub fn relog_level(tree: &mut Tree, d: DirId) {
+    let mut sub = Tree::with_mounts(tree.path(d), tree.mounts().clone());
+    let top = sub.root();
+    let _ = log_dir(
+        &mut sub,
+        top,
+        false,
+        &LogOptions::default(),
+        &CancelToken::default(),
+        &mut |_| {},
+    );
+    tree.graft_level(d, sub);
 }
 
 /// [`log_dir`] that keeps the tags of files that are still there.

@@ -203,7 +203,7 @@ impl App {
     /// under the root (manual 2.2; only Backspace moves to the root).
     pub(super) fn dir_left(&mut self) -> Vec<Effect> {
         match self.tree.parent(self.pane.dir) {
-            Some(p) if p != self.tree.root() => {
+            Some(p) if self.tree.parent(p).is_some() => {
                 self.set_dir(p);
                 redraw()
             }
@@ -214,7 +214,7 @@ impl App {
     /// The first-level directory containing `d` (the root for the root).
     fn first_level(&self, mut d: DirId) -> DirId {
         while let Some(p) = self.tree.parent(d) {
-            if p == self.tree.root() {
+            if self.tree.parent(p).is_none() {
                 return d;
             }
             d = p;
@@ -231,7 +231,7 @@ impl App {
             return Vec::new();
         };
         let cur = self.pane.dir;
-        if cur == self.tree.root() || self.first_level(next) == self.first_level(cur) {
+        if self.tree.parent(cur).is_none() || self.first_level(next) == self.first_level(cur) {
             self.set_dir(next);
             redraw()
         } else {

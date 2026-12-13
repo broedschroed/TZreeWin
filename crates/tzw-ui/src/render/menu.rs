@@ -43,6 +43,8 @@ const DIR_MENU: [&[Item]; 2] = [
         ("|", " spell"),
         ("F3", " refresh"),
         ("F8", " split"),
+        ("L", "og"),
+        ("<>", " drive"),
     ],
 ];
 
@@ -70,6 +72,8 @@ const FILE_MENU: [&[Item]; 2] = [
         ("|", " spell"),
         ("F3", " refresh"),
         ("F8", " split"),
+        ("L", "og"),
+        ("<>", " drive"),
     ],
 ];
 
@@ -99,6 +103,7 @@ const DIR_ALT: [&[Item]; 2] = [
         ("G", "raft"),
         ("M", "irror"),
         ("P", "rune"),
+        ("R", "elease drive"),
         ("S", "ort"),
     ],
     &[],
@@ -131,6 +136,7 @@ const FILE_ALT: [&[Item]; 2] = [
         ("E", "dit (alternate)"),
         ("M", "ove with paths"),
         ("O", "pen"),
+        ("R", "elease drive"),
         ("S", "ort"),
         ("T", "ag"),
         ("U", "ntag"),
@@ -161,6 +167,9 @@ impl Renderer<'_> {
                 Some(PromptKind::Treespec { .. }) => {
                     "Enter accept  Esc cancel  F2 browse  Up/Down history"
                 }
+                Some(PromptKind::Log) => {
+                    "Enter log  Esc cancel  F2 browse  Up/Down/F3 history  ~ home"
+                }
                 Some(PromptKind::Attributes) => {
                     "Enter accept  Esc cancel  Up/Down/F3 history  octal (644) or +x go-w u=rw,go=r"
                 }
@@ -188,6 +197,7 @@ impl Renderer<'_> {
                 | PromptKind::ConfirmMany { .. }
                 | PromptKind::DeleteConfirm
                 | PromptKind::DirDelete
+                | PromptKind::ReleaseDrive
                 | PromptKind::ArchiveExists => {
                     "Y yes   N or Esc cancel"
                 }

@@ -40,7 +40,7 @@ impl App {
     }
 
     /// The remembered directory a line starts with, and what follows it.
-    fn remembered<'a>(&self, text: &'a str) -> Option<(PathBuf, &'a str)> {
+    pub(super) fn remembered<'a>(&self, text: &'a str) -> Option<(PathBuf, &'a str)> {
         self.raw_dests
             .iter()
             .filter(|(k, _)| text == k.as_str() || (k.ends_with('/') && text.starts_with(*k)))
@@ -51,14 +51,23 @@ impl App {
     /// The directory at exactly `path`, logging (and raising the root) as
     /// need be.
     fn exact_dir(&mut self, path: &Path) -> Option<DirId> {
-        while !path.starts_with(self.tree.path(self.tree.root())) {
+        let (mut cur, root) = loop {
+            // The drive holding it (the innermost one if several do).
+            let hit = (self.tree.drives().iter())
+                .map(|&t| (t, self.tree.path(t)))
+                .filter(|(_, p)| path.starts_with(p))
+                .max_by_key(|(_, p)| p.as_os_str().len());
+            if let Some(found) = hit {
+                break found;
+            }
             if self.is_busy() || !self.tree.raise_root() {
                 return None;
             }
-        }
-        let root = self.tree.path(self.tree.root());
-        let mut cur = self.tree.root();
+        };
         for name in path.strip_prefix(&root).ok()?.iter() {
+            if self.tree.is_door(cur) {
+                cur = self.door_drive_now(cur);
+            }
             if !self.tree.is_logged(cur) {
                 self.expand(cur);
             }
@@ -99,15 +108,42 @@ impl App {
             return self.treespec_descend(dir, rest);
         }
         let (root, rest) = loop {
-            let root = self.tree.root();
-            let root_text = self.path_text(root);
-            let r = root_text.trim_end_matches('/');
-            // Part of the root's own path, not ending in `/`: still there.
-            if r.starts_with(text) && !text.ends_with('/') {
-                return Some(root);
+            let current = self.tree.root();
+            let mut order = vec![current];
+            order.extend(self.tree.drives().iter().filter(|&&t| t != current));
+            // Part of a drive's own path, not ending in `/`: still there.
+            if !text.ends_with('/') {
+                let partial = order.iter().copied().find(|&t| {
+                    let p = self.path_text(t);
+                    p.trim_end_matches('/').starts_with(text)
+                });
+                if let Some(t) = partial {
+                    return Some(t);
+                }
             }
-            if let Some(rest) = text.strip_prefix(r).and_then(|s| s.strip_prefix('/')) {
-                break (root, rest);
+            // Below a drive: the innermost drive holding it.
+            let below = (order.iter().copied())
+                .filter_map(|t| {
+                    let p = self.path_text(t);
+                    let r = p.trim_end_matches('/');
+                    let rest = text.strip_prefix(r)?.strip_prefix('/')?;
+                    Some((t, r.len(), rest))
+                })
+                .max_by_key(|(_, len, _)| *len);
+            if let Some((t, _, rest)) = below {
+                break (t, rest);
+            }
+            // On the way to a drive (`/`, `/home/`): raising the root to
+            // it would take in other drives, so that waits until the line
+            // leads somewhere else.
+            if self.tree.raise_takes_drive(current) {
+                let on_way = order
+                    .iter()
+                    .copied()
+                    .find(|&t| self.path_text(t).starts_with(text));
+                if let Some(t) = on_way {
+                    return Some(t);
+                }
             }
             if !text.starts_with('/') || self.is_busy() || !self.tree.raise_root() {
                 return None;
@@ -119,6 +155,9 @@ impl App {
     /// Follows the names of `rest` down from `cur`.
     fn treespec_descend(&mut self, mut cur: DirId, rest: &str) -> Option<DirId> {
         for part in rest.split('/').filter(|p| !p.is_empty()) {
+            if self.tree.is_door(cur) {
+                cur = self.door_drive_now(cur);
+            }
             if !self.tree.is_logged(cur) {
                 self.expand(cur);
             }
@@ -219,7 +258,7 @@ impl App {
 
     /// Highlights a directory the user asked for by name; a hidden one
     /// shows hidden entries again.
-    fn go_to(&mut self, d: DirId) {
+    pub(super) fn go_to(&mut self, d: DirId) {
         if !self.tree.show_hidden() && self.tree.in_hidden_branch(d) {
             self.reveal_hidden();
         }
@@ -259,11 +298,14 @@ impl App {
         }
         // Enter / Shift-Esc: stay on the directory reached; Enter logs it.
         if is(k, KeyCode::Enter) || (k.code == KeyCode::Esc && k.mods.shift) {
-            if is(k, KeyCode::Enter) && !self.tree.is_logged(self.pane.dir) {
-                self.expand(self.pane.dir);
-            }
             self.histories.treespec.push(&text);
             self.close_prompt();
+            if is(k, KeyCode::Enter) && !self.tree.is_logged(self.pane.dir) {
+                if self.tree.is_door(self.pane.dir) {
+                    return self.enter_door(self.pane.dir);
+                }
+                self.expand(self.pane.dir);
+            }
             return redraw();
         }
         let cur = self.pane.dir;

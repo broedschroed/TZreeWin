@@ -92,7 +92,9 @@ impl Walk<'_, '_, '_> {
             .map(|f| (f.name.clone(), None))
             .collect();
         for &c in tree.children(d) {
-            if tree.is_logged(c) {
+            if tree.is_door(c) {
+                self.skip("mount point (a drive of its own)");
+            } else if tree.is_logged(c) {
                 out.push((tree.dir_name(c).to_owned(), Some(c)));
             } else {
                 self.skip("unlogged directory");

@@ -19,6 +19,7 @@ Status column:
 - **later** not implemented in v0.1.0 (deliberately deferred)
 - **8b** directory operations: added in v0.2.0
 - **9b** rename extras: not implemented, see `docs/behaviour-notes.md`
+- **drives** several drives with local paths (stage 1 of the drives design)
 
 The key table itself lives in `crates/tzw-core/src/keys.rs` (`BINDINGS`);
 this document and that table must stay in sync.
@@ -61,9 +62,37 @@ the start directory is logged; unlogged directories carry a `+`.
 | Alt-F3 | Relog | later |
 | F4 | Cycle menus (GUI concern) | later |
 | `/` `?` | Extended statistics | later |
-| `<` `>` `L` Ctrl-L Alt-L | Disks / log drive | later |
+| L | Log a drive (2.8): a prompt for a local directory (`~` is the home directory, a relative path starts at the current directory; own history, kept in `~/.config/tzreewin/history/log`; F2 browses). A new drive is logged one level deep in the background (Esc aborts in the Directory Window, what was read stays) and becomes the current drive, after the others in the order of logging. A path inside a logged drive just goes there, reading the levels on the way; a path containing logged drives makes one drive of them, keeping what was logged and tagged in them. Real paths are compared, so a symbolically linked spelling is no second copy. Something that is not a directory changes nothing (message and beep). Inside a mounted area see "Mount points" below | drives |
+| `<` or `,` / `>` or `.` | Previous / next logged drive, in the order they were logged, wrapping; nothing happens with one drive. Each drive keeps where its highlight was, its logged directories and its tags; the window kind stays (a Showall then lists the other drive) | drives |
+| Alt-R | Release the current drive: it leaves memory with its tags; the next drive becomes current. Asks Y/N first if files of the drive are tagged (on either side of a Split Screen). The last drive stays. A side of a split screen that showed it goes to the top of the drive now current | drives |
+| Ctrl-L, Alt-L, the Log options (methods, all drives, volume list, network) | Log extras | later |
 | E, X, O, P, Y, H, W, N, Z, Alt-Z, F7, F9, F12, Alt-F10 | Edit, eXecute, Open, Print, ZAAP, sHortcut, sWitch, New date, Zlist, Autoview, Menu, Macros, Configuration | later |
 | Shift-Esc | Clear spell search display | later |
+
+### Drives and mount points
+
+A drive is a logged directory tree with its own top; the start directory is
+the first. All drives are part of one tree, so tags, both sides of a Split
+Screen and file operations work across them. The title line and the DISK box
+name the current drive; the Directory Window shows the current drive only,
+and each side of a split screen shows its own. Showall lists the current
+drive, Global all drives (files of another drive than the side's show their
+full path). Treespec, `\` from a file window, F2 and a start by name lead into
+another drive by switching to it.
+
+Every mount point (as `/proc/self/mountinfo` lists it; a btrfs subvolume is
+none, a bind mount is) is a boundary between drives. Inside a drive it is
+shown as a directory marked `»` in the logged-state column, but its content
+is never read there (not by `+`, `*`, F3, Treespec, Browse or the file
+windows). `+`, `*` or Enter on it log it as a drive of its own, or switch to
+that drive if it is logged, as L does; Treespec continues there. A drive is
+never raised (Treespec, Backspace in Browse) above a mount point and never
+takes in a drive beyond one. Rename and delete of a mount point, and prune
+and graft of it or of a branch holding one, are refused with a message before
+anything happens; the mount list is read again before each of these
+commands and once more when the job runs. Mirror leaves mount points out.
+When a mount appears, what was read below it is dropped; when one goes away,
+a drive that was inside it becomes part of the drive around it.
 
 ## Directory Window
 
@@ -210,7 +239,11 @@ starts binary files (NUL bytes or many control characters in the first
 
 The tree begins at the start directory. A line that leads above it (e.g.
 after deleting the last name and its `/`) raises the root level by level;
-what was logged below stays. The higher root remains after Esc.
+what was logged below stays. The higher root remains after Esc. A line
+leading into another drive goes to that drive. Raising a root over another
+drive makes that drive part of it, but only once the line leads somewhere
+else: while the line is just a common parent on the way (`/`, `/home/`) the
+highlight stays where it is. A root is never raised above a mount point.
 
 The input line starts with the current path plus `/`. Every edit navigates
 immediately to the directory matching the line; an edit that matches no
@@ -233,7 +266,7 @@ stays there after Enter (not verified against the original).
 ## Browse Window (F2, manual 1.9)
 
 F2 in an input line that takes a directory (Copy, Move, Graft, Mirror and
-Extract destinations, Treespec) shows the tree over the screen in inverted
+Extract destinations, Treespec, L) shows the tree over the screen in inverted
 colors. It starts at the directory named by the line (or the nearest one
 above that exists); with a blank line at the directory last picked in this
 session, else at the current one. The main windows keep their directory,
@@ -248,6 +281,7 @@ highlight and tags.
 | `-` | Collapse in this window only; nothing is released | extras |
 | F4 | To the current directory | extras |
 | Ctrl-H | Show or hide dot files in this window only | extras |
+| `<` `,` / `>` `.` | Previous / next drive (its last place, or the main window's directory on the current drive). Backspace above a drive top is refused where it would take in another drive | drives |
 | Enter | Put the path into the input line (a Treespec also goes there) | extras |
 | Esc | Back to the input line, unchanged | extras |
 

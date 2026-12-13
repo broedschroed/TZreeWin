@@ -80,6 +80,10 @@ pub enum PromptKind {
     OpenWith,
     /// Open or edit more than a few tagged files? Y / N.
     ConfirmMany { edit: bool },
+    /// L: the directory to log as a drive.
+    Log,
+    /// Alt-R on a drive with tagged files: Y / N.
+    ReleaseDrive,
 }
 
 /// Alt-Copy/Move source path mode (manual 3.1.3).
@@ -124,6 +128,8 @@ impl Prompt {
             PromptKind::TagMenu { tag: false } => "Untag: Up  Down".into(),
             PromptKind::Sort { .. } => "Sort: Name  Ext  Date  Size  Path  Order".into(),
             PromptKind::QuitConfirm => "Quit TZreeWin? (Y/N)".into(),
+            PromptKind::Log => "Log drive (directory):".into(),
+            PromptKind::ReleaseDrive => self.info.clone(),
             PromptKind::OpDest
             | PromptKind::Rename
             | PromptKind::DeleteConfirm
@@ -202,6 +208,7 @@ impl Prompt {
                 | PromptKind::Prune { .. }
                 | PromptKind::GraftDest
                 | PromptKind::MirrorDest { .. }
+                | PromptKind::Log
         )
     }
 }
@@ -364,6 +371,8 @@ impl App {
             PromptKind::DirDelete => self.dir_delete_key(k),
             PromptKind::Prune { .. } => self.prune_key(k),
             PromptKind::GraftDest | PromptKind::MirrorDest { .. } => self.dir_dest_key(k),
+            PromptKind::Log => self.log_key(k),
+            PromptKind::ReleaseDrive => self.release_drive_key(k),
         }
     }
 

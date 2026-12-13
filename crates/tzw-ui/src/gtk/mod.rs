@@ -235,10 +235,17 @@ fn build_window(gapp: &gtk4::Application, app: App, cfg: RunConfig) {
     }
     {
         let view = view.downgrade();
+        let session = session.clone();
+        let mut root = root;
         glib::timeout_add_local(Duration::from_secs(1), move || {
             let Some(view) = view.upgrade() else {
                 return glib::ControlFlow::Break;
             };
+            // The free space is that of the current drive.
+            if let Ok(s) = session.try_borrow() {
+                let tree = s.app().tree();
+                root = tree.path(tree.root());
+            }
             let before = ctx.borrow().clone();
             // A failure here must not take the window down (a panic in a
             // GTK callback aborts the process); keep the old values.

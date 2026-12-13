@@ -39,8 +39,8 @@ pub struct Browse {
     /// Directories `*` still has to look at.
     pending: VecDeque<DirId>,
     logged: usize,
-    /// The root of the tree when the window opened.
-    top: DirId,
+    /// The tops of the drives when the window opened.
+    tops: Vec<DirId>,
     /// The open command was up to date when the window opened.
     fresh_op: bool,
     fresh_dir: bool,
@@ -51,6 +51,7 @@ fn takes_directory(kind: PromptKind) -> bool {
     matches!(
         kind,
         PromptKind::OpDest
+            | PromptKind::Log
             | PromptKind::GraftDest
             | PromptKind::MirrorDest { .. }
             | PromptKind::Treespec { .. }
@@ -69,7 +70,8 @@ impl App {
             return Vec::new();
         };
         let mut out = Vec::new();
-        let mut stack = vec![self.tree.root()];
+        // The drive of the highlighted directory.
+        let mut stack = vec![self.tree.top_of(b.dir)];
         while let Some(d) = stack.pop() {
             out.push(d);
             if !b.collapsed.contains(&d) {
@@ -141,7 +143,7 @@ impl App {
             page_rows: self.page_rows,
             pending: VecDeque::new(),
             logged: 0,
-            top: self.tree.root(),
+            tops: self.tree.drives().to_vec(),
             fresh_op: self.op_draft_generation() == Some(generation),
             fresh_dir: self.dir_draft_generation() == Some(generation),
         }));
@@ -158,19 +160,28 @@ impl App {
             .find(|p| p.is_dir());
         let mut dir = self.pane.dir;
         if let Some(target) = real {
+            // The drive holding it; else the browsed drive raised, as long
+            // as that takes in no other drive.
+            let mut top = self
+                .browse
+                .as_ref()
+                .map_or(self.tree.root(), |b| self.tree.top_of(b.dir));
             let below = loop {
-                let root = self.tree.path(self.tree.root());
-                let root = fs::canonicalize(&root).unwrap_or(root);
-                if let Ok(rest) = target.strip_prefix(&root) {
-                    break Some(rest.to_owned());
+                if let Some(found) = self.tree.drive_for(&target) {
+                    break Some(found);
                 }
-                if !self.tree.raise_root() {
-                    break None;
+                match self.tree.raise_drive(top, false) {
+                    Some(t) => top = t,
+                    None => break None,
                 }
             };
-            if let Some(rest) = below {
-                dir = self.tree.root();
+            if let Some((top, rest)) = below {
+                dir = top;
                 for name in rest.iter() {
+                    if self.tree.is_door(dir) {
+                        // The mount's content belongs to another drive.
+                        break;
+                    }
                     self.browse_log(dir);
                     let child = self
                         .tree
@@ -296,7 +307,11 @@ impl App {
         let Some(b) = self.browse.take() else {
             return;
         };
-        self.tree.lower_root(b.top);
+        for t in b.tops {
+            if self.tree.parent(t).is_some() {
+                self.tree.lower_root(t);
+            }
+        }
         let generation = self.tree.structure_generation();
         self.keep_drafts_fresh(b.fresh_op, b.fresh_dir, generation);
         self.refresh();
@@ -361,7 +376,9 @@ impl App {
                 if let Some(b) = self.browse.as_mut() {
                     b.collapsed.remove(&dir);
                 }
-                if !self.tree.is_logged(dir) && !self.browse_log(dir) {
+                if self.tree.is_door(dir) {
+                    self.set_message("A mount point: L logs it as a drive of its own");
+                } else if !self.tree.is_logged(dir) && !self.browse_log(dir) {
                     self.set_message("Cannot read this directory");
                 }
                 self.browse_show_cursor();
@@ -405,9 +422,21 @@ impl App {
         }
         if k.code == KeyCode::Backspace && !ctrl {
             if self.tree.parent(dir).is_none() {
-                return self.tree.raise_root().then(|| self.tree.root());
+                return self.tree.raise_drive(dir, false);
             }
             return self.tree.parent(dir);
+        }
+        if let KeyCode::Char(c @ ('<' | ',' | '>' | '.')) = k.code {
+            let top = self.neighbour_drive(dir, matches!(c, '>' | '.'))?;
+            let place = if self.tree.drive_of(self.pane.dir) == Some(top) {
+                self.pane.dir
+            } else {
+                self.place_on(top)
+            };
+            if let Some(b) = self.browse.as_mut() {
+                b.scroll = 0;
+            }
+            return Some(place);
         }
         let rows = self.browse_rows();
         let row = rows.iter().position(|&r| r == dir)?;
@@ -424,7 +453,7 @@ impl App {
         };
         let first_level = |mut d: DirId| {
             while let Some(p) = self.tree.parent(d) {
-                if p == self.tree.root() {
+                if self.tree.parent(p).is_none() {
                     break;
                 }
                 d = p;
@@ -451,10 +480,12 @@ impl App {
                 let t = if row < bottom { bottom } else { row + page };
                 rows[t.min(last)]
             }
-            KeyCode::Left if !ctrl => self.tree.parent(dir).filter(|&p| p != self.tree.root())?,
+            KeyCode::Left if !ctrl => {
+                (self.tree.parent(dir)).filter(|&p| self.tree.parent(p).is_some())?
+            }
             KeyCode::Right if !ctrl => {
                 let next = *rows.get(row + 1)?;
-                let same = dir == self.tree.root() || first_level(next) == first_level(dir);
+                let same = self.tree.parent(dir).is_none() || first_level(next) == first_level(dir);
                 same.then_some(next)?
             }
             KeyCode::Tab => {

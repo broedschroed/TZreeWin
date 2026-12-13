@@ -162,6 +162,36 @@ pub fn branch_logged(tree: &Tree, d: DirId) -> bool {
     tree.is_logged(d) && tree.children(d).iter().all(|c| branch_logged(tree, *c))
 }
 
+/// Why `action` must not be done to directory `d` because of a mount
+/// point, as the tree's mount list says (read it again first): a mount
+/// point is never renamed, deleted, pruned, grafted or mirrored, and a
+/// branch holding one is never pruned or grafted.
+pub fn mount_refusal(tree: &Tree, d: DirId, action: &DirAction) -> Option<String> {
+    let path = tree.path(d);
+    let real = fs::canonicalize(&path).unwrap_or(path);
+    let mounts = tree.mounts();
+    let verb = match action {
+        DirAction::Make(_) => return None,
+        DirAction::Rename(_) => "renamed",
+        DirAction::Delete => "deleted",
+        DirAction::Prune { .. } => "pruned",
+        DirAction::Graft { .. } => "grafted",
+        DirAction::Mirror { .. } => "mirrored",
+    };
+    if mounts.is_mount(&real) && (tree.parent(d).is_some() || verb != "mirrored") {
+        return Some(format!("A mount point is never {verb}"));
+    }
+    if matches!(action, DirAction::Prune { .. } | DirAction::Graft { .. }) {
+        if let Some(m) = mounts.within(&real).into_iter().find(|m| *m != real) {
+            return Some(format!(
+                "Not {verb}: the branch holds the mount point {}",
+                m.display()
+            ));
+        }
+    }
+    None
+}
+
 /// Test seams of [`run_with`].
 #[derive(Default)]
 pub struct DirEnv<'a> {
@@ -215,6 +245,8 @@ pub fn run_with(
     env: &mut DirEnv,
 ) -> OpReport {
     let mut report = OpReport::default();
+    // Mounts may have come or gone since the question.
+    tree.reload_mounts();
     let d = op.dir;
     let valid = (d.0 as usize) < tree.dir_count()
         && tree.is_attached(d)
@@ -224,6 +256,10 @@ pub fn run_with(
         return report;
     }
     let path = tree.path(d);
+    if let Some(why) = mount_refusal(tree, d, &op.action) {
+        fail(&mut report, path, io::Error::other(why));
+        return report;
+    }
     match &op.action {
         DirAction::Make(parts) => {
             match make(tree, op, parts) {
@@ -440,9 +476,8 @@ fn resync_branch(tree: &mut Tree, d: DirId) {
 /// way, so that all of it is shown; `None` if it is not below the root.
 fn show_dir(tree: &mut Tree, path: &Path) -> Option<DirId> {
     let real = fs::canonicalize(path).ok()?;
-    let root = fs::canonicalize(tree.path(tree.root())).ok()?;
-    let mut d = tree.root();
-    for part in real.strip_prefix(&root).ok()?.iter() {
+    let (mut d, rel) = tree.drive_for(&real)?;
+    for part in rel.iter() {
         expand(tree, d);
         if child(tree, d, part).is_none() {
             resync(tree, d);
@@ -483,17 +518,18 @@ fn resync_path(tree: &mut Tree, path: &Path) {
             (Err(_), None) => return,
         }
     };
-    let Ok(root) = fs::canonicalize(tree.path(tree.root())) else {
-        return;
-    };
-    let Ok(rel) = real.strip_prefix(&root) else {
-        // Written around the tree: all of it may have changed.
-        if root.starts_with(&real) && base == path {
-            resync_branch(tree, tree.root());
+    let Some((mut d, rel)) = tree.drive_for(&real) else {
+        // Written around drives: all of them may have changed.
+        if base == path {
+            for t in tree.drives().to_vec() {
+                let around = fs::canonicalize(tree.path(t)).is_ok_and(|r| r.starts_with(&real));
+                if around {
+                    resync_branch(tree, t);
+                }
+            }
         }
         return;
     };
-    let mut d = tree.root();
     let mut all = base == path;
     for part in rel.iter() {
         match child(tree, d, part) {
