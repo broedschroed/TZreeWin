@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! Directory operations (manual 2.2, 2.4, 3.2): make, rename and delete.
+//! Directory operations (manual 2.2, 2.4, 3.2): make, rename, delete and
+//! prune.
 //!
 //! [`run`] changes the disk and then brings the affected part of the tree
 //! in line with it, also after a failure. An operation names its directory
@@ -8,6 +9,7 @@
 //! disk no longer has that directory there. Symbolic links are never
 //! followed below the tree root.
 
+mod prune;
 mod sys;
 
 use std::ffi::{OsStr, OsString};
@@ -31,6 +33,9 @@ pub enum DirAction {
     Rename(OsString),
     /// Remove it if it is empty.
     Delete,
+    /// Remove it with everything in it. `home` is the home directory,
+    /// which (with its ancestors) is never removed.
+    Prune { home: Option<PathBuf> },
 }
 
 /// An operation on one directory of the tree.
@@ -88,13 +93,64 @@ pub fn is_empty_on_disk(path: &Path) -> io::Result<bool> {
     Ok(fs::read_dir(path)?.next().is_none())
 }
 
+/// Why `path` must never be pruned or moved, if it is such a directory:
+/// the root of the file system, or the home directory or one containing it
+/// (compared by device and inode, so other spellings do not matter).
+pub fn protected(path: &Path, home: Option<&Path>) -> Option<&'static str> {
+    let id = |m: io::Result<fs::Metadata>| m.ok().map(|m| (m.dev(), m.ino()));
+    let this = id(fs::symlink_metadata(path))?;
+    if id(fs::metadata("/")) == Some(this) {
+        return Some("the root of the file system");
+    }
+    let home = home.filter(|h| h.is_absolute())?;
+    let real = fs::canonicalize(home).ok();
+    let hit = [Some(home), real.as_deref()]
+        .into_iter()
+        .flatten()
+        .flat_map(Path::ancestors)
+        .any(|a| id(fs::metadata(a)) == Some(this) || id(fs::symlink_metadata(a)) == Some(this));
+    hit.then_some("the home directory or a directory containing it")
+}
+
+/// True if `d` and every directory below it is logged, i.e. the tree shows
+/// all of the branch.
+pub fn branch_logged(tree: &Tree, d: DirId) -> bool {
+    tree.is_logged(d) && tree.children(d).iter().all(|c| branch_logged(tree, *c))
+}
+
+/// Test seams of [`run_with`].
+#[derive(Default)]
+pub struct DirEnv<'a> {
+    /// Called with its path before a walk opens a subdirectory.
+    pub before_enter: Option<&'a mut dyn FnMut(&Path)>,
+}
+
+impl DirEnv<'_> {
+    fn entering(&mut self, path: &Path) {
+        if let Some(hook) = self.before_enter.as_mut() {
+            hook(path);
+        }
+    }
+}
+
 /// Runs `op`. A request for a directory that changed does nothing and
 /// reports it.
 pub fn run(
     tree: &mut Tree,
     op: &DirOp,
-    _cancel: &CancelToken,
-    _progress: &mut dyn FnMut(OpProgress),
+    cancel: &CancelToken,
+    progress: &mut dyn FnMut(OpProgress),
+) -> OpReport {
+    run_with(tree, op, cancel, progress, &mut DirEnv::default())
+}
+
+/// [`run`] with test seams.
+pub fn run_with(
+    tree: &mut Tree,
+    op: &DirOp,
+    cancel: &CancelToken,
+    progress: &mut dyn FnMut(OpProgress),
+    env: &mut DirEnv,
 ) -> OpReport {
     let mut report = OpReport::default();
     let d = op.dir;
@@ -131,8 +187,43 @@ pub fn run(
             }
             resync_around(tree, d);
         }
+        DirAction::Prune { home } => {
+            let mut job = Job {
+                report: &mut report,
+                cancel,
+                progress,
+                env,
+            };
+            if let Err(e) = prune::prune(tree, op, home.as_deref(), &mut job) {
+                fail(job.report, path, e);
+            }
+            if let Some(p) = tree.parent(d) {
+                resync(tree, p);
+            }
+            resync_branch(tree, d);
+        }
     }
     report
+}
+
+/// What the walks of a running operation share.
+struct Job<'a, 'e> {
+    report: &'a mut OpReport,
+    cancel: &'a CancelToken,
+    progress: &'a mut dyn FnMut(OpProgress),
+    env: &'a mut DirEnv<'e>,
+}
+
+impl Job<'_, '_> {
+    /// Counts one handled entry.
+    fn done(&mut self, path: PathBuf) {
+        self.report.done += 1;
+        (self.progress)(OpProgress {
+            done: self.report.done,
+            total: 0,
+            path,
+        });
+    }
 }
 
 fn fail(report: &mut OpReport, path: PathBuf, e: io::Error) {
@@ -233,6 +324,16 @@ fn resync_around(tree: &mut Tree, d: DirId) {
         resync(tree, p);
     }
     resync(tree, d);
+}
+
+/// [`resync`] of every logged directory of the branch of `d`.
+fn resync_branch(tree: &mut Tree, d: DirId) {
+    if tree.is_attached(d) && tree.is_logged(d) {
+        resync(tree, d);
+        for c in tree.children(d).to_vec() {
+            resync_branch(tree, c);
+        }
+    }
 }
 
 /// Logs one level of an unlogged directory.

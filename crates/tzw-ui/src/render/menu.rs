@@ -89,7 +89,10 @@ const DIR_CTRL: [&[Item]; 2] = [
     ],
 ];
 
-const DIR_ALT: [&[Item]; 2] = [&[("E", "dit (alternate)"), ("S", "ort")], &[]];
+const DIR_ALT: [&[Item]; 2] = [
+    &[("E", "dit (alternate)"), ("P", "rune"), ("S", "ort")],
+    &[],
+];
 
 const FILE_CTRL: [&[Item]; 2] = [
     &[
@@ -131,6 +134,10 @@ impl Renderer<'_> {
     pub(super) fn bottom_lines(&mut self) {
         let r1 = self.lay.rows - 2;
         let r2 = self.lay.rows - 1;
+        if let Some(PromptKind::Prune { unlogged }) = self.app.prompt().map(|p| p.kind) {
+            self.prune_lines(r1, r2, unlogged);
+            return;
+        }
         if let Some((label, line)) = self.app.input() {
             self.input_line(r1, &label, line);
             let hint = match self.app.prompt().map(|p| p.kind) {
@@ -196,6 +203,25 @@ impl Renderer<'_> {
         self.menu_line(r2, "COMMANDS", menu[1]);
     }
 
+    /// The Prune question takes both lines, so the path, the warning and
+    /// the typed word are all visible.
+    fn prune_lines(&mut self, r1: usize, r2: usize, unlogged: bool) {
+        let Some(p) = self.app.prompt() else {
+            return;
+        };
+        let w = self.lay.cols;
+        let title = "Prune ";
+        let path = tail(&p.info, w.saturating_sub(str_width(title)));
+        self.g
+            .put_str(r1, 0, w, &format!("{title}{path}"), self.pal.title);
+        let label = if unlogged {
+            "Not fully logged: unseen files are deleted too. Type PRUNE:"
+        } else {
+            "Deletes everything in it. Type PRUNE (Esc cancels):"
+        };
+        self.input_line(r2, label, &p.line);
+    }
+
     /// Bottom lines of the busy screen: the quit confirmation if open,
     /// else the message (if any) and the abort hint.
     pub(super) fn busy_bottom_lines(&mut self) {
@@ -235,6 +261,23 @@ impl Renderer<'_> {
         let cols = self.lay.cols;
         draw_input_line(self.g, &self.pal, r, cols, label, line);
     }
+}
+
+/// `text` if it fits into `cols` columns, else `...` and its end.
+fn tail(text: &str, cols: usize) -> String {
+    if str_width(text) <= cols {
+        return text.to_owned();
+    }
+    let mut width = 3;
+    let mut start = text.len();
+    for (i, c) in text.char_indices().rev() {
+        width += char_width(c);
+        if width > cols {
+            break;
+        }
+        start = i;
+    }
+    format!("...{}", &text[start..])
 }
 
 /// A menu line: the title, then the items (highlighted key, rest) as far

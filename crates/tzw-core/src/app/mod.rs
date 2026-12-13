@@ -152,6 +152,8 @@ pub struct App {
     op_draft: Option<fileops::OpDraft>,
     /// Directory command between its key and its request.
     dir_draft: Option<dirops::DirDraft>,
+    /// The home directory, which Prune and Graft never touch.
+    home: Option<PathBuf>,
     /// Files waiting for the answer of an Open/Edit prompt.
     pending_launch: Vec<PathBuf>,
     /// Set while the tree is out on a job (busy state).
@@ -228,6 +230,7 @@ impl App {
             list_rebuilds: 0,
             op_draft: None,
             dir_draft: None,
+            home: std::env::var_os("HOME").map(PathBuf::from),
             pending_launch: Vec::new(),
             job: None,
             raw_dests: HashMap::new(),
@@ -447,6 +450,12 @@ impl App {
         &mut self.histories
     }
 
+    /// The home directory, which (with its ancestors) is never pruned or
+    /// grafted (default: `$HOME` at [`App::new`]).
+    pub fn set_home_dir(&mut self, home: Option<PathBuf>) {
+        self.home = home;
+    }
+
     pub fn today(&self) -> Date {
         self.today
     }
@@ -638,6 +647,7 @@ impl App {
             Command::MakeDir => self.make_dir_cmd(),
             Command::DirRename => self.dir_rename_cmd(),
             Command::DirDelete => self.dir_delete_cmd(),
+            Command::Prune => self.prune_cmd(),
             Command::Split => self.toggle_split(),
             Command::SwitchSide => self.switch_side(),
             Command::Pack(tagged) => self.pack_cmd(tagged),

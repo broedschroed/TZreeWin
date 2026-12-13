@@ -135,7 +135,7 @@ impl OpRequest {
             OpRequest::Dir(op) => match op.action {
                 DirAction::Make(_) => "created",
                 DirAction::Rename(_) => "renamed",
-                DirAction::Delete => "deleted",
+                DirAction::Delete | DirAction::Prune { .. } => "deleted",
             },
         }
     }
@@ -155,6 +155,7 @@ impl OpRequest {
                 DirAction::Make(_) => "Creating",
                 DirAction::Rename(_) => "Renaming",
                 DirAction::Delete => "Deleting",
+                DirAction::Prune { .. } => "Pruning",
             },
         }
     }

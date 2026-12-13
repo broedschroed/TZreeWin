@@ -4,9 +4,9 @@
 //! directory descriptors and single names, so that no step follows a
 //! symbolic link, however the tree is changed by others in the meantime.
 
-use std::ffi::{CString, OsStr};
+use std::ffi::{CStr, CString, OsStr, OsString};
 use std::io;
-use std::os::fd::{AsRawFd, FromRawFd, OwnedFd, RawFd};
+use std::os::fd::{AsRawFd, FromRawFd, IntoRawFd, OwnedFd, RawFd};
 use std::os::unix::ffi::OsStrExt;
 use std::path::Path;
 
@@ -148,6 +148,118 @@ pub fn rename_dir_noreplace(
     cvt(unsafe { libc::renameat(from, f.as_ptr(), to, t.as_ptr()) }).map(|_| ())
 }
 
+/// Like [`open_child`], but never into another mounted file system (also
+/// not a bind mount of the same one): that fails with `CrossesDevices`.
+/// Kernels without `openat2` only compare the device numbers.
+pub fn open_child_same_mount(dir: RawFd, name: &OsStr) -> io::Result<OwnedFd> {
+    let c = cstr(name)?;
+    // SAFETY: a plain C struct of integers; all-zero bytes are a valid value.
+    let mut how: libc::open_how = unsafe { std::mem::zeroed() };
+    how.flags = (DIR_FLAGS | libc::O_NOFOLLOW) as u64;
+    how.resolve = libc::RESOLVE_NO_XDEV | libc::RESOLVE_NO_SYMLINKS;
+    // SAFETY: `c` is a live string, `how` a local of the size passed.
+    let r = unsafe {
+        libc::syscall(
+            libc::SYS_openat2,
+            dir,
+            c.as_ptr(),
+            &how as *const libc::open_how,
+            std::mem::size_of::<libc::open_how>(),
+        )
+    };
+    if r >= 0 {
+        return Ok(owned(r as libc::c_int));
+    }
+    let e = io::Error::last_os_error();
+    match e.raw_os_error() {
+        Some(libc::EXDEV) => Err(mounted()),
+        Some(libc::ELOOP | libc::ENOTDIR) => Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "not a directory (symbolic links are not followed)",
+        )),
+        Some(libc::ENOSYS) => {
+            let child = open_child(dir, name)?;
+            if fstat(child.as_raw_fd())?.st_dev != fstat(dir)?.st_dev {
+                return Err(mounted());
+            }
+            Ok(child)
+        }
+        _ => Err(e),
+    }
+}
+
+fn mounted() -> io::Error {
+    io::Error::new(
+        io::ErrorKind::CrossesDevices,
+        "another file system is mounted here, left alone",
+    )
+}
+
+/// The names in the directory `dir` (without `.` and `..`), sorted.
+pub fn list(dir: RawFd) -> io::Result<Vec<OsString>> {
+    // A descriptor of its own: fdopendir takes it over and reads from the
+    // start.
+    let c = cstr(OsStr::new("."))?;
+    // SAFETY: `c` is a live string, `dir` is open.
+    let fd = owned(cvt(unsafe { libc::openat(dir, c.as_ptr(), DIR_FLAGS) })?);
+    // SAFETY: `fd` is an open directory descriptor.
+    let stream = unsafe { libc::fdopendir(fd.as_raw_fd()) };
+    if stream.is_null() {
+        return Err(io::Error::last_os_error());
+    }
+    // closedir closes it now.
+    let _ = fd.into_raw_fd();
+    let mut names = Vec::new();
+    let result = loop {
+        // SAFETY: errno of this thread; readdir reports errors only there.
+        unsafe { *libc::__errno_location() = 0 };
+        // SAFETY: `stream` is open until closedir below.
+        let entry = unsafe { libc::readdir(stream) };
+        if entry.is_null() {
+            let e = io::Error::last_os_error();
+            break match e.raw_os_error() {
+                Some(0) | None => Ok(()),
+                _ => Err(e),
+            };
+        }
+        // SAFETY: d_name is NUL-terminated and valid until the next call.
+        let name = unsafe { CStr::from_ptr((*entry).d_name.as_ptr()) }.to_bytes();
+        if name != b"." && name != b".." {
+            names.push(OsStr::from_bytes(name).to_owned());
+        }
+    };
+    // SAFETY: `stream` is open and not used afterwards.
+    unsafe { libc::closedir(stream) };
+    names.sort();
+    result.map(|()| names)
+}
+
 pub fn is_dir(st: &libc::stat) -> bool {
     st.st_mode & libc::S_IFMT == libc::S_IFDIR
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// `/proc` is a mount of its own on every Linux system; nothing is
+    /// changed here.
+    #[test]
+    fn a_mounted_file_system_is_not_entered() {
+        let root = open_path(Path::new("/")).unwrap();
+        let e = open_child_same_mount(root.as_raw_fd(), OsStr::new("proc")).unwrap_err();
+        assert_eq!(e.kind(), io::ErrorKind::CrossesDevices, "{e}");
+    }
+
+    #[test]
+    fn neither_a_symlink() {
+        let t = tempfile::tempdir().unwrap();
+        std::fs::create_dir(t.path().join("d")).unwrap();
+        std::os::unix::fs::symlink("d", t.path().join("l")).unwrap();
+        let root = open_path(t.path()).unwrap();
+        assert!(open_child_same_mount(root.as_raw_fd(), OsStr::new("d")).is_ok());
+        assert!(open_child_same_mount(root.as_raw_fd(), OsStr::new("l")).is_err());
+        assert!(open_child(root.as_raw_fd(), OsStr::new("l")).is_err());
+        assert_eq!(list(root.as_raw_fd()).unwrap(), ["d", "l"]);
+    }
 }

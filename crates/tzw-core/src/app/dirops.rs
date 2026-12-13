@@ -116,6 +116,43 @@ impl App {
         self.open_dir_prompt(draft, PromptKind::DirDelete, "", info)
     }
 
+    pub(super) fn prune_cmd(&mut self) -> Vec<Effect> {
+        if !self.not_root("pruned") {
+            return beep();
+        }
+        let Some(draft) = self.dir_draft_now() else {
+            return beep();
+        };
+        let path = self.tree.path(draft.dir);
+        if let Some(why) = dirops::protected(&path, self.home.as_deref()) {
+            self.set_message(format!("Cannot prune {why}"));
+            return beep();
+        }
+        let unlogged = !dirops::branch_logged(&self.tree, draft.dir);
+        let info = path.display().to_string();
+        self.open_dir_prompt(draft, PromptKind::Prune { unlogged }, "", info)
+    }
+
+    pub(super) fn prune_key(&mut self, k: Key) -> Vec<Effect> {
+        if is(k, KeyCode::Esc) {
+            return self.cancel_dir();
+        }
+        if is(k, KeyCode::Enter) {
+            if !self.line_text().eq_ignore_ascii_case("prune") {
+                self.cancel_dir();
+                self.set_message("Prune cancelled, nothing deleted");
+                return redraw();
+            }
+            let home = self.home.clone();
+            return self.finish_dir(DirAction::Prune { home });
+        }
+        if self.edit(k) {
+            redraw()
+        } else {
+            Vec::new()
+        }
+    }
+
     pub(super) fn cancel_dir(&mut self) -> Vec<Effect> {
         self.close_prompt();
         self.dir_draft = None;

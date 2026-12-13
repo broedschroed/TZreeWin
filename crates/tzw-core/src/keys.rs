@@ -227,6 +227,8 @@ pub enum Command {
     /// D, Del in the directory window: delete the current (empty)
     /// directory.
     DirDelete,
+    /// Alt-P in the directory window: delete the branch.
+    Prune,
     /// F8: split / unsplit the display (manual 1.8).
     Split,
     /// Tab in a Split Screen: move the highlight to the opposite side.
@@ -364,6 +366,7 @@ pub static BINDINGS: &[Binding] = &[
     b(D, Char('r'), NO, Cmd::DirRename),
     b(D, Char('d'), NO, Cmd::DirDelete),
     b(D, Delete, NO, Cmd::DirDelete),
+    b(D, Char('p'), A, Cmd::Prune),
     // File windows
     b(Fw, Enter, NO, Cmd::CloseFiles),
     b(Fw, Esc, NO, Cmd::CloseFiles),

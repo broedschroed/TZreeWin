@@ -63,6 +63,9 @@ pub enum PromptKind {
     DirRename,
     /// Directory window D: "Delete directory X?" Y / N.
     DirDelete,
+    /// Directory window Alt-P: the word "prune" confirms; `unlogged` if
+    /// the tree does not show all of the branch.
+    Prune { unlogged: bool },
     /// Command for files no application is known for.
     OpenWith,
     /// Open or edit more than a few tagged files? Y / N.
@@ -120,6 +123,15 @@ impl Prompt {
             | PromptKind::MakeDir
             | PromptKind::DirRename
             | PromptKind::DirDelete => self.info.clone(),
+            PromptKind::Prune { unlogged } => format!(
+                "Prune {}{} - type PRUNE:",
+                self.info,
+                if unlogged {
+                    " (not fully logged: unseen files are deleted too)"
+                } else {
+                    ""
+                }
+            ),
             PromptKind::EditName { alt: false } => "Edit file:".into(),
             PromptKind::EditName { alt: true } => "Edit file (alternate editor):".into(),
             PromptKind::MakePath => {
@@ -164,6 +176,7 @@ impl Prompt {
                 | PromptKind::OpenWith
                 | PromptKind::MakeDir
                 | PromptKind::DirRename
+                | PromptKind::Prune { .. }
         )
     }
 }
@@ -320,6 +333,7 @@ impl App {
             PromptKind::MakeDir => self.make_dir_key(k),
             PromptKind::DirRename => self.dir_rename_key(k),
             PromptKind::DirDelete => self.dir_delete_key(k),
+            PromptKind::Prune { .. } => self.prune_key(k),
         }
     }
 

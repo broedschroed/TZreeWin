@@ -895,3 +895,56 @@ fn normal_menus_show_split_and_the_directory_commands_within_100_columns() {
         assert!(file.contains(item), "{item}: {file}");
     }
 }
+
+#[test]
+fn the_alt_menu_of_the_directory_window_lists_the_branch_commands() {
+    let (_t, mut app) = sample();
+    app.set_page_rows(page_rows_for(&app, 100, 30));
+    let held = Some(Held::Alt);
+    let g = render_with(&app, 100, 30, &RenderCtx { held, ..ctx() });
+    let row = g.text_of_row(28);
+    assert!(row.contains("Prune"), "{row}");
+}
+
+#[test]
+fn the_prune_prompt_shows_the_path_the_warning_and_the_input() {
+    let (t, _) = sample();
+    let mut tree = Tree::new(t.path().to_path_buf());
+    let r = tree.root();
+    log_dir(
+        &mut tree,
+        r,
+        false,
+        &LogOptions::default(),
+        &CancelToken::default(),
+        &mut |_| {},
+    )
+    .unwrap();
+    let mut app = App::new(tree);
+    press(&mut app, &[key(KeyCode::Down)]);
+    app.handle_key(Key::new(
+        KeyCode::Char('p'),
+        Mods {
+            alt: true,
+            ..Mods::default()
+        },
+    ));
+    for c in "pru".chars() {
+        app.handle_key(Key::char(c));
+    }
+    // Narrower than the path and the label together.
+    let g = render(&app, 80, 25);
+    let rows = rows_text(&g);
+    assert!(rows[23].starts_with("Prune "), "{}", rows[23]);
+    assert!(rows[23].trim_end().ends_with("docs"), "{}", rows[23]);
+    assert!(
+        rows[24].contains("unseen files are deleted too"),
+        "{}",
+        rows[24]
+    );
+    assert!(rows[24].contains("PRUNE"), "{}", rows[24]);
+    assert!(rows[24].contains("pru"), "{}", rows[24]);
+    let (row, col) = g.cursor.expect("cursor");
+    assert_eq!(row, 24);
+    assert!(col < 80);
+}
