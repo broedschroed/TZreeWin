@@ -7,6 +7,7 @@ pub mod grid;
 #[cfg(feature = "gtk")]
 pub mod gtk;
 pub mod history;
+pub mod launch;
 pub mod paint;
 pub mod render;
 pub mod session;

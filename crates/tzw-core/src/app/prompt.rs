@@ -55,6 +55,12 @@ pub enum PromptKind {
     PackName,
     /// The archive to create exists: "Replace? (Y/N)".
     ArchiveExists,
+    /// `E` / Alt-E in the directory window: the file to edit.
+    EditName { alt: bool },
+    /// Command for files no application is known for.
+    OpenWith,
+    /// Open or edit more than a few tagged files? Y / N.
+    ConfirmMany { edit: bool },
 }
 
 /// Alt-Copy/Move source path mode (manual 3.1.3).
@@ -102,7 +108,11 @@ impl Prompt {
             PromptKind::OpDest
             | PromptKind::Rename
             | PromptKind::DeleteConfirm
-            | PromptKind::PackName => self.info.clone(),
+            | PromptKind::PackName
+            | PromptKind::OpenWith
+            | PromptKind::ConfirmMany { .. } => self.info.clone(),
+            PromptKind::EditName { alt: false } => "Edit file:".into(),
+            PromptKind::EditName { alt: true } => "Edit file (alternate editor):".into(),
             PromptKind::MakePath => {
                 format!(
                     "Directory does not exist: {}  Make new path? (Y/N)",
@@ -141,6 +151,8 @@ impl Prompt {
                 | PromptKind::OpDest
                 | PromptKind::Rename
                 | PromptKind::PackName
+                | PromptKind::EditName { .. }
+                | PromptKind::OpenWith
         )
     }
 }
@@ -291,6 +303,9 @@ impl App {
             PromptKind::Rename => self.rename_key(k),
             PromptKind::PackName => self.pack_name_key(k),
             PromptKind::ArchiveExists => self.archive_exists_key(k),
+            PromptKind::EditName { alt } => self.edit_name_key(k, alt),
+            PromptKind::OpenWith => self.open_with_key(k),
+            PromptKind::ConfirmMany { edit } => self.confirm_many_key(k, edit),
         }
     }
 

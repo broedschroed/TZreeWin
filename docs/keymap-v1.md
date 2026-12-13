@@ -80,6 +80,7 @@ the start directory is logged; unlogged directories carry a `+`.
 | I | Invert menu: T or I = tags of matching files in the directory, F = filter | 6 |
 | Ctrl-I | Invert menu: tags of all matching files of the tree, or filter | 6 |
 | `*` | Log the entire branch (emits `StartLog(dir)`) | 6 |
+| E, Alt-E | Ask for a file name and edit it (new or existing) with the editor / alternate editor | 2.2 |
 | `+`, `=` | Log one level: the files and the subdirectory names (again: relog; deeper logged levels stay) | 1.1 |
 | `-`, `_` | Release (unlog) the files and the whole branch below; tags there are lost | 1.1 |
 | Shift-Up / Shift-Down, Shift-PgUp / Shift-PgDn | Previous / next logged / unlogged directory | later |
@@ -109,6 +110,10 @@ the start directory is logged; unlogged directories carry a `+`.
 | `\` | Normal: Treespec; Branch/Showall/Global: Normal File Window of the highlighted file's directory | 6 |
 | V | View the highlighted file in the internal viewer (`OpenViewer(path)`, see Internal Viewer). A supported archive (detected by signature, else by extension) is shown as its member list (3.8.7: size, date, time, name, totals; generated into a private temporary file, mode 0700 directory under `$XDG_RUNTIME_DIR`, removed when the viewer closes; listing stops after 2 s, checked inside members too, and says so; at most 100,000 entries and 16 MiB of lines are shown, the rest is counted and the listing is marked incomplete; names over 4096 bytes or 128 levels end the listing with an error; a 7z header needing more than 64 MiB to parse, e.g. far over a million entries, is refused with a message); A, D, H, J or W then show the archive file itself in that mode | 12 / 14 |
 | C / M | Copy / Move the highlighted file (3.1.1): `To:` prompt, then "Make new path?" (Y/N) if the directory is missing, "File exists, replace?" (Y/N) if a file of that name exists, and for Copy onto the file itself "Rename seq" (R makes `name(2).ext`; Move refuses with a message) | 11b |
+| O, Alt-O | Open the file: a binary or script with the executable bit is run (no terminal, in its directory), anything else goes to the desktop's application; without one, "Open with:" asks for a command (the file is appended) | 2.5 |
+| Ctrl-O | Open all tagged files listed; asks first for more than five | 2.6 |
+| E, Alt-E | Edit the file with the editor / alternate editor | 2.5, 2.7 |
+| Ctrl-E | Edit all tagged files listed; asks first for more than five | 2.6 |
 | Ctrl-C / Ctrl-M | Copy / Move the tagged files listed in the window (i.e. matching the filter) into one directory (3.1.2): `To:`, Make new path?, then "Automatically replace existing files?": Y yes, N or Enter no (existing targets are left alone, stay tagged and are counted as conflicts), D diff, O older, V never, R rename seq, Esc cancels | 11b |
 | Alt-C / Alt-M | Same keeping the directory structure (3.1.3): after `To:` "Source: Paths are full/current/relative" (F, C, R choose, P cycles, Enter accepts, default Full); always Full from Showall/Global or at `/` | 11b |
 | D, Del / Ctrl-D, Ctrl-Del | Delete the highlighted / the tagged files after a confirmation (Y deletes, N or Esc cancels, other keys beep). Permanent, no trash | 11b |
@@ -130,6 +135,18 @@ the start directory is logged; unlogged directories carry a `+`.
 | F, Tab in the filter prompt | Cycle filters built from the highlighted file (name.ext, name.\*, \*.ext, size, date; 2.5) | later |
 | Alt-F (display mode), Shift-Left/Right/Home (extension column) | Display format | later (renderer) |
 | Alt-F4, J, Ctrl-B, Alt-B, Ctrl-F6, Ctrl-F7, Ctrl-F8, Alt-G, Alt-`\` | Compare, JFC, Batch, Merge tags, Megaview, Partial untag, Goto, Ordinal | later |
+
+## Editors (`~/.config/tzreewin/config`)
+
+By default E and Alt-E use the desktop's text editor. To change it:
+
+```
+editor = code --wait
+alt_editor = x-terminal-emulator -e nano
+```
+
+The file names are appended to the command; no shell is involved. Read at
+start. Back in the window, edited files show their new size and date.
 
 ## Internal Viewer (manual 3.8)
 

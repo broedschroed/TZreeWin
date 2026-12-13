@@ -17,14 +17,21 @@ use tzw_core::input::History;
 /// The history directory from the values of `XDG_CONFIG_HOME` and `HOME`
 /// (relative or empty values are ignored, XDG base directory rules).
 pub fn history_dir(xdg_config_home: Option<OsString>, home: Option<OsString>) -> Option<PathBuf> {
-    let absolute = |v: Option<OsString>| v.map(PathBuf::from).filter(|p| p.is_absolute());
-    let base = absolute(xdg_config_home).or_else(|| Some(absolute(home)?.join(".config")))?;
-    Some(base.join("tzreewin").join("history"))
+    Some(config_dir(xdg_config_home, home)?.join("history"))
 }
 
-const NAMES: [&str; 6] = ["filter", "treespec", "spell", "dest", "rename", "search"];
+/// The configuration directory, `.../tzreewin` (same rules).
+pub fn config_dir(xdg_config_home: Option<OsString>, home: Option<OsString>) -> Option<PathBuf> {
+    let absolute = |v: Option<OsString>| v.map(PathBuf::from).filter(|p| p.is_absolute());
+    let base = absolute(xdg_config_home).or_else(|| Some(absolute(home)?.join(".config")))?;
+    Some(base.join("tzreewin"))
+}
 
-fn lists(h: &Histories) -> [&History; 6] {
+const NAMES: [&str; 8] = [
+    "filter", "treespec", "spell", "dest", "rename", "search", "edit", "openwith",
+];
+
+fn lists(h: &Histories) -> [&History; 8] {
     [
         &h.filter,
         &h.treespec,
@@ -32,6 +39,8 @@ fn lists(h: &Histories) -> [&History; 6] {
         &h.dest,
         &h.rename,
         &h.view_search,
+        &h.edit,
+        &h.open_with,
     ]
 }
 
@@ -49,13 +58,13 @@ fn storable(h: &History) -> Vec<String> {
 #[derive(Debug)]
 pub struct HistoryStore {
     dir: PathBuf,
-    saved: [Vec<String>; 6],
+    saved: [Vec<String>; 8],
 }
 
 impl HistoryStore {
     /// Reads the histories in `dir`; missing files give empty lists.
     pub fn load(dir: PathBuf) -> (HistoryStore, Histories) {
-        let [filter, treespec, spell, dest, rename, view_search] =
+        let [filter, treespec, spell, dest, rename, view_search, edit, open_with] =
             NAMES.map(|n| History::load(&dir.join(n)));
         let h = Histories {
             filter,
@@ -64,6 +73,8 @@ impl HistoryStore {
             dest,
             rename,
             view_search,
+            edit,
+            open_with,
         };
         let saved = lists(&h).map(storable);
         (HistoryStore { dir, saved }, h)

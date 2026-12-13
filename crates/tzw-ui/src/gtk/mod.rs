@@ -24,6 +24,7 @@
 //! in the crash log.
 
 mod keymap;
+mod launcher;
 mod term;
 
 use std::cell::{Cell, RefCell};
@@ -39,6 +40,7 @@ use tzw_core::app::{App, Effect};
 pub use keymap::{held_after, translate, translate_key};
 pub use term::TermView;
 
+use crate::launch::Config;
 use crate::paint::window_title;
 use crate::render::{Held, RenderCtx};
 use crate::session::Session;
@@ -56,6 +58,8 @@ pub struct RunConfig {
     /// Directory of the input histories; `None` keeps them for this run
     /// only.
     pub history_dir: Option<PathBuf>,
+    /// The configuration file (editors), if there is a place for one.
+    pub config_file: Option<PathBuf>,
 }
 
 impl Default for RunConfig {
@@ -64,6 +68,7 @@ impl Default for RunConfig {
             font: DEFAULT_FONT.into(),
             log_on_start: true,
             history_dir: None,
+            config_file: None,
         }
     }
 }
@@ -97,6 +102,10 @@ fn build_window(gapp: &gtk4::Application, app: App, cfg: RunConfig) {
     let mut session = Session::new(app);
     if let Some(dir) = cfg.history_dir.clone() {
         session.use_history_dir(dir);
+    }
+    session.set_launcher(Box::new(launcher::DesktopLauncher));
+    if let Some(file) = &cfg.config_file {
+        session.set_config(Config::load(file));
     }
     let session = Rc::new(RefCell::new(session));
     let ctx = Rc::new(RefCell::new(RenderCtx::default()));
@@ -170,9 +179,15 @@ fn build_window(gapp: &gtk4::Application, app: App, cfg: RunConfig) {
         // The release of a modifier goes elsewhere once the focus is gone.
         let ctx = ctx.clone();
         let view = view.clone();
+        let session = session.clone();
         window.connect_is_active_notify(move |w| {
             if !w.is_active() {
                 set_held(&ctx, &view, None);
+            } else if let Ok(mut session) = session.try_borrow_mut() {
+                // An editor may have changed files meanwhile.
+                if session.focus_gained() {
+                    view.queue_draw();
+                }
             }
         });
     }

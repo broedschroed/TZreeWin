@@ -16,6 +16,7 @@
 
 mod archive;
 mod fileops;
+mod launch;
 mod nav;
 pub(crate) mod prompt;
 mod split;
@@ -37,6 +38,7 @@ use crate::tree::{DirId, Tree};
 use crate::view::{collect_files, stats, stats_for, FileRef, Sort, SortKey, Stats, WindowKind};
 
 pub use fileops::{op_summary, run_request, Notice, OpRequest, RenameSpec, STALE_MSG};
+pub use launch::{LaunchKind, LaunchRequest};
 pub use prompt::{PathMode, Prompt, PromptKind};
 pub use split::Side;
 
@@ -54,6 +56,8 @@ pub enum Effect {
     /// Run a file operation (Copy, Move, Delete, Rename), see
     /// [`run_request`], [`App::take_tree_for_job`] and [`App::finish_job`].
     StartOp(OpRequest),
+    /// Start a program (Open, Edit).
+    Launch(LaunchRequest),
     /// Open the viewer on this file: the front end calls
     /// [`App::open_viewer`].
     OpenViewer(PathBuf),
@@ -111,6 +115,10 @@ pub struct Histories {
     pub rename: History,
     /// Viewer search strings.
     pub view_search: History,
+    /// File names of the directory window's Edit.
+    pub edit: History,
+    /// "Open with" command lines.
+    pub open_with: History,
 }
 
 /// Default number of visible rows until the GUI reports the real size.
@@ -141,6 +149,8 @@ pub struct App {
     list_rebuilds: u64,
     /// File operation command between its key and its request.
     op_draft: Option<fileops::OpDraft>,
+    /// Files waiting for the answer of an Open/Edit prompt.
+    pending_launch: Vec<PathBuf>,
     /// Set while the tree is out on a job (busy state).
     job: Option<fileops::JobState>,
     /// Raw paths of accepted destinations by their displayed text, so a
@@ -214,6 +224,7 @@ impl App {
             list_key: None,
             list_rebuilds: 0,
             op_draft: None,
+            pending_launch: Vec::new(),
             job: None,
             raw_dests: HashMap::new(),
             notice: None,
@@ -601,6 +612,10 @@ impl App {
             }
             Command::Quit => self.open_menu(PromptKind::QuitConfirm),
             Command::View => self.view(),
+            Command::Open(tagged) => self.launch_cmd(LaunchKind::Open, tagged),
+            Command::Edit(tagged) => self.launch_cmd(LaunchKind::Edit, tagged),
+            Command::AltEdit => self.launch_cmd(LaunchKind::AltEdit, false),
+            Command::EditName(alt) => self.edit_name_cmd(alt),
             Command::LogBranch => vec![Effect::StartLog(self.pane.dir)],
             Command::Expand => {
                 self.expand(self.pane.dir);

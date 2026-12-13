@@ -1,0 +1,200 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+//! Carrying out Open and Edit: what gets started, with which arguments.
+
+use std::cell::RefCell;
+use std::ffi::{OsStr, OsString};
+use std::fs;
+use std::io;
+use std::os::unix::ffi::OsStrExt;
+use std::os::unix::fs::PermissionsExt;
+use std::path::{Path, PathBuf};
+use std::rc::Rc;
+
+use tzw_core::app::App;
+use tzw_core::keys::{Key, KeyCode, Mods};
+use tzw_core::tree::{log_dir, CancelToken, LogOptions, Tree};
+use tzw_ui::launch::{split_command, Config, LaunchError, Launcher};
+use tzw_ui::session::Session;
+
+#[derive(Debug, PartialEq, Eq)]
+enum Call {
+    Spawn(OsString, Vec<OsString>, PathBuf),
+    Open(PathBuf),
+    Edit(Vec<PathBuf>),
+}
+
+struct Fake {
+    calls: Rc<RefCell<Vec<Call>>>,
+    /// Files with this extension have no application.
+    unknown: &'static str,
+}
+
+impl Launcher for Fake {
+    fn spawn(&mut self, program: &OsStr, args: &[OsString], dir: &Path) -> io::Result<()> {
+        if program == "missing" {
+            return Err(io::Error::from(io::ErrorKind::NotFound));
+        }
+        let call = Call::Spawn(program.to_owned(), args.to_vec(), dir.to_path_buf());
+        self.calls.borrow_mut().push(call);
+        Ok(())
+    }
+
+    fn open(&mut self, file: &Path) -> Result<(), LaunchError> {
+        if file.extension() == Some(OsStr::new(self.unknown)) {
+            return Err(LaunchError::NoApplication);
+        }
+        self.calls.borrow_mut().push(Call::Open(file.to_path_buf()));
+        Ok(())
+    }
+
+    fn edit(&mut self, files: &[PathBuf]) -> Result<(), LaunchError> {
+        self.calls.borrow_mut().push(Call::Edit(files.to_vec()));
+        Ok(())
+    }
+}
+
+fn session(root: &Path, config: &str) -> (Session, Rc<RefCell<Vec<Call>>>) {
+    let mut tree = Tree::new(root.to_path_buf());
+    let r = tree.root();
+    log_dir(
+        &mut tree,
+        r,
+        false,
+        &LogOptions::default(),
+        &CancelToken::default(),
+        &mut |_| {},
+    )
+    .unwrap();
+    let mut s = Session::new(App::new(tree));
+    let calls = Rc::new(RefCell::new(Vec::new()));
+    s.set_launcher(Box::new(Fake {
+        calls: calls.clone(),
+        unknown: "zzz",
+    }));
+    s.set_config(Config::parse(config));
+    s.handle_key(Key::plain(KeyCode::Enter));
+    (s, calls)
+}
+
+fn ch(s: &mut Session, c: char) {
+    s.handle_key(Key::char(c));
+}
+
+fn alt(s: &mut Session, c: char) {
+    let mods = Mods {
+        alt: true,
+        ..Mods::default()
+    };
+    s.handle_key(Key::new(KeyCode::Char(c), mods));
+}
+
+fn file(root: &Path, name: &str, content: &str, mode: u32) -> PathBuf {
+    let p = root.join(name);
+    fs::write(&p, content).unwrap();
+    fs::set_permissions(&p, fs::Permissions::from_mode(mode)).unwrap();
+    p
+}
+
+fn os(s: &str) -> OsString {
+    s.into()
+}
+
+#[test]
+fn documents_go_to_the_default_application() {
+    let t = tempfile::tempdir().unwrap();
+    // An executable bit alone (common on vfat) does not make a program.
+    let p = file(t.path(), "a.jpg", "\u{1}\u{2}", 0o755);
+    let (mut s, calls) = session(t.path(), "");
+    ch(&mut s, 'o');
+    assert_eq!(*calls.borrow(), [Call::Open(p)]);
+}
+
+#[test]
+fn programs_are_run_in_their_directory() {
+    let t = tempfile::tempdir().unwrap();
+    let p = file(t.path(), "run.sh", "#!/bin/sh\n", 0o755);
+    let (mut s, calls) = session(t.path(), "");
+    ch(&mut s, 'o');
+    let want = Call::Spawn(p.into_os_string(), vec![], t.path().to_path_buf());
+    assert_eq!(*calls.borrow(), [want]);
+}
+
+#[test]
+fn a_file_without_an_application_asks_for_a_command() {
+    let t = tempfile::tempdir().unwrap();
+    let p = file(t.path(), "a.zzz", "x", 0o644);
+    let (mut s, calls) = session(t.path(), "");
+    ch(&mut s, 'o');
+    assert!(calls.borrow().is_empty());
+    for c in "tool -n".chars() {
+        ch(&mut s, c);
+    }
+    s.handle_key(Key::plain(KeyCode::Enter));
+    let want = Call::Spawn(
+        os("tool"),
+        vec![os("-n"), p.into_os_string()],
+        t.path().to_path_buf(),
+    );
+    assert_eq!(*calls.borrow(), [want]);
+}
+
+#[test]
+fn editors_come_from_the_configuration() {
+    let t = tempfile::tempdir().unwrap();
+    // A name that is not UTF-8 and looks like shell syntax: passed as is.
+    let name = OsStr::from_bytes(b"a $(x)\xff.txt");
+    let p = t.path().join(name);
+    fs::write(&p, "x").unwrap();
+
+    let (mut s, calls) = session(t.path(), "");
+    ch(&mut s, 'e');
+    alt(&mut s, 'e');
+    let edit = || Call::Edit(vec![p.clone()]);
+    assert_eq!(*calls.borrow(), [edit(), edit()]);
+
+    let config = "# mine\neditor = ed -w\nalt_editor=\"my term\" -e vim\n";
+    let (mut s, calls) = session(t.path(), config);
+    ch(&mut s, 'e');
+    alt(&mut s, 'e');
+    let dir = t.path().to_path_buf();
+    let arg = p.clone().into_os_string();
+    assert_eq!(
+        *calls.borrow(),
+        [
+            Call::Spawn(os("ed"), vec![os("-w"), arg.clone()], dir.clone()),
+            Call::Spawn(os("my term"), vec![os("-e"), os("vim"), arg], dir),
+        ]
+    );
+}
+
+#[test]
+fn a_command_that_cannot_start_is_reported() {
+    let t = tempfile::tempdir().unwrap();
+    file(t.path(), "a.txt", "x", 0o644);
+    let (mut s, _) = session(t.path(), "editor = missing");
+    ch(&mut s, 'e');
+    let msg = s.app().message().unwrap_or("").to_string();
+    assert!(msg.starts_with("Cannot start missing"), "{msg}");
+}
+
+#[test]
+fn returning_to_the_window_shows_the_edited_file() {
+    let t = tempfile::tempdir().unwrap();
+    let p = file(t.path(), "a.txt", "x", 0o644);
+    let (mut s, _) = session(t.path(), "");
+    ch(&mut s, 'e');
+    fs::write(&p, "edited").unwrap();
+    assert!(s.focus_gained());
+    let root = s.app().tree().root();
+    assert_eq!(s.app().tree().files(root)[0].size, 6);
+}
+
+#[test]
+fn command_lines_are_split_without_a_shell() {
+    let split = |s| split_command(s).unwrap();
+    assert_eq!(split("a  -b 'c d' \"e f\"g"), ["a", "-b", "c d", "e fg"]);
+    assert_eq!(split("x $HOME ; y"), ["x", "$HOME", ";", "y"]);
+    assert_eq!(split_command("  "), None);
+    assert_eq!(split_command("a 'b"), None);
+}

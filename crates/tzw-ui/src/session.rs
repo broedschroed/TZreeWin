@@ -76,6 +76,8 @@ use std::time::{Duration, Instant};
 use std::panic::{catch_unwind, AssertUnwindSafe};
 
 use crate::history::HistoryStore;
+use crate::launch::{self, Config, Launcher, SystemLauncher};
+use tzw_core::app::LaunchRequest;
 use tzw_core::app::{run_request, App, Effect, Notice, OpRequest, STALE_MSG};
 use tzw_core::keys::{Key, KeyCode, Window};
 use tzw_core::ops::{OpProgress, OpReport};
@@ -192,6 +194,11 @@ pub struct Session {
     fault_hook: Option<FaultHook>,
     /// Where the input histories are kept, if at all.
     history: Option<HistoryStore>,
+    /// Starts programs (Open, Edit).
+    launcher: Box<dyn Launcher>,
+    config: Config,
+    /// Files handed to a program: read again when the window gets the focus.
+    watched: Vec<PathBuf>,
 }
 
 impl Session {
@@ -205,6 +212,9 @@ impl Session {
             log_note: None,
             fault_hook: None,
             history: None,
+            launcher: Box::new(SystemLauncher),
+            config: Config::default(),
+            watched: Vec::new(),
         }
     }
 
@@ -214,6 +224,36 @@ impl Session {
         let (store, histories) = HistoryStore::load(dir);
         self.app.set_histories(histories);
         self.history = Some(store);
+    }
+
+    pub fn set_launcher(&mut self, launcher: Box<dyn Launcher>) {
+        self.launcher = launcher;
+    }
+
+    pub fn set_config(&mut self, config: Config) {
+        self.config = config;
+    }
+
+    /// The window has the focus again: show what an editor may have changed.
+    /// True if the display changed.
+    pub fn focus_gained(&mut self) -> bool {
+        // Never unwinds into the GTK callback.
+        catch_unwind(AssertUnwindSafe(|| self.app.refresh_paths(&self.watched))).unwrap_or(false)
+    }
+
+    fn launch(&mut self, req: LaunchRequest) {
+        for f in &req.files {
+            if !self.watched.contains(f) {
+                self.watched.push(f.clone());
+            }
+        }
+        let outcome = launch::run(self.launcher.as_mut(), &self.config, &req);
+        if !outcome.no_application.is_empty() {
+            self.app.ask_open_with(outcome.no_application);
+        }
+        if let Some(message) = outcome.message {
+            self.app.set_message(message);
+        }
     }
 
     fn save_history(&mut self) {
@@ -644,6 +684,10 @@ impl Session {
             match fx {
                 Effect::StartLog(d) => {
                     self.start_log(d);
+                    push_once(&mut out, Effect::Redraw);
+                }
+                Effect::Launch(req) => {
+                    self.launch(req);
                     push_once(&mut out, Effect::Redraw);
                 }
                 Effect::OpenViewer(path) => {

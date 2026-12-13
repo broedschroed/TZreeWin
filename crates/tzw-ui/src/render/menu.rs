@@ -21,6 +21,7 @@ pub(super) type Item = (&'static str, &'static str);
 const DIR_MENU: [&[Item]; 2] = [
     &[
         ("B", "ranch"),
+        ("E", "dit"),
         ("F", "ilter"),
         ("G", "lobal"),
         ("I", "nvert"),
@@ -45,15 +46,16 @@ const FILE_MENU: [&[Item]; 2] = [
     &[
         ("C", "opy"),
         ("D", "elete"),
+        ("E", "dit"),
         ("F", "ilter"),
         ("I", "nvert"),
         ("M", "ove"),
+        ("O", "pen"),
         ("Q", "uit"),
         ("R", "ename"),
         ("T", "ag"),
         ("U", "ntag"),
         ("V", "iew"),
-        ("Alt-T/U", " tag up/down"),
     ],
     &[
         ("Enter/Esc", " dirs"),
@@ -82,12 +84,14 @@ const DIR_CTRL: [&[Item]; 2] = [
     ],
 ];
 
-const DIR_ALT: [&[Item]; 2] = [&[("S", "ort")], &[]];
+const DIR_ALT: [&[Item]; 2] = [&[("E", "dit (alternate)"), ("S", "ort")], &[]];
 
 const FILE_CTRL: [&[Item]; 2] = [
     &[
         ("C", "opy tagged"),
         ("D", "elete tagged"),
+        ("E", "dit tagged"),
+        ("O", "pen tagged"),
         ("M", "ove tagged"),
         ("R", "ename tagged"),
         ("T", "ag all"),
@@ -105,7 +109,9 @@ const FILE_CTRL: [&[Item]; 2] = [
 const FILE_ALT: [&[Item]; 2] = [
     &[
         ("C", "opy with paths"),
+        ("E", "dit (alternate)"),
         ("M", "ove with paths"),
+        ("O", "pen"),
         ("S", "ort"),
         ("T", "ag"),
         ("U", "ntag"),
@@ -144,6 +150,7 @@ impl Renderer<'_> {
                 PromptKind::QuitConfirm => "Y or Q quits, any other key cancels",
                 PromptKind::MakePath
                 | PromptKind::FileExists
+                | PromptKind::ConfirmMany { .. }
                 | PromptKind::DeleteConfirm
                 | PromptKind::ArchiveExists => {
                     "Y yes   N or Esc cancel"

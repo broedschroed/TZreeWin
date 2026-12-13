@@ -190,6 +190,14 @@ pub enum Command {
     Quit,
     /// V: view the highlighted file.
     View,
+    /// O, Alt-O / Ctrl-O in a file window. `true` = tagged files.
+    Open(bool),
+    /// E / Ctrl-E in a file window. `true` = tagged files.
+    Edit(bool),
+    /// Alt-E in a file window: the alternate editor.
+    AltEdit,
+    /// E / Alt-E in the directory window. `true` = alternate editor.
+    EditName(bool),
     /// `*`: log the entire branch.
     LogBranch,
     /// `+` / `=`: log one level of the current directory.
@@ -356,6 +364,14 @@ pub static BINDINGS: &[Binding] = &[
     b(Fw, Char('u'), A, Cmd::UntagMenu),
     b(Both, Char('s'), A, Cmd::SortMenu),
     b(Fw, Char('v'), NO, Cmd::View),
+    b(Fw, Char('o'), NO, Cmd::Open(false)),
+    b(Fw, Char('o'), A, Cmd::Open(false)),
+    b(Fw, Char('o'), C, Cmd::Open(true)),
+    b(Fw, Char('e'), NO, Cmd::Edit(false)),
+    b(Fw, Char('e'), C, Cmd::Edit(true)),
+    b(Fw, Char('e'), A, Cmd::AltEdit),
+    b(D, Char('e'), NO, Cmd::EditName(false)),
+    b(D, Char('e'), A, Cmd::EditName(true)),
     b(Fw, Char('c'), NO, Cmd::Copy(OpScope::One)),
     b(Fw, Char('c'), C, Cmd::Copy(OpScope::Tagged)),
     b(Fw, Char('c'), A, Cmd::Copy(OpScope::TaggedPaths)),

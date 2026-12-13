@@ -23,6 +23,16 @@ Für den Alltag installiert `packaging/install.sh` das Programm nach
 `~/.local/bin/tzreewin` und legt einen Menüeintrag an. Zum Entfernen die
 beiden Dateien löschen (`~/.local/share/applications/tzreewin.desktop`).
 
+## Editor
+
+`E` öffnet den Standard-Texteditor des Desktops. Andere Programme trägst du in
+`~/.config/tzreewin/config` ein (gelesen beim Start):
+
+```
+editor = xed
+alt_editor = x-terminal-emulator -e nano
+```
+
 ## Dokumentation
 
 - `docs/keymap-v1.md`: alle Tasten und ihr Stand.
