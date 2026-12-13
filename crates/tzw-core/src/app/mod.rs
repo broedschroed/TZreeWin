@@ -413,6 +413,20 @@ impl App {
         &self.histories
     }
 
+    pub fn set_histories(&mut self, histories: Histories) {
+        // Ctrl-F toggles between the two most recent filters.
+        self.recent_filters = histories
+            .filter
+            .entries()
+            .iter()
+            .rev()
+            .filter(|t| *t != "*.*")
+            .take(2)
+            .cloned()
+            .collect();
+        self.histories = histories;
+    }
+
     pub fn histories_mut(&mut self) -> &mut Histories {
         &mut self.histories
     }

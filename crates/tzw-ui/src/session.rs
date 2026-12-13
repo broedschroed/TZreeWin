@@ -75,6 +75,7 @@ use std::time::{Duration, Instant};
 
 use std::panic::{catch_unwind, AssertUnwindSafe};
 
+use crate::history::HistoryStore;
 use tzw_core::app::{run_request, App, Effect, Notice, OpRequest, STALE_MSG};
 use tzw_core::keys::{Key, KeyCode, Window};
 use tzw_core::ops::{OpProgress, OpReport};
@@ -189,6 +190,8 @@ pub struct Session {
     log_note: Option<String>,
     /// See [`Session::set_fault_hook`].
     fault_hook: Option<FaultHook>,
+    /// Where the input histories are kept, if at all.
+    history: Option<HistoryStore>,
 }
 
 impl Session {
@@ -201,6 +204,25 @@ impl Session {
             quit: false,
             log_note: None,
             fault_hook: None,
+            history: None,
+        }
+    }
+
+    /// Takes over the input histories stored in `dir` and keeps them up to
+    /// date there.
+    pub fn use_history_dir(&mut self, dir: PathBuf) {
+        let (store, histories) = HistoryStore::load(dir);
+        self.app.set_histories(histories);
+        self.history = Some(store);
+    }
+
+    fn save_history(&mut self) {
+        let Some(store) = self.history.as_mut() else {
+            return;
+        };
+        if let Err(e) = store.save_changed(self.app.histories()) {
+            self.app
+                .set_message(format!("Cannot save the history: {e}"));
         }
     }
 
@@ -657,6 +679,7 @@ impl Session {
                 self.app.set_message(job.status());
             }
         }
+        self.save_history();
         out
     }
 }

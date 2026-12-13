@@ -4,7 +4,8 @@
 //!
 //! Pure data operations; key mapping is done by the caller.
 
-use std::io;
+use std::io::{self, Write};
+use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
 use std::path::Path;
 
 /// Maximum length of an input line in characters (manual 2.1.3).
@@ -150,9 +151,7 @@ impl InputLine {
 
 /// A history list, oldest entry first.
 ///
-/// Persistence format: plain UTF-8 text, one entry per line (v0.1.0 does
-/// not call [`History::load`] / [`History::save`]: histories live for the
-/// session only). Entries with
+/// Persistence format: plain UTF-8 text, one entry per line. Entries with
 /// line breaks are rejected by [`History::push`].
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct History {
@@ -240,16 +239,36 @@ impl History {
         h
     }
 
-    /// Save to `path`, creating parent directories.
+    /// Save to `path`, creating parent directories. Histories hold paths
+    /// and search texts, so they are private to the user; the file is
+    /// replaced in one step, never left half written.
     pub fn save(&self, path: &Path) -> io::Result<()> {
         if let Some(parent) = path.parent() {
-            std::fs::create_dir_all(parent)?;
+            std::fs::DirBuilder::new()
+                .recursive(true)
+                .mode(0o700)
+                .create(parent)?;
         }
         let mut out = String::new();
         for e in &self.entries {
             out.push_str(e);
             out.push('\n');
         }
-        std::fs::write(path, out)
+        let mut tmp = path.as_os_str().to_owned();
+        tmp.push(format!(".tmp{}", std::process::id()));
+        let tmp = Path::new(&tmp);
+        // A leftover of an earlier crash with the same process id.
+        let _ = std::fs::remove_file(tmp);
+        let written = std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o600)
+            .open(tmp)
+            .and_then(|mut f| f.write_all(out.as_bytes()))
+            .and_then(|()| std::fs::rename(tmp, path));
+        if written.is_err() {
+            let _ = std::fs::remove_file(tmp);
+        }
+        written
     }
 }

@@ -53,6 +53,9 @@ pub struct RunConfig {
     pub font: String,
     /// Log the tree root in the background right after the window opens.
     pub log_on_start: bool,
+    /// Directory of the input histories; `None` keeps them for this run
+    /// only.
+    pub history_dir: Option<PathBuf>,
 }
 
 impl Default for RunConfig {
@@ -60,6 +63,7 @@ impl Default for RunConfig {
         RunConfig {
             font: DEFAULT_FONT.into(),
             log_on_start: true,
+            history_dir: None,
         }
     }
 }
@@ -90,7 +94,11 @@ pub fn run(app: App, cfg: RunConfig) -> i32 {
 
 fn build_window(gapp: &gtk4::Application, app: App, cfg: RunConfig) {
     let root = app.tree().path(app.tree().root());
-    let session = Rc::new(RefCell::new(Session::new(app)));
+    let mut session = Session::new(app);
+    if let Some(dir) = cfg.history_dir.clone() {
+        session.use_history_dir(dir);
+    }
+    let session = Rc::new(RefCell::new(session));
     let ctx = Rc::new(RefCell::new(RenderCtx::default()));
     update_clock(&mut ctx.borrow_mut(), &root);
 

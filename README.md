@@ -76,10 +76,10 @@ ZEDTEK verbunden noch von ihr unterstützt oder autorisiert.
 - Archive: Mitglieder aus der Liste ansehen und die Baumansicht fehlen.
 - Die Maus wird nicht unterstützt. Windows-spezifische Funktionen
   (Laufwerke, ZAAP, Drucken usw.) sind nicht vorgesehen.
-- Die Eingabe-Verläufe (Filter, Treespec, Ziele, Umbenennen, Suche im
-  Viewer) gelten nur für die laufende Sitzung: v0.1.0 speichert sie nicht,
-  nach einem Neustart sind sie leer (bekannte Lücke;
-  `~/.config/tzreewin/` wird noch nicht benutzt).
+- Die Eingabe-Verläufe liegen in `~/.config/tzreewin/history/` und bleiben
+  über Neustarts erhalten. Die Verlaufsliste mit Lesezeichen und dauerhaft
+  markierten Einträgen gibt es noch nicht; man blättert mit Pfeil hoch/runter
+  und F3.
 - Alt-F5 (Entpacken) fängt GNOME/Mutter ab (Fenster wird
   verkleinert), die Taste kommt dort nie im Programm an; Alt-Shift-F5 tut
   dasselbe und funktioniert überall.

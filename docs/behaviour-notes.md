@@ -63,10 +63,12 @@ the original are used or included.
   member boundary are not detected.
 - Mouse is not supported. Windows-specific functions (drives, ZAAP,
   shortcuts, printing and similar) are out of scope.
-- Input histories (filter, Treespec, destinations, rename, viewer search)
-  live for the session only: v0.1.0 does not save them, so they are empty
-  after a restart (known gap; `~/.config/tzreewin/` is not used yet). Within
-  a session a non-UTF-8 destination keeps its exact path.
+- Input histories (filter, Treespec, spell, destinations, rename, viewer
+  search) are kept in `~/.config/tzreewin/history/` (XDG_CONFIG_HOME), one
+  file per list, mode 0600, written on every change. Marked entries,
+  bookmarks and the history list window of 3.6 are not done. Entries with a
+  non-UTF-8 name are not stored (within a session they keep their exact
+  path). With several instances, the last change of a list wins.
 - Alt-F5 (extract) is taken by GNOME/Mutter (it un-maximizes the window)
   and never reaches the program there; Alt-Shift-F5 does the same and works
   everywhere.

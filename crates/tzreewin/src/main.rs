@@ -128,6 +128,10 @@ fn main() -> ExitCode {
     let cfg = RunConfig {
         font,
         log_on_start: true,
+        history_dir: tzw_ui::history::history_dir(
+            std::env::var_os("XDG_CONFIG_HOME"),
+            std::env::var_os("HOME"),
+        ),
     };
     // Every panic is reported on stderr and in the crash log; the UI
     // thread catches its own panics and keeps running.
