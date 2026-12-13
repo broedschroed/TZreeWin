@@ -58,6 +58,7 @@
 mod browse;
 mod dirwin;
 mod filewin;
+mod help;
 mod menu;
 mod panels;
 mod viewer;
@@ -107,6 +108,10 @@ pub fn render(app: &App, cols: usize, rows: usize) -> Grid {
 pub fn render_with(app: &App, cols: usize, rows: usize, ctx: &RenderCtx) -> Grid {
     let pal = default_palette();
     let mut g = Grid::new(cols, rows, pal.normal);
+    if let Some((lines, top)) = app.help() {
+        help::draw(&mut g, &pal, lines, top);
+        return g;
+    }
     if let (Some(v), false) = (app.viewer(), app.is_busy()) {
         viewer::draw(&mut g, &pal, v);
         return g;

@@ -20,6 +20,7 @@ mod browse;
 mod dirops;
 mod drives;
 mod fileops;
+mod help;
 mod hidden;
 mod histwin;
 mod launch;
@@ -224,6 +225,8 @@ pub struct App {
     volumes: Vec<crate::volumes::Volume>,
     /// The L list while the L prompt is open.
     log_list: Option<LogList>,
+    /// The first line of the open help window.
+    help_top: Option<usize>,
     /// What is being mounted (shown form), until its result comes.
     pending_mount: Option<String>,
     /// Alt-R on a drive that can be unmounted: the drive, the mount point
@@ -306,6 +309,7 @@ impl App {
             drive_places: HashMap::new(),
             volumes: Vec::new(),
             log_list: None,
+            help_top: None,
             pending_mount: None,
             release_unmount: None,
             queued_logs: Vec::new(),
@@ -711,6 +715,9 @@ impl App {
 
     pub fn handle_key(&mut self, k: Key) -> Vec<Effect> {
         self.message = None;
+        if let Some(fx) = self.help_key(k) {
+            return fx;
+        }
         if self.is_busy() {
             return self.busy_key(k);
         }

@@ -895,7 +895,7 @@ impl Session {
         self.run_fault_hook(Some(k));
         let plain_esc = k.code == KeyCode::Esc && !k.mods.ctrl && !k.mods.alt && !k.mods.shift;
         if let Some(op) = &self.op {
-            if plain_esc && self.app.prompt().is_none() {
+            if plain_esc && self.app.prompt().is_none() && self.app.help().is_none() {
                 op.cancel.cancel();
                 let status = op.status(None);
                 self.app.set_busy_status(status);
@@ -905,7 +905,8 @@ impl Session {
         }
         let esc_is_free = *self.app.window() == Window::Dir
             && self.app.prompt().is_none()
-            && self.app.browse().is_none();
+            && self.app.browse().is_none()
+            && self.app.help().is_none();
         if plain_esc && esc_is_free {
             if let Some(what) = self.app.mount_pending() {
                 let msg = format!("Cancelling the mount of {what} ...");
