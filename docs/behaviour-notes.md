@@ -161,10 +161,14 @@ the original are used or included.
   chmod, pack, extract, directory commands) reads the mount list when it
   runs and refuses if a mount at, below or above its sources or
   destination changed; a change seen while a question is open cancels the
-  question. Tested with injected lists and, ignored by default, real bind
+  question only if it concerns the current directory or what the question
+  refers to. A background log result is discarded if the mounts at, above
+  or below its directory differ from those it started with (also when the
+  App read the change before the log ended), and a file operation's tree is
+  checked against the mount list when it comes back. Tested with injected lists and, ignored by default, real bind
   and tmpfs mounts (`dirops_mount`).
 - A drive's log refused because another job runs is started when that job
-  ends. If a file operation's worker were lost, the tree is rebuilt with all
+  ends, also when that job's worker died. If a file operation's worker were lost, the tree is rebuilt with all
   drives, the current one relogged, the others logged one level after it.
 - Alt-R asks before releasing a drive that holds tagged files. A background
   log whose drive was released meanwhile is discarded.

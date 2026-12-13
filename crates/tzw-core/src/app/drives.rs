@@ -72,19 +72,53 @@ impl App {
     }
 
     /// Reads the mount list again and brings the lists up to date if it
-    /// changed. True if it changed.
+    /// changed. A command being asked about is cancelled only if the
+    /// change concerns what it refers to; true if it was.
     pub(super) fn mounts_now(&mut self) -> bool {
         if self.is_busy() {
             return false;
         }
-        if self.tree.reload_mounts().is_empty() {
+        let refers = self.command_paths();
+        let before = self.tree.structure_generation();
+        let change = self.tree.reload_mounts();
+        if change.is_empty() {
             return false;
         }
-        // A command prepared before reads what may be another filesystem.
-        self.cancel_stale_draft();
-        self.close_prompt();
+        let touched = crate::mounts::touches(&change.changed, &refers).is_some();
+        if touched {
+            // It reads what may be another filesystem now.
+            self.cancel_stale_draft();
+            let keep = matches!(
+                self.pane.prompt.as_ref().map(|p| &p.kind),
+                Some(PromptKind::Treespec { .. } | PromptKind::Log)
+            );
+            if !keep {
+                self.close_prompt();
+            }
+        } else {
+            // Nothing it refers to was dropped or moved.
+            let now = self.tree.structure_generation();
+            self.carry_op_draft(before, now);
+            self.carry_dir_draft(before, now);
+            self.carry_attr_draft(before, now);
+        }
         self.after_mount_change();
-        true
+        touched
+    }
+
+    /// What an open command refers to: the current directory and the
+    /// paths of its draft, each also as a real path.
+    fn command_paths(&self) -> Vec<PathBuf> {
+        let mut out = vec![self.tree.path(self.pane.dir)];
+        out.extend(self.op_draft_paths());
+        out.extend(self.dir_draft_paths());
+        out.extend(self.attr_draft_paths());
+        let real: Vec<PathBuf> = (out.iter())
+            .map(|p| crate::mounts::real_as_far_as_possible(p))
+            .collect();
+        out.extend(real);
+        out.retain(|p| !p.as_os_str().is_empty());
+        out
     }
 
     /// After the tree dropped what was read under a changed mount: a valid

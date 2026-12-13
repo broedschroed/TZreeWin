@@ -101,7 +101,10 @@ dropped with its tags (a message says what), drives whose top lies there
 are released, and the last drive stays, read again. Every file and
 directory operation reads the mount list once more when it runs and does
 nothing if a mount at, below or above its sources or destination changed;
-an open question is cancelled when a change is seen.
+an open question is cancelled when a change concerning what it refers to
+is seen (other changes leave it, and Treespec and L stay open). A
+background log during which a mount at, above or below its directory
+changed is discarded with a message instead of being shown.
 
 ## Directory Window
 

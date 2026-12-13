@@ -840,3 +840,37 @@ fn a_drive_logged_while_another_log_runs_is_logged_afterwards() {
     assert!(tree.is_logged(b), "logged after the other log");
     assert_eq!(tree.files(b).len(), 1);
 }
+
+#[test]
+fn a_drive_log_waiting_behind_a_log_whose_worker_died_still_starts() {
+    use tzw_core::mounts::Mounts;
+    let t = tempfile::tempdir().unwrap();
+    let base = fs::canonicalize(t.path()).unwrap();
+    for p in ["a/x", "b/y"] {
+        fs::create_dir_all(base.join(p)).unwrap();
+    }
+    fs::write(base.join("b/one"), b"1").unwrap();
+    let tree = Tree::with_mounts(base.join("a"), Mounts::fixed(Vec::new()));
+    let mut s = Session::new(App::new(tree));
+    let root = s.app().tree().root();
+    let go = Arc::new(AtomicBool::new(false));
+    let g2 = go.clone();
+    let dying: Logger = Box::new(move |_, _, _| {
+        while !g2.load(Ordering::SeqCst) {
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        panic!("worker dies (test)");
+    });
+    s.start_job_with(root, true, dying);
+    s.handle_key(Key::char('l'));
+    for c in base.join("b").to_str().unwrap().chars() {
+        s.handle_key(Key::char(c));
+    }
+    s.handle_key(Key::plain(KeyCode::Enter));
+    go.store(true, Ordering::SeqCst);
+    wait_idle(&mut s);
+    let tree = s.app().tree();
+    let b = *tree.drives().last().unwrap();
+    assert_eq!(tree.path(b), base.join("b"));
+    assert!(tree.is_logged(b), "logged after the lost log");
+}

@@ -277,3 +277,38 @@ fn a_new_filesystem_of_the_same_kind_at_the_same_place_is_told_apart() {
     assert_eq!(report.done, 0);
     assert_eq!(fs::read(m.join("IMG_0001.JPG")).unwrap(), b"two");
 }
+
+#[test]
+#[ignore = "needs a user namespace: unshare -rm"]
+fn a_log_that_read_the_directory_before_a_mount_is_not_installed() {
+    use tzw_core::tree::{log_dir, LogOptions};
+    for reload_before in [true, false] {
+        let t = tempfile::tempdir().unwrap();
+        make(t.path(), &["m/precious", "m/a_only"]);
+        let mut app = app_on(t.path());
+        let m = find(&app, "m").unwrap();
+        // The log of m reads A (the plain directory).
+        let mut sub = Tree::with_mounts(t.path().join("m"), app.tree().mounts().clone());
+        let top = sub.root();
+        log_dir(
+            &mut sub,
+            top,
+            true,
+            &LogOptions::default(),
+            &CancelToken::default(),
+            &mut |_| {},
+        )
+        .unwrap();
+        // B is mounted there, with a file of the same name.
+        let _b = tmpfs(&t.path().join("m"));
+        fs::write(t.path().join("m/precious"), b"B").unwrap();
+        if reload_before {
+            press(&mut app, "F3");
+        }
+        assert!(!app.install_log(m, sub));
+        let tree = app.tree();
+        assert!(tree.files(m).is_empty() && !tree.is_logged(m));
+        assert!(app.message().unwrap().contains("discarded"));
+        assert_eq!(fs::read(t.path().join("m/precious")).unwrap(), b"B");
+    }
+}

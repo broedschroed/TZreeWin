@@ -93,19 +93,22 @@ impl Mounts {
         if now == *self.points {
             return Vec::new();
         }
+        let older = self.clone();
+        self.points = Arc::new(now);
+        self.changed_since(&older)
+    }
+
+    /// The mount points that differ between `older` and this list: came,
+    /// went, or have something else mounted (sorted).
+    pub fn changed_since(&self, older: &Mounts) -> Vec<PathBuf> {
+        let (now, old) = (&*self.points, &*older.points);
         let mut changed: Vec<PathBuf> = now
             .iter()
-            .filter(|(p, id)| self.points.get(*p) != Some(*id))
+            .filter(|(p, id)| old.get(*p) != Some(*id))
             .map(|(p, _)| p.clone())
-            .chain(
-                self.points
-                    .keys()
-                    .filter(|p| !now.contains_key(*p))
-                    .cloned(),
-            )
+            .chain(old.keys().filter(|p| !now.contains_key(*p)).cloned())
             .collect();
         changed.sort();
-        self.points = Arc::new(now);
         changed
     }
 

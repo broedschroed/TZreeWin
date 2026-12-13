@@ -633,6 +633,7 @@ impl Session {
                     // The worker died without a result (a panic).
                     self.job = None;
                     self.app.set_message("Logging failed");
+                    self.start_pending_log();
                     return true;
                 }
             }
@@ -740,10 +741,18 @@ impl Session {
             .map(|(_, e)| e.to_string());
         let unreadable = tree.errors().len();
         let files = count_files(&tree);
-        if job.level {
-            self.app.install_level(job.dir, tree);
+        let installed = if job.level {
+            self.app.install_level(job.dir, tree)
         } else {
-            self.app.install_log(job.dir, tree);
+            self.app.install_log(job.dir, tree)
+        };
+        if !installed {
+            // The App said why (a mount changed), or the drive is gone.
+            if let Some(n) = note {
+                let why = self.app.message().unwrap_or_default().to_string();
+                self.app.set_message(format!("{n}; {why}"));
+            }
+            return;
         }
         // install_log cancels an open file operation prompt; keep its reason.
         let stale =

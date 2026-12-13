@@ -36,6 +36,23 @@ fn shown(mode: u32) -> String {
 }
 
 impl App {
+    /// The directories of the targets of an open attribute command.
+    pub(super) fn attr_draft_paths(&self) -> Vec<std::path::PathBuf> {
+        let Some(d) = self.attr_draft.as_ref() else {
+            return Vec::new();
+        };
+        (d.targets.iter())
+            .filter(|t| (t.dir.0 as usize) < self.tree.dir_count())
+            .map(|t| self.tree.path(t.dir))
+            .collect()
+    }
+
+    pub(super) fn carry_attr_draft(&mut self, before: u64, now: u64) {
+        if let Some(d) = self.attr_draft.as_mut().filter(|d| d.generation == before) {
+            d.generation = now;
+        }
+    }
+
     fn target(&self, dir: DirId, name: Option<OsString>) -> Target {
         let ident = chmod::ident_of(&self.tree, dir, name.as_ref()).ok();
         Target { dir, name, ident }

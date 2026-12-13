@@ -545,7 +545,9 @@ impl App {
         } else {
             op_summary(job.verb, report, job.total, cancelled)
         };
-        // The job read the mounts again; what changed was dropped there.
+        // The job read the mounts again, and so does this, for a change
+        // while it ran; what changed was dropped there.
+        self.tree.reload_mounts();
         self.message = None;
         self.after_mount_change();
         match self.message.take() {
@@ -692,6 +694,37 @@ impl App {
 
     /// Called when a relog was installed: an open file operation prompt is
     /// cancelled (its file references may be stale).
+    /// The paths an open file command refers to: its files' directories
+    /// and, for the archive commands, sources and archives.
+    pub(super) fn op_draft_paths(&self) -> Vec<PathBuf> {
+        let Some(d) = self.op_draft.as_ref() else {
+            return Vec::new();
+        };
+        let mut out: Vec<PathBuf> = (d.items.iter())
+            .filter(|r| (r.dir.0 as usize) < self.tree.dir_count())
+            .map(|r| self.tree.path(r.dir))
+            .collect();
+        match &d.archive {
+            Some(super::archive::ArchiveDraft::Pack {
+                sources, raw_dir, ..
+            }) => {
+                out.extend(sources.iter().map(|(f, _)| f.clone()));
+                out.push(raw_dir.clone());
+            }
+            Some(super::archive::ArchiveDraft::Unpack { archives }) => {
+                out.extend(archives.iter().cloned())
+            }
+            None => {}
+        }
+        out
+    }
+
+    pub(super) fn carry_op_draft(&mut self, before: u64, now: u64) {
+        if let Some(d) = self.op_draft.as_mut().filter(|d| d.generation == before) {
+            d.generation = now;
+        }
+    }
+
     pub(super) fn cancel_stale_draft(&mut self) {
         if self.op_draft.is_some() || self.dir_draft.is_some() || self.attr_draft.is_some() {
             // The command goes, and the Browse Window opened from it.

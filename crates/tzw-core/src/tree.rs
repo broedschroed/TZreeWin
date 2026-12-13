@@ -539,6 +539,7 @@ impl Tree {
 
     /// Uses the mount list `mounts` (see [`Tree::reload_mounts`]).
     pub fn set_mounts(&mut self, mounts: Mounts) {
+        self.structure_generation += 1;
         self.mounts = mounts;
         self.mounts_changed();
     }
@@ -618,8 +619,9 @@ impl Tree {
         self.mount_note.take()
     }
 
+    /// Brings the drives in line with the mount list. Changes the
+    /// structure generation only where it drops or joins something.
     fn mounts_changed(&mut self) {
-        self.structure_generation += 1;
         let points: Vec<PathBuf> = self.mounts.points().map(Path::to_owned).collect();
         for m in points {
             let hit = self

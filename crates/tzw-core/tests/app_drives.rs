@@ -612,3 +612,128 @@ fn the_common_listing_shows_other_drives_with_their_full_path() {
     assert!(all.contains(&format!("{}/", b.display())), "{all:?}");
     assert!(all.contains(&format!("{}/y+/", b.display())), "{all:?}");
 }
+
+// -- second review: logs across mount changes, unrelated changes -------------
+
+/// The swap sample on drive r, and a log of r/m (the door's content is
+/// read here as if the log had started before the mount at r/m was known).
+fn log_of(app: &App, path: &Path) -> Tree {
+    let mut sub = Tree::with_mounts(path.to_path_buf(), app.tree().mounts().clone());
+    let top = sub.root();
+    log_dir(
+        &mut sub,
+        top,
+        true,
+        &LogOptions::default(),
+        &CancelToken::default(),
+        &mut |_| {},
+    )
+    .unwrap();
+    sub
+}
+
+#[test]
+fn a_log_that_ran_while_its_mount_changed_is_discarded() {
+    for reload_before in [true, false] {
+        let (_t, base, ids, mut app) = swap_sample("r/m");
+        fs::write(base.join("r/m/a_only"), b"a").unwrap();
+        let top = app.tree().root();
+        // The log reads A.
+        let sub = log_of(&app, &base.join("r/m"));
+        // B is mounted there now (other files on disk).
+        fs::remove_file(base.join("r/m/a_only")).unwrap();
+        fs::write(base.join("r/m/b_only"), b"b").unwrap();
+        swap(&ids, 1);
+        if reload_before {
+            press(&mut app, "F3");
+        }
+        app.install_log(top, sub);
+        let t = app.tree();
+        let names: Vec<_> = t.files(top).iter().map(|f| f.name.clone()).collect();
+        assert!(
+            !names.iter().any(|n| n == "a_only"),
+            "A's listing must not come back: {names:?}"
+        );
+        assert!(app.message().unwrap().contains("discarded"));
+    }
+}
+
+#[test]
+fn a_one_level_log_of_a_new_drive_is_discarded_after_a_mount_change_too() {
+    let (_t, base, ids, mut app) = swap_sample("r");
+    fs::write(base.join("r/m/a_only"), b"a").unwrap();
+    let fx = log_path(&mut app, base.join("r/m").to_str().unwrap());
+    let _ = fx;
+    let m = app.tree().root();
+    let sub = log_of(&app, &base.join("r/m"));
+    fs::remove_file(base.join("r/m/a_only")).unwrap();
+    swap(&ids, 1);
+    press(&mut app, "F3");
+    app.install_level(m, sub);
+    let t = app.tree();
+    assert!(t
+        .drives()
+        .iter()
+        .all(|&d| t.files(d).iter().all(|f| f.name != "a_only")));
+}
+
+#[test]
+fn an_unrelated_mount_change_keeps_a_make_directory_prompt() {
+    let (_t, base, ids, mut app) = swap_sample("r");
+    press(&mut app, "m");
+    set_line(&mut app, "new");
+    ids.lock()
+        .unwrap()
+        .push((PathBuf::from("/elsewhere"), "90 0:99".into()));
+    act(&mut app, "Enter");
+    assert!(base.join("r/new").is_dir(), "{:?}", app.message());
+}
+
+#[test]
+fn an_unrelated_mount_change_keeps_a_delete_question() {
+    let (_t, base, ids, mut app) = swap_sample("r");
+    go(&mut app, "k");
+    press(&mut app, "Enter t C-d");
+    // Seen only when the job runs: it does not concern r/k.
+    ids.lock()
+        .unwrap()
+        .push((PathBuf::from("/elsewhere"), "90 0:99".into()));
+    let report = act(&mut app, "y").expect("the request runs");
+    assert_eq!(report.done, 1, "{:?}", app.message());
+    assert!(!base.join("r/k/1").exists());
+}
+
+#[test]
+fn a_mount_change_while_treespec_is_open_keeps_the_prompt() {
+    use std::sync::{Arc, Mutex};
+    let t = tempfile::Builder::new().prefix("tzw").tempdir().unwrap();
+    let base = fs::canonicalize(t.path()).unwrap();
+    make(&base, &["home/u/1", "etc/x/2"]);
+    let ids: Ids = Arc::new(Mutex::new(vec![(base.join("home"), "60 0:70".into())]));
+    let l2 = ids.clone();
+    let mounts = Mounts::identified(Arc::new(move || l2.lock().unwrap().clone()));
+    let mut tree = Tree::with_mounts(base.join("home"), mounts);
+    let r = tree.root();
+    log_dir(
+        &mut tree,
+        r,
+        true,
+        &LogOptions::default(),
+        &CancelToken::default(),
+        &mut |_| {},
+    )
+    .unwrap();
+    let mut app = App::new(tree);
+    press(&mut app, "\\");
+    ids.lock()
+        .unwrap()
+        .push((PathBuf::from("/elsewhere"), "90 0:99".into()));
+    press(
+        &mut app,
+        "Backspace Backspace Backspace Backspace Backspace e t c / x",
+    );
+    assert!(app.prompt().is_some(), "Treespec is still open");
+    press(&mut app, "Enter");
+    assert_eq!(here(&app), base.join("etc/x"));
+    assert_eq!(tagged(&app), 0, "no keystroke ran as a command");
+}

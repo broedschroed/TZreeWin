@@ -298,29 +298,59 @@ impl App {
     /// would be stale). If the current
     /// directory vanished with the relog, the highlight moves to its nearest
     /// ancestor that still exists.
-    pub fn install_log(&mut self, at: DirId, sub: Tree) {
-        if !self.tree.is_attached(at) {
-            // Its drive was released meanwhile.
-            return;
+    ///
+    /// A log during which a mount at, above or below `at` came, went or was
+    /// replaced is discarded (it may have read another filesystem than the
+    /// one there now); false then, and if `at` is gone.
+    pub fn install_log(&mut self, at: DirId, sub: Tree) -> bool {
+        if !self.log_still_valid(at, &sub) {
+            return false;
         }
         self.cancel_stale_draft();
         self.tree.graft(at, sub);
         self.set_dir(self.pane.dir);
         // The highlight of an open Browse Window may have vanished.
         self.browse_show_cursor();
+        true
+    }
+
+    /// True if `sub`, a log of `at`, may be installed: `at` is still in
+    /// the tree and the mounts around it are those the log started with.
+    fn log_still_valid(&mut self, at: DirId, sub: &Tree) -> bool {
+        if !self.tree.is_attached(at) {
+            // Its drive was released meanwhile.
+            return false;
+        }
+        self.mounts_now();
+        if !self.tree.is_attached(at) {
+            return false;
+        }
+        let path = self.tree.path(at);
+        let paths = [crate::mounts::real_as_far_as_possible(&path), path.clone()];
+        let changed = self.tree.mounts().changed_since(sub.mounts());
+        if let Some(m) = crate::mounts::touches(&changed, &paths) {
+            self.set_message(format!(
+                "Log of {} discarded: the mount at {} changed while it ran",
+                path.display(),
+                m.display()
+            ));
+            return false;
+        }
+        true
     }
 
     /// Installs `sub`, a log of one level of `at` (a new drive), like
     /// [`App::install_log`], but what is known below the subdirectories of
     /// `at` stays (see [`Tree::graft_level`]).
-    pub fn install_level(&mut self, at: DirId, sub: Tree) {
-        if !self.tree.is_attached(at) {
-            return;
+    pub fn install_level(&mut self, at: DirId, sub: Tree) -> bool {
+        if !self.log_still_valid(at, &sub) {
+            return false;
         }
         self.cancel_stale_draft();
         self.tree.graft_level(at, sub);
         self.set_dir(self.pane.dir);
         self.browse_show_cursor();
+        true
     }
 
     /// Puts the App into a safe state after an internal error (a panic

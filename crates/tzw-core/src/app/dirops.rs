@@ -41,6 +41,25 @@ impl App {
         self.dir_draft.as_ref().map(|d| d.generation)
     }
 
+    /// The paths the directory command being asked about refers to, and
+    /// a generation update for a mount change that did not concern it.
+    pub(super) fn dir_draft_paths(&self) -> Vec<PathBuf> {
+        let Some(d) = self.dir_draft.as_ref() else {
+            return Vec::new();
+        };
+        let mut out = vec![d.dest.clone()];
+        if (d.dir.0 as usize) < self.tree.dir_count() {
+            out.push(self.tree.path(d.dir));
+        }
+        out
+    }
+
+    pub(super) fn carry_dir_draft(&mut self, before: u64, now: u64) {
+        if let Some(d) = self.dir_draft.as_mut().filter(|d| d.generation == before) {
+            d.generation = now;
+        }
+    }
+
     pub(super) fn set_dir_draft_generation(&mut self, generation: u64) {
         if let Some(d) = self.dir_draft.as_mut() {
             d.generation = generation;
