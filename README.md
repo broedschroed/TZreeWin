@@ -5,8 +5,8 @@ tastaturgesteuerter, baumbasierter Dateimanager mit Split-Screen, geschrieben
 in Rust mit GTK 4. Er soll sich wie das Original verhalten (das Handbuch ist
 die Spezifikation), ist aber kein Teil davon.
 
-**Status:** v0.2.0. Neu gegenüber v0.1.0: Öffnen und Bearbeiten sowie die
-Verzeichnis-Operationen.
+**Status:** v0.3.0. Neu gegenüber v0.2.0: Aktualisieren mit F3, versteckte
+Dateien (Ctrl-H), Anzeigeformate und Zugriffsrechte, F2 Browse.
 
 ## Bauen und starten
 
