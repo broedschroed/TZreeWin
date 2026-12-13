@@ -740,7 +740,10 @@ fn the_hidden_files_setting_survives_a_restart() {
     s.use_settings_file(file.clone());
     assert!(s.app().tree().show_hidden());
     s.handle_key(Key::ctrl(KeyCode::Char('h')));
-    assert_eq!(fs::read_to_string(&file).unwrap(), "show_hidden = false\n");
+    assert_eq!(
+        fs::read_to_string(&file).unwrap(),
+        "show_hidden = false\nfilter_case = false\n"
+    );
 
     let mut s = Session::new(App::new(logged(&root)));
     s.use_settings_file(file.clone());
@@ -755,7 +758,27 @@ fn the_hidden_files_setting_survives_a_restart() {
     wait_idle(&mut s);
     assert!(message(&s).contains("Hidden files"), "{}", message(&s));
     s.handle_key(Key::plain(KeyCode::Down));
-    assert_eq!(fs::read_to_string(&file).unwrap(), "show_hidden = false\n");
+    assert_eq!(
+        fs::read_to_string(&file).unwrap(),
+        "show_hidden = false\nfilter_case = false\n"
+    );
+}
+
+#[test]
+fn the_case_setting_of_the_filter_survives_a_restart() {
+    let t = tempfile::Builder::new().prefix("tzw").tempdir().unwrap();
+    let root = t.path().join("root");
+    fs::create_dir_all(&root).unwrap();
+    let file = t.path().join("cfg/settings");
+    let mut s = Session::new(App::new(logged(&root)));
+    s.use_settings_file(file.clone());
+    s.handle_key(Key::char('f'));
+    s.handle_key(Key::plain(KeyCode::F(2)));
+    s.handle_key(Key::plain(KeyCode::Enter));
+
+    let mut s = Session::new(App::new(logged(&root)));
+    s.use_settings_file(file);
+    assert!(s.app().filter_case());
 }
 
 #[test]

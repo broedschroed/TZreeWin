@@ -13,11 +13,16 @@ use std::path::Path;
 pub struct Settings {
     /// Files and directories whose names start with `.` are listed.
     pub show_hidden: bool,
+    /// File filters tell capital and small letters apart.
+    pub filter_case: bool,
 }
 
 impl Default for Settings {
     fn default() -> Settings {
-        Settings { show_hidden: true }
+        Settings {
+            show_hidden: true,
+            filter_case: false,
+        }
     }
 }
 
@@ -27,8 +32,10 @@ impl Settings {
         let mut s = Settings::default();
         let text = fs::read_to_string(path).unwrap_or_default();
         for (key, value) in text.lines().filter_map(|l| l.split_once('=')) {
-            if key.trim() == "show_hidden" {
-                s.show_hidden = value.trim() != "false";
+            match key.trim() {
+                "show_hidden" => s.show_hidden = value.trim() != "false",
+                "filter_case" => s.filter_case = value.trim() == "true",
+                _ => {}
             }
         }
         s
@@ -52,7 +59,10 @@ impl Settings {
             .create_new(true)
             .mode(0o600)
             .open(tmp)
-            .and_then(|mut f| writeln!(f, "show_hidden = {}", self.show_hidden))
+            .and_then(|mut f| {
+                writeln!(f, "show_hidden = {}", self.show_hidden)?;
+                writeln!(f, "filter_case = {}", self.filter_case)
+            })
             .and_then(|()| fs::rename(tmp, path));
         if written.is_err() {
             let _ = fs::remove_file(tmp);

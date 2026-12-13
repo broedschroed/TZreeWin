@@ -26,7 +26,13 @@ impl Renderer<'_> {
             self.pal.filter_active
         };
         let used = self.g.put_str(top, x, w, " FILE  ", title);
-        let spec = keep_start(&pane.filter_text, w - used - 1);
+        // "Aa": the filter tells capital and small letters apart.
+        let text = if pane.filter.case_sensitive() {
+            format!("Aa {}", pane.filter_text)
+        } else {
+            pane.filter_text.clone()
+        };
+        let spec = keep_start(&text, w - used - 1);
         self.g.put_str(top, x + used, w - used, &spec, filter_style);
         self.right_separator(top + 1);
 

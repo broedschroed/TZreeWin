@@ -58,7 +58,7 @@ pub struct Filter {
 impl Filter {
     /// Parses a filter string. `today` resolves `TODAY` and `TODAY-n`.
     pub fn parse(s: &str, today: Date) -> Result<Filter, FilterError> {
-        parse_filter(s, today, TRAILING_STAR_IS_STAR_DOT_STAR)
+        parse_filter(s, today, TRAILING_STAR_IS_STAR_DOT_STAR, false)
     }
 
     /// Like [`Filter::parse`] with option I ("Treat trailing '*' & no '.' as
@@ -68,7 +68,7 @@ impl Filter {
         today: Date,
         trailing_star_is_star_dot_star: bool,
     ) -> Result<Filter, FilterError> {
-        parse_filter(s, today, trailing_star_is_star_dot_star)
+        parse_filter(s, today, trailing_star_is_star_dot_star, false)
     }
 
     /// The default filter `*.*`.
@@ -82,6 +82,18 @@ impl Filter {
             },
         )
         .expect("*.* is valid")
+    }
+
+    /// Like [`Filter::parse`]; `case_sensitive` makes the name specs tell
+    /// capital and small letters apart (the original never does).
+    pub fn parse_cased(s: &str, today: Date, case_sensitive: bool) -> Result<Filter, FilterError> {
+        let mut f = parse_filter(s, today, TRAILING_STAR_IS_STAR_DOT_STAR, case_sensitive)?;
+        f.names.case_sensitive = case_sensitive;
+        Ok(f)
+    }
+
+    pub fn case_sensitive(&self) -> bool {
+        self.names.case_sensitive
     }
 
     /// Returns the filter with its overall result reversed (toggles).
@@ -283,7 +295,16 @@ fn lower(c: char) -> char {
     }
 }
 
-fn tokenize(spec: &str) -> Vec<Tok> {
+/// The letter as compared: as it is, or without its case.
+fn fold(c: char, case_sensitive: bool) -> char {
+    if case_sensitive {
+        c
+    } else {
+        lower(c)
+    }
+}
+
+fn tokenize(spec: &str, case_sensitive: bool) -> Vec<Tok> {
     let cs: Vec<char> = spec.chars().collect();
     let mut out = Vec::new();
     let mut i = 0;
@@ -299,8 +320,10 @@ fn tokenize(spec: &str) -> Vec<Tok> {
             '[' => match cs[i + 1..].iter().position(|&c| c == ']') {
                 Some(0) | None => out.push(Tok::Lit('[')),
                 Some(len) => {
-                    let body: Vec<char> =
-                        cs[i + 1..i + 1 + len].iter().map(|&c| lower(c)).collect();
+                    let body: Vec<char> = cs[i + 1..i + 1 + len]
+                        .iter()
+                        .map(|&c| fold(c, case_sensitive))
+                        .collect();
                     let mut ranges = Vec::new();
                     let mut j = 0;
                     while j < body.len() {
@@ -316,7 +339,7 @@ fn tokenize(spec: &str) -> Vec<Tok> {
                     i += len + 1;
                 }
             },
-            c => out.push(Tok::Lit(lower(c))),
+            c => out.push(Tok::Lit(fold(c, case_sensitive))),
         }
         i += 1;
     }
@@ -349,8 +372,12 @@ fn dots_to_lits(toks: &mut [Tok]) {
     }
 }
 
-fn compile_name_spec(spec: &str, trailing_star: bool) -> Result<NameSpec, FilterError> {
-    let mut toks = tokenize(spec);
+fn compile_name_spec(
+    spec: &str,
+    trailing_star: bool,
+    case_sensitive: bool,
+) -> Result<NameSpec, FilterError> {
+    let mut toks = tokenize(spec, case_sensitive);
     if toks
         .windows(2)
         .any(|w| w[0] == Tok::Star && w[1] == Tok::One)
@@ -498,11 +525,13 @@ fn split_file_name(name: &[char]) -> (&[char], &[char]) {
 struct NameSet {
     pos: Vec<NameSpec>,
     neg: Vec<NameSpec>,
+    case_sensitive: bool,
 }
 
 impl NameSet {
     fn matches(&self, file_name: &str) -> bool {
-        let chars: Vec<char> = file_name.chars().map(lower).collect();
+        let cs = self.case_sensitive;
+        let chars: Vec<char> = file_name.chars().map(|c| fold(c, cs)).collect();
         let (n, x) = split_file_name(&chars);
         (self.pos.is_empty() || self.pos.iter().any(|s| s.matches(n, x)))
             && !self.neg.iter().any(|s| s.matches(n, x))
@@ -748,7 +777,12 @@ fn split_label(s: &str) -> (Option<String>, &str) {
     (Some(label.to_string()), rest)
 }
 
-fn parse_filter(s: &str, today: Date, trailing_star: bool) -> Result<Filter, FilterError> {
+fn parse_filter(
+    s: &str,
+    today: Date,
+    trailing_star: bool,
+    case_sensitive: bool,
+) -> Result<Filter, FilterError> {
     let (label, body) = split_label(s);
     let mut names = NameSet::default();
     let mut by_kind: [Vec<NumSpec>; NUM_KINDS] = Default::default();
@@ -761,7 +795,7 @@ fn parse_filter(s: &str, today: Date, trailing_star: bool) -> Result<Filter, Fil
             let (kind, n) = parse_num_spec(&sp.text, sp.neg, today)?;
             by_kind[kind as usize].push(n);
         } else {
-            let spec = compile_name_spec(&sp.text, trailing_star)?;
+            let spec = compile_name_spec(&sp.text, trailing_star, case_sensitive)?;
             if sp.neg {
                 names.neg.push(spec);
             } else {

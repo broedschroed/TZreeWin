@@ -179,6 +179,9 @@ impl Renderer<'_> {
                 Some(PromptKind::PackName) => {
                     "Enter accept   Esc cancel   Tab/Shift-Tab type: .zip .tar .tar.gz .tar.xz .tar.bz2 .7z"
                 }
+                Some(PromptKind::Filter { .. }) => {
+                    "Enter accept   Esc cancel   Up/Down history   F2 case sensitive   F4 current"
+                }
                 Some(PromptKind::Rename) => {
                     "Enter accept   Esc cancel   Up/Down/F3 history   mask (* ? / <>) or \"old\"new\"codes"
                 }

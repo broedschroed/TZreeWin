@@ -16,7 +16,8 @@ use crate::view::{Sort, SortKey};
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PromptKind {
     /// F: filter input.
-    Filter,
+    /// `case` is what F2 shows; it counts once the line is entered.
+    Filter { case: bool },
     /// `\`: Treespec input. `origin`/`origin_window` are restored by Esc;
     /// `completed` is set after Tab completed a name (further Tabs move to
     /// siblings).
@@ -121,7 +122,8 @@ impl Prompt {
     /// Label for the prompt line.
     pub fn label(&self) -> String {
         match self.kind {
-            PromptKind::Filter => "Filter:".into(),
+            PromptKind::Filter { case: false } => "Filter:".into(),
+            PromptKind::Filter { case: true } => "Filter (case sensitive):".into(),
             PromptKind::Treespec { .. } => "Treespec:".into(),
             PromptKind::SpellSearch => "Spell search:".into(),
             PromptKind::Invert { .. } => "Invert: Tags  Filespec".into(),
@@ -195,7 +197,7 @@ impl Prompt {
     pub fn is_text(&self) -> bool {
         matches!(
             self.kind,
-            PromptKind::Filter
+            PromptKind::Filter { .. }
                 | PromptKind::Treespec { .. }
                 | PromptKind::SpellSearch
                 | PromptKind::OpDest
@@ -336,11 +338,13 @@ impl App {
         let Some(kind) = self.pane.prompt.as_ref().map(|p| p.kind) else {
             return Vec::new();
         };
-        if is(k, KeyCode::F(2)) && !self.is_busy() {
+        // In the filter line F2 is the case option, not the Browse Window.
+        let browses = !matches!(kind, PromptKind::Filter { .. });
+        if browses && is(k, KeyCode::F(2)) && !self.is_busy() {
             return self.open_browse();
         }
         match kind {
-            PromptKind::Filter => self.filter_key(k),
+            PromptKind::Filter { case } => self.filter_key(k, case),
             PromptKind::Treespec { .. } => self.treespec_key(k),
             PromptKind::SpellSearch => self.spell_key(k),
             PromptKind::Invert { all } => self.invert_key(k, all),
@@ -465,18 +469,30 @@ impl App {
 
     pub(super) fn open_filter(&mut self) -> Vec<Effect> {
         self.histories.filter.end_browse();
-        self.open(PromptKind::Filter, "");
+        self.open(
+            PromptKind::Filter {
+                case: self.filter_case,
+            },
+            "",
+        );
         redraw()
     }
 
-    fn filter_key(&mut self, k: Key) -> Vec<Effect> {
+    fn filter_key(&mut self, k: Key, case: bool) -> Vec<Effect> {
+        if is(k, KeyCode::F(2)) {
+            if let Some(p) = self.pane.prompt.as_mut() {
+                p.kind = PromptKind::Filter { case: !case };
+            }
+            return redraw();
+        }
         if is(k, KeyCode::Esc) {
             self.close_prompt();
             return redraw();
         }
         if is(k, KeyCode::Enter) {
             let text = self.line_text();
-            return if self.apply_filter(&text) {
+            return if self.apply_filter(&text, case) {
+                self.filter_case = case;
                 self.close_prompt();
                 redraw()
             } else {
@@ -502,20 +518,21 @@ impl App {
     }
 
     /// Parses and applies a filter (empty = `*.*`); false if invalid.
-    fn apply_filter(&mut self, text: &str) -> bool {
+    fn apply_filter(&mut self, text: &str, case: bool) -> bool {
         let text = text.trim();
         let (filter, text) = if text.is_empty() {
             (Filter::all(), "*.*")
         } else {
-            match Filter::parse(text, self.today) {
+            match Filter::parse_cased(text, self.today, case) {
                 Ok(f) => (f, text),
                 Err(_) => return false,
             }
         };
         self.histories.filter.push(text);
         if !filter.is_default() {
-            self.recent_filters.retain(|t| t != text);
-            self.recent_filters.insert(0, text.to_owned());
+            self.recent_filters
+                .retain(|(t, c)| (t.as_str(), c.unwrap_or(case)) != (text, case));
+            self.recent_filters.insert(0, (text.to_owned(), Some(case)));
             self.recent_filters.truncate(2);
         }
         self.pane.filter = filter;
@@ -526,13 +543,17 @@ impl App {
 
     /// Ctrl-F: switch to the other of the two most recent filters.
     pub(super) fn previous_filter(&mut self) -> Vec<Effect> {
-        let other = self
-            .recent_filters
-            .iter()
-            .find(|t| **t != self.pane.filter_text)
-            .cloned();
+        let now = (
+            self.pane.filter_text.as_str(),
+            self.pane.filter.case_sensitive(),
+        );
+        let preset = self.filter_case;
+        let other = (self.recent_filters.iter())
+            .map(|(t, c)| (t, c.unwrap_or(preset)))
+            .find(|&(t, c)| (t.as_str(), c) != now)
+            .map(|(t, c)| (t.clone(), c));
         match other {
-            Some(t) if self.apply_filter(&t) => redraw(),
+            Some((t, case)) if self.apply_filter(&t, case) => redraw(),
             _ => beep(),
         }
     }

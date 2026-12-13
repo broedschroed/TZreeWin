@@ -38,7 +38,7 @@ the start directory is logged; unlogged directories carry a `+`.
 | Space | Down one line (same as Down) | 6 |
 | Home / End | First / last entry | 6 |
 | PgUp / PgDn | Directory Window: highlight to top / bottom of the window, then a page. File Windows (default): the highlighted file scrolls to the bottom (PgUp) / top (PgDn) of the window and the highlight moves to the top / bottom. The original option "File window paging like the Directory Window" is the constant `FILE_PAGING_LIKE_DIR` (default false) in `app/nav.rs` | 6 |
-| F | Filter prompt (empty Enter resets to `*.*`; F4 recalls the current filter; Up/Down/F3 history) | 6 |
+| F | Filter prompt (empty Enter resets to `*.*`; F4 recalls the current filter; Up/Down/F3 history). **TZreeWin extension**: F2 switches between matching with and without regard to case (the original only without; default without; the label says "Filter (case sensitive):"). It counts when the line is entered, is kept across runs, and the FILE box then shows `Aa` before the filter. Ctrl-F brings a filter of this run back with its own setting | 6 |
 | Ctrl-F | Toggle between the two most recent filters (not `*.*`) | 6 |
 | Q | Quit, after confirmation with Y or Q (any other key cancels) | 6 |
 | Shift-A..Z, 0..9 | Jump to the next entry starting with that character (spell search, Active mode off) | 6 |

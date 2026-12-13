@@ -166,7 +166,9 @@ pub struct App {
     histories: Histories,
     /// The two most recently used filters other than `*.*`, newest first
     /// (Ctrl-F).
-    recent_filters: Vec<String>,
+    recent_filters: Vec<(String, Option<bool>)>,
+    /// What the last entered filter line said about case (kept across runs).
+    filter_case: bool,
     /// One-line status message for the renderer, cleared by the next key.
     message: Option<String>,
     /// Last [`App::scope_stats`] result with the inputs it was computed
@@ -278,6 +280,7 @@ impl App {
             page_rows: DEFAULT_PAGE_ROWS,
             histories: Histories::default(),
             recent_filters: Vec::new(),
+            filter_case: false,
             message: None,
             stats_cache: RefCell::new(None),
             list_key: None,
@@ -559,9 +562,20 @@ impl App {
             .rev()
             .filter(|t| *t != "*.*")
             .take(2)
-            .cloned()
+            // From an earlier run: with the case setting of this one.
+            .map(|t| (t.clone(), None))
             .collect();
         self.histories = histories;
+    }
+
+    /// What F2 of the filter line is set to (to be stored across runs).
+    pub fn filter_case(&self) -> bool {
+        self.filter_case
+    }
+
+    /// At start, from the stored setting.
+    pub fn set_filter_case(&mut self, case_sensitive: bool) {
+        self.filter_case = case_sensitive;
     }
 
     pub fn histories_mut(&mut self) -> &mut Histories {
