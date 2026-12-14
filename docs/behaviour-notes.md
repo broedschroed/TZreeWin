@@ -55,6 +55,12 @@ the original are used or included.
 | Shift-digit (2.2) | Shift with the keypad digits jumps to tenths of the list | Every digit that arrives with Shift (1 to 9) jumps, so on layouts whose top-row digits need Shift (AZERTY) they jump to tenths instead of spell-jumping | The key table ignores how a digit was typed | Digit spell search is not available there with the top row |
 | Extension column | Extensions are aligned; the default extension length is 3 | Aligned column of 6 cells including the dot by default (2 to 24 with Shift-Left / Shift-Right); one step past the narrowest there is no column and names are shown whole. A cut extension ends in `→` like a cut name. In narrow windows the column shrinks. The width is kept in the settings file | User decision on the default | Shift-Home (back to the default) is not built |
 | Extended Statistics (`/`, `?`) | Shows drive, file and Windows system figures; Ctrl-F3 refreshes automatically | Drive (path, file system, mount point, size, used, free), filter, files total / matching / tagged, logged directories, displayed files and average size. "Tagged" counts all tagged files of the drive, whether they match the filter or not. No Windows figures (clusters, sectors, system, display, login) and no Ctrl-F3 | Windows figures have no use here; the disk figures are asked for every second anyway | - |
+| Tagging a branch | Not looked up | Ctrl-F7 / F8 / F9 tag, untag, invert the matching files of the current directory and everything below: collapsed directories included, unlogged and hidden ones not | User request | - |
+| Filter from the highlighted file | Not looked up | Tab goes through `name.ext`, `name.*`, `*.ext`, `=s<size>`, `=YYYY-MM-DD`, Shift-Tab backwards. So that the date suggestion reads back, the filter also takes dates as `YYYY-MM-DD` (four-digit year first, `-` `/` `.`); `M-D-Y` stays valid | User request | Forms and order may differ from the original |
+| Search in tagged files (2.6) | Ctrl-S searches the tagged files and untags those without the string; ZIP directories can be searched too | No error dialog: unreadable files stay tagged and are counted in the result (also files that cannot be memory-mapped, that change size while being read, or that report no size but have content). No search of the ZIP directory: an archive is searched as its bytes. "Any case" folds ASCII letters only, as in the viewer (`ä` does not match `Ä`). The viewer then has the string | No dialog from the worker; one search engine for viewer and Ctrl-S | Text with umlauts needs the right case; compressed contents are not found |
+| Watching an operation | Tagged operations are seen in the file list | The list stays and the highlight follows the file being handled; only Esc and Q work. ◆ goes as soon as a file is done; packing removes all marks at the end, as the archive is valid only then. Rename and attribute change of one file keep the tag; Ctrl-A untags what it changed. Directory commands and F3 keep the busy screen. The list is drawn from a copy of the tree | User request | The copy costs memory on very large trees |
+| Empty File Windows | By default a File Window without files is left | Opening one (Enter, B, S, G) stays in the Directory Window with a message; after an operation on files a window left empty closes (both sides of a Split Screen). Not otherwise: a filter change, Backspace, Ctrl-`\`, a drive switch, Ctrl-H, Alt-R, a mount change, F3 or a relog can leave an empty File Window open | Rule limited to opening and operations | Differs if the original leaves the window in those cases too |
+| Ctrl menus | - | The bottom lines shown while Ctrl is held are condensed ("Tagged:" followed by the verbs, `B/S/G tagged`, `T/U all`) to fit 80 columns | The new keys needed the room | Terser than before |
 
 ## 2. Known gaps and deferred features
 
@@ -112,7 +118,8 @@ the original are used or included.
   and bookmarks; its search (`/`, Shift-A-Z), Left/Right filtering and
   Alt-Left/Right sorting are not done, and `+` adds to the end of the line,
   not at the cursor. The viewer's search line keeps the plain Up/Down
-  history without a window. Entries with a
+  history without a window (the Ctrl-S line of a File Window, which shares
+  that history, has the window). Entries with a
   non-UTF-8 name are not stored (within a session they keep their exact
   path). With several instances, the last change of a list wins.
 - Alt-F5 (extract) is taken by GNOME/Mutter (it un-maximizes the window)
@@ -266,6 +273,18 @@ unit and headless tests only. Please try, in a real window:
   with the cursor keys, Left/Right/Tab/Backspace, and the window changes
   (Enter, B, S, G, Esc). Check that fonts, scaling and redraw look right.
 - Tag with T/U, Ctrl-T/U, Alt-T/U, by filter (`F`), Tags-Only mode.
+- Branch tags: Ctrl-F7, F8, F9 on a directory with collapsed and unlogged
+  subdirectories (check that the desktop passes these keys on).
+- Filter suggestions: F, then Tab and Shift-Tab on files with blanks,
+  brackets or a leading `-` in the name; Enter must keep the file listed.
+- Ctrl-S on tagged files: text, hex, Unicode, F2, F5 and F6; a large set
+  with Esc; an unreadable file; `+` in the viewer afterwards.
+- Watch copy, move, delete, rename, pack, extract and attributes on many
+  tagged files: the highlight and ◆ should move without flicker, the
+  progress line stay readable, Esc and Q work, also in a Split Screen.
+- Empty windows: Enter on an empty directory, delete or move all files of a
+  window, untag everything by Ctrl-S in Tags-Only mode.
+- The bottom lines with Ctrl held at 80 columns.
 - German keyboard: AltGr+ß for backslash (Treespec), `<` `>`, `;`, `|`, dead
   keys, Caps Lock, NumLock on and off.
 - Tree-wide copy and move with Ctrl and Alt variants, the `To:` prompt, its

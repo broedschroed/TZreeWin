@@ -43,6 +43,27 @@ nichts. In den Dateifenstern stehen die Endungen in einer eigenen Spalte,
 entfällt sie. `?` oder `/` zeigt die erweiterte Statistik zum Laufwerk. Das
 Fenster startet mit 110x40 Zeichen.
 
+## Taggen und Suchen
+
+Im Verzeichnisfenster taggt `Strg-F7` alle zum Filter passenden Dateien des
+Verzeichnisses samt Unterverzeichnissen (zugeklappte ja, nicht eingelesene und
+ausgeblendete nicht), `Strg-F8` enttaggt, `Strg-F9` kehrt um. In der
+Filterzeile (`F`) eines Dateifensters setzt `Tab` reihum Filter aus der
+markierten Datei ein: Name, Name mit beliebiger Endung, Endung, Größe,
+Änderungsdatum (`Shift-Tab` rückwärts). Datumsangaben versteht der Filter als
+`MM-TT-JJJJ` und als `JJJJ-MM-TT`.
+
+`Strg-S` im Dateifenster durchsucht die getaggten Dateien (Text, Hex oder
+Unicode; ganze Datei, Anfang oder Ende) und enttaggt die ohne Treffer. „Any
+case“ gilt nur für ASCII-Buchstaben, `ä` findet also kein `Ä`. Nicht lesbare
+Dateien, auch solche, die sich währenddessen in der Größe ändern oder nicht
+per Memory-Mapping zu öffnen sind, bleiben getaggt und werden gezählt.
+
+Bei Suchen, Kopieren, Löschen und den anderen Dateiaktionen aus einem
+Dateifenster bleibt die Liste stehen und die Markierung wandert mit; bedienbar
+sind nur `Esc` und `Q`. Bleibt danach keine Datei übrig, geht es zurück zum
+Verzeichnisfenster; `Enter`, `B`, `S` und `G` öffnen kein leeres Dateifenster.
+
 ## Farben
 
 `Strg-F10` öffnet den Farbbildschirm: Bereich wählen, `F5`/`F6` für Text- und
