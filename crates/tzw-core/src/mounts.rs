@@ -208,10 +208,15 @@ impl Mounts {
     }
 
     /// The filesystem type of the innermost mount at or above `path`, if
-    /// the list says it. Reads nothing.
+    /// the list says it; for a GVfs share the protocol, as far as its
+    /// directory name tells it. Reads nothing.
     pub fn fstype_of(&self, path: &Path) -> Option<&str> {
-        let id = self.points.get(self.innermost(path)?)?;
-        Some(fstype(id)).filter(|t| !t.is_empty())
+        let point = self.innermost(path)?;
+        let t = fstype(self.points.get(point)?);
+        if t == SHARE_TYPE {
+            return Some(share_type(point));
+        }
+        Some(t).filter(|t| !t.is_empty())
     }
 
     /// True if `path` lies on a filesystem of another machine (NFS, CIFS,
@@ -293,6 +298,16 @@ fn containers_of(points: &HashMap<PathBuf, String>) -> Arc<Vec<PathBuf>> {
             .map(|(p, _)| p.clone())
             .collect(),
     )
+}
+
+/// The type shown for the GVfs share at `dir`.
+fn share_type(dir: &Path) -> &'static str {
+    let name = dir.file_name().unwrap_or_default().to_string_lossy();
+    match name.split_once(':').map(|(kind, _)| kind) {
+        Some("smb-share" | "smb-server") => "smb",
+        Some("sftp") => "sftp",
+        _ => "GVfs share",
+    }
 }
 
 /// The address of a GVfs share directory name such as
@@ -572,6 +587,29 @@ mod tests {
         assert_eq!(m.fstype_of(Path::new("/run/user/1/gvfs/x:host=h")), None);
         let fixed = Mounts::fixed(vec!["/".into()]);
         assert_eq!(fixed.fstype_of(Path::new("/a")), None);
+    }
+
+    #[test]
+    fn a_share_has_a_readable_type() {
+        let base = vec![(
+            PathBuf::from("/run/user/1/gvfs"),
+            "50 0:60 / fuse.gvfsd-fuse".to_string(),
+        )];
+        let g = PathBuf::from("/run/user/1/gvfs");
+        let cases = [
+            ("smb-share:server=a,share=b", "smb"),
+            ("sftp:host=h", "sftp"),
+            ("mtp:host=phone", "GVfs share"),
+        ];
+        let shares: Vec<(PathBuf, u64)> = (cases.iter().zip(1..))
+            .map(|((n, _), serial)| (g.join(n), serial))
+            .collect();
+        let entries = with_shares(base, &shares);
+        let m = Mounts::identified(Arc::new(move || entries.clone()));
+        for (name, shown) in cases {
+            assert_eq!(m.fstype_of(&g.join(name).join("x")), Some(shown));
+            assert!(m.is_remote(&g.join(name)));
+        }
     }
 
     #[test]
