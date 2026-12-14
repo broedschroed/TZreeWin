@@ -550,6 +550,49 @@ fn every_file_event_reaches_the_list_and_abort_leaves_the_real_tree() {
 }
 
 #[test]
+fn a_poll_takes_a_bounded_number_of_events() {
+    const EVENTS: usize = 5000;
+    let (_tmp, mut s) = op_fixture();
+    let sent = Arc::new(AtomicBool::new(false));
+    let flag = sent.clone();
+    let runner: OpRunner = Box::new(move |_tree, _req, _cancel, progress| {
+        for done in 1..=EVENTS {
+            progress(OpProgress {
+                done,
+                total: EVENTS,
+                path: "/x/current.txt".into(),
+                phase: Phase::End { untag: false },
+            });
+        }
+        flag.store(true, Ordering::SeqCst);
+        OpReport {
+            done: EVENTS,
+            ..OpReport::default()
+        }
+    });
+    let req = OpRequest::Files(tzw_core::ops::OpPlan {
+        kind: tzw_core::ops::OpKind::Delete,
+        items: s.app().visible_files().to_vec(),
+        dest: Default::default(),
+        layout: tzw_core::ops::DestLayout::Flat,
+        conflict: tzw_core::ops::Conflict::Ask,
+    });
+    assert!(s.start_op_with(req, runner));
+    // No poll until every event is queued.
+    let start = Instant::now();
+    while !sent.load(Ordering::SeqCst) {
+        assert!(start.elapsed() < Duration::from_secs(10), "nothing sent");
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    assert!(s.poll());
+    assert!(s.busy(), "one poll drained the whole queue");
+    let status = s.app().busy_status().unwrap().to_string();
+    assert!(status.contains(&format!("/{EVENTS}: ")), "{status}");
+    wait_idle(&mut s);
+    assert_eq!(message(&s), format!("{EVENTS} deleted"));
+}
+
+#[test]
 fn a_panicking_runner_drops_the_copy() {
     let (_tmp, mut s) = op_fixture();
     s.handle_key(Key::ctrl(KeyCode::Char('t')));

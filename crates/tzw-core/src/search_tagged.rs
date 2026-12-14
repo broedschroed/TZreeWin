@@ -120,14 +120,12 @@ pub(crate) fn run(
 /// The result line: `12 of 214 contain "text", 1 unreadable`, after an
 /// abort `Aborted: ..., N not searched`.
 pub(crate) fn summary(text: &str, report: &OpReport, total: usize, cancelled: bool) -> String {
+    // Refused as a whole (the mounts changed): say why, not a count.
+    if let Some((_, e)) = report.failed.first().filter(|_| report.refused) {
+        return format!("Not searched: {e}");
+    }
     let unreadable = report.failed.len();
     let left = total.saturating_sub(report.done + report.skipped + unreadable);
-    // Refused as a whole (the mounts changed): say why, not a count.
-    if let Some((_, e)) = report.failed.first() {
-        if !cancelled && left > 0 {
-            return format!("Not searched: {e}");
-        }
-    }
     let mut s = String::new();
     if cancelled {
         s.push_str("Aborted: ");

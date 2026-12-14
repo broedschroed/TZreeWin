@@ -314,7 +314,10 @@ pub fn run_request(
     if !matches!(req, OpRequest::Refresh(_)) {
         let paths = req.paths(tree);
         if let Some(why) = tree.reload_mounts_for(&paths) {
-            let mut report = OpReport::default();
+            let mut report = OpReport {
+                refused: true,
+                ..OpReport::default()
+            };
             let first = paths.into_iter().next().unwrap_or_default();
             report.failed.push((first, std::io::Error::other(why)));
             return report;

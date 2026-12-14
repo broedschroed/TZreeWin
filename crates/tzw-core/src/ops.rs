@@ -152,9 +152,9 @@ pub struct OpPlan {
 ///
 /// A file event is a [`Phase::Start`] or [`Phase::End`] whose `path` is one
 /// of the listed source files of the request: Copy, Move, Delete, Rename,
-/// attributes, Pack and extraction send one `Start` and, later, one `End`
-/// for each file they handle (Pack ends them all once the archive is in
-/// place). Any other `End` only reports progress and has no `Start`: the
+/// attributes, Pack, extraction and the search in tagged files send one
+/// `Start` and, later, one `End` for each file they handle (Pack ends them
+/// all once the archive is in place). Any other `End` only reports progress and has no `Start`: the
 /// members of an extracted archive (`path` is `archive/member`) and the
 /// entries of directory operations and Refresh.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -197,6 +197,9 @@ pub struct OpReport {
     /// Why files were skipped, `(reason, count)` in first-seen order
     /// (only where the operation knows reasons, e.g. archives).
     pub skip_reasons: Vec<(String, usize)>,
+    /// The request was refused as a whole, before any file was handled;
+    /// the reason is the one entry of `failed`.
+    pub refused: bool,
 }
 
 impl OpReport {

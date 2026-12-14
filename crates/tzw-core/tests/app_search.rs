@@ -5,13 +5,15 @@
 mod common;
 
 use std::fs;
+use std::sync::{Arc, Mutex};
 
 use common::{app_on, press, set_line};
 use tzw_core::app::{run_request, App, Effect, OpRequest};
 use tzw_core::keys::{Key, KeyCode, Window};
+use tzw_core::mounts::Mounts;
 use tzw_core::ops::{OpProgress, OpReport, Phase};
 use tzw_core::search_tagged::SearchScope;
-use tzw_core::tree::{CancelToken, Tree};
+use tzw_core::tree::{log_dir, CancelToken, LogOptions, Tree};
 use tzw_core::view::FileRef;
 use tzw_core::viewer::SearchKind;
 
@@ -165,6 +167,48 @@ fn unreadable_stays_tagged_and_is_counted() {
         app.message(),
         Some("2 of 4 contain \"needle\", 1 unreadable")
     );
+}
+
+/// The whole job refused (a mount changed) says why, also for one file.
+#[test]
+fn a_refused_search_says_why() {
+    for keys in ["t", "C-t"] {
+        let t = tempfile::tempdir().unwrap();
+        fs::write(t.path().join("a.txt"), "a Needle").unwrap();
+        fs::write(t.path().join("b.txt"), "hay").unwrap();
+        let points = Arc::new(Mutex::new(Vec::new()));
+        let source = points.clone();
+        let mounts = Mounts::from_source(Arc::new(move || source.lock().unwrap().clone()));
+        let mut tree = Tree::with_mounts(t.path().to_path_buf(), mounts);
+        let root = tree.root();
+        log_dir(
+            &mut tree,
+            root,
+            true,
+            &LogOptions::default(),
+            &CancelToken::default(),
+            &mut |_| {},
+        )
+        .unwrap();
+        let mut app = App::new(tree);
+        press(&mut app, "Enter");
+        press(&mut app, keys);
+        let before = tagged(&app);
+        let req = request(enter(&mut app, "needle"));
+        let mut tree = app.take_tree_for_job(&req);
+        // A mount on a file drops nothing from the tree.
+        points.lock().unwrap().push(t.path().join("a.txt"));
+        let (report, events) = run(&req, &mut tree, &CancelToken::default());
+        assert!(events.is_empty());
+        app.finish_job(tree, &report, false);
+        let message = app.message().unwrap();
+        let want = format!(
+            "Not searched: Not done: the mount at {} changed",
+            t.path().join("a.txt").display()
+        );
+        assert!(message.starts_with(&want), "{message}");
+        assert_eq!(tagged(&app), before);
+    }
 }
 
 #[test]

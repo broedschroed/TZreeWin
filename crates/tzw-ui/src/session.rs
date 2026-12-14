@@ -127,6 +127,12 @@ pub type OpRunner = Box<
 /// changes of the status text of a file operation.
 const PROGRESS_INTERVAL: Duration = Duration::from_millis(50);
 
+/// What one poll takes from a file operation at most, in events and in
+/// time, so that a fast worker cannot keep the UI thread; the rest waits
+/// for the next poll.
+const POLL_EVENTS: usize = 2000;
+const POLL_TIME: Duration = Duration::from_millis(5);
+
 enum Msg {
     Progress(u64),
     Done(Box<Tree>),
@@ -837,11 +843,22 @@ impl Session {
             return false;
         };
         let mut changed = false;
+        let start = Instant::now();
+        let mut taken = 0;
         loop {
+            if taken == POLL_EVENTS || (taken > 0 && start.elapsed() >= POLL_TIME) {
+                if let Some(p) = job.latest.take() {
+                    let status = job.status(Some(&p));
+                    self.app.set_busy_status(status);
+                    job.shown = Some(Instant::now());
+                }
+                return true;
+            }
             match job.rx.try_recv() {
                 Ok(OpMsg::Progress(p)) => {
                     self.app.job_item(&p.path, p.phase);
                     job.latest = Some(p);
+                    taken += 1;
                     changed = true;
                 }
                 Ok(OpMsg::Done(tree, report, panicked)) => {
