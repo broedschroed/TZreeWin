@@ -153,6 +153,27 @@ impl App {
 
     // -- helpers ----------------------------------------------------------------
 
+    /// After a collapse: an inactive Directory Window whose directory is no
+    /// longer shown moves up to the collapsed one. The next
+    /// [`App::refresh`] rebuilds its list.
+    pub(super) fn collapse_inactive(&mut self) {
+        let Some(s) = self.split.as_mut() else {
+            return;
+        };
+        if s.other.window != Window::Dir || s.other.dir.0 as usize >= self.tree.dir_count() {
+            return;
+        }
+        let d = self.tree.nearest_shown(s.other.dir);
+        if d != s.other.dir {
+            s.other.dir = d;
+            s.other.file_row = 0;
+            s.other.scroll = 0;
+            s.other.files.clear();
+            s.other_list_key = None;
+            s.other_listed_tagged.set(None);
+        }
+    }
+
     /// [`App::fit_pane`] for the inactive side.
     pub(super) fn fit_inactive(&mut self) {
         if let Some(mut s) = self.split.take() {

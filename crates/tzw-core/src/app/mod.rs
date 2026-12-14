@@ -540,9 +540,10 @@ impl App {
         }
     }
 
-    /// All directories in display order (depth first, children sorted).
+    /// The directories of the Directory Window in display order (depth
+    /// first, children sorted; nothing below a collapsed one).
     pub fn dir_rows(&self) -> Vec<DirId> {
-        self.tree.visible_dirs()
+        self.tree.shown_dirs_of(self.tree.root())
     }
 
     /// Status message shown on the message line, if any.
@@ -650,6 +651,11 @@ impl App {
             return; // the tree is a placeholder
         }
         self.sync_drive();
+        // Whatever led here (Treespec, a drive switch, the start): the
+        // Directory Window shows its current directory.
+        if self.pane.window == Window::Dir && (self.pane.dir.0 as usize) < self.tree.dir_count() {
+            self.tree.reveal(self.pane.dir);
+        }
         let (kind, tags_only) = match self.pane.window {
             Window::File(k) => (k, self.pane.tags_only),
             _ => (WindowKind::Normal, false),
@@ -795,6 +801,7 @@ impl App {
                 if self.tree.is_door(self.pane.dir) {
                     return self.enter_door(self.pane.dir);
                 }
+                self.tree.expand_branch(self.pane.dir);
                 vec![Effect::StartLog(self.pane.dir)]
             }
             Command::Expand => {
@@ -802,9 +809,11 @@ impl App {
                 if self.tree.is_door(self.pane.dir) {
                     return self.enter_door(self.pane.dir);
                 }
+                self.tree.set_collapsed(self.pane.dir, false);
                 self.expand(self.pane.dir);
                 redraw()
             }
+            Command::Collapse(levels) => self.collapse_cmd(levels),
             Command::Log => self.log_cmd(),
             Command::PrevDrive => self.switch_drive(false),
             Command::NextDrive => self.switch_drive(true),
@@ -879,6 +888,43 @@ impl App {
             self.set_message("Cannot read this directory");
         }
         self.refresh();
+    }
+
+    /// F6 (`levels` 1) collapses or expands the current directory; F5
+    /// (`levels` 2) keeps its first level and does that below, or expands
+    /// what is collapsed there already.
+    fn collapse_cmd(&mut self, levels: u8) -> Vec<Effect> {
+        let cur = self.pane.dir;
+        let has_children = |d: &DirId| self.tree.visible_children(*d).next().is_some();
+        if !has_children(&cur) {
+            return beep();
+        }
+        if levels == 1 {
+            let on = !self.tree.is_collapsed(cur);
+            self.tree.set_collapsed(cur, on);
+        } else {
+            let mut targets: Vec<DirId> = self
+                .tree
+                .visible_children(cur)
+                .filter(has_children)
+                .collect();
+            let collapsed = |d: &DirId| self.tree.is_collapsed(*d);
+            if collapsed(&cur) || targets.iter().any(collapsed) {
+                targets.push(cur);
+                for d in targets {
+                    self.tree.set_collapsed(d, false);
+                }
+            } else if targets.is_empty() {
+                return beep();
+            } else {
+                for d in targets {
+                    self.tree.set_collapsed(d, true);
+                }
+            }
+        }
+        self.collapse_inactive();
+        self.refresh();
+        redraw()
     }
 
     fn release(&mut self) -> Vec<Effect> {

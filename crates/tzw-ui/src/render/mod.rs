@@ -49,8 +49,7 @@
 //!
 //! Not rendered yet (deferred): the `<Search>` spell string on the bottom frame, the busy spinner
 //! `\`, the scroll bar in the left border, the left-arrow marker of the
-//! current directory, the logged-state symbols other than `+` (collapsed
-//! branches, F5/F6), and
+//! current directory, and
 //! the DISK box shows the root directory name and free space instead of the
 //! volume ID and disk size (1.5); in a Split Screen the Shift-F8
 //! statistics panels (Current / Both, from 102 / 122 columns).

@@ -47,13 +47,19 @@ impl Renderer<'_> {
             let x = x0 + 2;
             // Column 1 holds the logged-state symbol (1.1); a mount point
             // is a door to a drive of its own.
-            if tree.is_door(d) {
-                self.g.put(r, x0 + 1, DOOR, self.pal.directory);
-            } else if !tree.is_logged(d) {
-                self.g.put(r, x0 + 1, '+', self.pal.directory);
+            let collapsed = tree.is_collapsed(d) && tree.visible_children(d).next().is_some();
+            let mark = if tree.is_door(d) {
+                Some(DOOR)
+            } else if collapsed {
+                Some(if tree.is_logged(d) { '·' } else { ':' })
+            } else {
+                (!tree.is_logged(d)).then_some('+')
+            };
+            if let Some(mark) = mark {
+                self.g.put(r, x0 + 1, mark, self.pal.directory);
             }
             let w = self.lay.left_w - 1;
-            let prefix = branch_prefix(tree, d, |p| tree.visible_children(p).next_back());
+            let prefix = branch_prefix(tree, d, |p| tree.shown_children(p).next_back());
             let used = self.g.put_str(r, x, w, &prefix, self.pal.directory);
             let name = if tree.parent(d).is_none() {
                 super::shown_path(tree, &tree.path(d))
@@ -85,7 +91,8 @@ impl Renderer<'_> {
 pub(super) const DOOR: char = '»';
 
 /// Calls `f(row, dir)` for the directories in display order (depth first,
-/// children in tree order, as [`tzw_core::app::App::dir_rows`]) until `f`
+/// children in tree order, nothing below a collapsed one, as
+/// [`tzw_core::app::App::dir_rows`]) until `f`
 /// returns false.
 fn walk_dirs(tree: &Tree, top: DirId, mut f: impl FnMut(usize, DirId) -> bool) {
     let mut stack = vec![top];
@@ -95,7 +102,7 @@ fn walk_dirs(tree: &Tree, top: DirId, mut f: impl FnMut(usize, DirId) -> bool) {
             return;
         }
         i += 1;
-        stack.extend(tree.visible_children(d).rev());
+        stack.extend(tree.shown_children(d).rev());
     }
 }
 

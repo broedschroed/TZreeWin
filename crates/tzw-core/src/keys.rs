@@ -202,6 +202,9 @@ pub enum Command {
     LogBranch,
     /// `+` / `=`: log one level of the current directory.
     Expand,
+    /// F6 (1) / F5 (2) in the directory window: collapse or expand the
+    /// subdirectories, keeping none or one level of them.
+    Collapse(u8),
     /// `-` / `_`: release (unlog) the current directory and its branch.
     Release,
     /// `\` or `;`.
@@ -395,6 +398,8 @@ pub static BINDINGS: &[Binding] = &[
     b(D, Char('='), NO, Cmd::Expand),
     b(D, Char('-'), NO, Cmd::Release),
     b(D, Char('_'), NO, Cmd::Release),
+    b(D, F(6), NO, Cmd::Collapse(1)),
+    b(D, F(5), NO, Cmd::Collapse(2)),
     b(D, Char('m'), NO, Cmd::MakeDir),
     b(D, Char('r'), NO, Cmd::DirRename),
     b(D, Char('d'), NO, Cmd::DirDelete),

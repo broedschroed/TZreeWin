@@ -836,6 +836,21 @@ fn unlogged_directories_carry_a_plus() {
 }
 
 #[test]
+fn collapsed_directory_is_marked() {
+    let (_t, mut app) = sample();
+    press(&mut app, &[key(KeyCode::Down), key(KeyCode::F(6))]);
+    let g = draw(&mut app, 100, 30);
+    let r = find_file_row(&g, "docs").unwrap();
+    assert!(
+        g.text_of_row(r).contains("·├──docs"),
+        "{}",
+        g.text_of_row(r)
+    );
+    assert_eq!(col_of(&g, r, "·"), Some(1));
+    assert!(find_file_row(&g, "sub").is_none());
+}
+
+#[test]
 fn ctrl_and_alt_show_their_own_commands() {
     let (_t, mut app) = sample();
     let menu = |app: &mut App, held| {

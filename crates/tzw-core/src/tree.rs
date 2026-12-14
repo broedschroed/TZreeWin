@@ -66,6 +66,8 @@ struct Dir {
     files: Vec<FileEntry>,
     /// True once the files and subdirectory names have been read (1.1).
     logged: bool,
+    /// What is below is not shown in the Directory Window (F6, F5).
+    collapsed: bool,
     /// `st_mode` of the directory when it was last read or listed; 0 if
     /// not known.
     mode: u32,
@@ -236,6 +238,7 @@ impl Tree {
                 children: Vec::new(),
                 files: Vec::new(),
                 logged: false,
+                collapsed: false,
                 mode: 0,
                 missed: Missed::Nothing,
             }],
@@ -323,6 +326,69 @@ impl Tree {
         self.dirs[d.0 as usize].logged
     }
 
+    /// True if `d` is collapsed: the Directory Window shows nothing below it.
+    pub fn is_collapsed(&self, d: DirId) -> bool {
+        self.dirs[d.0 as usize].collapsed
+    }
+
+    /// Collapses or expands `d`. Nothing is released, so no generation
+    /// changes: lists, tags and statistics stay as they are.
+    pub fn set_collapsed(&mut self, d: DirId, on: bool) {
+        self.dirs[d.0 as usize].collapsed = on;
+    }
+
+    /// Expands `d` and every directory below it.
+    pub fn expand_branch(&mut self, d: DirId) {
+        let mut stack = vec![d];
+        while let Some(d) = stack.pop() {
+            let dir = &mut self.dirs[d.0 as usize];
+            dir.collapsed = false;
+            stack.extend_from_slice(&dir.children);
+        }
+    }
+
+    /// Expands every directory above `d`, so that `d` is shown.
+    pub fn reveal(&mut self, mut d: DirId) {
+        while let Some(p) = self.parent(d) {
+            self.set_collapsed(p, false);
+            d = p;
+        }
+    }
+
+    /// `d`, or the collapsed directory above it that hides it (the
+    /// topmost one).
+    pub fn nearest_shown(&self, d: DirId) -> DirId {
+        let (mut shown, mut cur) = (d, d);
+        while let Some(p) = self.parent(cur) {
+            if self.is_collapsed(p) {
+                shown = p;
+            }
+            cur = p;
+        }
+        shown
+    }
+
+    /// The children the Directory Window lists: the visible ones, none if
+    /// `d` is collapsed.
+    pub fn shown_children(&self, d: DirId) -> impl DoubleEndedIterator<Item = DirId> + '_ {
+        (!self.is_collapsed(d))
+            .then(|| self.visible_children(d))
+            .into_iter()
+            .flatten()
+    }
+
+    /// The directories of the drive of `top` the Directory Window lists, in
+    /// display order.
+    pub fn shown_dirs_of(&self, top: DirId) -> Vec<DirId> {
+        let mut out = Vec::new();
+        let mut stack = vec![top];
+        while let Some(d) = stack.pop() {
+            out.push(d);
+            stack.extend(self.shown_children(d).rev());
+        }
+        out
+    }
+
     /// Releases (unlogs) `d`: its files and tags are dropped and the whole
     /// branch below it leaves the tree (`-`, manual 1.1).
     pub fn release(&mut self, d: DirId) {
@@ -330,6 +396,7 @@ impl Tree {
         let dir = &mut self.dirs[d.0 as usize];
         dir.files = Vec::new();
         dir.logged = false;
+        dir.collapsed = false;
         let old = std::mem::take(&mut dir.children);
         self.clear_detached(&old, &[]);
     }
@@ -384,6 +451,7 @@ impl Tree {
             children: Vec::new(),
             files: Vec::new(),
             logged: false,
+            collapsed: false,
             mode: 0,
             missed: Missed::Nothing,
         });
@@ -475,6 +543,7 @@ impl Tree {
             children: Vec::new(),
             files: Vec::new(),
             logged: false,
+            collapsed: false,
             mode,
             missed: Missed::Nothing,
         });
@@ -1236,6 +1305,7 @@ impl Tree {
             children: Vec::new(),
             files: Vec::new(),
             logged: false,
+            collapsed: false,
             mode: 0,
             missed: Missed::Nothing,
         });
