@@ -1293,7 +1293,7 @@ fn column_survives_wide_characters_and_narrow_split() {
 }
 
 #[test]
-fn a_window_too_narrow_for_the_column_shows_names_whole() {
+fn a_column_wider_than_the_name_field_is_cut() {
     let (_t, mut app) = extension_window(&[("a.txt", 1)]);
     // Wider than the whole name column: cut, five columns stay for the stem.
     app.set_ext_width(EXT_MAX);

@@ -1279,10 +1279,6 @@ impl Tree {
         out
     }
 
-    /// Detaches the directories of `old` that are not in `kept` for good:
-    /// their file lists and children (recursively) are dropped, so no stale
-    /// [`crate::view::FileRef`] into them resolves to a file and no
-    /// iteration over the arena finds anything in them.
     /// The subdirectories of `d` as last listed. With none left there is
     /// nothing to collapse: later ones are not to be hidden unasked.
     fn set_children(&mut self, d: DirId, children: Vec<DirId>) {
@@ -1291,6 +1287,10 @@ impl Tree {
         dir.children = children;
     }
 
+    /// Detaches the directories of `old` that are not in `kept` for good:
+    /// their file lists and children (recursively) are dropped, so no stale
+    /// [`crate::view::FileRef`] into them resolves to a file and no
+    /// iteration over the arena finds anything in them.
     fn clear_detached(&mut self, old: &[DirId], kept: &[DirId]) {
         if old.is_empty() {
             return;
