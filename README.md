@@ -5,7 +5,9 @@ tastaturgesteuerter, baumbasierter Dateimanager mit Split-Screen, geschrieben
 in Rust mit GTK 4. Er soll sich wie das Original verhalten (das Handbuch ist
 die Spezifikation), ist aber kein Teil davon.
 
-**Status:** v0.7.0. Neu gegenüber v0.6.0: Farben je Bereich (Strg-F10).
+**Status:** v0.8.0. Neu gegenüber v0.7.0: Baum zu- und aufklappen (F5/F6),
+Sprung- und Scrolltasten, Spalte für die Dateiendungen, erweiterte Statistik
+(`?`), größeres Startfenster.
 
 ## Bauen und starten
 
