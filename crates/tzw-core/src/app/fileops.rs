@@ -508,7 +508,8 @@ impl App {
     /// result ([`op_summary`]). The highlight stays on the same file (its
     /// new name after a Rename) or, if it is gone, on the same row. Tags
     /// are as the operation left them: failed, skipped, conflicting and
-    /// unprocessed files stay tagged.
+    /// unprocessed files stay tagged. A file window left with nothing to
+    /// list closes ([`App::leave_empty_windows`]).
     pub fn finish_job(&mut self, tree: Tree, report: &OpReport, cancelled: bool) {
         let job = self.job.take();
         self.tree = tree;
@@ -548,6 +549,7 @@ impl App {
         self.pane.dir = shown;
         self.refresh();
         let Some(job) = job else {
+            self.leave_empty_windows();
             return;
         };
         if let Some((dir, name)) = &job.other {
@@ -580,6 +582,7 @@ impl App {
             Some(m) if !m.is_empty() => self.set_message(format!("{message}. {m}")),
             _ => self.set_message(message),
         }
+        self.leave_empty_windows();
     }
 
     /// Keys while busy: Quit (with its confirmation) only.

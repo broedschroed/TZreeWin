@@ -144,6 +144,21 @@ pub struct Pane {
     pub prompt: Option<Prompt>,
 }
 
+impl Pane {
+    /// A file window with nothing to list becomes the directory window; true
+    /// if it did. The caller brings `files` up to date.
+    fn leave_if_empty(&mut self) -> bool {
+        if !matches!(self.window, Window::File(_)) || !self.files.is_empty() {
+            return false;
+        }
+        self.window = Window::Dir;
+        self.tags_only = false;
+        self.file_row = 0;
+        self.scroll = 0;
+        true
+    }
+}
+
 /// History lists kept by the app (persistence is the caller's concern).
 #[derive(Debug, Clone, Default)]
 pub struct Histories {
@@ -1001,12 +1016,34 @@ impl App {
             self.expand(self.pane.dir);
             return redraw();
         }
+        // There is no empty file window.
+        let (all, matching) = stats_for(&self.tree, kind, self.pane.dir, &self.pane.filter, false);
+        if matching.files == 0 {
+            self.set_message(if all.files == 0 {
+                "No files"
+            } else {
+                "No files match the filter"
+            });
+            return redraw();
+        }
         self.pane.window = Window::File(kind);
         self.pane.tags_only = false;
         self.pane.file_row = 0;
         self.pane.scroll = 0;
         self.refresh();
         redraw()
+    }
+
+    /// Every side in a file window with an empty list goes to the directory
+    /// window. The lists must be up to date. For after an action; a filter
+    /// change stays in its window.
+    pub fn leave_empty_windows(&mut self) {
+        if self.is_busy() {
+            return;
+        }
+        self.leave_empty_inactive();
+        self.pane.leave_if_empty();
+        self.refresh();
     }
 
     fn close_files(&mut self) -> Vec<Effect> {

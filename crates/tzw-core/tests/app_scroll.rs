@@ -272,8 +272,10 @@ fn shift_up_down_do_nothing_in_a_file_window() {
 fn scroll_keys_on_an_empty_list_do_nothing() {
     let t = tempfile::tempdir().unwrap();
     fs::create_dir(t.path().join("e")).unwrap();
+    fs::write(t.path().join("e/x"), "x").unwrap();
     let mut app = one_level(Tree::new(t.path().to_path_buf()));
-    press(&mut app, "Down + Enter");
+    // Only a filter change leaves a file window without files.
+    press(&mut app, "Down + Enter f * . z Enter");
     assert!(app.pane().files.is_empty());
     for k in ["C-Up", "C-Down", "C-PgUp", "C-PgDn", "S-1", "S-9"] {
         assert!(press(&mut app, k).is_empty(), "{k}");

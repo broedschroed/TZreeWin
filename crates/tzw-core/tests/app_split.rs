@@ -377,9 +377,14 @@ fn opposite_branch_window_proposes_the_directory_of_its_current_file() {
 
 #[test]
 fn copy_to_the_opposite_side_runs_and_refreshes_both_sides() {
-    let (t, mut app) = sample();
-    // Left: Normal File Window of dst (empty). Right: root files.
-    press(&mut app, "F8 Down Enter Tab Enter Down");
+    let (t, _) = sample();
+    // Left: Normal File Window of dst, listing nothing (only a filter change
+    // leaves a window like that). Right: root files.
+    fs::write(t.path().join("dst/z.tmp"), "z").unwrap();
+    let mut app = App::new(logged(t.path()));
+    press(&mut app, "F8 Down Enter f");
+    set_line(&mut app, "b*.*");
+    press(&mut app, "Enter Tab Enter Down");
     assert_eq!(current_name(&app), "b.txt");
     let fx = press(&mut app, "m");
     assert!(start_op(&fx).is_none());

@@ -280,6 +280,18 @@ impl App {
         self.split = Some(s);
     }
 
+    /// [`App::leave_empty_windows`] for the inactive side; the next
+    /// [`App::refresh`] rebuilds its list.
+    pub(super) fn leave_empty_inactive(&mut self) {
+        if self
+            .split
+            .as_mut()
+            .is_some_and(|s| s.other.leave_if_empty())
+        {
+            self.invalidate_inactive();
+        }
+    }
+
     /// After a job: the inactive list must be rebuilt.
     pub(super) fn invalidate_inactive(&mut self) {
         if let Some(s) = self.split.as_mut() {
