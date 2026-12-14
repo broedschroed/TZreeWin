@@ -259,6 +259,9 @@ pub enum Command {
     ToggleHidden,
     /// Alt-F: the next display format of the file window.
     DisplayFormat,
+    /// Shift-Left (`true`, wider) / Shift-Right (narrower): the column the
+    /// extensions start in, up to none.
+    ExtColumn(bool),
     /// A / Ctrl-A in a file window. `true` = tagged files.
     Attributes(bool),
     /// A / Alt-A in the directory window: the current directory.
@@ -390,6 +393,8 @@ pub static BINDINGS: &[Binding] = &[
     b(D, F(3), S, Cmd::Refresh(true)),
     b(Both, Char('h'), C, Cmd::ToggleHidden),
     b(Both, Char('f'), A, Cmd::DisplayFormat),
+    b(Both, Left, S, Cmd::ExtColumn(true)),
+    b(Both, Right, S, Cmd::ExtColumn(false)),
     b(Both, F(8), NO, Cmd::Split),
     b(Both, Char('l'), NO, Cmd::Log),
     b(Both, Char('<'), NO, Cmd::PrevDrive),

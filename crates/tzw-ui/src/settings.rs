@@ -9,12 +9,16 @@ use std::io::{self, Write};
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
 use std::path::Path;
 
+use tzw_core::view::EXT_DEFAULT;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Settings {
     /// Files and directories whose names start with `.` are listed.
     pub show_hidden: bool,
     /// File filters tell capital and small letters apart.
     pub filter_case: bool,
+    /// Width of the extension column (see [`tzw_core::app::App::ext_width`]).
+    pub ext_width: usize,
 }
 
 impl Default for Settings {
@@ -22,6 +26,7 @@ impl Default for Settings {
         Settings {
             show_hidden: true,
             filter_case: false,
+            ext_width: EXT_DEFAULT,
         }
     }
 }
@@ -35,6 +40,7 @@ impl Settings {
             match key.trim() {
                 "show_hidden" => s.show_hidden = value.trim() != "false",
                 "filter_case" => s.filter_case = value.trim() == "true",
+                "ext_width" => s.ext_width = value.trim().parse().unwrap_or(EXT_DEFAULT),
                 _ => {}
             }
         }
@@ -61,7 +67,8 @@ impl Settings {
             .open(tmp)
             .and_then(|mut f| {
                 writeln!(f, "show_hidden = {}", self.show_hidden)?;
-                writeln!(f, "filter_case = {}", self.filter_case)
+                writeln!(f, "filter_case = {}", self.filter_case)?;
+                writeln!(f, "ext_width = {}", self.ext_width)
             })
             .and_then(|()| fs::rename(tmp, path));
         if written.is_err() {

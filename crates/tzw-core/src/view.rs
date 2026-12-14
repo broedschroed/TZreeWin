@@ -8,6 +8,11 @@ use std::cmp::Ordering;
 use crate::filter::Filter;
 use crate::tree::{DirId, FileEntry, Tree};
 
+/// Width of the extension column of the file windows, the dot included.
+pub const EXT_DEFAULT: usize = 6;
+/// The widest extension column.
+pub const EXT_MAX: usize = 24;
+
 /// Which files a file window lists (manual 1.2.2).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WindowKind {
@@ -154,13 +159,19 @@ fn path_prefixes(tree: &Tree, d: DirId) -> (usize, usize) {
     (full_prefix, rel_prefix)
 }
 
-/// Splits a file name at its last dot (a leading dot does not start an
-/// extension).
-fn split_ext(name: &str) -> (&str, &str) {
+/// Splits a file name before its last dot: the extension keeps the dot and
+/// is empty without one (a leading dot does not start an extension).
+pub fn split_extension(name: &str) -> (&str, &str) {
     match name.rfind('.') {
-        Some(i) if i > 0 => (&name[..i], &name[i + 1..]),
+        Some(i) if i > 0 => name.split_at(i),
         _ => (name, ""),
     }
+}
+
+/// [`split_extension`] without the dot, as the sort orders compare it.
+fn split_ext(name: &str) -> (&str, &str) {
+    let (stem, ext) = split_extension(name);
+    (stem, ext.strip_prefix('.').unwrap_or(ext))
 }
 
 /// Case-insensitive comparison without allocating.

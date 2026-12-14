@@ -13,6 +13,7 @@ use tzw_core::app::App;
 use tzw_core::filter::Date;
 use tzw_core::keys::{Key, KeyCode, Mods};
 use tzw_core::tree::{log_dir, CancelToken, LogOptions, Tree};
+use tzw_core::view::{EXT_DEFAULT, EXT_MAX};
 use tzw_ui::grid::{default_palette, str_width, Grid};
 use tzw_ui::render::{page_rows_for, render, render_with, Held, RenderCtx};
 
@@ -52,6 +53,8 @@ fn logged_app(root: &Path) -> App {
         m: 12,
         d: 12,
     });
+    // Most tests look for whole names.
+    app.set_ext_width(0);
     app
 }
 
@@ -1212,4 +1215,88 @@ fn the_long_name_format_keeps_the_directory_column_across_directories() {
         assert!(line.contains(dir), "{lines:?}");
         assert!(!line.contains("1,234"), "{lines:?}");
     }
+}
+
+// ---------------------------------------------------------------------------
+// Extension column
+// ---------------------------------------------------------------------------
+
+/// A file window of files with these names and sizes, extension column as
+/// delivered.
+fn extension_window(files: &[(&str, usize)]) -> (tempfile::TempDir, App) {
+    let t = tempfile::tempdir().unwrap();
+    for (name, size) in files {
+        write(&t.path().join(name), *size);
+    }
+    let mut app = logged_app(t.path());
+    app.set_ext_width(EXT_DEFAULT);
+    press(&mut app, &[key(KeyCode::Enter)]);
+    (t, app)
+}
+
+#[test]
+fn extensions_start_in_one_column() {
+    let (_t, mut app) = extension_window(&[("a.txt", 1), ("b.bin", 2), ("c.txt", 3)]);
+    let g = draw(&mut app, 80, 24);
+    let a = find_file_row(&g, ".txt").unwrap();
+    let cols =
+        [(a, ".txt"), (a + 1, ".bin"), (a + 2, ".txt")].map(|(r, ext)| col_of(&g, r, ext).unwrap());
+    assert_eq!(cols, [cols[0]; 3]);
+    assert!(cols[0] > col_of(&g, a, "a").unwrap() + 1);
+    assert!(find_file_row(&g, "a.txt").is_none());
+
+    // The small file window has the column too.
+    press(&mut app, &[key(KeyCode::Esc)]);
+    let g = draw(&mut app, 80, 24);
+    assert!(find_file_row(&g, "a.txt").is_none());
+    assert!(find_file_row(&g, ".bin").is_some());
+}
+
+#[test]
+fn ext_width_zero_shows_names_whole() {
+    let (_t, mut app) = extension_window(&[("a.txt", 1), ("b.bin", 2)]);
+    app.set_ext_width(0);
+    let g = draw(&mut app, 80, 24);
+    assert!(find_file_row(&g, "a.txt").is_some());
+    assert!(find_file_row(&g, "b.bin").is_some());
+}
+
+#[test]
+fn long_extension_is_cut() {
+    let (_t, mut app) = extension_window(&[("x.gitignore", 1), ("README", 2)]);
+    let g = draw(&mut app, 80, 24);
+    assert!(find_file_row(&g, ".giti→").is_some());
+    assert!(find_file_row(&g, ".gitig").is_none());
+    assert!(find_file_row(&g, "README").is_some());
+}
+
+#[test]
+fn column_survives_wide_characters_and_narrow_split() {
+    let (_t, mut app) = extension_window(&[("a.txt", 100), ("日本語.テキストファイル", 2000)]);
+    for split in [false, true] {
+        if split {
+            press(&mut app, &[key(KeyCode::F(8))]);
+        }
+        let g = draw(&mut app, 80, 24);
+        let a = find_file_row(&g, ".txt").unwrap();
+        let wide = find_file_row(&g, "日").unwrap();
+        let end = |r: usize, n: &str| col_of(&g, r, n).unwrap() + n.len();
+        assert_eq!(end(a, "100"), end(wide, "2,000"), "split {split}");
+        assert_eq!(
+            col_of(&g, a, ".txt"),
+            col_of(&g, wide, ".テ"),
+            "split {split}"
+        );
+        assert_rows_full(&g, "extension column");
+    }
+}
+
+#[test]
+fn a_window_too_narrow_for_the_column_shows_names_whole() {
+    let (_t, mut app) = extension_window(&[("a.txt", 1)]);
+    // Wider than the whole name column: cut, five columns stay for the stem.
+    app.set_ext_width(EXT_MAX);
+    let g = draw(&mut app, 80, 24);
+    let r = find_file_row(&g, ".txt").unwrap();
+    assert_eq!(col_of(&g, r, ".txt"), col_of(&g, r, "a").map(|c| c + 5));
 }

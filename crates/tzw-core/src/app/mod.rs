@@ -44,6 +44,7 @@ use crate::tree::{log_dir, CancelToken, LogOptions};
 use crate::tree::{DirId, Tree};
 use crate::view::{
     collect_files, stats, stats_for, DisplayMode, FileRef, Sort, SortKey, Stats, WindowKind,
+    EXT_DEFAULT, EXT_MAX,
 };
 
 pub use browse::Browse;
@@ -180,6 +181,8 @@ pub struct App {
     recent_filters: Vec<(String, Option<bool>)>,
     /// What the last entered filter line said about case (kept across runs).
     filter_case: bool,
+    /// See [`App::ext_width`].
+    ext_width: usize,
     /// One-line status message for the renderer, cleared by the next key.
     message: Option<String>,
     /// Last [`App::scope_stats`] result with the inputs it was computed
@@ -292,6 +295,7 @@ impl App {
             histories: Histories::default(),
             recent_filters: Vec::new(),
             filter_case: false,
+            ext_width: EXT_DEFAULT,
             message: None,
             stats_cache: RefCell::new(None),
             list_key: None,
@@ -433,6 +437,30 @@ impl App {
 
     pub fn pane(&self) -> &Pane {
         &self.pane
+    }
+
+    /// Cells of the extension column in the file windows of both sides, the
+    /// dot included; 0: no column, names are shown whole.
+    pub fn ext_width(&self) -> usize {
+        self.ext_width
+    }
+
+    /// Sets [`App::ext_width`]: 0 or `2..=EXT_MAX`.
+    pub fn set_ext_width(&mut self, w: usize) {
+        self.ext_width = if w == 0 { 0 } else { w.clamp(2, EXT_MAX) };
+    }
+
+    /// Shift-Left / Shift-Right: the column one cell wider or narrower. The
+    /// narrowest column is 2 cells, the step below it is none.
+    fn move_ext_column(&mut self, wider: bool) -> Vec<Effect> {
+        let w = self.ext_width;
+        self.set_ext_width(match (wider, w) {
+            (true, 0) => 2,
+            (true, _) => w + 1,
+            (false, 0..=2) => 0,
+            (false, _) => w - 1,
+        });
+        redraw()
     }
 
     /// The window receiving keys: `Window::Viewer` while the viewer is
@@ -844,6 +872,7 @@ impl App {
                 self.pane.display = self.pane.display.next();
                 redraw()
             }
+            Command::ExtColumn(wider) => self.move_ext_column(wider),
             Command::Attributes(tagged) => self.attributes_cmd(tagged),
             Command::DirAttributes => self.dir_attributes_cmd(),
             Command::Split => self.toggle_split(),

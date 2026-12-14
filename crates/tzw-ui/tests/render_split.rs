@@ -42,7 +42,10 @@ fn logged_app(root: &Path) -> App {
         &mut |_| {},
     )
     .unwrap();
-    App::new(tree)
+    let mut app = App::new(tree);
+    // The tests look for whole names.
+    app.set_ext_width(0);
+    app
 }
 
 /// root: a.txt(100) b.bin(2000) c.txt(5), root/docs: readme.txt(10),

@@ -28,7 +28,10 @@ fn session(root: &Path) -> Session {
         &mut |_| {},
     )
     .unwrap();
-    Session::new(App::new(tree))
+    let mut app = App::new(tree);
+    // The tests look for whole names.
+    app.set_ext_width(0);
+    Session::new(app)
 }
 
 fn sample() -> tempfile::TempDir {

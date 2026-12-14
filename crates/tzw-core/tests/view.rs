@@ -2,9 +2,13 @@
 
 use std::fs;
 use std::time::{Duration, SystemTime};
+use tzw_core::app::App;
 use tzw_core::filter::{Date, Filter};
+use tzw_core::keys::{Key, KeyCode};
 use tzw_core::tree::{log_dir, CancelToken, DirId, LogOptions, Tree};
-use tzw_core::view::{collect_files, stats, FileRef, Sort, SortKey, WindowKind};
+use tzw_core::view::{
+    collect_files, split_extension, stats, FileRef, Sort, SortKey, WindowKind, EXT_DEFAULT, EXT_MAX,
+};
 
 fn today() -> Date {
     Date {
@@ -421,4 +425,48 @@ fn stats_for_equals_stats_over_collected_files() {
             }
         }
     }
+}
+
+#[test]
+fn the_extension_is_split_off_with_its_dot() {
+    assert_eq!(split_extension("main.rs"), ("main", ".rs"));
+    assert_eq!(split_extension("a.tar.gz"), ("a.tar", ".gz"));
+    assert_eq!(split_extension(".bashrc"), (".bashrc", ""));
+    assert_eq!(split_extension("README"), ("README", ""));
+    assert_eq!(split_extension("a."), ("a", "."));
+}
+
+#[test]
+fn shift_left_and_right_move_the_extension_column() {
+    let (_t, tree) = sample();
+    let mut app = App::new(tree);
+    let left = Key::shift(KeyCode::Left);
+    let right = Key::shift(KeyCode::Right);
+    assert_eq!(app.ext_width(), EXT_DEFAULT);
+    app.handle_key(left);
+    assert_eq!(app.ext_width(), EXT_DEFAULT + 1);
+    app.handle_key(right);
+    app.handle_key(right);
+    assert_eq!(app.ext_width(), EXT_DEFAULT - 1);
+
+    // Narrowest column, then none; further Shift-Right keeps none.
+    app.set_ext_width(2);
+    app.handle_key(right);
+    assert_eq!(app.ext_width(), 0);
+    app.handle_key(right);
+    assert_eq!(app.ext_width(), 0);
+    app.handle_key(left);
+    assert_eq!(app.ext_width(), 2);
+
+    app.set_ext_width(1);
+    assert_eq!(app.ext_width(), 2);
+    app.set_ext_width(1000);
+    assert_eq!(app.ext_width(), EXT_MAX);
+    app.handle_key(left);
+    assert_eq!(app.ext_width(), EXT_MAX);
+
+    // The file window has the same keys.
+    app.handle_key(Key::plain(KeyCode::Enter));
+    app.handle_key(right);
+    assert_eq!(app.ext_width(), EXT_MAX - 1);
 }

@@ -9,7 +9,7 @@ use std::time::SystemTime;
 use tzw_core::attrs::mode_string;
 use tzw_core::filter::Date;
 use tzw_core::tree::DirId;
-use tzw_core::view::{DisplayMode, FileRef, SortKey, WindowKind};
+use tzw_core::view::{split_extension, DisplayMode, FileRef, SortKey, WindowKind};
 
 use super::Renderer;
 use crate::grid::{display_name, keep_start, Style};
@@ -212,8 +212,7 @@ impl Renderer<'_> {
         };
         let name = display_name(&e.name);
         let nx = x + 2;
-        self.g
-            .put_str(r, nx, name_w, &keep_start(&name, name_w), style);
+        self.name_cells(r, nx, name_w, &name, style);
         let mut cx = nx + name_w;
         if dir_w > 0 {
             let rel = rel_dir(self, f.dir);
@@ -237,6 +236,23 @@ impl Renderer<'_> {
             let date: String = date.chars().take(cols.date_w).collect();
             self.g.put_str(r, cx + 1, cols.date_w, &date, style);
         }
+    }
+
+    /// A file name in `w` cells at column `x`. With an extension column the
+    /// extension starts in it, so that extensions stand under each other.
+    fn name_cells(&mut self, r: usize, x: usize, w: usize, name: &str, style: Style) {
+        // At least 4 cells and a blank stay for the name in front.
+        let ext_w = self.app.ext_width().min(w.saturating_sub(5));
+        let (stem, ext) = split_extension(name);
+        if ext_w < 2 || ext.is_empty() {
+            self.g.put_str(r, x, w, &keep_start(name, w), style);
+            return;
+        }
+        let stem_w = w - ext_w - 1;
+        self.g
+            .put_str(r, x, stem_w, &keep_start(stem, stem_w), style);
+        self.g
+            .put_str(r, x + w - ext_w, ext_w, &keep_start(ext, ext_w), style);
     }
 
     /// The `SpW` indicator (1.0): sort letter (lower case ascending, upper

@@ -364,6 +364,7 @@ impl Session {
     pub fn use_settings_file(&mut self, file: PathBuf) {
         let stored = Settings::load(&file);
         self.app.set_filter_case(stored.filter_case);
+        self.app.set_ext_width(stored.ext_width);
         if self.app.set_hidden_preference(stored.show_hidden) {
             // The initial log's messages would replace it.
             self.start_note = self.app.message().map(str::to_owned);
@@ -378,6 +379,7 @@ impl Session {
         let now = Settings {
             show_hidden: self.app.hidden_preference(),
             filter_case: self.app.filter_case(),
+            ext_width: self.app.ext_width(),
         };
         if now == *stored {
             return;

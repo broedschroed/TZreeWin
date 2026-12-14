@@ -742,7 +742,7 @@ fn the_hidden_files_setting_survives_a_restart() {
     s.handle_key(Key::ctrl(KeyCode::Char('h')));
     assert_eq!(
         fs::read_to_string(&file).unwrap(),
-        "show_hidden = false\nfilter_case = false\n"
+        "show_hidden = false\nfilter_case = false\next_width = 6\n"
     );
 
     let mut s = Session::new(App::new(logged(&root)));
@@ -760,7 +760,7 @@ fn the_hidden_files_setting_survives_a_restart() {
     s.handle_key(Key::plain(KeyCode::Down));
     assert_eq!(
         fs::read_to_string(&file).unwrap(),
-        "show_hidden = false\nfilter_case = false\n"
+        "show_hidden = false\nfilter_case = false\next_width = 6\n"
     );
 }
 
@@ -896,4 +896,27 @@ fn a_drive_log_waiting_behind_a_log_whose_worker_died_still_starts() {
     let b = *tree.drives().last().unwrap();
     assert_eq!(tree.path(b), base.join("b"));
     assert!(tree.is_logged(b), "logged after the lost log");
+}
+
+#[test]
+fn the_extension_column_survives_a_restart() {
+    let t = tempfile::Builder::new().prefix("tzw").tempdir().unwrap();
+    let root = t.path().join("root");
+    fs::create_dir_all(&root).unwrap();
+    let file = t.path().join("cfg/settings");
+    let mut s = Session::new(App::new(logged(&root)));
+    s.use_settings_file(file.clone());
+    s.handle_key(Key::shift(KeyCode::Left));
+    let text = fs::read_to_string(&file).unwrap();
+    assert!(text.lines().any(|l| l == "ext_width = 7"), "{text}");
+
+    let mut s = Session::new(App::new(logged(&root)));
+    s.use_settings_file(file.clone());
+    assert_eq!(s.app().ext_width(), 7);
+
+    // An unreadable value means the default.
+    fs::write(&file, "ext_width = wide\n").unwrap();
+    let mut s = Session::new(App::new(logged(&root)));
+    s.use_settings_file(file);
+    assert_eq!(s.app().ext_width(), 6);
 }

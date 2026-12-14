@@ -47,7 +47,10 @@ fn sample() -> (tempfile::TempDir, Session) {
     let tmp = tempfile::tempdir().unwrap();
     fs::write(tmp.path().join("a.txt"), "x").unwrap();
     fs::write(tmp.path().join("b.txt"), "x").unwrap();
-    let s = Session::new(App::new(logged(tmp.path())));
+    let mut app = App::new(logged(tmp.path()));
+    // The tests look for whole names.
+    app.set_ext_width(0);
+    let s = Session::new(app);
     (tmp, s)
 }
 
