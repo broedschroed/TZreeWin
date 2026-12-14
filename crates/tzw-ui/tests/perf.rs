@@ -51,6 +51,18 @@ fn time_frames(app: &App, label: &str) -> Duration {
     first.max(per)
 }
 
+/// The copy a file operation shows its list from.
+#[test]
+fn clone_200k_files() {
+    let tree = big_tree();
+    let start = Instant::now();
+    let copy = std::hint::black_box(tree.clone());
+    let took = start.elapsed();
+    println!("clone of 200k files: {took:?}");
+    assert_eq!(copy.dir_count(), tree.dir_count());
+    assert!(took < Duration::from_millis(250), "{took:?}");
+}
+
 #[test]
 #[ignore]
 fn render_200k_files() {

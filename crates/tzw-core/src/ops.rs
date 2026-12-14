@@ -148,14 +148,28 @@ pub struct OpPlan {
     pub conflict: Conflict,
 }
 
-/// Progress after each file.
+/// Progress before and after each file.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct OpProgress {
     /// Files handled so far (done, skipped, conflicting or failed).
     pub done: usize,
     pub total: usize,
-    /// The source file just handled.
+    /// The source file (extraction: the archive).
     pub path: PathBuf,
+    pub phase: Phase,
+}
+
+/// Where in the work on [`OpProgress::path`] an operation is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Phase {
+    /// The file is about to be handled.
+    Start,
+    /// It has been handled.
+    End {
+        /// The operation took its tag (or the file) away; false for failed,
+        /// skipped and conflicting files and where tags are kept.
+        untag: bool,
+    },
 }
 
 /// Outcome of [`run`].
@@ -342,7 +356,8 @@ pub fn run(
 /// The plan is validated first; if that fails nothing is done and the
 /// error is reported in `failed` under the destination path. `cancel` is
 /// checked before each file: files already handled stay handled, the rest
-/// keep their tags. `progress` is called after each file. When the run
+/// keep their tags. `progress` is called before and after each file
+/// ([`Phase`]). When the run
 /// ends (also when cancelled) the tree reflects every handled file, applied
 /// in one pass per directory: moved/deleted entries are removed, copied
 /// sources are untagged, and destination entries are added or replaced
@@ -392,6 +407,16 @@ pub fn run_with(
         if cancel.is_cancelled() {
             break;
         }
+        let mut report_phase = |done, phase| {
+            progress(OpProgress {
+                done,
+                total,
+                path: it.src.clone(),
+                phase,
+            })
+        };
+        report_phase(i, Phase::Start);
+        let mut untag = false;
         let outcome = match plan.kind {
             OpKind::Delete => match delete_one(&it.src) {
                 Ok(()) => Outcome::Done(None),
@@ -413,6 +438,7 @@ pub fn run_with(
         };
         match outcome {
             Outcome::Done(dest) => {
+                untag = true;
                 report.done += 1;
                 open.remove(&(it.dir, it.name.clone()));
                 if let Some(id) = ids[i] {
@@ -435,7 +461,10 @@ pub fn run_with(
             }
             // Interrupted by the user: nothing was written, the file
             // keeps its tag and counts nowhere.
-            Outcome::Cancelled => break,
+            Outcome::Cancelled => {
+                report_phase(i, Phase::End { untag: false });
+                break;
+            }
             Outcome::Skipped => report.skipped += 1,
             Outcome::Conflict(dest) => report.conflicts.push((it.src.clone(), dest)),
             Outcome::Failed(e, dest) => {
@@ -446,11 +475,7 @@ pub fn run_with(
                 }
             }
         }
-        progress(OpProgress {
-            done: i + 1,
-            total,
-            path: it.src.clone(),
-        });
+        report_phase(i + 1, Phase::End { untag });
     }
     batch.apply(tree);
     report

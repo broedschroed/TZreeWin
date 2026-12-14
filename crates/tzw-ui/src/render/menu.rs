@@ -13,7 +13,7 @@ use tzw_core::input::InputLine;
 use tzw_core::keys::Window;
 
 use super::{Held, Renderer};
-use crate::grid::{char_width, keep_end, str_width, Grid, Palette, Style};
+use crate::grid::{char_width, keep_end, keep_start, str_width, Grid, Palette, Style};
 
 /// Menu item: highlighted key, then the rest of the text.
 pub(super) type Item = (&'static str, &'static str);
@@ -146,6 +146,10 @@ impl Renderer<'_> {
     pub(super) fn bottom_lines(&mut self) {
         let r1 = self.lay.rows - 2;
         let r2 = self.lay.rows - 1;
+        if self.app.is_busy() {
+            self.busy_bottom_lines(true);
+            return;
+        }
         if let Some(PromptKind::Prune { unlogged }) = self.app.prompt().map(|p| p.kind) {
             self.prune_lines(r1, r2, unlogged);
             return;
@@ -268,9 +272,11 @@ impl Renderer<'_> {
         self.input_line(r2, label, &p.line);
     }
 
-    /// Bottom lines of the busy screen: the quit confirmation if open,
-    /// else the message (if any) and the abort hint.
-    pub(super) fn busy_bottom_lines(&mut self) {
+    /// Bottom lines while a job runs: the quit confirmation if open, else
+    /// the message (if any) and the abort hint. With `progress` (the windows
+    /// are on the screen) the progress text has the message line, and a
+    /// message takes the place of the hint.
+    pub(super) fn busy_bottom_lines(&mut self, progress: bool) {
         let r1 = self.lay.rows - 2;
         let r2 = self.lay.rows - 1;
         let w = self.lay.cols;
@@ -282,13 +288,23 @@ impl Renderer<'_> {
             );
             return;
         }
+        let hint = "Esc aborts the operation (after the current file)   Q quit";
+        if progress {
+            // The count comes first; the highlight shows the file anyway.
+            let status = keep_start(self.app.busy_status().unwrap_or(""), w);
+            self.g.put_str(r1, 0, w, &status, self.pal.title);
+            match self.app.message() {
+                Some(msg) => {
+                    self.g.put_str(r2, 0, w, msg, self.pal.error);
+                }
+                None => self.text(r2, hint),
+            }
+            return;
+        }
         if let Some(msg) = self.app.message() {
             self.g.put_str(r1, 0, w, msg, self.pal.error);
         }
-        self.text(
-            r2,
-            "Esc aborts the operation (after the current file)   Q quit",
-        );
+        self.text(r2, hint);
     }
 
     /// The L list in a box just above the input line `r1`: as many

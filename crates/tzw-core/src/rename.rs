@@ -53,10 +53,10 @@ use std::ffi::{OsStr, OsString};
 use std::fs;
 use std::io;
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use crate::fsutil::noreplace_unsupported;
-use crate::ops::{copy_one, link_unsupported, OpEnv, OpReport};
+use crate::ops::{copy_one, link_unsupported, OpEnv, OpProgress, OpReport, Phase};
 use crate::tree::{CancelToken, DirId, Tree};
 use crate::view::FileRef;
 
@@ -554,15 +554,17 @@ struct Job {
 
 enum Attempt {
     Done,
-    /// The target is a source of this run that has not moved yet.
-    Wait,
     Conflict,
     Failed(io::Error),
 }
 
-fn attempt(job: &Job, pending: &HashSet<PathBuf>, env: &OpEnv) -> Attempt {
+/// True if the target is the old name of a file still to be renamed.
+fn waits(job: &Job, pending: &HashSet<PathBuf>) -> bool {
+    pending.contains(&job.target) && fs::symlink_metadata(&job.target).is_ok()
+}
+
+fn attempt(job: &Job, env: &OpEnv) -> Attempt {
     match fs::symlink_metadata(&job.target) {
-        Ok(_) if pending.contains(&job.target) => return Attempt::Wait,
         Ok(_) => return Attempt::Conflict,
         Err(e) if e.kind() == io::ErrorKind::NotFound => {}
         Err(e) => return Attempt::Failed(e),
@@ -672,17 +674,19 @@ pub fn rename_tagged_with(
     cancel: &CancelToken,
     env: &OpEnv,
 ) -> OpReport {
-    rename_numbered(tree, items, |_, name| f(name), cancel, env)
+    rename_numbered(tree, items, |_, name| f(name), cancel, env, &mut |_| {})
 }
 
 /// Like [`rename_tagged_with`]; the new name is `f(position in items, old
-/// name)`.
+/// name)`. `progress` is called before and after each file ([`Phase`]);
+/// renamed files keep their tag, so `untag` is never set.
 pub fn rename_numbered(
     tree: &mut Tree,
     items: &[FileRef],
     f: impl Fn(usize, &OsStr) -> OsString,
     cancel: &CancelToken,
     env: &OpEnv,
+    progress: &mut dyn FnMut(OpProgress),
 ) -> OpReport {
     let mut report = OpReport::default();
     let mut seen = HashSet::new();
@@ -722,6 +726,17 @@ pub fn rename_numbered(
         .filter(|j| matches!(j.action, Action::Rename))
         .map(|j| j.src.clone())
         .collect();
+    let total = jobs.len();
+    let mut handled = 0;
+    let mut report_phase = |done, src: &Path, phase| {
+        progress(OpProgress {
+            done,
+            total,
+            path: src.to_path_buf(),
+            phase,
+        })
+    };
+    let end = Phase::End { untag: false };
     let mut round = jobs;
     'rounds: loop {
         let mut waiting = Vec::new();
@@ -730,6 +745,11 @@ pub fn rename_numbered(
             if cancel.is_cancelled() {
                 break 'rounds;
             }
+            if matches!(job.action, Action::Rename) && waits(&job, &pending) {
+                waiting.push(job);
+                continue;
+            }
+            report_phase(handled, &job.src, Phase::Start);
             match &job.action {
                 Action::Same => {
                     report.skipped += 1;
@@ -741,8 +761,7 @@ pub fn rename_numbered(
                         .push((job.src.clone(), io::Error::new(e.kind(), e.to_string())));
                     changed = true;
                 }
-                Action::Rename => match attempt(&job, &pending, env) {
-                    Attempt::Wait => waiting.push(job),
+                Action::Rename => match attempt(&job, env) {
                     Attempt::Done => {
                         report.done += 1;
                         pending.remove(&job.src);
@@ -761,6 +780,8 @@ pub fn rename_numbered(
                     }
                 },
             }
+            handled += 1;
+            report_phase(handled, &job.src, end);
         }
         if waiting.is_empty() {
             break;
@@ -769,6 +790,9 @@ pub fn rename_numbered(
             // Only cycles are left: renaming any of them would need a
             // temporary name or an overwrite.
             for job in waiting {
+                report_phase(handled, &job.src, Phase::Start);
+                handled += 1;
+                report_phase(handled, &job.src, end);
                 report.conflicts.push((job.src, job.target));
             }
             break;

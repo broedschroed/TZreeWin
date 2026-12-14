@@ -74,7 +74,8 @@ impl App {
     }
 
     /// The pane of the inactive side, if the screen is split. Its file list
-    /// only holds references valid in the current tree (except while busy).
+    /// only holds references valid in the current tree (except while the tree
+    /// is away on a job that does not show files).
     pub fn inactive_pane(&self) -> Option<&Pane> {
         self.split.as_ref().map(|s| &s.other)
     }
@@ -82,7 +83,8 @@ impl App {
     /// True if `r` is tagged on the inactive side (false if the screen is
     /// not split or `r` is stale).
     pub fn inactive_tagged(&self, r: FileRef) -> bool {
-        if self.split.is_none() || self.is_busy() || r.dir.0 as usize >= self.tree.dir_count() {
+        if self.split.is_none() || self.tree_is_away() || r.dir.0 as usize >= self.tree.dir_count()
+        {
             return false;
         }
         let other = 1 - self.tree.tag_side();
@@ -108,7 +110,7 @@ impl App {
             .iter()
             .filter(|r| self.inactive_tagged(**r))
             .count();
-        if !self.is_busy() {
+        if !self.tree_is_away() {
             s.other_listed_tagged.set(Some(n));
         }
         n
@@ -280,7 +282,7 @@ impl App {
         self.split = Some(s);
     }
 
-    /// [`App::leave_empty_windows`] for the inactive side; the next
+    /// `leave_empty_windows` for the inactive side; the next
     /// [`App::refresh`] rebuilds its list.
     pub(super) fn leave_empty_inactive(&mut self) {
         if self

@@ -783,10 +783,8 @@ fn names_with_control_characters_combining_marks_and_great_length() {
 #[test]
 fn busy_app_renders_a_busy_screen_without_reading_the_placeholder_tree() {
     let (_t, mut app) = sample();
-    // Normal File Window, highlight in a subdirectory's list, then busy.
+    // In the Directory Window the job does not show the files.
     app.handle_key(Key::plain(KeyCode::Down));
-    app.handle_key(Key::plain(KeyCode::Enter));
-    app.handle_key(Key::char('t'));
     let req = tzw_core::app::OpRequest::Files(tzw_core::ops::OpPlan {
         kind: tzw_core::ops::OpKind::Delete,
         items: app.visible_files().to_vec(),
@@ -814,6 +812,49 @@ fn busy_app_renders_a_busy_screen_without_reading_the_placeholder_tree() {
     app.finish_job(tree, &tzw_core::ops::OpReport::default(), false);
     let g = render(&app, 100, 30);
     assert!(g.text_of_row(g.rows - 2).contains("0 deleted"));
+}
+
+#[test]
+fn a_file_job_keeps_the_list_with_the_progress_below() {
+    let (t, mut app) = sample();
+    app.handle_key(Key::plain(KeyCode::Enter));
+    app.handle_key(Key::ctrl(KeyCode::Char('t')));
+    app.handle_key(Key::ctrl(KeyCode::Char('d')));
+    let fx = app.handle_key(Key::char('y'));
+    let req = fx
+        .into_iter()
+        .find_map(|e| match e {
+            tzw_core::app::Effect::StartOp(r) => Some(r),
+            _ => None,
+        })
+        .unwrap();
+    let tree = app.take_tree_for_job(&req);
+    app.set_busy_status("Deleting 0/3: b.bin (Esc aborts)");
+    app.job_item(&t.path().join("b.bin"), tzw_core::ops::Phase::Start);
+    let g = render(&app, 100, 30);
+    for name in ["a.txt", "b.bin", "c.txt"] {
+        assert!(find_file_row(&g, name).is_some(), "{name}");
+    }
+    assert!(g.text_of_row(g.rows - 2).starts_with("Deleting 0/3: b.bin"));
+    assert!(g
+        .text_of_row(g.rows - 1)
+        .starts_with("Esc aborts the operation"));
+    assert!(g.text_of_row(1).contains("b.bin"), "the highlighted file");
+
+    // A refused key: the progress stays.
+    app.handle_key(Key::char('c'));
+    let g = render(&app, 100, 30);
+    assert!(g.text_of_row(g.rows - 2).starts_with("Deleting 0/3"));
+    assert!(g.text_of_row(g.rows - 1).contains("in progress"));
+
+    app.handle_key(Key::char('q'));
+    let g = render(&app, 100, 30);
+    assert!(g.text_of_row(g.rows - 2).contains("Quit"));
+    assert!(g
+        .text_of_row(g.rows - 1)
+        .contains("aborts the operation and quits"));
+    assert!(find_file_row(&g, "a.txt").is_some());
+    app.finish_job(tree, &tzw_core::ops::OpReport::default(), true);
 }
 
 #[test]

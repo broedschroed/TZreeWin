@@ -4,6 +4,9 @@
 //! 3.1.1 to 3.1.3, 3.3): the prompt sequences, the [`OpRequest`] they end
 //! with, and the busy state while the front end runs the request on a
 //! worker thread ([`App::take_tree_for_job`], [`App::finish_job`]).
+//! While a command from a file window works on files, the App keeps a copy
+//! of the tree so the list stays on the screen ([`App::job_shows_files`]);
+//! only [`App::job_item`] changes that copy.
 //!
 //! Nothing here changes the disk. The prompts only read it (does the
 //! destination exist, is there a file of the same name); the request is
@@ -23,17 +26,18 @@
 //! after the path mode; an error closes the prompt with a message and
 //! keeps the tags.
 
+use std::collections::HashMap;
 use std::ffi::{OsStr, OsString};
 use std::fs;
 use std::os::unix::fs::MetadataExt;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use super::prompt::{history_key, is, menu_char, PathMode};
-use super::{beep, redraw, App, Effect, PromptKind};
+use super::{beep, redraw, App, Effect, Pane, PromptKind};
 use crate::chmod::ChmodPlan;
 use crate::dirops::{DirAction, DirOp};
 use crate::keys::{Key, KeyCode, OpScope, Window};
-use crate::ops::{self, Conflict, DestLayout, OpKind, OpPlan, OpProgress, OpReport};
+use crate::ops::{self, Conflict, DestLayout, OpKind, OpPlan, OpProgress, OpReport, Phase};
 use crate::refresh::RefreshPlan;
 use crate::rename::{find_replace_ops, rename_numbered, try_apply_mask, valid_ops};
 use crate::rename_template::{self, Ctx, Stamp};
@@ -278,9 +282,10 @@ impl OpRequest {
     }
 }
 
-/// Executes a request on `tree` (with [`ops::run`] or [`rename_tagged`]).
-/// `progress` is called after each file of a Copy, Move or Delete; Rename
-/// reports no progress.
+/// Executes a request on `tree` (with [`ops::run`] or [`rename_numbered`]).
+/// `progress` is called before and after each file
+/// ([`Phase`](crate::ops::Phase)); directory operations and Refresh report
+/// each entry handled.
 pub fn run_request(
     tree: &mut Tree,
     req: &OpRequest,
@@ -303,7 +308,8 @@ pub fn run_request(
         OpRequest::Files(plan) => ops::run(tree, plan, cancel, progress),
         OpRequest::Rename { items, spec } => {
             let env = ops::OpEnv::default();
-            rename_numbered(tree, items, |i, n| spec.name_of(i, n), cancel, &env)
+            let name = |i, n: &OsStr| spec.name_of(i, n);
+            rename_numbered(tree, items, name, cancel, &env, progress)
         }
         OpRequest::Pack { .. } | OpRequest::Unpack { .. } => {
             super::archive::run_archive(tree, req, cancel, progress)
@@ -386,6 +392,17 @@ pub(super) struct OpDraft {
 #[derive(Debug)]
 pub(super) struct JobState {
     verb: &'static str,
+    /// See [`App::job_shows_files`].
+    shows_files: bool,
+    /// The files [`App::job_item`] can find, with their rows (empty unless
+    /// `shows_files`).
+    items: HashMap<PathBuf, (FileRef, usize)>,
+    /// The sides that may be closed if the job empties their lists: file
+    /// windows with files when a job on files started.
+    had_files: bool,
+    other_had_files: bool,
+    /// The scroll position when the job started.
+    scroll: usize,
     /// [`Tree::tag_side`] when the job started (restored on a fresh tree).
     tag_side: usize,
     /// Restored on a fresh tree like `tag_side`.
@@ -446,12 +463,66 @@ impl App {
         }
     }
 
-    /// Moves the tree out of the App for a worker running `req`. The App
-    /// keeps an empty placeholder tree with the same root and is busy until
-    /// [`App::finish_job`]: keys other than Quit are refused, lists are not
-    /// refreshed and the statistics are empty, so nothing reads the
-    /// placeholder as if it were the real tree. Renderers must check
-    /// [`App::is_busy`] and draw a busy screen instead of the windows.
+    /// True while a job runs that was started in a file window and works on
+    /// files (not a directory command or a Refresh): the App then holds a
+    /// copy of the tree and the windows are drawn as usual.
+    pub fn job_shows_files(&self) -> bool {
+        self.job.as_ref().is_some_and(|j| j.shows_files)
+    }
+
+    /// True while the App's tree is the empty placeholder of a job.
+    pub(super) fn tree_is_away(&self) -> bool {
+        self.is_busy() && !self.job_shows_files()
+    }
+
+    /// The running job is about to handle the file at `path`, or has: the
+    /// highlight goes to it, then loses its tag (on the current side) if the
+    /// operation took it. Only the copy of the tree changes; paths not in
+    /// the list are ignored.
+    pub fn job_item(&mut self, path: &Path, phase: Phase) {
+        let Some(job) = self.job.as_ref().filter(|j| j.shows_files) else {
+            return;
+        };
+        let Some(&(r, row)) = job.items.get(path) else {
+            return;
+        };
+        match phase {
+            Phase::Start => {
+                self.pane.file_row = row;
+                self.ensure_visible();
+            }
+            Phase::End { untag: true } => {
+                let side = self.tree.tag_side();
+                let file = self.tree.files(r.dir).get(r.idx);
+                if file.is_some_and(|f| f.tagged_on(side)) {
+                    self.tree.files_mut(r.dir)[r.idx].set_tagged_on(side, false);
+                }
+            }
+            Phase::End { untag: false } => {}
+        }
+    }
+
+    /// The files of the list by path, with their rows.
+    fn listed_paths(&self) -> HashMap<PathBuf, (FileRef, usize)> {
+        let mut dirs: HashMap<DirId, PathBuf> = HashMap::new();
+        let mut out = HashMap::with_capacity(self.pane.files.len());
+        for (row, &r) in self.pane.files.iter().enumerate() {
+            let Some(f) = self.tree.files(r.dir).get(r.idx) else {
+                continue;
+            };
+            let dir = dirs.entry(r.dir).or_insert_with(|| self.tree.path(r.dir));
+            out.insert(dir.join(&f.name), (r, row));
+        }
+        out
+    }
+
+    /// Moves the tree out of the App for a worker running `req`. The App is
+    /// busy until [`App::finish_job`]: keys other than Quit are refused,
+    /// lists are not refreshed and nothing but [`App::job_item`] changes the
+    /// tree it keeps. That is a copy of the tree if
+    /// [`App::job_shows_files`], else an empty placeholder with the same
+    /// root, which renderers must not read (they draw a busy screen) and
+    /// whose statistics are empty.
     pub fn take_tree_for_job(&mut self, req: &OpRequest) -> Tree {
         self.close_browse();
         let mut highlight = Vec::new();
@@ -489,7 +560,26 @@ impl App {
         self.op_draft = None;
         self.dir_draft = None;
         self.attr_draft = None;
+        let file_action = !matches!(req, OpRequest::Dir(_) | OpRequest::Refresh(_));
+        let in_files = |p: &Pane| matches!(p.window, Window::File(_));
+        let shows_files = file_action && in_files(&self.pane);
+        let had_files = |p: &Pane| file_action && in_files(p) && !p.files.is_empty();
+        let kept = if shows_files {
+            self.message = None;
+            self.tree.clone()
+        } else {
+            Tree::new(self.tree.path(self.tree.root()))
+        };
         self.job = Some(JobState {
+            shows_files,
+            items: if shows_files {
+                self.listed_paths()
+            } else {
+                HashMap::new()
+            },
+            had_files: had_files(&self.pane),
+            other_had_files: self.inactive_pane().is_some_and(had_files),
+            scroll: self.pane.scroll,
             dirs,
             verb: req.verb(),
             tag_side: self.tree.tag_side(),
@@ -500,16 +590,15 @@ impl App {
             status,
             other: self.inactive_current(),
         });
-        let placeholder = Tree::new(self.tree.path(self.tree.root()));
-        std::mem::replace(&mut self.tree, placeholder)
+        std::mem::replace(&mut self.tree, kept)
     }
 
     /// Puts the tree back after a job, refreshes the lists and shows the
-    /// result ([`op_summary`]). The highlight stays on the same file (its
-    /// new name after a Rename) or, if it is gone, on the same row. Tags
-    /// are as the operation left them: failed, skipped, conflicting and
-    /// unprocessed files stay tagged. A file window left with nothing to
-    /// list closes ([`App::leave_empty_windows`]).
+    /// result ([`op_summary`]). The highlight stays on the file it was on
+    /// before the job (its new name after a Rename) or, if that is gone, on
+    /// the same row. Tags are as the operation left them: failed, skipped,
+    /// conflicting and unprocessed files stay tagged. A file window whose
+    /// list the job (not a directory command or Refresh) left empty closes.
     pub fn finish_job(&mut self, tree: Tree, report: &OpReport, cancelled: bool) {
         let job = self.job.take();
         self.tree = tree;
@@ -549,7 +638,6 @@ impl App {
         self.pane.dir = shown;
         self.refresh();
         let Some(job) = job else {
-            self.leave_empty_windows();
             return;
         };
         if let Some((dir, name)) = &job.other {
@@ -567,6 +655,9 @@ impl App {
         });
         let len = self.pane.files.len();
         self.pane.file_row = found.unwrap_or_else(|| job.row.min(len.saturating_sub(1)));
+        if job.shows_files && matches!(self.pane.window, Window::File(_)) {
+            self.pane.scroll = job.scroll;
+        }
         self.ensure_visible();
         let message = if job.verb == "refreshed" {
             crate::refresh::summary(report, cancelled)
@@ -582,7 +673,7 @@ impl App {
             Some(m) if !m.is_empty() => self.set_message(format!("{message}. {m}")),
             _ => self.set_message(message),
         }
-        self.leave_empty_windows();
+        self.leave_empty_windows(job.had_files, job.other_had_files);
     }
 
     /// Keys while busy: Quit (with its confirmation) only.

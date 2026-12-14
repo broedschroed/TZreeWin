@@ -10,7 +10,7 @@ use std::time::{Duration, SystemTime};
 
 use tzw_core::ops::{
     rename_seq, run, run_with, validate, Conflict, DestLayout, OpEnv, OpError, OpKind, OpPlan,
-    OpReport, RENAME_SEQ_FIRST,
+    OpReport, Phase, RENAME_SEQ_FIRST,
 };
 use tzw_core::tree::{log_dir, CancelToken, DirId, LogOptions, Tree};
 use tzw_core::view::FileRef;
@@ -639,6 +639,9 @@ fn cancel_mid_run_leaves_a_consistent_state() {
     let cancel = CancelToken::default();
     let mut seen = Vec::new();
     let r = run(&mut tree, &p, &cancel, &mut |pr| {
+        if pr.phase == Phase::Start {
+            return;
+        }
         seen.push((pr.done, pr.total));
         if pr.done == 1 {
             cancel.cancel();
@@ -651,6 +654,38 @@ fn cancel_mid_run_leaves_a_consistent_state() {
     assert!(!has_entry(&tree, "", "a.txt"));
     assert!(is_tagged(&tree, "", "b.txt"));
     assert!(is_tagged(&tree, "", "c.txt"));
+}
+
+#[test]
+fn every_file_gets_one_start_and_one_end() {
+    for kind in [OpKind::Copy, OpKind::Move, OpKind::Delete] {
+        let f = fixture();
+        for n in ["done", "gone", "kept"] {
+            write(&f.src.join(n), b"x");
+        }
+        write(&f.dst.join("kept"), b"old");
+        let mut tree = logged(&f.src);
+        let items = tag(&mut tree, &[("", "done"), ("", "gone"), ("", "kept")]);
+        fs::remove_file(f.src.join("gone")).unwrap();
+        let p = plan(kind, items, &f.dst, Conflict::Skip);
+        let mut seen = Vec::new();
+        run(&mut tree, &p, &CancelToken::default(), &mut |pr| {
+            let name = pr.path.file_name().unwrap().to_owned();
+            seen.push((name, pr.done, pr.phase));
+        });
+        // Delete knows no existing destination.
+        let kept = kind == OpKind::Delete;
+        let want = [
+            ("done", 0, Phase::Start),
+            ("done", 1, Phase::End { untag: true }),
+            ("gone", 1, Phase::Start),
+            ("gone", 2, Phase::End { untag: false }),
+            ("kept", 2, Phase::Start),
+            ("kept", 3, Phase::End { untag: kept }),
+        ]
+        .map(|(n, d, p)| (OsString::from(n), d, p));
+        assert_eq!(seen, want, "{kind:?}");
+    }
 }
 
 // --- Same file, special names, tree updates -----------------------------
@@ -1131,7 +1166,9 @@ fn progress_is_sent_for_skipped_and_failed_files_too() {
     let p = plan(OpKind::Copy, items, &f.dst, Conflict::Skip);
     let mut seen = Vec::new();
     let r = run(&mut tree, &p, &CancelToken::default(), &mut |pr| {
-        seen.push((pr.done, pr.total, pr.path))
+        if pr.phase != Phase::Start {
+            seen.push((pr.done, pr.total, pr.path))
+        }
     });
     assert_eq!((r.done, r.skipped, r.failed.len()), (1, 1, 1));
     assert_eq!(

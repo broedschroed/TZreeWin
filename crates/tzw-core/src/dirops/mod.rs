@@ -29,7 +29,7 @@ pub fn is_inside(dir: &Path, dest: &Path) -> io::Result<bool> {
     transfer::lies_within(&own, dest)
 }
 
-use crate::ops::{Conflict, OpProgress, OpReport};
+use crate::ops::{Conflict, OpProgress, OpReport, Phase};
 use crate::tree::{log_dir, relog_keep_tags, CancelToken, DirId, LogOptions, Tree};
 
 /// What to do with a directory.
@@ -372,6 +372,7 @@ impl Job<'_, '_> {
             done: self.report.done,
             total: 0,
             path,
+            phase: Phase::End { untag: false },
         });
     }
 }

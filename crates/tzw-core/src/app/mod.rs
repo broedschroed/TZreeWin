@@ -513,7 +513,7 @@ impl App {
     /// Totals of [`App::visible_files`]. Entries made stale by a relog
     /// before the next [`App::refresh`] are skipped.
     pub fn stats(&self) -> Stats {
-        if self.is_busy() {
+        if self.tree_is_away() {
             return Stats::default();
         }
         let valid: Vec<FileRef> = self
@@ -533,7 +533,7 @@ impl App {
     /// [`Tree::generation`]), the window kind, the directory or the filter
     /// changes, so repaints and scrolling cost nothing.
     pub fn scope_stats(&self) -> (Stats, Stats) {
-        if self.is_busy() {
+        if self.tree_is_away() {
             return (Stats::default(), Stats::default());
         }
         let kind = match self.pane.window {
@@ -678,7 +678,7 @@ impl App {
             return;
         }
         self.page_rows = rows.max(1);
-        if !self.is_busy() {
+        if !self.tree_is_away() {
             self.ensure_visible();
         }
     }
@@ -1034,15 +1034,19 @@ impl App {
         redraw()
     }
 
-    /// Every side in a file window with an empty list goes to the directory
-    /// window. The lists must be up to date. For after an action; a filter
-    /// change stays in its window.
-    pub fn leave_empty_windows(&mut self) {
+    /// The active and/or the inactive side goes to the directory window if
+    /// it is in a file window with an empty list. The lists must be up to
+    /// date. For after an action; a filter change stays in its window.
+    pub(super) fn leave_empty_windows(&mut self, active: bool, inactive: bool) {
         if self.is_busy() {
             return;
         }
-        self.leave_empty_inactive();
-        self.pane.leave_if_empty();
+        if inactive {
+            self.leave_empty_inactive();
+        }
+        if active {
+            self.pane.leave_if_empty();
+        }
         self.refresh();
     }
 

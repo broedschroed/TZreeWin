@@ -15,7 +15,7 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::PathBuf;
 
 use crate::dirops::{sys, Ident};
-use crate::ops::{untag_entry, OpProgress, OpReport};
+use crate::ops::{untag_entry, OpProgress, OpReport, Phase};
 use crate::tree::{CancelToken, DirId, Tree};
 
 const LINK_REASON: &str = "symbolic link not changed";
@@ -255,10 +255,21 @@ pub fn run(
             continue;
         }
         let path = path_of(tree, t);
+        let mut report_phase = |done, phase| {
+            progress(OpProgress {
+                done,
+                total: plan.targets.len(),
+                path: path.clone(),
+                phase,
+            })
+        };
+        report_phase(i, Phase::Start);
+        let mut untag = false;
         match change(tree, t, &plan.spec) {
             Ok(Some(mode)) => {
                 record(tree, t, mode, plan.untag);
                 report.done += 1;
+                untag = plan.untag;
             }
             Ok(None) => {
                 report.skipped += 1;
@@ -266,11 +277,7 @@ pub fn run(
             }
             Err(e) => report.failed.push((path.clone(), e)),
         }
-        progress(OpProgress {
-            done: i + 1,
-            total: plan.targets.len(),
-            path,
-        });
+        report_phase(i + 1, Phase::End { untag });
     }
     report
 }

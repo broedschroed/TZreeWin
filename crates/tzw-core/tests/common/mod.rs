@@ -47,6 +47,7 @@ pub fn key(tok: &str) -> Key {
         "F2" => KeyCode::F(2),
         "F3" => KeyCode::F(3),
         "F4" => KeyCode::F(4),
+        "F5" => KeyCode::F(5),
         "F8" => KeyCode::F(8),
         c if c.chars().count() == 1 => KeyCode::Char(c.chars().next().unwrap()),
         other => panic!("unknown key token {other:?}"),

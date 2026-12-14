@@ -6,7 +6,7 @@
 
 use std::io;
 
-use crate::ops::{OpProgress, OpReport};
+use crate::ops::{OpProgress, OpReport, Phase};
 use crate::tree::{relog_keep_tags, CancelToken, DirId, Tree};
 
 /// The branch a Directory Window refresh reads.
@@ -109,6 +109,7 @@ impl Run<'_> {
             done: self.report.done,
             total: 0,
             path: tree.path(d),
+            phase: Phase::End { untag: false },
         });
     }
 

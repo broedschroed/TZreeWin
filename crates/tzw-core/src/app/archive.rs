@@ -58,7 +58,7 @@ use super::fileops::{is_char, plural};
 use super::prompt::is;
 use super::{beep, redraw, App, Effect, OpRequest, PromptKind};
 use crate::keys::{Key, KeyCode, OpScope};
-use crate::ops::{add_dest_entry, locate_dir, untag_entry, Conflict, OpProgress, OpReport};
+use crate::ops::{add_dest_entry, locate_dir, untag_entry, Conflict, OpProgress, OpReport, Phase};
 use crate::tree::{relog_keep_tags, CancelToken, DirId, Tree};
 use crate::view::FileRef;
 use crate::viewer::{Mode, Viewer};
@@ -727,6 +727,9 @@ fn run_pack(
 ) -> OpReport {
     let mut report = OpReport::default();
     let total = sources.len();
+    // The files are ended only after the archive is in place: nothing is
+    // packed before that.
+    let mut started: HashSet<PathBuf> = HashSet::new();
     let res = tzw_archive::create_with(
         format,
         out,
@@ -734,19 +737,22 @@ fn run_pack(
         &CreateOptions { overwrite },
         cancel,
         &mut |p| {
+            started.insert(p.path.clone());
             progress(OpProgress {
-                done: p.entries as usize,
+                done: (p.entries as usize).saturating_sub(1),
                 total,
                 path: p.path.clone(),
+                phase: Phase::Start,
             })
         },
     );
+    let mut added: HashSet<PathBuf> = HashSet::new();
     match res {
         Ok(rep) => {
             report.done = rep.added.len();
             report.skipped = rep.skipped.len();
             report.note_skips(rep.skipped.iter().map(|(_, why)| why.as_str()));
-            let added: HashSet<&PathBuf> = rep.added.iter().collect();
+            added = rep.added.into_iter().collect();
             for (r, (src, _)) in items.iter().zip(sources) {
                 if added.contains(src) {
                     if let Some((dir, name)) = entry_at(tree, *r, src) {
@@ -761,6 +767,28 @@ fn run_pack(
                 report.failed.push((out.to_path_buf(), e));
             }
         }
+    }
+    for (i, (src, _)) in sources.iter().enumerate() {
+        let skipped = report.failed.is_empty() && !cancel.is_cancelled();
+        if !started.contains(src) {
+            if !skipped {
+                continue; // never reached
+            }
+            progress(OpProgress {
+                done: i,
+                total,
+                path: src.clone(),
+                phase: Phase::Start,
+            });
+        }
+        progress(OpProgress {
+            done: i + 1,
+            total,
+            path: src.clone(),
+            phase: Phase::End {
+                untag: added.contains(src),
+            },
+        });
     }
     report
 }
@@ -793,13 +821,24 @@ fn run_unpack(
             break;
         }
         let mut seen = 0usize;
+        let mut untag = false;
+        let mut report_phase = |done, path, phase| {
+            progress(OpProgress {
+                done,
+                total: 0,
+                path,
+                phase,
+            })
+        };
+        report_phase(entries_before, archive.clone(), Phase::Start);
         let res = tzw_archive::extract_with(archive, None, dest, &opts, cancel, &mut |p| {
             seen = p.entries as usize;
-            progress(OpProgress {
-                done: entries_before + seen,
-                total: 0,
-                path: archive.join(&p.path),
-            })
+            // A member, not a source file: only the count and the name.
+            report_phase(
+                entries_before + seen,
+                archive.join(&p.path),
+                Phase::End { untag: false },
+            );
         });
         entries_before += seen;
         match res {
@@ -821,6 +860,7 @@ fn run_unpack(
                         tops.push(t);
                     }
                 }
+                untag = clean;
                 if clean {
                     if let Some((dir, name)) = entry_at(tree, *r, archive) {
                         untag_entry(tree, dir, &name);
@@ -836,6 +876,7 @@ fn run_unpack(
                 tops.push(PathBuf::from("*"));
             }
         }
+        report_phase(entries_before, archive.clone(), Phase::End { untag });
     }
     refresh_dest(tree, dest, &tops);
     report

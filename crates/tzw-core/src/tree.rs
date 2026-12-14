@@ -58,7 +58,7 @@ pub(crate) fn side_bit(side: usize) -> u8 {
     }
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 struct Dir {
     name: OsString,
     parent: Option<DirId>,
@@ -215,6 +215,28 @@ pub struct Tree {
     tag_side: usize,
     /// Hidden entries are not shown (see [`crate::hidden`]).
     hide_hidden: bool,
+}
+
+/// A snapshot, e.g. to show the lists while the tree itself is out on a job.
+/// The recorded errors keep their kind and text only.
+impl Clone for Tree {
+    fn clone(&self) -> Tree {
+        Tree {
+            top_paths: self.top_paths.clone(),
+            drives: self.drives.clone(),
+            current: self.current,
+            mounts: self.mounts.clone(),
+            mount_note: self.mount_note.clone(),
+            dirs: self.dirs.clone(),
+            errors: (self.errors.iter())
+                .map(|(p, e)| (p.clone(), io::Error::new(e.kind(), e.to_string())))
+                .collect(),
+            structure_generation: self.structure_generation,
+            tag_generation: self.tag_generation,
+            tag_side: self.tag_side,
+            hide_hidden: self.hide_hidden,
+        }
+    }
 }
 
 impl Tree {

@@ -35,10 +35,14 @@
 //! changes the disk *and*
 //! the tree, file by file ([`tzw_core::ops::run`] keeps the tree in step
 //! with the disk). Ruling: the App's tree is moved to the worker for the
-//! duration ([`App::take_tree_for_job`]); the App keeps an empty
-//! placeholder, is busy and renders a busy screen, so no half-updated tree
-//! is ever visible and the core operations stay unchanged. The worker sends
-//! progress and finally the tree and the [`OpReport`] back;
+//! duration ([`App::take_tree_for_job`]) and the App is busy, so no
+//! half-updated tree is ever visible and the core operations stay
+//! unchanged. For a command on files from a file window the App keeps a
+//! copy of the tree and its list, which follows the worker's progress
+//! ([`App::job_item`]); else it keeps an empty placeholder and renders a
+//! busy screen. The worker sends every progress event (the status text
+//! changes at most every [`PROGRESS_INTERVAL`]) and finally the tree and the
+//! [`OpReport`] back;
 //! [`App::finish_job`] reinstalls the tree, refreshes the lists and shows
 //! the result. A panicking runner still returns the tree (`catch_unwind`);
 //! as it may be mid-update, the whole tree is then relogged at once (the
@@ -119,7 +123,8 @@ pub type OpRunner = Box<
         + 'static,
 >;
 
-/// Minimum time between two progress messages from the worker.
+/// Minimum time between two progress messages of a log job, and between two
+/// changes of the status text of a file operation.
 const PROGRESS_INTERVAL: Duration = Duration::from_millis(50);
 
 enum Msg {
@@ -174,6 +179,9 @@ struct OpJob {
     drives: Vec<PathBuf>,
     current: usize,
     mounts: Mounts,
+    /// Progress not yet in the status text, and when that last changed.
+    latest: Option<OpProgress>,
+    shown: Option<Instant>,
 }
 
 impl OpJob {
@@ -756,15 +764,14 @@ impl Session {
             drives,
             current,
             mounts,
+            latest: None,
+            shown: None,
         };
         thread::spawn(move || {
-            let mut last: Option<Instant> = None;
             let ptx = tx.clone();
+            // Every message is sent: none of the file events may be lost.
             let mut progress = move |p: OpProgress| {
-                if last.is_none_or(|t| t.elapsed() >= PROGRESS_INTERVAL) {
-                    last = Some(Instant::now());
-                    let _ = ptx.send(OpMsg::Progress(p));
-                }
+                let _ = ptx.send(OpMsg::Progress(p));
             };
             let result = catch_unwind(AssertUnwindSafe(|| {
                 runner(&mut tree, &req, &cancel, &mut progress)
@@ -833,8 +840,8 @@ impl Session {
         loop {
             match job.rx.try_recv() {
                 Ok(OpMsg::Progress(p)) => {
-                    let status = job.status(Some(&p));
-                    self.app.set_busy_status(status);
+                    self.app.job_item(&p.path, p.phase);
+                    job.latest = Some(p);
                     changed = true;
                 }
                 Ok(OpMsg::Done(tree, report, panicked)) => {
@@ -851,7 +858,16 @@ impl Session {
                     }
                     return true;
                 }
-                Err(TryRecvError::Empty) => return changed,
+                Err(TryRecvError::Empty) => {
+                    let due = job.shown.is_none_or(|t| t.elapsed() >= PROGRESS_INTERVAL);
+                    if let Some(p) = job.latest.take_if(|_| due) {
+                        let status = job.status(Some(&p));
+                        self.app.set_busy_status(status);
+                        job.shown = Some(Instant::now());
+                        changed = true;
+                    }
+                    return changed;
+                }
                 Err(TryRecvError::Disconnected) => {
                     // Cannot happen (the worker catches panics), but never
                     // leave the App busy: start over with a fresh log of

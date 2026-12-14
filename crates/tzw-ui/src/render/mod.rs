@@ -42,10 +42,12 @@
 //! While the viewer is open, its own screen (`viewer.rs`, manual 3.8.2)
 //! replaces everything; it has its own, smaller minimum size.
 //!
-//! While a file operation runs the App is busy and holds only a
-//! placeholder tree ([`App::is_busy`]); then a busy screen with the
-//! progress text (and the quit confirmation, if open) replaces the windows,
-//! so nothing reads the placeholder.
+//! While a file operation runs the App is busy ([`App::is_busy`]). Started
+//! in a file window and working on files ([`App::job_shows_files`]), the
+//! windows stay, with the progress text on the message line. Otherwise the
+//! App holds only a placeholder tree; then a busy screen with the progress
+//! text (and the quit confirmation, if open) replaces the windows, so
+//! nothing reads the placeholder.
 //!
 //! Not rendered yet (deferred): the `<Search>` spell string on the bottom frame, the busy spinner
 //! `\`, the scroll bar in the left border, the left-arrow marker of the
@@ -143,7 +145,7 @@ pub fn render_with(app: &App, cols: usize, rows: usize, ctx: &RenderCtx) -> Grid
         pane: app.pane(),
         active: true,
     };
-    if app.is_busy() {
+    if app.is_busy() && !app.job_shows_files() {
         r.draw_busy();
     } else if let Some(b) = app.browse() {
         r.draw_browse(b);
@@ -225,7 +227,7 @@ pub fn current_path(app: &App) -> String {
         return display_name(v.shown_path().as_os_str());
     }
     let tree = app.tree();
-    if app.is_busy() {
+    if app.is_busy() && !app.job_shows_files() {
         // Only the root of the placeholder tree is valid.
         return shown_path(tree, &tree.path(tree.root()));
     }
@@ -522,7 +524,7 @@ impl Renderer<'_> {
         let c = 2 + (w - str_width(&text)) / 2;
         self.g
             .put_str((top + bottom) / 2, c, w, &text, self.pal.title);
-        self.busy_bottom_lines();
+        self.busy_bottom_lines(false);
     }
 
     fn title_line(&mut self) {

@@ -341,7 +341,7 @@ fn esc_closes_the_statistics_window_and_leaves_the_log_running() {
 // ---------------------------------------------------------------------------
 
 use tzw_core::app::OpRequest;
-use tzw_core::ops::{OpProgress, OpReport};
+use tzw_core::ops::{OpProgress, OpReport, Phase};
 use tzw_ui::session::OpRunner;
 
 /// Replaces the open input line with `text`.
@@ -381,6 +381,7 @@ fn blocking_runner(done: usize, total: usize, started: Arc<AtomicBool>) -> OpRun
             done,
             total,
             path: "/x/current.txt".into(),
+            phase: Phase::End { untag: false },
         });
         started.store(true, Ordering::SeqCst);
         while !cancel.is_cancelled() {
@@ -496,6 +497,69 @@ fn progress_of_an_operation_appears_and_esc_cancels_it() {
         message(&s)
     );
     // The fake runner changed nothing: the tree is the one from before.
+    assert_eq!(root_names(&s), vec!["a.txt", "b.txt"]);
+}
+
+/// Reports both files of the fixture as done without touching them.
+fn reporting_runner(started: Arc<AtomicBool>, then_panic: bool) -> OpRunner {
+    Box::new(move |tree, _req, cancel, progress| {
+        let root = tree.path(tree.root());
+        for (i, n) in ["b.txt", "a.txt"].into_iter().enumerate() {
+            for (done, phase) in [(i, Phase::Start), (i + 1, Phase::End { untag: true })] {
+                progress(OpProgress {
+                    done,
+                    total: 2,
+                    path: root.join(n),
+                    phase,
+                });
+            }
+        }
+        started.store(true, Ordering::SeqCst);
+        if then_panic {
+            panic!("runner failure (expected by the test)");
+        }
+        while !cancel.is_cancelled() {
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        OpReport::default()
+    })
+}
+
+fn tagged_on_screen(s: &Session) -> usize {
+    s.app().stats().tagged
+}
+
+#[test]
+fn every_file_event_reaches_the_list_and_abort_leaves_the_real_tree() {
+    let (_tmp, mut s) = op_fixture();
+    s.handle_key(Key::ctrl(KeyCode::Char('t')));
+    s.handle_key(Key::plain(KeyCode::Down));
+    let started = Arc::new(AtomicBool::new(false));
+    start_blocking_delete(&mut s, &started, reporting_runner(started.clone(), false));
+    // All four events, however quickly they came, and the last status.
+    wait_for(&mut s, |s| {
+        tagged_on_screen(s) == 0 && s.app().busy_status().unwrap_or("").contains("2/2")
+    });
+    assert!(s.app().job_shows_files());
+    assert_eq!(s.app().pane().file_row, 0, "a.txt came last");
+    s.handle_key(Key::plain(KeyCode::Esc));
+    wait_idle(&mut s);
+    assert_eq!(tagged_names(&s), vec!["a.txt", "b.txt"]);
+    assert_eq!(tagged_on_screen(&s), 2);
+    assert_eq!(s.app().pane().file_row, 1, "back on b.txt");
+}
+
+#[test]
+fn a_panicking_runner_drops_the_copy() {
+    let (_tmp, mut s) = op_fixture();
+    s.handle_key(Key::ctrl(KeyCode::Char('t')));
+    let started = Arc::new(AtomicBool::new(false));
+    start_blocking_delete(&mut s, &started, reporting_runner(started.clone(), true));
+    wait_for(&mut s, |s| !s.app().is_busy());
+    assert!(!s.app().job_shows_files());
+    // The worker's tree, not the copy without tags, was taken back.
+    assert_eq!(tagged_names(&s), vec!["a.txt", "b.txt"]);
+    wait_idle(&mut s);
     assert_eq!(root_names(&s), vec!["a.txt", "b.txt"]);
 }
 
