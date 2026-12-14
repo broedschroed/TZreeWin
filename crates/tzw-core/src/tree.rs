@@ -932,7 +932,7 @@ impl Tree {
                     .is_ok()
             });
             self.clear_detached(&replaced, &kept);
-            self.dirs[d.0 as usize].children = kept;
+            self.set_children(d, kept);
         }
         self.dirs[d.0 as usize].files = new.files;
     }
@@ -1170,7 +1170,7 @@ impl Tree {
             }
             self.keep_missed_children(&path, &old, &new.missed, &mut children);
             self.clear_detached(&old, &children);
-            self.dirs[dst.0 as usize].children = children;
+            self.set_children(dst, children);
         }
         self.errors.append(&mut sub.errors);
         self.structure_generation += 1;
@@ -1232,7 +1232,7 @@ impl Tree {
         }
         self.keep_missed_children(&path, &old, &new.missed, &mut children);
         self.clear_detached(&old, &children);
-        self.dirs[at.0 as usize].children = children;
+        self.set_children(at, children);
         self.errors.append(&mut sub.errors);
         self.structure_generation += 1;
     }
@@ -1283,6 +1283,14 @@ impl Tree {
     /// their file lists and children (recursively) are dropped, so no stale
     /// [`crate::view::FileRef`] into them resolves to a file and no
     /// iteration over the arena finds anything in them.
+    /// The subdirectories of `d` as last listed. With none left there is
+    /// nothing to collapse: later ones are not to be hidden unasked.
+    fn set_children(&mut self, d: DirId, children: Vec<DirId>) {
+        let dir = &mut self.dirs[d.0 as usize];
+        dir.collapsed &= !children.is_empty();
+        dir.children = children;
+    }
+
     fn clear_detached(&mut self, old: &[DirId], kept: &[DirId]) {
         if old.is_empty() {
             return;
@@ -1398,7 +1406,7 @@ fn log_rec(
     }
     tree.keep_missed_children(&path, &old, &new.missed, &mut children);
     tree.clear_detached(&old, &children);
-    tree.dirs[dir.0 as usize].children = children.clone();
+    tree.set_children(dir, children.clone());
 
     if recursive {
         for c in children {

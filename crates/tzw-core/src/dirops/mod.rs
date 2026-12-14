@@ -583,9 +583,11 @@ fn child(tree: &Tree, d: DirId, name: &OsStr) -> Option<DirId> {
         .find(|c| tree.dir_name(*c) == name)
 }
 
-/// Makes the levels `parts` below `d` visible, each logged completely.
+/// Makes the levels `parts` below `d` visible, each logged completely and
+/// none of them, nor `d`, collapsed.
 fn show_new(tree: &mut Tree, mut d: DirId, parts: &[OsString]) {
     expand(tree, d);
+    tree.set_collapsed(d, false);
     for name in parts {
         if child(tree, d, name).is_none() {
             resync(tree, d);
@@ -596,6 +598,7 @@ fn show_new(tree: &mut Tree, mut d: DirId, parts: &[OsString]) {
         // What the tree may still know of an earlier one is out of date.
         resync(tree, c);
         expand(tree, c);
+        tree.set_collapsed(c, false);
         d = c;
     }
 }

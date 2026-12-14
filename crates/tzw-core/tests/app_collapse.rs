@@ -244,3 +244,34 @@ fn collapsing_releases_nothing() {
     assert!(app.handle_key(Key::new(KeyCode::F(6), shift)).is_empty());
     assert_eq!(app.tree().attached_dirs().len(), 6);
 }
+
+#[test]
+fn make_opens_the_collapsed_directory_and_the_levels_below() {
+    let (_t, mut app) = sample();
+    go_to(&mut app, "a1");
+    press(&mut app, KeyCode::F(6));
+    go_to(&mut app, "a");
+    press(&mut app, KeyCode::F(6));
+    ch(&mut app, 'm');
+    for c in "a1/z".chars() {
+        ch(&mut app, c);
+    }
+    let fx = press(&mut app, KeyCode::Enter);
+    assert!(run_effects(&mut app, fx).is_some(), "no job ran");
+    assert_eq!(rows(&app), ["a", "a1", "a11", "z", "a2", "b"]);
+}
+
+#[test]
+fn a_directory_that_loses_its_subdirectories_is_no_longer_collapsed() {
+    let (t, mut app) = sample();
+    go_to(&mut app, "a");
+    press(&mut app, KeyCode::F(6));
+    fs::remove_dir_all(t.path().join("a/a1")).unwrap();
+    fs::remove_dir_all(t.path().join("a/a2")).unwrap();
+    let fx = press(&mut app, KeyCode::F(3));
+    assert!(run_effects(&mut app, fx).is_some(), "no job ran");
+    fs::create_dir(t.path().join("a/new")).unwrap();
+    let fx = press(&mut app, KeyCode::F(3));
+    assert!(run_effects(&mut app, fx).is_some(), "no job ran");
+    assert_eq!(rows(&app), ["a", "new", "b"]);
+}
