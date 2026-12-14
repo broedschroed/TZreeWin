@@ -48,6 +48,13 @@ the original are used or included.
 | Browse Window (1.9) | Opened with F2 from command lines that take a path | The tree only (no disk or file lists), for the directory inputs and Treespec; what `+` and `*` read stays logged; a root raised with Backspace is lowered again on closing; `*` can be stopped with Esc; an unreadable directory is not read | The main display stays as it was | Where the original starts or what it keeps after closing may differ |
 | Reading a directory again that cannot be listed | Not stated | What the tree knew of it stays (files, tags, subdirectories, logged state) and the error is reported; entries known to be gone still leave | Never lose tags to a permission or read error | - |
 | Esc during a log | Not specified | Aborts the background log only in the Directory Window with no prompt open | Avoid cancelling by accident | Low |
+| Start window | Not applicable | The window starts at 110x40 character cells | User decision | - |
+| Collapsing (F5, F6) | F6 and F5 collapse and expand subdirectory levels without releasing them | F6 toggles the subdirectories of the current directory. F5 keeps the first level and collapses below it, unless the current directory or one of its subdirectories is collapsed already, then it expands those (levels collapsed further down stay so). The state belongs to the tree, so both sides of a split screen share it. Marks in the logged-state column: `·` logged, `:` not logged. `+`, `=`, `*`, M and every jump into a hidden branch open it; the Browse Window ignores collapsing; an inactive side whose directory gets hidden moves up to the collapsed one | The toggle rule of F5 is a choice made here | The original may toggle differently |
+| Ctrl-Up / Ctrl-Down (2.3) | Scroll a line, the highlighted entry stays highlighted until it reaches the top (Up) or bottom (Down) of the window | Ctrl-Up moves the list up, so the highlight travels to the top; Ctrl-Down the other way | Taken from the key descriptions of 2.3; still to be compared with the original | The direction may be the reverse |
+| Ctrl-PgUp / Ctrl-PgDn | Highlighted entry to the bottom / top of the window, then a page at a time | The same; a page is also moved when an end of the list stops the entry from reaching the other edge | Otherwise the key would do nothing near the ends | Low |
+| Shift-digit (2.2) | Shift with the keypad digits jumps to tenths of the list | Every digit that arrives with Shift (1 to 9) jumps, so on layouts whose top-row digits need Shift (AZERTY) they jump to tenths instead of spell-jumping | The key table ignores how a digit was typed | Digit spell search is not available there with the top row |
+| Extension column | Extensions are aligned; the default extension length is 3 | Aligned column of 6 cells including the dot by default (2 to 24 with Shift-Left / Shift-Right); one step past the narrowest there is no column and names are shown whole. A cut extension ends in `→` like a cut name. In narrow windows the column shrinks. The width is kept in the settings file | User decision on the default | Shift-Home (back to the default) is not built |
+| Extended Statistics (`/`, `?`) | Shows drive, file and Windows system figures; Ctrl-F3 refreshes automatically | Drive (path, file system, mount point, size, used, free), filter, files total / matching / tagged, logged directories, displayed files and average size. "Tagged" counts all tagged files of the drive, whether they match the filter or not. No Windows figures (clusters, sectors, system, display, login) and no Ctrl-F3 | Windows figures have no use here; the disk figures are asked for every second anyway | - |
 
 ## 2. Known gaps and deferred features
 
@@ -55,15 +62,12 @@ the original are used or included.
   file (their times cannot be compared); such files are reported as
   conflicts and stay tagged.
 - Tree outlining: `+`, `=`, `*`, `-`, `_` and Enter on an unlogged directory
-  work. F5/F6 (collapse without releasing), Shift-Numpad-minus,
-  Ctrl-Backspace, Ctrl-Left/Right in the directory window, the Alt-Log level
-  options and the start-up configuration (log depth) are not done. Branch,
+  work, and F5/F6 collapse without releasing. Shift-Numpad-minus, the Alt-Log
+  level options and the start-up configuration (log depth) are not done. Branch,
   Showall and tree-wide operations cover logged directories only, as in the
   original.
 - Directory operations: make, rename, delete, prune, graft and mirror work
-  (task 8b). Not built: Alt-Mirror's F8 sync modes (one way with deletion,
-  two way), its F5/F6 attribute choices and the "Prompt" replace option,
-  Alt-Prune's options (keep the files of the directory, delete only empty
+  (task 8b). Not built: Alt-Prune's options (keep the files of the directory, delete only empty
   directories, other confirmation words, recycle bin), Ctrl-Del style
   choices and Alt-Copy/Alt-Move applied to directories.
 - A graft to another file system copies data, permissions and modification
@@ -76,9 +80,15 @@ the original are used or included.
 - Rename, Linux-specific: a single file whose name already has a colon
   (times in names) is renamed to the typed text as it is, unless the text
   has `* ? / < > " |`; the colons would otherwise start number or date pairs.
-- Copy and Move: the "As:" prompt (rename while copying) and per-file
-  "File exists" prompts (All/Older/neVer). Without them an existing target
-  stays tagged and is counted as a conflict.
+- Scrolling the directory list with Ctrl-Up/Down and Ctrl-PgUp/PgDn from
+  inside the Treespec line is not built.
+- Not planned (decisions of the user): the Mirror sync modes (F8, one way
+  with deletion, two way); logging and unlogging while navigating
+  (Ctrl-Left/Right, Ctrl-Backspace); the "As:" prompt of Copy and Move
+  (rename while copying); per-file "File exists" prompts (All/Older/neVer,
+  and Mirror's "Prompt" replace option), so an existing target stays tagged
+  and is counted as a conflict; the F5/F6 attribute choices of Copy, Move
+  and Mirror.
 - Ctrl-V (view tagged files).
 - Viewer: editing, Gather, hex editing, Charset, auto-scroll, eXecute,
   Autoview, F4/F5 clipboard copy covers only the current line chunk of very
@@ -247,6 +257,11 @@ the original are used or included.
 The GUI has never been checked by a human; all behaviour was verified through
 unit and headless tests only. Please try, in a real window:
 
+- Tree and display: F6 and F5 (marks `·` and `:`), Shift-Up/Down and
+  Shift-PgUp/PgDn, Ctrl-Up/Down and Ctrl-PgUp/PgDn (compare the direction
+  with the original), Numpad-5 and Shift-Numpad-1..9 with NumLock off,
+  Shift-Left/Right for the extension column, `/` with `<` `>` on several
+  drives, the start size of 110x40 on your screen.
 - Start with a directory (`cargo run -p tzreewin -- DIR`), log it (`+`, `*`, `-`), navigate
   with the cursor keys, Left/Right/Tab/Backspace, and the window changes
   (Enter, B, S, G, Esc). Check that fonts, scaling and redraw look right.

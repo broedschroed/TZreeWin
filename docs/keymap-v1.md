@@ -17,6 +17,8 @@ Status column:
 - A number (**6**, **11**, **11b**, **12**, **13**, **14**) names the
   development task that implemented the key; all of them are in v0.1.0.
 - **later** not implemented in v0.1.0 (deliberately deferred)
+- **extras** added after v0.1.0, without a task number
+- **Not planned** decided against; it will not be built
 - **8b** directory operations: added in v0.2.0
 - **9b** rename extras: not implemented, see `docs/behaviour-notes.md`
 - **drives** several drives with local paths (stage 1 of the drives design)
@@ -54,8 +56,10 @@ the start directory is logged; unlogged directories carry a `+`.
 | Shift-F8 (statistics panels None/Current/Both in a Split Screen, 102/122 columns; also the "Swap" of the sides named in the first paragraph of manual 1.8), F8 in the menu line, per-side spell search strings, the Alt-Sort F8 'Same/Diff' setting, the Alt-F10 "Swap Tab & Ctrl-Tab" option, Ctrl-F6 Merge tags | Split Screen extras | later |
 | V | View file (File Window: highlighted file, emits `OpenViewer`; the internal viewer, see below). Directory Window V (view an entered file name) | 12 / later |
 | R | Rename: File Windows see below (11b); Directory Window: rename the directory, see below (8b) | 11b / 8b |
-| Ctrl-PgUp / Ctrl-PgDn, Ctrl-Up / Ctrl-Down | Scroll keeping the highlight | later |
-| Numpad-5, Shift-Numpad-1..9 | Center / jump to x/10 | later |
+| Ctrl-Up / Ctrl-Down | Scroll one line: Ctrl-Up moves the list up, Ctrl-Down moves it down. The highlight stays on its entry until that reaches the edge of the window, then stays at the edge | extras |
+| Ctrl-PgUp / Ctrl-PgDn | Scroll the highlighted entry to the bottom (PgUp) / top (PgDn) of the window; if it is there already, or an end of the list stops it from getting there, highlight and list move a page | extras |
+| Numpad-5 | The highlighted entry to the middle of the window, without blank lines before the start or after the end of the list | extras |
+| Shift-Numpad-1..9 (NumLock off) | Highlight to 10 % .. 90 % of the list. It arrives as Shift + digit, so on keyboard layouts whose top-row digits need Shift (AZERTY) those digits jump too instead of spell-jumping | extras |
 | Esc while a log runs (Directory Window, no prompt or menu open) | Abort the background log (`*` relog or the start-up log). Elsewhere Esc keeps its normal meaning (close a file window, cancel a prompt); other keys keep working on the tree as it was before the log | 11 |
 | Keys while a file operation runs (busy screen) | Esc aborts the operation before the next file (files done stay done, the rest stay tagged), in any window, unless the quit confirmation is open. Q opens the quit confirmation; Y/Q aborts and quits as soon as the current file is finished (closing the window does the same). Every other key beeps with "File operation in progress". A log cannot start during an operation, and an operation requested while a log runs is refused with a message | 11b |
 | `[` `]` Alt-Left Alt-Right, Ctrl-`[` Ctrl-`]`, F11 | Bookmarks (1.3.5) | later |
@@ -64,7 +68,7 @@ the start directory is logged; unlogged directories carry a `+`.
 | Shift-F1 | About: name, version and licence on the message line (the original uses Alt-F1, which Cinnamon takes for itself) | extras |
 | F3 | Directory Window: read the current directory and the logged part of its branch again. Tags of files still there stay; new subdirectories appear unlogged, vanished ones go (if the current directory is gone, the nearest one still there is read and highlighted). An unlogged directory is left alone. File Windows: read the directories the window lists (Branch, Showall, Global: all logged ones of its scope) again, without adding or removing subdirectories; tags and the highlighted file stay. In a Split Screen the directories of the other side are read too. Runs as a job (Esc aborts between directories); refused while a log runs | extras |
 | Shift-F3 | Directory Window: read only the current directory and its subdirectories | extras |
-| Alt-F3 | Relog | later |
+| Alt-F3 | Relog: covered by Shift-F3 (and F3) | Not planned |
 | F4 | Cycle menus (GUI concern) | later |
 | `/` `?` | Extended statistics: a window over the drive of the highlighted directory or file with its path, file system, mount point, size, used and free space; the filter; total, matching and tagged files (count and bytes) and the logged directories of the drive; the number of files the current window lists and their average size (`-` without files; unknown values too). `<` `,` / `>` `.` look at the previous / next logged drive without moving either side; a drive that is gone gives way to the current one. Esc or Enter close, F3 redraws (the disk figures are asked for every second, never blocking), F1 opens the manual, every other key beeps. The original's Windows figures (clusters, sectors, system, display, login) and Ctrl-F3 are left out | extras |
 | L | Log a drive (2.8): a prompt for a local directory (`~` is the home directory, a relative path starts at the current directory; own history, kept in `~/.config/tzreewin/history/log`; F2 browses). A new drive is logged one level deep in the background (Esc aborts in the Directory Window, what was read stays) and becomes the current drive, after the others in the order of logging. A path inside a logged drive just goes there, reading the levels on the way; a path containing logged drives makes one drive of them, keeping what was logged and tagged in them. Real paths are compared, so a symbolically linked spelling is no second copy. Something that is not a directory changes nothing (message and beep). Inside a mounted area see "Mount points" below | drives |
@@ -74,7 +78,8 @@ the start directory is logged; unlogged directories carry a `+`.
 | Alt-R | Release the current drive: it leaves memory with its tags; the next drive becomes current. Asks Y/N first if files of the drive are tagged (on either side of a Split Screen). The last drive stays. A side of a split screen that showed it goes to the top of the drive now current | drives |
 | Alt-R on a removable disk or a network share | Asks "Release X [with n tagged files] - unmount Y too? (Y/N)": Y releases and unmounts, N releases only, Esc cancels (other keys beep). Never unmounts without that Y and never by force: if something still uses it, the message says it is busy (the drive is released all the same). Other drives on the same mount are dropped once it is gone, as for any mount change. Disks the system does not let the user unmount are released without the question | drives2 |
 | Ctrl-L, Alt-L, the Log options (methods, all drives, marking several volumes) | Log extras | later |
-| E, X, O, P, Y, H, W, N, Z, Alt-Z, F7, F9, F12, Alt-F10 | Edit, eXecute, Open, Print, ZAAP, sHortcut, sWitch, New date, Zlist, Autoview, Menu, Macros, Configuration | later |
+| P, Y, H, W, N, Z, Alt-Z, F7, F9, F12, Alt-F10 | Print, ZAAP, sHortcut, sWitch, New date, Zlist, Autoview, Menu, Macros, Configuration | later |
+| X, Alt-X | eXecute | later, Linux-specific |
 | Shift-Esc | Clear spell search display | later |
 
 ### Drives and mount points
@@ -151,15 +156,17 @@ drive is read one level deep.
 | E, Alt-E | Ask for a file name and edit it (new or existing) with the editor / alternate editor | 2.2 |
 | `+`, `=` | Log one level: the files and the subdirectory names (again: relog; deeper logged levels stay) | 1.1 |
 | `-`, `_` | Release (unlog) the files and the whole branch below; tags there are lost | 1.1 |
-| Shift-Up / Shift-Down, Shift-PgUp / Shift-PgDn | Previous / next logged / unlogged directory | later |
-| Ctrl-Left / Ctrl-Right, `+` `-`, Ctrl-Backspace | Log / unlog while navigating | later |
-| F5 / F6 | Collapse / expand subdirectory levels | later |
+| Shift-Up / Shift-Down | Previous / next logged directory of the current drive; no wrap (beeps at the end). Directories hidden in a collapsed branch are skipped | extras |
+| Shift-PgUp / Shift-PgDn | The same for unlogged directories | extras |
+| Ctrl-Left / Ctrl-Right, Ctrl-Backspace | Log / unlog while navigating | Not planned |
+| F6 | Collapse all subdirectories of the current directory, or expand them again. Nothing is released: tags, Branch, Showall and Global are as without it. The mark in the logged-state column is `·` (collapsed, logged) or `:` (collapsed, not logged). Without subdirectories it beeps. `+`, `=`, `*` and M open a collapsed directory, and so does going somewhere inside it (Treespec, `\`, drive switch, start by name) | extras |
+| F5 | The same below the first level: the subdirectories stay shown, their subdirectories are collapsed. If the current directory or one of its subdirectories is collapsed already, F5 expands those instead | extras |
 | M | Make directory: a name relative to the current directory; `/` and `\` separate levels, missing ones are created. Absolute paths (also `~`) and `..` are refused; an existing name is an error. The new directory is shown at once, logged; the highlight stays | 8b |
 | R | Rename the current directory (line prefilled with its name; an unchanged prefill means unchanged). Plain names only; never replaces anything. Not the root of the tree. Tags, logged state and subdirectories stay | 8b |
 | D, Del | Delete the current directory if it is empty on disk, after "Delete directory X? (Y/N)"; otherwise beeps and points to Alt-P. Not the root. The highlight goes to the next, else previous sibling, else the parent | 8b |
 | Alt-P | Prune: delete the current directory with everything in it. Confirmed by typing `prune` (any case) and Enter; anything else cancels. The prompt shows the path and warns if the branch is not fully logged. Refused for the tree root, `/`, the home directory and its ancestors. Symbolic links are removed as links; other mounted file systems are not entered. Runs as a job, Esc aborts between files | 8b |
 | Alt-G | Graft: move the branch (logged or not). "Graft X to:" takes the new parent directory (history, Tab, `~`, relative paths as for Copy; "Make new path?"). Same file system: one rename that replaces nothing. Other file system: copy everything, check, flush, then delete only what was copied and is unchanged; the source is kept if anything could not be copied or on Esc (the partial copy stays). Refused: tree root, home directory and its ancestors, a destination inside the branch or equal to the current parent, an existing name there | 8b |
-| Alt-M | Mirror: copy the logged directories and files of the branch into the destination (empty logged directories included). "Mirror X to [Older]:", F4 cycles Older (replace only older files), Diff (size or time differ), Always, neVer. Then, unless the source is `/`, "Source: Paths are full/current/relative" (default Current, which makes a directory named like the source in the destination; Relative puts the contents directly into the destination). Files only in the destination are never deleted or changed; files and directories are never exchanged; nothing of the source is written to. Not built: the F8 sync modes, F5/F6 attributes, the "Prompt" replace option | 8b |
+| Alt-M | Mirror: copy the logged directories and files of the branch into the destination (empty logged directories included). "Mirror X to [Older]:", F4 cycles Older (replace only older files), Diff (size or time differ), Always, neVer. Then, unless the source is `/`, "Source: Paths are full/current/relative" (default Current, which makes a directory named like the source in the destination; Relative puts the contents directly into the destination). Files only in the destination are never deleted or changed; files and directories are never exchanged; nothing of the source is written to. Not planned: the F8 sync modes, F5/F6 attributes, the "Prompt" (per-file) replace option | 8b |
 | Alt-C | Compare | later |
 | Ctrl-F7 / Ctrl-F8 / Ctrl-F9 | Tag / untag / invert branch | later |
 | Alt-T / Alt-U | Tag / untag by attribute | later |
@@ -195,7 +202,8 @@ drive is read one level deep.
 | `To:` prompt keys | Default on an unsplit screen: the previous destination, else the current directory. Default in a Split Screen: always the opposite side's current directory, or, if that side is in a Branch, Showall or Global File Window, the directory of its current file (1.8, 2.1.2). The text is used exactly as typed (not trimmed; an all-blank line beeps); relative paths are relative to the current directory, a leading `~/` (or `~` alone) is the home directory. An unchanged prefill, Tab or history entry keeps its exact (also non-UTF-8) path; histories are saved across runs (non-UTF-8 entries excepted). Up/Down/F3 history, Tab / Shift-Tab cycle current directory, previous destination, the opposite side's current directory (Split Screen), directory of the highlighted file | 11b / 13 |
 | Relog during a prompt | A log that finishes while a Copy/Move/Delete/Rename prompt is open cancels the command with "Directory list changed - operation cancelled" (file references could be stale); every confirming step also re-checks the references | 11b |
 | After an operation | The result on the message line, e.g. `3 copied, 1 skipped, 2 failed, 1 conflict - <first error>`; `Aborted:` in front and `, N not done` if Esc stopped it. If the operation fails internally the whole tree is relogged at once. Failed, skipped, conflicting and unprocessed files stay tagged; the highlight stays on its file (its new name after Rename) or on the same row | 11b |
-| Copy/Move "As:" (rename while copying), F4 confirm each file, F5/F6 attributes, F2 force RSH, per-file "File exists" prompt with All/Older/neVer, JFC compare, Rename Src/Tgt, F8 opposite panel, Ctrl-Delete confirm each file, rename preview (F4), F5 previous name, Tab case change, colon pairs `:...:` in masks, sequential numbering | Deferred | later / 9b |
+| F4 confirm each file, F2 force RSH, JFC compare, Rename Src/Tgt, F8 opposite panel, Ctrl-Delete confirm each file, rename preview (F4), F5 previous name, Tab case change, colon pairs `:...:` in masks, sequential numbering | Deferred | later / 9b |
+| Copy/Move "As:" (rename while copying), F5/F6 attributes, per-file "File exists" prompt with All/Older/neVer | Copy/Move extras | Not planned |
 | Ctrl-V, Alt-V, F7 | View tagged files (Next/Prev/Untag), alternate viewer, Autoview | later |
 | F5 | Archive the highlighted file (2.5): one line `Archive <name> as:` with path and name of the new archive, prefilled with `<current directory>/<name without extension>.zip` (in a Split Screen the opposite side's directory). The type follows the extension: `.zip`, `.tar`, `.tar.gz`/`.tgz`, `.tar.xz`/`.txz`, `.tar.bz2`/`.tbz2`, `.7z`; Tab / Shift-Tab cycle it (ruling: replaces the original "A"/Shift-A archiver keys, which would type into the line). An unknown type or `.rar` beeps with an error in the label; a missing directory ends the command with a message; an existing archive asks "Archive exists: Replace? (Y/N)" (replaced atomically at the end, never appended to). Runs as a background job like Copy (progress, Esc aborts and removes the partial archive); afterwards the archive is listed and the archived files are untagged | 14 |
 | Ctrl-F5 | Archive the tagged files listed in the window (2.6). Default name: the highlighted file's name if it is an archive name, else its name with `.zip`. Names in the archive are relative to the current directory (files of Branch/Showall/Global windows keep their subdirectories, files outside it are stored relative to the tree root). Symbolic links and special files are not stored (they stay tagged), nor are names that cannot be stored; the result message counts the reasons (e.g. `2 archived, 1 skipped (1 symbolic link not stored)`). Replacing an archive keeps its permission bits; packing into a source (also through a link) is refused | 14 |
@@ -207,7 +215,7 @@ drive is read one level deep.
 | Alt-T/U Attributes, Branch, Current dir, Name, Extension, Filter | Other tag menu entries | later |
 | Ctrl-S | Search in tagged files | later |
 | F, Tab in the filter prompt | Cycle filters built from the highlighted file (name.ext, name.\*, \*.ext, size, date; 2.5) | later |
-| Shift-Home (extension column) | Display format: position of the extension | later (renderer) |
+| Shift-Home | Return the extension column to its default position (move it with Shift-Left / Shift-Right) | later |
 | Alt-F4, J, Ctrl-B, Alt-B, Ctrl-F6, Ctrl-F7, Ctrl-F8, Alt-G, Alt-`\` | Compare, JFC, Batch, Merge tags, Megaview, Partial untag, Goto, Ordinal | later |
 
 ## Editors (`~/.config/tzreewin/config`)
@@ -263,7 +271,7 @@ starts binary files (NUL bytes or many control characters in the first
 | E, Alt-E, hex editing (3.8.6) | Edit (no editor configuration in v1), hex editor | later |
 | C, Shift-C | Charset (v1 shows UTF-8; OEM glyphs for control characters and in Dump/Hex) | later |
 | Shift-F2..F6, Shift-F7, Ctrl-F3 | Auto-scroll, its loop, auto reload | later |
-| X, Alt-X | eXecute | later |
+| X, Alt-X | eXecute | later, Linux-specific |
 | N / P / U, Alt-Home / Alt-End | Ctrl-View of tagged files | later |
 | Alt-Left / Alt-Right / Alt-Home | Autoview widths | later |
 | F1 | The manual | extras |
@@ -293,6 +301,7 @@ logged directory is rejected with a beep. Linux paths use `/`; both `\` and
 | Tab / Shift-Tab | First press completes the name, further presses go to the next / previous directory at that level | 6 |
 | Up / Down, F3 | History | 6 |
 | Enter, Shift-Esc | Stay on the directory reached | 6 |
+| Ctrl-Up / Ctrl-Down, Ctrl-PgUp / Ctrl-PgDn | Scroll the directory list from inside the Treespec line | later |
 | Esc | Cancel, back to the previous directory and window | 6 |
 | Drive letters, `%VAR%`, F5 edit mode with wildcards, F6 profile list, F4 last copy target | Windows specific or deferred | later |
 

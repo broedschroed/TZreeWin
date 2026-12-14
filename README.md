@@ -32,6 +32,15 @@ editor = xed
 alt_editor = x-terminal-emulator -e nano
 ```
 
+## Baum und Anzeige
+
+`F6` klappt die Unterverzeichnisse des aktuellen Verzeichnisses zu und wieder
+auf, `F5` tut das erst unterhalb der ersten Ebene; freigegeben wird dabei
+nichts. In den Dateifenstern stehen die Endungen in einer eigenen Spalte,
+`Shift-Links` und `Shift-Rechts` verschieben sie, am rechten Anschlag
+entfällt sie. `?` oder `/` zeigt die erweiterte Statistik zum Laufwerk. Das
+Fenster startet mit 110x40 Zeichen.
+
 ## Farben
 
 `Strg-F10` öffnet den Farbbildschirm: Bereich wählen, `F5`/`F6` für Text- und
@@ -85,7 +94,6 @@ ZEDTEK verbunden noch von ihr unterstützt oder autorisiert.
   Archivs fehlen noch.
 - Verzeichnisse: Anlegen (M), Umbenennen (R), Löschen leerer Verzeichnisse
   (D), Prune (Alt-P), Graft (Alt-G) und Mirror (Alt-M) gehen. Es fehlen die
-  Sync-Modi (F8) von Alt-Mirror, dessen Attribut-Optionen (F5/F6), die
   Zusatzoptionen von Alt-Prune sowie Alt-Copy/Alt-Move für Verzeichnisse.
 - Graft auf ein anderes Dateisystem übernimmt Inhalt, Rechte und
   Änderungszeiten, aber nicht Eigentümer, erweiterte Attribute/ACLs, die
@@ -93,9 +101,11 @@ ZEDTEK verbunden noch von ihr unterstützt oder autorisiert.
   werden zu einzelnen Dateien.
 - Umbenennen: `%v` (Datenträgername) und das Umschalten der Groß-/Klein-
   schreibung mit Tab fehlen.
-- Kopieren/Verschieben: kein „As:“ (Umbenennen beim Kopieren) und keine
-  Rückfrage je Datei bei vorhandenem Ziel; vorhandene Ziele bleiben getaggt
-  und werden als Konflikt gemeldet.
+- Nicht geplant: die Sync-Modi (F8) von Alt-Mirror, „As:“ (Umbenennen beim
+  Kopieren), die Rückfrage je Datei bei vorhandenem Ziel (vorhandene Ziele
+  bleiben getaggt und werden als Konflikt gemeldet), die Attribut-Optionen
+  (F5/F6) beim Kopieren und das Einlesen/Freigeben während der Navigation
+  (Ctrl-Links/Rechts).
 - Ctrl-V (getaggte Dateien ansehen) fehlt.
 - Viewer: nur lesend. Bearbeiten, Gather, Hex-Editor, Zeichensatzwahl,
   Auto-Scroll, eXecute und Autoview fehlen.
