@@ -188,6 +188,82 @@ impl App {
         redraw()
     }
 
+    /// Ctrl-Up / Ctrl-Down: scrolls one line. The highlight keeps its entry
+    /// until that reaches the edge of the window, then stays there.
+    pub(super) fn scroll_line(&mut self, down: bool) -> Vec<Effect> {
+        let (len, row) = self.active();
+        let (page, scroll) = (self.page_rows, self.pane.scroll);
+        let new = if down {
+            scroll.saturating_sub(1)
+        } else {
+            (scroll + 1).min(len.saturating_sub(page))
+        };
+        if new == scroll {
+            return Vec::new();
+        }
+        self.move_scrolled(row.clamp(new, new + page - 1), new)
+    }
+
+    /// Ctrl-PgUp / Ctrl-PgDn: scrolls the highlighted entry to the bottom /
+    /// top of the window. Where it is there already, or the list ends before
+    /// it can get there, highlight and list move a page.
+    pub(super) fn scroll_edge(&mut self, down: bool) -> Vec<Effect> {
+        let (len, row) = self.active();
+        if len == 0 {
+            return Vec::new();
+        }
+        let (page, scroll) = (self.page_rows, self.pane.scroll);
+        let max = len.saturating_sub(page);
+        let edge = if down {
+            row.min(max)
+        } else {
+            row.saturating_sub(page - 1)
+        };
+        if edge != scroll {
+            self.move_scrolled(row, edge)
+        } else if down {
+            self.move_scrolled((row + page).min(len - 1), (scroll + page).min(max))
+        } else {
+            self.move_scrolled(row.saturating_sub(page), scroll.saturating_sub(page))
+        }
+    }
+
+    /// Numpad-5: the highlighted entry to the middle of the window, without
+    /// blank lines below the list's end or above its start.
+    pub(super) fn center_row(&mut self) -> Vec<Effect> {
+        let (len, row) = self.active();
+        let page = self.page_rows;
+        let scroll = row.saturating_sub(page / 2).min(len.saturating_sub(page));
+        self.move_scrolled(row, scroll)
+    }
+
+    /// Shift-1..9: to `n` tenths of the list.
+    pub(super) fn jump_tenth(&mut self, n: u8) -> Vec<Effect> {
+        let len = self.active().0;
+        self.move_to(len.saturating_sub(1) * usize::from(n) / 10)
+    }
+
+    /// Shift-Up/Down (`logged`) and Shift-PgUp/PgDn (not): the previous /
+    /// `next` such directory of the current drive; no wrap. A mount point is
+    /// never logged.
+    pub(super) fn jump_logged(&mut self, next: bool, logged: bool) -> Vec<Effect> {
+        let rows = self.dir_rows();
+        let row = self.dir_row();
+        let wanted = |i: &usize| self.tree.is_logged(rows[*i]) == logged;
+        let hit = if next {
+            (row + 1..rows.len()).find(wanted)
+        } else {
+            (0..row).rev().find(wanted)
+        };
+        match hit {
+            Some(i) => {
+                self.set_row(i);
+                redraw()
+            }
+            None => beep(),
+        }
+    }
+
     /// Parent directory (Backspace; may reach the root).
     pub(super) fn dir_parent(&mut self) -> Vec<Effect> {
         match self.tree.parent(self.pane.dir) {

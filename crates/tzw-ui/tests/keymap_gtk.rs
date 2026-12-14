@@ -355,3 +355,22 @@ fn holding_ctrl_or_alt_is_tracked() {
     assert_eq!(held(G::ISO_Level3_Shift, true, M::empty()), None);
     assert_eq!(held(G::Shift_L, true, M::empty()), None);
 }
+
+#[test]
+fn jump_and_scroll_keys() {
+    let shift = |code| Some(Key::shift(code));
+    let cases = [
+        (G::Up, KeyCode::Up),
+        (G::Down, KeyCode::Down),
+        (G::Page_Up, KeyCode::PgUp),
+        (G::Page_Down, KeyCode::PgDn),
+    ];
+    for (g, code) in cases {
+        assert_eq!(tr(g, M::SHIFT_MASK), shift(code));
+        assert_eq!(tr(g, M::CONTROL_MASK), Some(Key::ctrl(code)));
+    }
+    // NumLock off, Shift held: the keypad types its digit, Shift reported.
+    assert_eq!(tr(G::KP_1, M::SHIFT_MASK), shift(KeyCode::Char('1')));
+    assert_eq!(tr(G::KP_5, M::SHIFT_MASK), shift(KeyCode::Char('5')));
+    assert_eq!(tr(G::KP_9, M::SHIFT_MASK), shift(KeyCode::Char('9')));
+}

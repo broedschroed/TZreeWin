@@ -44,7 +44,7 @@ pub enum KeyCode {
     Backspace,
     Delete,
     Insert,
-    /// Numpad-5 (centers the highlight, manual 2.2; not bound in v1).
+    /// Numpad-5 (centers the highlight, manual 2.2).
     Center,
 }
 
@@ -147,6 +147,22 @@ pub enum Command {
     /// File window Left / Right: scroll a page, highlight keeps its row.
     ScrollPageUp,
     ScrollPageDown,
+    /// Directory window Shift-Up / Shift-Down (`logged`) and Shift-PgUp /
+    /// Shift-PgDn (not): previous / `next` such directory.
+    JumpLogged {
+        next: bool,
+        logged: bool,
+    },
+    /// Ctrl-Up / Ctrl-Down (`true` = down): scroll one line, the highlight
+    /// keeps its entry until it reaches the edge.
+    ScrollLine(bool),
+    /// Ctrl-PgUp / Ctrl-PgDn (`true` = down): the highlighted entry to the
+    /// bottom / top of the window, then a page.
+    ScrollEdge(bool),
+    /// Numpad-5: the highlighted entry to the middle of the window.
+    CenterRow,
+    /// Shift-1..9: to 10 % .. 90 % of the list.
+    JumpTenth(u8),
     /// Directory window Left: parent directory, but stop at the first level
     /// under the root (manual 2.2).
     DirLeft,
@@ -339,8 +355,8 @@ use Command as Cmd;
 use KeyCode::*;
 use Scope::{Both, Dir as D, File as Fw};
 
-/// The v1 key table. Shift-letters and digits (spell search) are handled in
-/// [`KeyMap::lookup`] rather than listed here.
+/// The v1 key table. Shift-letters and digits (spell search, jumps to tenths)
+/// are handled in [`KeyMap::lookup`] rather than listed here.
 pub static BINDINGS: &[Binding] = &[
     // Both windows
     b(Both, Up, NO, Cmd::Up),
@@ -350,6 +366,11 @@ pub static BINDINGS: &[Binding] = &[
     b(Both, End, NO, Cmd::End),
     b(Both, PgUp, NO, Cmd::PageUp),
     b(Both, PgDn, NO, Cmd::PageDown),
+    b(Both, Up, C, Cmd::ScrollLine(false)),
+    b(Both, Down, C, Cmd::ScrollLine(true)),
+    b(Both, PgUp, C, Cmd::ScrollEdge(false)),
+    b(Both, PgDn, C, Cmd::ScrollEdge(true)),
+    b(Both, Center, NO, Cmd::CenterRow),
     b(Both, Backspace, NO, Cmd::Backspace),
     b(Both, Char('f'), NO, Cmd::Filter),
     b(Both, Char('f'), C, Cmd::PreviousFilter),
@@ -385,6 +406,42 @@ pub static BINDINGS: &[Binding] = &[
     b(D, Char('b'), C, Cmd::OpenFilesTagged(WindowKind::Branch)),
     b(D, Char('s'), C, Cmd::OpenFilesTagged(WindowKind::Showall)),
     b(D, Char('g'), C, Cmd::OpenFilesTagged(WindowKind::Global)),
+    b(
+        D,
+        Up,
+        S,
+        Cmd::JumpLogged {
+            next: false,
+            logged: true,
+        },
+    ),
+    b(
+        D,
+        Down,
+        S,
+        Cmd::JumpLogged {
+            next: true,
+            logged: true,
+        },
+    ),
+    b(
+        D,
+        PgUp,
+        S,
+        Cmd::JumpLogged {
+            next: false,
+            logged: false,
+        },
+    ),
+    b(
+        D,
+        PgDn,
+        S,
+        Cmd::JumpLogged {
+            next: true,
+            logged: false,
+        },
+    ),
     b(D, Left, NO, Cmd::DirLeft),
     b(D, Right, NO, Cmd::DirDown),
     b(D, Tab, NO, Cmd::NextSibling),
@@ -487,6 +544,8 @@ impl KeyMap {
                     | (Scope::File, Window::File(_))
             )
         };
+        // Normalizing drops Shift from digits.
+        let shift = k.mods.shift;
         let k = k.normalized();
         if let Some(found) = self
             .bindings
@@ -495,10 +554,14 @@ impl KeyMap {
         {
             return Some(found.cmd);
         }
-        // Spell search jumps (1.3.4, Active mode disabled): Shift-letter and
-        // digits in the directory and file windows.
+        // Shift-digit jumps to tenths (2.2: Shift-Numpad with NumLock off
+        // arrives as that); spell search jumps (1.3.4, Active mode
+        // disabled): Shift-letter and digits. Directory and file windows.
         if let (KeyCode::Char(c), Window::Dir | Window::File(_)) = (k.code, w) {
             let plain = !k.mods.ctrl && !k.mods.alt;
+            if let (true, true, Some(n @ 1..=9)) = (plain, shift, c.to_digit(10)) {
+                return Some(Command::JumpTenth(n as u8));
+            }
             if plain && ((k.mods.shift && c.is_alphabetic()) || c.is_ascii_digit()) {
                 return Some(Command::SpellJump(c));
             }
