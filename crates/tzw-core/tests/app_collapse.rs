@@ -275,3 +275,81 @@ fn a_directory_that_loses_its_subdirectories_is_no_longer_collapsed() {
     assert!(run_effects(&mut app, fx).is_some(), "no job ran");
     assert_eq!(rows(&app), ["a", "new", "b"]);
 }
+
+/// Collapses `a`, returns to the root and types a Treespec into `a/a1/a11`.
+fn treespec_into_collapsed(app: &mut App) {
+    go_to(app, "a");
+    press(app, KeyCode::F(6));
+    press(app, KeyCode::Home);
+    ch(app, '\\');
+    for c in "a/a1/a11".chars() {
+        ch(app, c);
+    }
+    assert_eq!(current(app), "a11");
+    assert_eq!(rows(app), ALL);
+}
+
+#[test]
+fn esc_in_the_treespec_collapses_what_typing_opened() {
+    let (_t, mut app) = sample();
+    let root = app.cursor().dir;
+    treespec_into_collapsed(&mut app);
+    press(&mut app, KeyCode::Esc);
+    assert_eq!(app.cursor().dir, root);
+    assert_eq!(rows(&app), ["a", "b"]);
+}
+
+#[test]
+fn enter_and_shift_esc_keep_the_branch_open() {
+    let shift = Mods {
+        shift: true,
+        ..Mods::default()
+    };
+    for key in [Key::plain(KeyCode::Enter), Key::new(KeyCode::Esc, shift)] {
+        let (_t, mut app) = sample();
+        treespec_into_collapsed(&mut app);
+        app.handle_key(key);
+        assert_eq!(current(&app), "a11");
+        assert_eq!(rows(&app), ALL);
+    }
+}
+
+#[test]
+fn esc_in_the_treespec_from_a_file_window_collapses_again() {
+    let (_t, mut app) = sample();
+    go_to(&mut app, "b");
+    go_to(&mut app, "a");
+    press(&mut app, KeyCode::F(6));
+    go_to(&mut app, "b");
+    press(&mut app, KeyCode::Enter);
+    ch(&mut app, '\\');
+    press(&mut app, KeyCode::Backspace);
+    press(&mut app, KeyCode::Backspace);
+    for c in "a/a1".chars() {
+        ch(&mut app, c);
+    }
+    assert_eq!(current(&app), "a1");
+    press(&mut app, KeyCode::Esc);
+    assert_eq!(current(&app), "b");
+    assert_eq!(listed(&app), ["fb"]);
+    assert_eq!(rows(&app), ["a", "b"]);
+}
+
+#[test]
+fn esc_in_the_treespec_leaves_both_split_sides_consistent() {
+    let (_t, mut app) = sample();
+    go_to(&mut app, "a");
+    press(&mut app, KeyCode::F(6));
+    press(&mut app, KeyCode::F(8));
+    press(&mut app, KeyCode::Tab);
+    press(&mut app, KeyCode::Home);
+    ch(&mut app, '\\');
+    for c in "a/a1".chars() {
+        ch(&mut app, c);
+    }
+    press(&mut app, KeyCode::Esc);
+    assert_eq!(rows(&app), ["a", "b"]);
+    press(&mut app, KeyCode::Tab);
+    assert_eq!(current(&app), "a");
+    assert_eq!(rows(&app), ["a", "b"]);
+}

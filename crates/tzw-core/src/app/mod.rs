@@ -250,6 +250,9 @@ pub struct App {
     /// Directories on network drives to be read one level in the
     /// background (see [`App::take_queued_logs`]).
     queued_logs: Vec<DirId>,
+    /// The collapsed directories as the Treespec prompt found them (Esc
+    /// collapses them again).
+    treespec_collapsed: Vec<DirId>,
 }
 
 /// Everything [`Pane::files`] depends on. The tag generation only matters
@@ -330,6 +333,7 @@ impl App {
             pending_mount: None,
             release_unmount: None,
             queued_logs: Vec::new(),
+            treespec_collapsed: Vec::new(),
         };
         app.refresh();
         app

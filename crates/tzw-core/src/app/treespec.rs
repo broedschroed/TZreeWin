@@ -197,6 +197,9 @@ impl App {
                     completed: false,
                     hidden_off: !self.tree.show_hidden(),
                 };
+                self.treespec_collapsed = (self.tree.attached_dirs().into_iter())
+                    .filter(|&d| self.tree.is_collapsed(d))
+                    .collect();
                 if self.pane.window != Window::Dir {
                     self.pane.window = Window::Dir;
                     self.refresh();
@@ -294,6 +297,17 @@ impl App {
         }
     }
 
+    /// Collapses what was collapsed when Treespec opened, on both sides. A
+    /// directory that has lost its subdirectories meanwhile stays as it is.
+    fn collapse_again(&mut self) {
+        for d in std::mem::take(&mut self.treespec_collapsed) {
+            if self.tree.is_attached(d) && !self.tree.children(d).is_empty() {
+                self.tree.set_collapsed(d, true);
+            }
+        }
+        self.collapse_inactive();
+    }
+
     pub(super) fn treespec_key(&mut self, k: Key) -> Vec<Effect> {
         let Some(PromptKind::Treespec {
             origin,
@@ -312,6 +326,7 @@ impl App {
             if hidden_off {
                 self.apply_show_hidden(false);
             }
+            self.collapse_again();
             self.set_dir(origin);
             return redraw();
         }
