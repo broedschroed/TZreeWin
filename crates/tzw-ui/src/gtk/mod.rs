@@ -292,9 +292,13 @@ fn build_window(gapp: &gtk4::Application, app: App, cfg: RunConfig) {
             }
             if ask {
                 let (ctx, asking, view) = (ctx.clone(), asking.clone(), view.downgrade());
-                let asked = root.clone();
+                let (asked, session) = (root.clone(), session.clone());
                 ask_space(&root, move |space| {
-                    if !asking.borrow_mut().answered(&asked) {
+                    let Ok(current) = session.try_borrow().map(|s| space_root(s.app())) else {
+                        asking.borrow_mut().pending = None;
+                        return;
+                    };
+                    if !asking.borrow_mut().answered(&asked, &current) {
                         return;
                     }
                     if set_space(&mut ctx.borrow_mut(), space) {
@@ -381,13 +385,15 @@ impl SpaceQuery {
         (ask, forget)
     }
 
-    /// True if the answer for `asked` is the one still waited for.
-    fn answered(&mut self, asked: &Path) -> bool {
-        let wanted = self.pending.as_deref() == Some(asked) && self.shown == asked;
-        if wanted {
-            self.pending = None;
+    /// True if the answer for `asked` is to be shown: it is the one waited
+    /// for and `current`, the drive wanted now, is still that one (a key may
+    /// have switched drives since the last tick).
+    fn answered(&mut self, asked: &Path, current: &Path) -> bool {
+        if self.pending.as_deref() != Some(asked) {
+            return false;
         }
-        wanted
+        self.pending = None;
+        self.shown == asked && current == asked
     }
 }
 
@@ -457,8 +463,19 @@ mod space_tests {
         assert_eq!(q.tick(share), (true, true));
         assert_eq!(q.tick(share), (false, false), "one at a time");
         assert_eq!(q.tick(home), (true, true));
-        assert!(!q.answered(share), "late, for another drive");
-        assert!(q.answered(home));
+        assert!(!q.answered(share, home), "late, for another drive");
+        assert!(q.answered(home, home));
         assert_eq!(q.tick(home), (true, false), "asked again");
+    }
+
+    #[test]
+    fn an_answer_after_a_drive_switch_is_not_shown() {
+        let mut q = SpaceQuery::default();
+        let (one, two) = (Path::new("/one"), Path::new("/two"));
+        assert_eq!(q.tick(one), (true, true));
+        // Switched by a key, before the next tick.
+        assert!(!q.answered(one, two));
+        // Back again before the next tick: asked anew.
+        assert_eq!(q.tick(one), (true, false));
     }
 }
