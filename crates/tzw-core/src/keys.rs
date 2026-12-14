@@ -285,6 +285,8 @@ pub enum Command {
     NextDrive,
     /// Alt-R: release the current drive.
     ReleaseDrive,
+    /// `/` or `?`: the Extended Statistics window.
+    Statistics,
 }
 
 /// Which files a Copy or Move command works on.
@@ -402,6 +404,8 @@ pub static BINDINGS: &[Binding] = &[
     b(Both, Char('>'), NO, Cmd::NextDrive),
     b(Both, Char('.'), NO, Cmd::NextDrive),
     b(Both, Char('r'), A, Cmd::ReleaseDrive),
+    b(Both, Char('/'), NO, Cmd::Statistics),
+    b(Both, Char('?'), NO, Cmd::Statistics),
     // Directory window
     b(D, Enter, NO, Cmd::OpenFiles(WindowKind::Normal)),
     b(D, Char('b'), NO, Cmd::OpenFiles(WindowKind::Branch)),

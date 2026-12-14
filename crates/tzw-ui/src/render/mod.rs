@@ -18,8 +18,8 @@
 //! list replaces the directory and small file windows (1.2.2).
 //!
 //! The renderer reads no clock and does no I/O: the date and time shown on
-//! the path line, the UTC offset for file times and the free disk space
-//! come from [`RenderCtx`].
+//! the path line, the UTC offset for file times and the size, used and
+//! free disk space come from [`RenderCtx`].
 //!
 //! Cost per frame: the visible rows, two walks over the directories (no
 //! full row list) and the statistics from [`App::scope_stats`], which the
@@ -60,6 +60,7 @@ mod dirwin;
 mod filewin;
 mod menu;
 mod panels;
+mod statistics;
 mod viewer;
 
 pub use viewer::{viewer_text_size, VIEW_MIN_COLS, VIEW_MIN_ROWS};
@@ -88,7 +89,13 @@ pub struct RenderCtx {
     /// Local time offset from UTC for file times, in seconds.
     pub utc_offset_secs: i64,
     /// Available bytes on the disk of the tree root (DISK box), if known.
+    /// While the Extended Statistics window is open, the three disk figures
+    /// are those of the drive it looks at.
     pub disk_free: Option<u64>,
+    /// Size of that disk in bytes, if known.
+    pub disk_size: Option<u64>,
+    /// Bytes in use on it, if known.
+    pub disk_used: Option<u64>,
     /// Modifier held down right now: the bottom lines show its commands.
     pub held: Option<Held>,
     /// The colors to draw with.
@@ -140,6 +147,8 @@ pub fn render_with(app: &App, cols: usize, rows: usize, ctx: &RenderCtx) -> Grid
         r.draw_busy();
     } else if let Some(b) = app.browse() {
         r.draw_browse(b);
+    } else if let Some(s) = app.statistics() {
+        r.draw_statistics(s);
     } else if let Some(other) = app.inactive_pane() {
         r.title_line();
         let (left, right, left_active) = match app.active_side() {

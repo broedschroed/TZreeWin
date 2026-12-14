@@ -12,6 +12,7 @@ use std::time::{Duration, SystemTime};
 use tzw_core::app::App;
 use tzw_core::filter::Date;
 use tzw_core::keys::{Key, KeyCode, Mods};
+use tzw_core::mounts::Mounts;
 use tzw_core::tree::{log_dir, CancelToken, LogOptions, Tree};
 use tzw_core::view::{EXT_DEFAULT, EXT_MAX};
 use tzw_ui::grid::{default_palette, str_width, Grid};
@@ -1299,4 +1300,133 @@ fn a_window_too_narrow_for_the_column_shows_names_whole() {
     let g = draw(&mut app, 80, 24);
     let r = find_file_row(&g, ".txt").unwrap();
     assert_eq!(col_of(&g, r, ".txt"), col_of(&g, r, "a").map(|c| c + 5));
+}
+
+/// The value shown in the Extended Statistics window after `label` in the
+/// column starting at `x`.
+fn figure(g: &Grid, x: usize, label: &str) -> String {
+    let column = |r: usize| -> String { g.text_of_row(r).chars().skip(x).take(38).collect() };
+    let r = (2..g.rows)
+        .find(|&r| column(r).trim_start().starts_with(label))
+        .unwrap_or_else(|| panic!("no {label:?}:\n{}", rows_text(g).join("\n")));
+    column(r).trim_start()[label.len()..].trim().to_string()
+}
+
+/// The value in the line below `label` (long texts).
+fn text_below(g: &Grid, x: usize, label: &str) -> String {
+    let column = |r: usize| -> String { g.text_of_row(r).chars().skip(x).take(38).collect() };
+    let r = (2..g.rows)
+        .find(|&r| column(r).trim() == label)
+        .unwrap_or_else(|| panic!("no {label:?}:\n{}", rows_text(g).join("\n")));
+    column(r + 1).trim().to_string()
+}
+
+#[test]
+fn statistics_window_shows_disk_and_file_figures() {
+    let t = tempfile::Builder::new().prefix("tzw").tempdir().unwrap();
+    let root = fs::canonicalize(t.path()).unwrap();
+    write(&root.join("a.txt"), 10);
+    write(&root.join("b.bin"), 20);
+    fs::create_dir(root.join("d")).unwrap();
+    write(&root.join("d/c.txt"), 3000);
+    let mut tree = Tree::with_mounts(root.clone(), Mounts::fixed(Vec::new()));
+    let r = tree.root();
+    log_dir(
+        &mut tree,
+        r,
+        true,
+        &LogOptions::default(),
+        &CancelToken::default(),
+        &mut |_| {},
+    )
+    .unwrap();
+    let mut app = App::new(tree);
+    press(
+        &mut app,
+        &[key(KeyCode::Enter), Key::char('t'), key(KeyCode::Esc)],
+    );
+    press(&mut app, &[Key::char('f')]);
+    press(&mut app, &[ctrl(KeyCode::Backspace)]);
+    typ(&mut app, "*.txt");
+    press(&mut app, &[key(KeyCode::Enter), Key::char('/')]);
+
+    let mut c = ctx();
+    c.disk_size = Some(1000);
+    let g = render_with(&app, 80, 24, &c);
+    let all = rows_text(&g).join("\n");
+    assert!(g.text_of_row(0).contains("TZreeWin"), "{all}");
+    assert!(g.text_of_row(1).contains("Statistics"), "{all}");
+    assert!(!all.contains("DISK Statistics"), "{all}");
+    assert!(
+        g.text_of_row(23).contains("Esc/Enter close   <> drive"),
+        "{all}"
+    );
+
+    // Left: the drive.
+    let shown = text_below(&g, 1, "Path");
+    assert!(
+        root.to_str()
+            .unwrap()
+            .ends_with(shown.trim_start_matches('…')),
+        "{all}"
+    );
+    assert_eq!(figure(&g, 1, "File system"), "-", "{all}");
+    assert_eq!(text_below(&g, 1, "Mount point"), "-", "{all}");
+    assert_eq!(figure(&g, 1, "Size"), "1,000", "{all}");
+    assert_eq!(figure(&g, 1, "Used"), "-", "{all}");
+    assert_eq!(figure(&g, 1, "Free"), "-", "{all}");
+
+    // Right: the files.
+    assert_eq!(figure(&g, 40, "Filter"), "*.txt", "{all}");
+    assert_eq!(figure(&g, 40, "Total files"), "3", "{all}");
+    assert_eq!(figure(&g, 40, "Total bytes"), "3,030", "{all}");
+    assert_eq!(figure(&g, 40, "Matching files"), "2", "{all}");
+    assert_eq!(figure(&g, 40, "Matching bytes"), "3,010", "{all}");
+    assert_eq!(figure(&g, 40, "Tagged files"), "1", "{all}");
+    assert_eq!(figure(&g, 40, "Tagged bytes"), "10", "{all}");
+    assert_eq!(figure(&g, 40, "Logged directories"), "2", "{all}");
+    // The small file window of the root: a.txt alone matches.
+    assert_eq!(figure(&g, 40, "Displayed files"), "1", "{all}");
+    assert_eq!(figure(&g, 40, "Average size"), "10", "{all}");
+
+    c.disk_used = Some(400);
+    c.disk_free = Some(600);
+    let g = render_with(&app, 80, 24, &c);
+    assert_eq!(figure(&g, 1, "Used"), "400");
+    assert_eq!(figure(&g, 1, "Free"), "600");
+}
+
+#[test]
+fn statistics_window_names_the_mount_and_has_no_average_without_files() {
+    let t = tempfile::Builder::new().prefix("tzw").tempdir().unwrap();
+    let root = fs::canonicalize(t.path()).unwrap();
+    let point = root.clone();
+    let mounts = Mounts::identified(std::sync::Arc::new(move || {
+        vec![(point.clone(), "1 8:1 / ext4".to_string())]
+    }));
+    let mut tree = Tree::with_mounts(root.clone(), mounts);
+    let r = tree.root();
+    log_dir(
+        &mut tree,
+        r,
+        true,
+        &LogOptions::default(),
+        &CancelToken::default(),
+        &mut |_| {},
+    )
+    .unwrap();
+    let mut app = App::new(tree);
+    press(&mut app, &[Key::char('?')]);
+    let g = render_with(&app, 80, 24, &ctx());
+    let all = rows_text(&g).join("\n");
+    assert_eq!(figure(&g, 1, "File system"), "ext4", "{all}");
+    let shown = text_below(&g, 1, "Mount point");
+    assert!(
+        root.to_str()
+            .unwrap()
+            .ends_with(shown.trim_start_matches('…')),
+        "{all}"
+    );
+    assert_eq!(figure(&g, 40, "Displayed files"), "0", "{all}");
+    assert_eq!(figure(&g, 40, "Average size"), "-", "{all}");
 }

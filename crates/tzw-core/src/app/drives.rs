@@ -506,6 +506,7 @@ impl App {
         let elsewhere = self.is_busy()
             || self.pane.prompt.is_some()
             || self.browse.is_some()
+            || self.statistics.is_some()
             || self.viewer.is_some();
         if elsewhere {
             self.set_message(format!("Mounted {what}: L logs it"));

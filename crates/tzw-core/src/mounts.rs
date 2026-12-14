@@ -207,6 +207,13 @@ impl Mounts {
         path.ancestors().find(|a| self.is_mount(a))
     }
 
+    /// The filesystem type of the innermost mount at or above `path`, if
+    /// the list says it. Reads nothing.
+    pub fn fstype_of(&self, path: &Path) -> Option<&str> {
+        let id = self.points.get(self.innermost(path)?)?;
+        Some(fstype(id)).filter(|t| !t.is_empty())
+    }
+
     /// True if `path` lies on a filesystem of another machine (NFS, CIFS,
     /// sshfs, a GVfs share): reading there may block for long, so it is
     /// read in the background, and its paths are taken as they are instead
@@ -554,6 +561,17 @@ mod tests {
         assert!(m.is_remote(&share.join("x")));
         assert!(m.is_remote(Path::new("/srv/nfs/a")));
         assert!(!m.is_remote(Path::new("/home/a")));
+    }
+
+    #[test]
+    fn the_type_is_that_of_the_innermost_mount() {
+        let m = gvfs();
+        assert_eq!(m.fstype_of(Path::new("/home/a")), Some("ext4"));
+        assert_eq!(m.fstype_of(Path::new("/srv/nfs/a")), Some("nfs4"));
+        // A share not (yet) known by name.
+        assert_eq!(m.fstype_of(Path::new("/run/user/1/gvfs/x:host=h")), None);
+        let fixed = Mounts::fixed(vec!["/".into()]);
+        assert_eq!(fixed.fstype_of(Path::new("/a")), None);
     }
 
     #[test]

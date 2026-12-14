@@ -12,7 +12,7 @@
 //! menus), `treespec` (Treespec navigation), `fileops` (Copy, Move, Delete,
 //! Rename prompts, [`OpRequest`] and the busy state while one runs),
 //! `viewer` (the internal viewer window), `split` (Split Screen, the
-//! inactive side).
+//! inactive side), `statistics` (the Extended Statistics window).
 
 mod archive;
 mod attributes;
@@ -27,6 +27,7 @@ mod nav;
 pub(crate) mod prompt;
 mod refresh;
 mod split;
+mod statistics;
 mod tagging;
 mod treespec;
 mod viewer;
@@ -54,6 +55,7 @@ pub use histwin::HistoryRow;
 pub use launch::{LaunchKind, LaunchRequest};
 pub use prompt::{PathMode, Prompt, PromptKind};
 pub use split::Side;
+pub use statistics::DriveStats;
 
 /// Shift-F1.
 const ABOUT: &str = concat!(
@@ -202,6 +204,10 @@ pub struct App {
     browse: Option<Box<browse::Browse>>,
     /// The last directory picked in it.
     browse_last: Option<PathBuf>,
+    /// The drive the open Extended Statistics window looks at.
+    statistics: Option<DirId>,
+    /// Its figures as last computed.
+    statistics_cache: RefCell<Option<statistics::DriveCache>>,
     /// Attributes command between its key and its request.
     attr_draft: Option<attributes::AttrDraft>,
     /// The home directory, which Prune and Graft never touch.
@@ -305,6 +311,8 @@ impl App {
             attr_draft: None,
             browse: None,
             browse_last: None,
+            statistics: None,
+            statistics_cache: RefCell::new(None),
             home: std::env::var_os("HOME").map(PathBuf::from),
             pending_launch: Vec::new(),
             job: None,
@@ -411,6 +419,7 @@ impl App {
     /// from scratch (not while busy: the job's end does that). The tree itself is left alone (the caller relogs it).
     pub fn reset_after_error(&mut self) {
         self.close_browse();
+        self.close_statistics();
         self.close_viewer();
         self.pane.prompt = None;
         self.op_draft = None;
@@ -771,6 +780,9 @@ impl App {
         if self.browse.is_some() {
             return self.browse_key(k);
         }
+        if self.statistics.is_some() {
+            return self.statistics_key(k);
+        }
         if self.pane.prompt.is_some() {
             return self.prompt_key(k);
         }
@@ -852,6 +864,7 @@ impl App {
             Command::NextDrive => self.switch_drive(true),
             Command::ReleaseDrive => self.release_drive_cmd(),
             Command::Release => self.release(),
+            Command::Statistics => self.open_statistics(),
             Command::Treespec => self.treespec(),
             Command::PreviousTreespec => self.previous_treespec(),
             Command::SpellSearch => self.open_spell(),

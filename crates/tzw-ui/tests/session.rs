@@ -320,6 +320,22 @@ fn esc_in_a_file_window_closes_it_and_leaves_the_log_running() {
     assert!(message(&s).contains("aborted"), "{}", message(&s));
 }
 
+#[test]
+fn esc_closes_the_statistics_window_and_leaves_the_log_running() {
+    let tmp = tempfile::tempdir().unwrap();
+    let mut s = Session::new(App::new(logged(tmp.path())));
+    let root = s.app().tree().root();
+    s.start_job_with(root, true, blocking_logger(1, Arc::default()));
+    s.handle_key(Key::char('/'));
+    assert!(s.app().statistics().is_some());
+    s.handle_key(Key::plain(KeyCode::Esc));
+    assert!(s.app().statistics().is_none());
+    s.poll();
+    assert!(s.busy(), "the log keeps running");
+    s.handle_key(Key::plain(KeyCode::Esc));
+    wait_idle(&mut s);
+}
+
 // ---------------------------------------------------------------------------
 // File operations (Effect::StartOp)
 // ---------------------------------------------------------------------------

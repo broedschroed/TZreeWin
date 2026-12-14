@@ -15,9 +15,11 @@
 //! confirmed during an operation can happen) and hands on the results of
 //! the volume service ([`volumes::GioVolumes`]: the L list, mounting and
 //! unmounting through GIO/GVfs); every second the clock, UTC offset and
-//! free disk space for the [`RenderCtx`] are refreshed. The free space is
-//! asked asynchronously and not asked again while an answer is pending,
-//! so a share whose server is gone cannot block the window.
+//! size, used and free space of a disk (of the current drive, or of the
+//! one the Extended Statistics window looks at) for the [`RenderCtx`] are
+//! refreshed. They are asked asynchronously and not asked again while an
+//! answer is pending, so a share whose server is gone cannot block the
+//! window.
 //!
 //! Panics: a panic unwinding into a GTK callback would abort the process
 //! (window gone, tags lost, a running operation killed mid-file). Keys,
@@ -178,7 +180,12 @@ fn build_window(gapp: &gtk4::Application, app: App, cfg: RunConfig) {
             let Some(key) = translate(keyval, state) else {
                 return glib::Propagation::Stop;
             };
+            let before = space_root(session.borrow().app());
             let effects = session.borrow_mut().handle_key_guarded(key);
+            // The disk figures on screen belong to the drive left behind.
+            if space_root(session.borrow().app()) != before {
+                set_space(&mut ctx.borrow_mut(), Space::default());
+            }
             for fx in effects {
                 match fx {
                     Effect::Beep => beep(&view, &last_beep),
@@ -269,10 +276,8 @@ fn build_window(gapp: &gtk4::Application, app: App, cfg: RunConfig) {
             let Some(view) = view.upgrade() else {
                 return glib::ControlFlow::Break;
             };
-            // The free space is that of the current drive.
             if let Ok(s) = session.try_borrow() {
-                let tree = s.app().tree();
-                root = tree.path(tree.root());
+                root = space_root(s.app());
             }
             let before = ctx.borrow().clone();
             // A failure here must not take the window down (a panic in a
@@ -282,19 +287,17 @@ fn build_window(gapp: &gtk4::Application, app: App, cfg: RunConfig) {
                 view.queue_draw();
             }
             let (ask, forget) = asking.borrow_mut().tick(&root);
-            if forget && ctx.borrow().disk_free.is_some() {
-                ctx.borrow_mut().disk_free = None;
+            if forget && set_space(&mut ctx.borrow_mut(), Space::default()) {
                 view.queue_draw();
             }
             if ask {
                 let (ctx, asking, view) = (ctx.clone(), asking.clone(), view.downgrade());
                 let asked = root.clone();
-                ask_disk_free(&root, move |free| {
+                ask_space(&root, move |space| {
                     if !asking.borrow_mut().answered(&asked) {
                         return;
                     }
-                    if ctx.borrow().disk_free != free {
-                        ctx.borrow_mut().disk_free = free;
+                    if set_space(&mut ctx.borrow_mut(), space) {
                         if let Some(v) = view.upgrade() {
                             v.queue_draw();
                         }
@@ -326,7 +329,35 @@ fn update_title(window: &gtk4::ApplicationWindow, session: &Session) {
     }
 }
 
-/// Which drive the free space is being asked for. A query on a dead share
+/// The drive whose disk figures are shown: the one the Extended Statistics
+/// window looks at, else the current one.
+fn space_root(app: &App) -> PathBuf {
+    let tree = app.tree();
+    tree.path(app.statistics_drive().unwrap_or(tree.root()))
+}
+
+/// What the system says about a disk, in bytes.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+struct Space {
+    size: Option<u64>,
+    used: Option<u64>,
+    free: Option<u64>,
+}
+
+/// Puts `space` into `ctx`; true if that changed something.
+fn set_space(ctx: &mut RenderCtx, space: Space) -> bool {
+    let old = Space {
+        size: ctx.disk_size,
+        used: ctx.disk_used,
+        free: ctx.disk_free,
+    };
+    ctx.disk_size = space.size;
+    ctx.disk_used = space.used;
+    ctx.disk_free = space.free;
+    old != space
+}
+
+/// Which drive the disk figures are being asked for. A query on a dead share
 /// may never answer: it must not keep other drives from being asked, and a
 /// late answer must not be shown for another drive.
 #[derive(Debug, Default)]
@@ -383,20 +414,34 @@ fn update_clock(ctx: &mut RenderCtx) {
     }
 }
 
-/// Asks for the free space of the disk of `root` without waiting; `done`
-/// gets the answer on the main loop.
-fn ask_disk_free(root: &Path, done: impl FnOnce(Option<u64>) + 'static) {
+/// Asks for size, used and free space of the disk of `root` without
+/// waiting; `done` gets the answer on the main loop.
+fn ask_space(root: &Path, done: impl FnOnce(Space) + 'static) {
     let file = gio::File::for_path(PathBuf::from(root));
-    file.query_filesystem_info_async(
+    let attributes = [
+        gio::FILE_ATTRIBUTE_FILESYSTEM_SIZE,
+        gio::FILE_ATTRIBUTE_FILESYSTEM_USED,
         gio::FILE_ATTRIBUTE_FILESYSTEM_FREE,
+    ]
+    .map(|a| a.as_str())
+    .join(",");
+    file.query_filesystem_info_async(
+        &attributes,
         glib::Priority::LOW,
         gio::Cancellable::NONE,
         move |res| {
-            let free = res.ok().and_then(|info| {
-                info.has_attribute(gio::FILE_ATTRIBUTE_FILESYSTEM_FREE)
-                    .then(|| info.attribute_uint64(gio::FILE_ATTRIBUTE_FILESYSTEM_FREE))
+            let space = res.map(|info| {
+                let get = |name: &str| {
+                    info.has_attribute(name)
+                        .then(|| info.attribute_uint64(name))
+                };
+                Space {
+                    size: get(gio::FILE_ATTRIBUTE_FILESYSTEM_SIZE),
+                    used: get(gio::FILE_ATTRIBUTE_FILESYSTEM_USED),
+                    free: get(gio::FILE_ATTRIBUTE_FILESYSTEM_FREE),
+                }
             });
-            done(free);
+            done(space.unwrap_or_default());
         },
     );
 }

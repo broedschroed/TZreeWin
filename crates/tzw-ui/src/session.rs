@@ -989,7 +989,8 @@ impl Session {
         }
         let esc_is_free = *self.app.window() == Window::Dir
             && self.app.prompt().is_none()
-            && self.app.browse().is_none();
+            && self.app.browse().is_none()
+            && self.app.statistics_drive().is_none();
         if plain_esc && esc_is_free {
             if let Some(what) = self.app.mount_pending() {
                 let msg = format!("Cancelling the mount of {what} ...");
