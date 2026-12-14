@@ -551,7 +551,7 @@ fn every_file_event_reaches_the_list_and_abort_leaves_the_real_tree() {
 
 #[test]
 fn a_poll_takes_a_bounded_number_of_events() {
-    const EVENTS: usize = 5000;
+    const EVENTS: usize = 120_000;
     let (_tmp, mut s) = op_fixture();
     let sent = Arc::new(AtomicBool::new(false));
     let flag = sent.clone();

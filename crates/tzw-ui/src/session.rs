@@ -130,8 +130,8 @@ const PROGRESS_INTERVAL: Duration = Duration::from_millis(50);
 /// What one poll takes from a file operation at most, in events and in
 /// time, so that a fast worker cannot keep the UI thread; the rest waits
 /// for the next poll.
-const POLL_EVENTS: usize = 2000;
-const POLL_TIME: Duration = Duration::from_millis(5);
+const POLL_EVENTS: usize = 50_000;
+const POLL_TIME: Duration = Duration::from_millis(20);
 
 enum Msg {
     Progress(u64),
