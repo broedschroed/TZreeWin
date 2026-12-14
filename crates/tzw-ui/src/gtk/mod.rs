@@ -89,8 +89,8 @@ impl Default for RunConfig {
 }
 
 /// Initial window size in character cells.
-const START_COLS: usize = 100;
-const START_ROWS: usize = 34;
+const START_COLS: usize = 110;
+const START_ROWS: usize = 40;
 
 /// Minimum time between two beeps (no sound spam on key repeat).
 const BEEP_INTERVAL: Duration = Duration::from_millis(150);
