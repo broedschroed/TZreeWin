@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 
 use tzw_core::search_tagged::{contains, SearchScope};
 use tzw_core::tree::CancelToken;
-use tzw_core::viewer::{SearchKind, SearchSpec, SEARCH_CHUNK};
+use tzw_core::viewer::{Charset, SearchKind, SearchSpec, SEARCH_CHUNK};
 
 use SearchKind::{Hex, Text, Unicode};
 use SearchScope::{All, First, Last};
@@ -175,4 +175,13 @@ fn any_case_never_mixes_the_bytes_of_two_letters() {
     // `р` is D1 80 and `Р` is D0 A0; D1 A0 is another letter.
     let p = write(&t, "a", "Ѡ".as_bytes());
     assert!(!found(&p, &spec("р", Text), All));
+}
+
+#[test]
+fn a_latin1_search_finds_umlauts_in_both_cases() {
+    let t = tempfile::tempdir().unwrap();
+    let p = write(&t, "a", b"\xC4PFEL");
+    let s = SearchSpec::parse_in("äpfel", Text, true, Charset::Latin1).unwrap();
+    assert!(found(&p, &s, All));
+    assert!(!found(&p, &spec("äpfel", Text), All));
 }

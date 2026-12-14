@@ -915,11 +915,11 @@ fn the_ctrl_file_menu_and_the_search_prompt_fit_80_columns() {
     let g = draw(&mut app, 80, 24);
     let label = g.text_of_row(22);
     assert!(
-        label.starts_with("Search tagged (text, any case, whole file):"),
+        label.starts_with("Search tagged (text, any case, whole file, UTF-8):"),
         "{label}"
     );
     let hint = g.text_of_row(23);
-    assert!(hint.contains("F6 KB  Up/Down"), "{hint}");
+    assert!(hint.contains("F6 KB  F7 charset"), "{hint}");
 }
 
 #[test]

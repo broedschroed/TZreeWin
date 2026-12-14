@@ -44,7 +44,7 @@ use crate::rename_template::{self, Ctx, Stamp};
 use crate::search_tagged::SearchScope;
 use crate::tree::{CancelToken, DirId, Tree};
 use crate::view::{FileRef, WindowKind};
-use crate::viewer::{SearchKind, SearchSpec};
+use crate::viewer::{Charset, SearchKind, SearchSpec};
 use std::time::SystemTime;
 
 /// The sizes F6 offers for the piece the search in tagged files reads.
@@ -1040,10 +1040,12 @@ impl App {
         let Some(items) = self.op_items(true) else {
             return beep();
         };
-        let (kind, case_insensitive) = self
+        let (kind, case_insensitive, charset) = self
             .viewer_search
             .as_ref()
-            .map_or((SearchKind::Text, true), |s| (s.kind, s.case_insensitive));
+            .map_or((SearchKind::Text, true, Charset::Utf8), |s| {
+                (s.kind, s.case_insensitive, s.charset)
+            });
         self.histories.view_search.end_browse();
         let draft = self.new_draft(None, OpScope::Tagged, items, String::new());
         self.op_draft = Some(draft);
@@ -1051,6 +1053,7 @@ impl App {
             PromptKind::TaggedSearch {
                 kind,
                 case_insensitive,
+                charset,
                 scope: SearchScope::All,
                 kb: SEARCH_KB[0],
             },
@@ -1061,6 +1064,7 @@ impl App {
 
     pub(super) fn tagged_search_key(&mut self, k: Key) -> Vec<Effect> {
         let Some(PromptKind::TaggedSearch {
+            mut charset,
             mut kind,
             mut case_insensitive,
             mut scope,
@@ -1074,7 +1078,7 @@ impl App {
         }
         if is(k, KeyCode::Enter) {
             let text = self.line_text();
-            let spec = match SearchSpec::parse(&text, kind, case_insensitive) {
+            let spec = match SearchSpec::parse_in(&text, kind, case_insensitive, charset) {
                 Ok(s) => s,
                 Err(e) => {
                     if let Some(p) = self.pane.prompt.as_mut() {
@@ -1102,6 +1106,11 @@ impl App {
             case_insensitive = !case_insensitive;
         } else if is(k, KeyCode::F(4)) {
             kind = kind.next();
+        } else if is(k, KeyCode::F(7)) {
+            if kind != SearchKind::Text {
+                return beep();
+            }
+            charset = charset.next();
         } else if is(k, KeyCode::F(5)) {
             scope = match scope {
                 SearchScope::All => SearchScope::First(kb),
@@ -1126,6 +1135,7 @@ impl App {
         }
         if let Some(p) = self.pane.prompt.as_mut() {
             p.kind = PromptKind::TaggedSearch {
+                charset,
                 kind,
                 case_insensitive,
                 scope,

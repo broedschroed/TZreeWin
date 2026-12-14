@@ -12,6 +12,7 @@ use crate::ops::Conflict;
 use crate::search_tagged::SearchScope;
 use crate::tree::DirId;
 use crate::view::{Sort, SortKey};
+use crate::viewer::Charset;
 use crate::viewer::SearchKind;
 
 /// What an open prompt is for.
@@ -36,6 +37,7 @@ pub enum PromptKind {
     /// part of the files, `kb` its size (kept while the whole file is
     /// searched).
     TaggedSearch {
+        charset: Charset,
         kind: SearchKind,
         case_insensitive: bool,
         scope: SearchScope,
@@ -149,6 +151,7 @@ impl Prompt {
                 kind,
                 case_insensitive,
                 scope,
+                charset,
                 ..
             } => {
                 let case = if case_insensitive {
@@ -161,7 +164,11 @@ impl Prompt {
                     SearchScope::First(kb) => format!("first {kb} KB"),
                     SearchScope::Last(kb) => format!("last {kb} KB"),
                 };
-                format!("Search tagged ({}, {case}, {part}):", kind.name())
+                let set = match kind {
+                    SearchKind::Text => format!(", {}", charset.name()),
+                    _ => String::new(),
+                };
+                format!("Search tagged ({}, {case}, {part}{set}):", kind.name())
             }
             PromptKind::Invert { .. } => "Invert: Tags  Filespec".into(),
             PromptKind::TagMenu { tag: true } => "Tag: Up  Down".into(),

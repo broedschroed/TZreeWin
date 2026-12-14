@@ -185,7 +185,7 @@ fn menus(g: &mut Grid, pal: &Palette, v: &Viewer, page_end: usize) {
     let digits = v.offset_digits();
     let pos = format!("{:0digits$X}/{:0digits$X} {pct:>3}%", v.top(), len);
     // Right side of the second line: mode, character set, mask, tabs.
-    let mut status = format!("{}  UTF-8", v.mode().name());
+    let mut status = format!("{}  {}", v.mode().name(), v.charset().name());
     if v.mode().is_text() {
         status.push_str(&format!("  Tab {}", v.tab_width()));
     }
@@ -233,8 +233,9 @@ fn menus(g: &mut Grid, pal: &Palette, v: &Viewer, page_end: usize) {
         (Some(_), false) => " ↑",
         (None, _) => "",
     };
-    let items: [Item; 6] = [
+    let items: [Item; 7] = [
         ("Esc", esc),
+        ("C", "harset"),
         ("/ \\", " search"),
         ("+ - Space", " next"),
         ("^0-9", " mark"),

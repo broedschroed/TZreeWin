@@ -75,7 +75,10 @@ fn text_mode_screen_layout() {
     );
     assert!(menu1.ends_with("00000000/00000019 100%"), "{menu1}");
     let menu2 = row(&g, 23);
-    assert!(menu2.starts_with("COMMANDS  Esc  / \\ search"), "{menu2}");
+    assert!(
+        menu2.starts_with("COMMANDS  Esc  Charset  / \\ search"),
+        "{menu2}"
+    );
     assert!(menu2.ends_with("ALPHA  UTF-8  Tab 8"), "{menu2}");
 }
 

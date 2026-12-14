@@ -16,6 +16,7 @@
 //! [`Viewer::tick`] (called from the UI timer) continues; any key stops
 //! it, Esc only stops it.
 
+mod charset;
 mod index;
 mod keys;
 mod layout;
@@ -27,6 +28,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
+pub use charset::Charset;
 use index::LineIndex;
 use layout::Params;
 pub(crate) use search::{step_forward, Step};
@@ -85,7 +87,7 @@ impl HexRow {
     /// `offset  hh .. hh  hh .. hh  glyphs` with `digits` offset digits;
     /// `mask` shows bytes outside 20..7F as periods.
     pub fn format(&self, digits: usize, mask: bool) -> String {
-        layout::hex_cells(self.offset, &self.bytes, digits, mask)
+        layout::hex_cells(self.offset, &self.bytes, digits, mask, Charset::Utf8)
             .into_iter()
             .map(|(c, _)| c)
             .collect()
@@ -143,6 +145,8 @@ pub struct SearchState {
     pub case_insensitive: bool,
     /// F8: continue by pages of hits instead of hit by hit.
     pub page_hits: bool,
+    /// `C`: the character set text is read in.
+    pub charset: Charset,
 }
 
 impl Default for SearchState {
@@ -155,6 +159,7 @@ impl Default for SearchState {
             kind: SearchKind::Text,
             case_insensitive: true,
             page_hits: false,
+            charset: Charset::Utf8,
         }
     }
 }
@@ -297,6 +302,42 @@ impl Viewer {
     /// Shows `p` instead of the viewed file's path.
     pub fn set_shown_path(&mut self, p: PathBuf) {
         self.shown = Some(p);
+        self.reread_search_strings();
+    }
+
+    /// The character set the file is read in. A file shown under another
+    /// path is a generated listing and always UTF-8.
+    pub fn charset(&self) -> Charset {
+        if self.shown.is_some() {
+            Charset::Utf8
+        } else {
+            self.search.charset
+        }
+    }
+
+    /// Reads the file, and the search strings, in another character set.
+    pub fn set_charset(&mut self, charset: Charset) {
+        self.search.charset = charset;
+        self.reread_search_strings();
+    }
+
+    /// Encodes the search strings in the character set of the file; one
+    /// that the set cannot express is dropped.
+    fn reread_search_strings(&mut self) {
+        let charset = self.charset();
+        let reread = |spec: &mut Option<SearchSpec>| {
+            if let Some(s) = spec.take() {
+                *spec = if s.charset == charset {
+                    Some(s)
+                } else {
+                    SearchSpec::parse_in(&s.text, s.kind, s.case_insensitive, charset).ok()
+                };
+            }
+        };
+        reread(&mut self.search.spec);
+        reread(&mut self.search.previous);
+        self.search.hit = None;
+        self.pending = None;
     }
 
     /// File size as mapped.
@@ -352,6 +393,7 @@ impl Viewer {
     pub fn set_search_state(&mut self, mut st: SearchState) {
         st.hit = None;
         self.search = st;
+        self.reread_search_strings();
     }
 
     /// Range of the current search hit.
@@ -428,7 +470,8 @@ impl Viewer {
         let Some(start) = self.line_start_sync(n as u64) else {
             return String::new();
         };
-        String::from_utf8_lossy(layout::line_bytes(&self.src, start)).into_owned()
+        self.charset()
+            .decode_text(layout::line_bytes(&self.src, start))
     }
 
     fn line_start_sync(&self, n: u64) -> Option<usize> {
@@ -464,6 +507,7 @@ impl Viewer {
             tab: self.tab,
             mask: self.mask,
             digits: self.offset_digits(),
+            charset: self.charset(),
         }
     }
 

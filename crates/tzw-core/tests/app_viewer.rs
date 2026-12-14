@@ -464,7 +464,7 @@ fn opening_a_directory_shows_an_error_and_keeps_the_window() {
 #[test]
 fn deferred_commands_beep_with_a_message() {
     let (_t, mut app, _) = viewing();
-    for k in ["e", "g", "c", "x"] {
+    for k in ["e", "g", "x"] {
         let fx = press(&mut app, k);
         assert!(fx.contains(&Effect::Beep), "{k}");
         assert!(app

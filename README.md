@@ -55,9 +55,12 @@ markierten Datei ein: Name, Name mit beliebiger Endung, Endung, Größe,
 
 `Strg-S` im Dateifenster durchsucht die getaggten Dateien (Text, Hex oder
 Unicode; ganze Datei, Anfang oder Ende) und enttaggt die ohne Treffer. „Any
-case“ gilt auch für Umlaute (`ä` findet `Ä`). Nicht lesbare
-Dateien, auch solche, die sich währenddessen in der Größe ändern oder nicht
-per Memory-Mapping zu öffnen sind, bleiben getaggt und werden gezählt.
+case“ gilt auch für Umlaute (`ä` findet `Ä`). Nicht lesbare Dateien, auch
+solche, die sich währenddessen in der Größe ändern oder nicht per
+Memory-Mapping zu öffnen sind, bleiben getaggt und werden gezählt.
+
+Im Viewer wählt `C` zwischen UTF-8, Latin-1 und Windows-1252 (`Shift-C`
+rückwärts); `Strg-S` nimmt dieselbe Wahl, `F7` schaltet dort um.
 
 Bei Suchen, Kopieren, Löschen und den anderen Dateiaktionen aus einem
 Dateifenster bleibt die Liste stehen und die Markierung wandert mit; bedienbar

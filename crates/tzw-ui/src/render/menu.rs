@@ -198,7 +198,7 @@ impl Renderer<'_> {
                     "Enter accept   Esc cancel   Up/Down history   F2 case sensitive   F4 current"
                 }
                 Some(PromptKind::TaggedSearch { .. }) => {
-                    "Enter  Esc  F2 case  F4 text/hex/unicode  F5 all/first/last  F6 KB  Up/Down"
+                    "Enter Esc  F2 case  F4 text/hex/unicode  F5 all/first/last  F6 KB  F7 charset"
                 }
                 Some(PromptKind::Rename) => {
                     "Enter accept   Esc cancel   Up/Down/F3 history   mask (* ? / <>) or \"old\"new\"codes"

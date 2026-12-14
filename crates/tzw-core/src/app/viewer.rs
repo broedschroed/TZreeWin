@@ -17,7 +17,7 @@ use std::time::Duration;
 
 use super::{redraw, App, Effect};
 use crate::keys::Key;
-use crate::viewer::{Outcome, SearchSpec, Viewer};
+use crate::viewer::{Outcome, SearchKind, SearchSpec, Viewer};
 
 /// Time spent on pending viewer work (search, goto line, Line mode
 /// line number) per timer tick.
@@ -63,6 +63,14 @@ impl App {
         }
         st.kind = spec.kind;
         st.case_insensitive = spec.case_insensitive;
+        // A text string carries its character set; keep the one before it
+        // readable too.
+        if spec.kind == SearchKind::Text && st.charset != spec.charset {
+            st.charset = spec.charset;
+            st.previous = st.previous.take().and_then(|p| {
+                SearchSpec::parse_in(&p.text, p.kind, p.case_insensitive, spec.charset).ok()
+            });
+        }
         st.hit = None;
         st.forward = true;
     }

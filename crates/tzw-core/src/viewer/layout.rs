@@ -19,6 +19,7 @@
 //! bytes below 20 become blanks (nulls) and 80..9F spaces; in Dump and Hex
 //! everything outside 20..7F shows as a period; Junk is unaffected.
 
+use super::charset::Charset;
 use super::source::Source;
 use super::Mode;
 use crate::width::char_width;
@@ -68,11 +69,11 @@ pub fn oem_glyph(b: u8) -> char {
 }
 
 /// A byte in the Dump / Hex character columns.
-fn dump_glyph(b: u8, mask: bool) -> char {
+fn dump_glyph(b: u8, mask: bool, charset: Charset) -> char {
     if mask && !(0x20..=0x7F).contains(&b) {
         '.'
     } else {
-        oem_glyph(b)
+        charset.glyph(b)
     }
 }
 
@@ -90,6 +91,7 @@ pub(crate) struct Params {
     pub mask: bool,
     /// Hex digits of the offset column.
     pub digits: usize,
+    pub charset: Charset,
 }
 
 impl Params {
@@ -264,6 +266,17 @@ fn text_cells(src: &Source, s: usize, e: usize, p: &Params) -> Cells {
         }
     };
     let mut i = 0;
+    if p.charset != Charset::Utf8 {
+        for (k, &b) in bytes.iter().enumerate() {
+            if b == b'\t' {
+                push_str(&mut out, "\t", s + k, &mut col);
+            } else {
+                out.push((p.charset.glyph(b), s + k));
+                col += 1;
+            }
+        }
+        i = bytes.len();
+    }
     while i < bytes.len() {
         match std::str::from_utf8(&bytes[i..]) {
             Ok(text) => {
@@ -469,11 +482,17 @@ pub(crate) fn cells(src: &Source, p: &Params, start: usize) -> Cells {
             let mut out = label(start, p.digits);
             out.push((' ', NO_OFFSET));
             for (i, &b) in src.get(start, start + w).iter().enumerate() {
-                out.push((dump_glyph(b, p.mask), start + i));
+                out.push((dump_glyph(b, p.mask, p.charset), start + i));
             }
             out
         }
-        Mode::Hex => hex_cells(start, src.get(start, start + HEX_BYTES), p.digits, p.mask),
+        Mode::Hex => hex_cells(
+            start,
+            src.get(start, start + HEX_BYTES),
+            p.digits,
+            p.mask,
+            p.charset,
+        ),
         Mode::Junk => junk_row(src, start, p).0,
     }
 }
@@ -486,7 +505,13 @@ fn label(offset: usize, digits: usize) -> Cells {
 }
 
 /// `offset  hh hh .. hh  hh .. hh  glyphs` (Hex mode row).
-pub(crate) fn hex_cells(offset: usize, bytes: &[u8], digits: usize, mask: bool) -> Cells {
+pub(crate) fn hex_cells(
+    offset: usize,
+    bytes: &[u8],
+    digits: usize,
+    mask: bool,
+    charset: Charset,
+) -> Cells {
     const HEX: &[u8; 16] = b"0123456789ABCDEF";
     let mut out = label(offset, digits);
     out.push((' ', NO_OFFSET));
@@ -512,7 +537,7 @@ pub(crate) fn hex_cells(offset: usize, bytes: &[u8], digits: usize, mask: bool) 
     out.push((' ', NO_OFFSET));
     out.push((' ', NO_OFFSET));
     for (i, &b) in bytes.iter().enumerate() {
-        out.push((dump_glyph(b, mask), offset + i));
+        out.push((dump_glyph(b, mask, charset), offset + i));
     }
     out
 }

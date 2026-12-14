@@ -246,7 +246,10 @@ fn a_window_left_without_tags_in_tags_only_mode_closes() {
 fn the_prompt_shows_and_cycles_its_settings() {
     let (_t, mut app) = four();
     press(&mut app, "C-t C-s");
-    assert_eq!(label(&app), "Search tagged (text, any case, whole file):");
+    assert_eq!(
+        label(&app),
+        "Search tagged (text, any case, whole file, UTF-8):"
+    );
     // F2 is the case option here, not the Browse Window.
     press(&mut app, "F2 F4");
     assert!(app.browse().is_none());
@@ -257,16 +260,22 @@ fn the_prompt_shows_and_cycles_its_settings() {
     // No piece, no size.
     assert_eq!(press(&mut app, "F6"), [Effect::Beep]);
     press(&mut app, "F4 F4 F2 F5");
-    assert_eq!(label(&app), "Search tagged (text, any case, first 4 KB):");
+    assert_eq!(
+        label(&app),
+        "Search tagged (text, any case, first 4 KB, UTF-8):"
+    );
     for kb in [8, 16, 32, 64, 4, 8] {
         press(&mut app, "F6");
         assert_eq!(
             label(&app),
-            format!("Search tagged (text, any case, first {kb} KB):")
+            format!("Search tagged (text, any case, first {kb} KB, UTF-8):")
         );
     }
     press(&mut app, "F5");
-    assert_eq!(label(&app), "Search tagged (text, any case, last 8 KB):");
+    assert_eq!(
+        label(&app),
+        "Search tagged (text, any case, last 8 KB, UTF-8):"
+    );
     set_line(&mut app, "x");
     match request(press(&mut app, "Enter")) {
         OpRequest::Search { scope, spec, items } => {
@@ -277,7 +286,10 @@ fn the_prompt_shows_and_cycles_its_settings() {
         other => panic!("{other:?}"),
     }
     press(&mut app, "C-s F5 F5 F5");
-    assert_eq!(label(&app), "Search tagged (text, any case, whole file):");
+    assert_eq!(
+        label(&app),
+        "Search tagged (text, any case, whole file, UTF-8):"
+    );
     press(&mut app, "Esc");
     assert!(app.prompt().is_none());
     assert_eq!(tagged(&app).len(), 4);
@@ -334,6 +346,6 @@ fn viewer_gets_the_search_string() {
     press(&mut app, "C-t C-s");
     assert_eq!(
         label(&app),
-        "Search tagged (text, case sensitive, whole file):"
+        "Search tagged (text, case sensitive, whole file, UTF-8):"
     );
 }

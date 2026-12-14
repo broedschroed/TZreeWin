@@ -215,7 +215,7 @@ impl Viewer {
                     return self.deferred("Gather");
                 }
                 let off = self.cursor_offset();
-                let text = String::from_utf8_lossy(layout::line_at(&self.src, off)).into_owned();
+                let text = self.charset().decode_text(layout::line_at(&self.src, off));
                 self.message = Some(if append {
                     "Line appended to the clipboard".into()
                 } else {
@@ -238,6 +238,7 @@ impl Viewer {
             KeyCode::F(2..=7) if k.mods.shift && !m.ctrl && !m.alt => {
                 return self.deferred("Auto-scroll")
             }
+            KeyCode::Char('c' | 'C') if !m.alt && !ctrl => return self.cycle_charset(m.shift),
             KeyCode::Char(c) if !m.alt => return self.char_key(c, ctrl, history),
             _ => return Vec::new(),
         }
@@ -284,11 +285,21 @@ impl Viewer {
             ' ' => return self.continue_search(self.search.forward),
             'e' => return self.deferred("Edit"),
             'g' => return self.deferred("Gather"),
-            'c' => return self.deferred("Charset"),
             'x' => return self.deferred("eXecute"),
             _ => return Vec::new(),
         }
         redraw
+    }
+
+    /// `C` / Shift-C.
+    fn cycle_charset(&mut self, backward: bool) -> Vec<Outcome> {
+        if self.shown.is_some() {
+            self.message = Some("An archive listing is always UTF-8".into());
+            return vec![Outcome::Beep, Outcome::Redraw];
+        }
+        let now = self.charset();
+        self.set_charset(if backward { now.prev() } else { now.next() });
+        vec![Outcome::Redraw]
     }
 
     fn deferred(&mut self, what: &str) -> Vec<Outcome> {
@@ -404,10 +415,11 @@ impl Viewer {
                     self.message = Some("Search cleared".into());
                     return vec![Outcome::Redraw];
                 }
-                let spec = match SearchSpec::parse(
+                let spec = match SearchSpec::parse_in(
                     &text,
                     self.search.kind,
                     self.search.case_insensitive,
+                    self.charset(),
                 ) {
                     Ok(s) => s,
                     Err(e) => {

@@ -14,6 +14,7 @@
 //! - The search runs in chunks of [`SEARCH_CHUNK`] bytes so the UI can
 //!   search a few chunks per key or timer tick and stays responsive.
 
+use super::charset::Charset;
 use super::source::Source;
 
 /// Bytes searched per step.
@@ -59,6 +60,8 @@ pub struct SearchSpec {
     pub text: String,
     pub kind: SearchKind,
     pub case_insensitive: bool,
+    /// The character set a text string is encoded in.
+    pub charset: Charset,
     /// Byte parts separated by embedded `*` (one part: a plain string),
     /// as entered.
     parts: Vec<Vec<u8>>,
@@ -80,8 +83,16 @@ fn other_case(c: char) -> Option<char> {
 }
 
 /// The bytes of one part in the other case, and its character lengths.
-fn fold_part(part: &[u8], kind: SearchKind, case_insensitive: bool) -> (Vec<u8>, Vec<usize>) {
+fn fold_part(
+    part: &[u8],
+    kind: SearchKind,
+    case_insensitive: bool,
+    charset: Charset,
+) -> (Vec<u8>, Vec<usize>) {
     let chars: Option<Vec<char>> = match kind {
+        SearchKind::Text if charset != Charset::Utf8 => {
+            Some(part.iter().map(|&b| charset.decode(b)).collect())
+        }
         SearchKind::Text => std::str::from_utf8(part).ok().map(|s| s.chars().collect()),
         SearchKind::Unicode => {
             let units: Vec<u16> = part
@@ -106,27 +117,32 @@ fn fold_part(part: &[u8], kind: SearchKind, case_insensitive: bool) -> (Vec<u8>,
             .collect();
         return (other, vec![1; part.len()]);
     };
-    let encode = |c: char| -> Vec<u8> {
+    let encode = |c: char| -> Option<Vec<u8>> {
         match kind {
-            SearchKind::Unicode => c
-                .encode_utf16(&mut [0; 2])
-                .iter()
-                .flat_map(|u| u.to_le_bytes())
-                .collect(),
-            _ => c.to_string().into_bytes(),
+            SearchKind::Unicode => Some(
+                c.encode_utf16(&mut [0; 2])
+                    .iter()
+                    .flat_map(|u| u.to_le_bytes())
+                    .collect(),
+            ),
+            _ => charset.encode(c),
         }
     };
     let mut other = Vec::with_capacity(part.len());
     let mut units = Vec::with_capacity(chars.len());
+    let mut at = 0;
     for c in chars {
-        let own = encode(c);
+        // The bytes as they are in the part: `c` came from them.
+        let len = encode(c).map_or(1, |b| b.len());
+        let own = &part[at..at + len];
+        at += len;
         let folded = case_insensitive
             .then(|| other_case(c))
             .flatten()
-            .map(encode)
-            .filter(|o| o.len() == own.len());
-        units.push(own.len());
-        other.extend(folded.unwrap_or(own));
+            .and_then(encode)
+            .filter(|o| o.len() == len);
+        units.push(len);
+        other.extend_from_slice(folded.as_deref().unwrap_or(own));
     }
     (other, units)
 }
@@ -138,24 +154,44 @@ impl SearchSpec {
         kind: SearchKind,
         case_insensitive: bool,
     ) -> Result<SearchSpec, String> {
+        SearchSpec::parse_in(text, kind, case_insensitive, Charset::Utf8)
+    }
+
+    /// [`SearchSpec::parse`] with the character set of a text string.
+    pub fn parse_in(
+        text: &str,
+        kind: SearchKind,
+        case_insensitive: bool,
+        charset: Charset,
+    ) -> Result<SearchSpec, String> {
         if text.is_empty() {
             return Err("Empty search string".into());
         }
         if text.chars().count() > MAX_NEEDLE {
             return Err(format!("Search string longer than {MAX_NEEDLE} characters"));
         }
+        let encode = |s: &str| -> Result<Vec<u8>, String> {
+            let mut out = Vec::with_capacity(s.len());
+            for c in s.chars() {
+                let bytes = charset
+                    .encode(c)
+                    .ok_or_else(|| format!("{} has no `{c}`", charset.name()))?;
+                out.extend(bytes);
+            }
+            Ok(out)
+        };
         let raw_parts: Vec<Vec<u8>> = match kind {
             SearchKind::Hex => vec![parse_hex(text)?],
             SearchKind::Unicode => vec![text.encode_utf16().flat_map(u16::to_le_bytes).collect()],
             SearchKind::Text => {
                 let literal = text.starts_with('*') || text.ends_with('*') || !text.contains('*');
                 if literal {
-                    vec![text.as_bytes().to_vec()]
+                    vec![encode(text)?]
                 } else {
                     text.split('*')
                         .filter(|p| !p.is_empty())
-                        .map(|p| p.as_bytes().to_vec())
-                        .collect()
+                        .map(encode)
+                        .collect::<Result<_, _>>()?
                 }
             }
         };
@@ -164,6 +200,7 @@ impl SearchSpec {
             raw_parts,
             kind,
             case_insensitive,
+            charset,
         ))
     }
 
@@ -175,6 +212,7 @@ impl SearchSpec {
             vec![needle.to_vec()],
             SearchKind::Text,
             case_insensitive,
+            Charset::Utf8,
         )
     }
 
@@ -183,15 +221,17 @@ impl SearchSpec {
         parts: Vec<Vec<u8>>,
         kind: SearchKind,
         case_insensitive: bool,
+        charset: Charset,
     ) -> SearchSpec {
         let (other, units) = parts
             .iter()
-            .map(|p| fold_part(p, kind, case_insensitive))
+            .map(|p| fold_part(p, kind, case_insensitive, charset))
             .unzip();
         SearchSpec {
             text,
             kind,
             case_insensitive,
+            charset,
             parts,
             other,
             units,
