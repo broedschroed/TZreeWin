@@ -188,6 +188,11 @@ pub enum Command {
     /// Ctrl-T / Ctrl-U: file window = listed files, directory window = tree.
     TagAll,
     UntagAll,
+    /// Ctrl-F7 / Ctrl-F8 in the directory window: tag (`true`) or untag the
+    /// matching files of the current directory and everything below it.
+    TagBranch(bool),
+    /// Ctrl-F9 in the directory window: invert the tags of that branch.
+    InvertBranch,
     /// I / Ctrl-I: invert menu (tags or filter).
     InvertMenu,
     InvertAllMenu,
@@ -466,6 +471,9 @@ pub static BINDINGS: &[Binding] = &[
     b(D, Char('_'), NO, Cmd::Release),
     b(D, F(6), NO, Cmd::Collapse(1)),
     b(D, F(5), NO, Cmd::Collapse(2)),
+    b(D, F(7), C, Cmd::TagBranch(true)),
+    b(D, F(8), C, Cmd::TagBranch(false)),
+    b(D, F(9), C, Cmd::InvertBranch),
     b(D, Char('m'), NO, Cmd::MakeDir),
     b(D, Char('r'), NO, Cmd::DirRename),
     b(D, Char('d'), NO, Cmd::DirDelete),

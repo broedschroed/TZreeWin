@@ -46,6 +46,20 @@ impl App {
         redraw()
     }
 
+    /// Ctrl-F7 / Ctrl-F8: matching files of the current directory and below.
+    pub(super) fn tag_branch(&mut self, tagged: bool) -> Vec<Effect> {
+        self.tree
+            .tag_matching_branch(self.pane.dir, &self.pane.filter, tagged);
+        redraw()
+    }
+
+    /// Ctrl-F9.
+    pub(super) fn invert_branch(&mut self) -> Vec<Effect> {
+        self.tree
+            .invert_tags_branch(self.pane.dir, &self.pane.filter);
+        redraw()
+    }
+
     /// Invert menu, tags choice. File window: the highlighted file (`all` =
     /// all listed files). Directory window: matching files of the current
     /// directory (`all` = of the whole tree).

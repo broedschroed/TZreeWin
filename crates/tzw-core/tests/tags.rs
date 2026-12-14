@@ -157,3 +157,38 @@ fn tag_above_below_on_empty_dir() {
     assert_eq!(tree.tag_above_below(r, 0, false, true), 0);
     assert_eq!(tree.tag_above_below(r, 0, true, true), 0);
 }
+
+#[test]
+fn branch_tags_stay_in_the_branch() {
+    let (_t, mut tree) = sample();
+    let r = tree.root();
+    let sub = tree.children(r)[0];
+    assert_eq!(tree.tag_matching_branch(sub, &Filter::all(), true), 2);
+    assert_eq!(tags(&tree, r), vec![false, false, false]);
+    assert_eq!(tags(&tree, sub), vec![true, true]);
+    assert_eq!(tree.tag_matching_branch(r, &txt(), true), 2);
+    assert_eq!(tree.invert_tags_branch(r, &txt()), 3);
+    assert_eq!(tags(&tree, r), vec![false, false, false]);
+    assert_eq!(tags(&tree, sub), vec![false, true]);
+}
+
+#[test]
+fn branch_tags_follow_the_hidden_setting() {
+    let (t, mut tree) = sample();
+    fs::create_dir(t.path().join(".h")).unwrap();
+    fs::write(t.path().join(".h/x.txt"), "x").unwrap();
+    let r = tree.root();
+    log_dir(
+        &mut tree,
+        r,
+        true,
+        &LogOptions::default(),
+        &CancelToken::default(),
+        &mut |_| {},
+    )
+    .unwrap();
+    tree.set_show_hidden(false);
+    assert_eq!(tree.tag_matching_branch(r, &Filter::all(), true), 5);
+    tree.set_show_hidden(true);
+    assert_eq!(tree.tag_matching_branch(r, &Filter::all(), true), 1);
+}

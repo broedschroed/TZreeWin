@@ -131,6 +131,23 @@ impl Tree {
             .sum()
     }
 
+    /// Like [`Tree::tag_matching_in_dir`] over `dir` and everything below
+    /// it (collapsed directories included).
+    pub fn tag_matching_branch(&mut self, dir: DirId, f: &Filter, tagged: bool) -> usize {
+        self.visible_dirs_of(dir)
+            .into_iter()
+            .map(|d| self.tag_matching_in_dir(d, f, tagged))
+            .sum()
+    }
+
+    /// Like [`Tree::invert_tags_in_dir`] over `dir` and everything below it.
+    pub fn invert_tags_branch(&mut self, dir: DirId, f: &Filter) -> usize {
+        self.visible_dirs_of(dir)
+            .into_iter()
+            .map(|d| self.invert_tags_in_dir(d, f))
+            .sum()
+    }
+
     /// Number and total size in bytes of tagged files matching `f`, over all
     /// logged directories.
     pub fn tagged_count(&self, f: &Filter) -> (usize, u64) {

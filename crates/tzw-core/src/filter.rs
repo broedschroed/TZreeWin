@@ -8,8 +8,10 @@
 //! 3. name-spec compilation and matching
 //! 4. numeric specs (date / size / length) and their combination logic
 //! 5. parsing of the whole filter string
+//! 6. filters suggested from a file
 
 use crate::tree::FileEntry;
+use std::ffi::OsStr;
 use std::time::SystemTime;
 
 /// Original option I "Treat trailing '*' & no '.' as '*.*'". The original
@@ -215,6 +217,7 @@ fn days_in_month(y: i32, m: u8) -> u8 {
 }
 
 /// Parses `M-D-Y` with separators `/`, `.` or `-`; year has 2 or 4 digits.
+/// A first part of four digits means `Y-M-D` instead.
 fn parse_date(s: &str) -> Result<Date, FilterError> {
     let parts: Vec<&str> = s.split(['/', '.', '-']).collect();
     if parts.len() != 3
@@ -225,7 +228,12 @@ fn parse_date(s: &str) -> Result<Date, FilterError> {
         return Err(FilterError::BadDate);
     }
     let num = |p: &str| p.parse::<i32>().map_err(|_| FilterError::BadDate);
-    let (m, d, ys) = (num(parts[0])?, num(parts[1])?, parts[2]);
+    let (ms, ds, ys) = if parts[0].len() == 4 {
+        (parts[1], parts[2], parts[0])
+    } else {
+        (parts[0], parts[1], parts[2])
+    };
+    let (m, d) = (num(ms)?, num(ds)?);
     let y = match ys.len() {
         2 => {
             let yy = num(ys)?;
@@ -809,6 +817,62 @@ fn parse_filter(
         names,
         nums: by_kind.map(|v| NumSet::build(&v)),
     })
+}
+
+// ---------------------------------------------------------------------------
+// 6. Filters suggested from a file
+// ---------------------------------------------------------------------------
+
+/// Filters built from a file (Tab in the filter line): `name.ext`, `name.*`,
+/// `*.ext`, `=s<size>` and `=YYYY-MM-DD`. Each of them matches that file; the
+/// name is read literally.
+pub fn filter_suggestions(name: &OsStr, size: u64, mtime: SystemTime) -> [String; 5] {
+    let chars: Vec<char> = name.to_string_lossy().chars().collect();
+    let (stem, ext) = split_file_name(&chars);
+    let has_period = stem.len() < chars.len();
+    let (stem_spec, ext_spec) = (literal_spec(stem), literal_spec(ext));
+    let mut whole = stem_spec.clone();
+    if has_period {
+        whole.push('.');
+        whole.push_str(&ext_spec);
+        // A name ending in a period: of several periods the parser ignores a
+        // trailing one, so one more is needed.
+        if ext.is_empty() && stem.iter().skip(1).any(|&c| c == '.') {
+            whole.push('.');
+        }
+    }
+    let date = Date::from_system_time(mtime);
+    [
+        quote_spec(whole),
+        quote_spec(format!("{stem_spec}.*")),
+        quote_spec(format!("*.{ext_spec}")),
+        format!("=s{size}"),
+        format!("={:04}-{:02}-{:02}", date.y, date.m, date.d),
+    ]
+}
+
+/// A part of a file name as a name spec that means just these characters.
+/// Wildcards, `[` and `:` (which would end a label) become one-character
+/// groups; what a spec cannot express becomes `?`.
+fn literal_spec(part: &[char]) -> String {
+    part.iter()
+        .map(|&c| match c {
+            '*' | '?' | '[' | ':' => format!("[{c}]"),
+            // A quote is always dropped; U+FFFD stands for invalid bytes.
+            '"' | char::REPLACEMENT_CHARACTER => "?".into(),
+            c if c.is_control() => "?".into(),
+            c => c.into(),
+        })
+        .collect()
+}
+
+/// Quotes a name spec that would be split, negated or read as a number spec.
+fn quote_spec(spec: String) -> String {
+    if spec.starts_with(['-', '<', '=', '>']) || spec.contains(is_sep) {
+        format!("\"{spec}\"")
+    } else {
+        spec
+    }
 }
 
 #[cfg(test)]

@@ -40,7 +40,7 @@ the start directory is logged; unlogged directories carry a `+`.
 | Space | Down one line (same as Down) | 6 |
 | Home / End | First / last entry | 6 |
 | PgUp / PgDn | Directory Window: highlight to top / bottom of the window, then a page. File Windows (default): the highlighted file scrolls to the bottom (PgUp) / top (PgDn) of the window and the highlight moves to the top / bottom. The original option "File window paging like the Directory Window" is the constant `FILE_PAGING_LIKE_DIR` (default false) in `app/nav.rs` | 6 |
-| F | Filter prompt (empty Enter resets to `*.*`; F4 recalls the current filter; Up/Down/F3 history). **TZreeWin extension**: F2 switches between matching with and without regard to case (the original only without; default without; the label says "Filter (case sensitive):"). It counts when the line is entered, is kept across runs, and the FILE box then shows `Aa` before the filter. Ctrl-F brings a filter of this run back with its own setting | 6 |
+| F | Filter prompt (empty Enter resets to `*.*`; F4 recalls the current filter; Up/Down/F3 history). **TZreeWin extension**: F2 switches between matching with and without regard to case (the original only without; default without; the label says "Filter (case sensitive):"). It counts when the line is entered, is kept across runs, and the FILE box then shows `Aa` before the filter. Ctrl-F brings a filter of this run back with its own setting. In a File Window Tab replaces the line with filters built from the highlighted file, in turn: `name.ext`, `name.*`, `*.ext`, `=s<size>`, `=YYYY-MM-DD` (Shift-Tab backwards; names are quoted or escaped so that they are read literally, characters a filter cannot express become `?`). Dates are read as `M-D-Y` and, **TZreeWin extension**, as `YYYY-MM-DD` | 6 |
 | Ctrl-F | Toggle between the two most recent filters (not `*.*`) | 6 |
 | Q | Quit, after confirmation with Y or Q (any other key cancels) | 6 |
 | Shift-A..Z, 0..9 | Jump to the next entry starting with that character (spell search, Active mode off) | 6 |
@@ -168,7 +168,7 @@ drive is read one level deep.
 | Alt-G | Graft: move the branch (logged or not). "Graft X to:" takes the new parent directory (history, Tab, `~`, relative paths as for Copy; "Make new path?"). Same file system: one rename that replaces nothing. Other file system: copy everything, check, flush, then delete only what was copied and is unchanged; the source is kept if anything could not be copied or on Esc (the partial copy stays). Refused: tree root, home directory and its ancestors, a destination inside the branch or equal to the current parent, an existing name there | 8b |
 | Alt-M | Mirror: copy the logged directories and files of the branch into the destination (empty logged directories included). "Mirror X to [Older]:", F4 cycles Older (replace only older files), Diff (size or time differ), Always, neVer. Then, unless the source is `/`, "Source: Paths are full/current/relative" (default Current, which makes a directory named like the source in the destination; Relative puts the contents directly into the destination). Files only in the destination are never deleted or changed; files and directories are never exchanged; nothing of the source is written to. Not planned: the F8 sync modes, F5/F6 attributes, the "Prompt" (per-file) replace option | 8b |
 | Alt-C | Compare | later |
-| Ctrl-F7 / Ctrl-F8 / Ctrl-F9 | Tag / untag / invert branch | later |
+| Ctrl-F7 / Ctrl-F8 / Ctrl-F9 | Tag / untag / invert the matching files of the current directory and everything below (collapsed directories included, unlogged and hidden ones not); the highlight stays | extras |
 | Alt-T / Alt-U | Tag / untag by attribute | later |
 | Alt-S | Sort menu as in the File Window (sorts the small file window) | 6 |
 | C (Compare), Alt-K, Alt-I, Alt-R | Other directory commands | later |
@@ -214,7 +214,6 @@ drive is read one level deep.
 | Tab | Switch split sides (Split Screen only; otherwise unbound in file windows) | 13 |
 | Alt-T/U Attributes, Branch, Current dir, Name, Extension, Filter | Other tag menu entries | later |
 | Ctrl-S | Search in tagged files | later |
-| F, Tab in the filter prompt | Cycle filters built from the highlighted file (name.ext, name.\*, \*.ext, size, date; 2.5) | later |
 | Shift-Home | Return the extension column to its default position (move it with Shift-Left / Shift-Right) | later |
 | Alt-F4, J, Ctrl-B, Alt-B, Ctrl-F6, Ctrl-F7, Ctrl-F8, Alt-G, Alt-`\` | Compare, JFC, Batch, Merge tags, Megaview, Partial untag, Goto, Ordinal | later |
 

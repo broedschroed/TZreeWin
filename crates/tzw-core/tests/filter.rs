@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-use std::ffi::OsString;
+use std::ffi::{OsStr, OsString};
 use std::os::unix::ffi::OsStringExt;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
-use tzw_core::filter::{Date, Filter, FilterError};
+use tzw_core::filter::{filter_suggestions, Date, Filter, FilterError};
 use tzw_core::tree::FileEntry;
 
 const TODAY: Date = Date {
@@ -558,4 +558,109 @@ fn wildcard_semantics_with_optional_characters_and_classes() {
     assert!(m("*ab*ab.*", "xabyabab.c"));
     assert!(!m("*ab*ab.*", "xaby.c"));
     assert!(m("a*b?.*", "a__b.c") && m("a*b?.*", "a__bz.c"));
+}
+
+// ---- year-first dates ----
+
+#[test]
+fn dates_are_read_year_first_too() {
+    let file = on(d(2026, 12, 14));
+    let other = on(d(2026, 12, 13));
+    for s in ["=2026-12-14", "=12-14-2026", "=2026/12/14", "=2026.12.14"] {
+        assert!(f(s).matches(&file), "{s}");
+        assert!(!f(s).matches(&other), "{s}");
+    }
+    assert!(f("<2026-12-14").matches(&other));
+    assert!(!f("<2026-12-14").matches(&file));
+    for s in ["=2026-13-01", "=2026-02-30", "=26-12-14", "=2026-12"] {
+        assert_eq!(Filter::parse(s, TODAY), Err(FilterError::BadDate), "{s}");
+    }
+}
+
+// ---- suggestions from a file ----
+
+#[test]
+fn suggestions_of_a_plain_name() {
+    let s = filter_suggestions(OsStr::new("note.txt"), 1234, time_of(d(2026, 12, 14)));
+    assert_eq!(s, ["note.txt", "note.*", "*.txt", "=s1234", "=2026-12-14"]);
+}
+
+#[test]
+fn every_suggestion_matches_its_file() {
+    let mut names: Vec<OsString> = [
+        "note.txt",
+        "Makefile",
+        ".bashrc",
+        ".config.old",
+        "my file.txt",
+        "a b.c d",
+        "a,b.txt",
+        "a;b.t;t",
+        "a:b.txt",
+        "ab:",
+        ":a",
+        "a:b:c d",
+        "x.a:b",
+        "[1].txt",
+        "a[b.c]d",
+        "a[].[",
+        "x].]",
+        "[:].txt",
+        "-x.txt",
+        "-",
+        "<a.txt",
+        "=b",
+        ">c d.e",
+        "a*b.txt",
+        "a?.?b",
+        "*",
+        "??",
+        "say \"hi\".txt",
+        "\"",
+        "\"\".\"",
+        "trail.",
+        "a..",
+        "a.b.",
+        "...",
+        "..x",
+        " lead.txt ",
+        "Label: x, y.txt",
+        "tab\there",
+        "Grün Ärger.ÖL",
+    ]
+    .iter()
+    .map(OsString::from)
+    .collect();
+    names.push(OsString::from_vec(b"bad\xff.n\xfe".to_vec()));
+    let date = d(2026, 12, 14);
+    for name in names {
+        let file = entry_full(name.clone(), 77, date);
+        for s in filter_suggestions(&file.name, file.size, file.mtime) {
+            for case in [false, true] {
+                // As the filter line reads it.
+                let fl = Filter::parse_cased(s.trim(), TODAY, case)
+                    .unwrap_or_else(|e| panic!("{name:?}: {s:?}: {e:?}"));
+                assert!(fl.matches(&file), "{name:?}: {s:?} does not match");
+                assert_eq!(fl.label(), None, "{name:?}: {s:?} has a label");
+                assert!(!fl.is_default(), "{name:?}: {s:?}");
+            }
+        }
+    }
+}
+
+#[test]
+fn suggested_names_are_literal() {
+    for (name, near) in [
+        ("a*b.txt", "axxb.txt"),
+        ("a?.txt", "ab.txt"),
+        ("[12].txt", "1.txt"),
+        ("a b.txt", "a.txt"),
+        ("-x", "y"),
+        ("a:b", "b"),
+        ("a..", "a"),
+    ] {
+        let s = filter_suggestions(OsStr::new(name), 0, time_of(TODAY));
+        assert!(f(&s[0]).matches(&entry(name)), "{name}: {}", s[0]);
+        assert!(!f(&s[0]).matches(&entry(near)), "{name}: {}", s[0]);
+    }
 }

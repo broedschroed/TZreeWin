@@ -828,6 +828,8 @@ impl App {
             Command::Untag => self.tag_current(false),
             Command::TagAll => self.tag_all(true),
             Command::UntagAll => self.tag_all(false),
+            Command::TagBranch(tagged) => self.tag_branch(tagged),
+            Command::InvertBranch => self.invert_branch(),
             Command::InvertMenu => self.open_menu(PromptKind::Invert { all: false }),
             Command::InvertAllMenu => self.open_menu(PromptKind::Invert { all: true }),
             Command::TagMenu => self.open_menu(PromptKind::TagMenu { tag: true }),

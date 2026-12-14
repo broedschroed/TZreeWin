@@ -5,7 +5,7 @@
 //! confirmation. Treespec key handling lives in `treespec.rs`.
 
 use super::{beep, redraw, App, Effect};
-use crate::filter::Filter;
+use crate::filter::{filter_suggestions, Filter};
 use crate::input::{History, InputLine};
 use crate::keys::{Key, KeyCode, Window};
 use crate::ops::Conflict;
@@ -118,6 +118,8 @@ pub struct Prompt {
     pub info: String,
     /// The highlighted row of the open history window (see `histwin.rs`).
     pub history_row: Option<usize>,
+    /// The suggestion Tab last put into the filter line.
+    pub suggestion: Option<usize>,
 }
 
 impl Prompt {
@@ -315,6 +317,7 @@ impl App {
             line,
             info,
             history_row: None,
+            suggestion: None,
         });
     }
 
@@ -509,6 +512,9 @@ impl App {
                 beep()
             };
         }
+        if k.code == KeyCode::Tab && !k.mods.ctrl && !k.mods.alt {
+            return self.suggest_filter(k.mods.shift);
+        }
         if is(k, KeyCode::F(4)) {
             let cur = self.pane.filter_text.clone();
             self.set_line(&cur);
@@ -525,6 +531,34 @@ impl App {
         } else {
             Vec::new()
         }
+    }
+
+    /// Tab / Shift-Tab in a file window: the next or previous filter built
+    /// from the highlighted file replaces the line. After any other change
+    /// of the line it starts over at the first (`back`: the last) one.
+    fn suggest_filter(&mut self, back: bool) -> Vec<Effect> {
+        if !matches!(self.pane.window, Window::File(_)) {
+            return Vec::new();
+        }
+        let Some(r) = self.current_file() else {
+            return Vec::new();
+        };
+        let e = &self.tree.files(r.dir)[r.idx];
+        let all = filter_suggestions(&e.name, e.size, e.mtime);
+        let Some(p) = self.pane.prompt.as_mut() else {
+            return Vec::new();
+        };
+        let n = all.len();
+        let shown = p.suggestion.filter(|&i| all[i] == p.line.text);
+        let next = match (shown, back) {
+            (Some(i), false) => (i + 1) % n,
+            (Some(i), true) => (i + n - 1) % n,
+            (None, false) => 0,
+            (None, true) => n - 1,
+        };
+        p.suggestion = Some(next);
+        p.line.set(&all[next]);
+        redraw()
     }
 
     /// Parses and applies a filter (empty = `*.*`); false if invalid.
