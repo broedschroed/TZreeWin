@@ -1,4 +1,4 @@
-# TZreeWin behaviour notes (v0.8.0)
+# TZreeWin behaviour notes (v0.8.1)
 
 TZreeWin is a clean-room re-implementation of the behaviour of ZTreeWin. The
 manual of the original program is the specification. This file records the
