@@ -495,7 +495,7 @@ impl App {
                 let side = self.tree.tag_side();
                 let file = self.tree.files(r.dir).get(r.idx);
                 if file.is_some_and(|f| f.tagged_on(side)) {
-                    self.tree.files_mut(r.dir)[r.idx].set_tagged_on(side, false);
+                    self.tree.tag_files_mut(r.dir)[r.idx].set_tagged_on(side, false);
                 }
             }
             Phase::End { untag: false } => {}

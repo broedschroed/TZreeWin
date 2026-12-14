@@ -148,13 +148,22 @@ pub struct OpPlan {
     pub conflict: Conflict,
 }
 
-/// Progress before and after each file.
+/// Progress of a running operation.
+///
+/// A file event is a [`Phase::Start`] or [`Phase::End`] whose `path` is one
+/// of the listed source files of the request: Copy, Move, Delete, Rename,
+/// attributes, Pack and extraction send one `Start` and, later, one `End`
+/// for each file they handle (Pack ends them all once the archive is in
+/// place). Any other `End` only reports progress and has no `Start`: the
+/// members of an extracted archive (`path` is `archive/member`) and the
+/// entries of directory operations and Refresh.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct OpProgress {
     /// Files handled so far (done, skipped, conflicting or failed).
     pub done: usize,
     pub total: usize,
-    /// The source file (extraction: the archive).
+    /// The source file (extraction: the archive), or what a progress-only
+    /// event names.
     pub path: PathBuf,
     pub phase: Phase,
 }
@@ -164,7 +173,8 @@ pub struct OpProgress {
 pub enum Phase {
     /// The file is about to be handled.
     Start,
-    /// It has been handled.
+    /// It has been handled. May also come without a `Start`, see
+    /// [`OpProgress`].
     End {
         /// The operation took its tag (or the file) away; false for failed,
         /// skipped and conflicting files and where tags are kept.

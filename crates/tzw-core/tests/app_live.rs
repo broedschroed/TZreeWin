@@ -167,10 +167,9 @@ fn the_list_keeps_moved_files_until_the_end() {
 #[test]
 fn highlight_returns_after_the_job() {
     let (t, mut app) = five();
-    press(&mut app, "Down Down");
-    app.set_page_rows(2);
-    let scroll = app.pane().scroll;
-    assert_eq!(current(&app), "d");
+    // At the top of the window: not where scrolling back to it would end.
+    press(&mut app, "Down Down C-PgDn");
+    assert_eq!((current(&app).as_str(), app.pane().scroll), ("d", 3));
     press(&mut app, "C-c");
     set_line(&mut app, &at(&t, "dst").display().to_string());
     let (req, mut tree) = start(&mut app, "Enter n");
@@ -179,8 +178,7 @@ fn highlight_returns_after_the_job() {
     assert_eq!((current(&app).as_str(), app.pane().scroll), ("a", 0));
     app.finish_job(tree, &report, false);
     assert!(!app.job_shows_files());
-    assert_eq!(current(&app), "d");
-    assert_eq!(app.pane().scroll, scroll);
+    assert_eq!((current(&app).as_str(), app.pane().scroll), ("d", 3));
 }
 
 #[test]

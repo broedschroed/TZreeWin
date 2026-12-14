@@ -747,6 +747,9 @@ fn run_pack(
         },
     );
     let mut added: HashSet<PathBuf> = HashSet::new();
+    // The files the archive left out are reported too; after an error or an
+    // abort only the files that were started.
+    let archived = res.is_ok();
     match res {
         Ok(rep) => {
             report.done = rep.added.len();
@@ -769,9 +772,8 @@ fn run_pack(
         }
     }
     for (i, (src, _)) in sources.iter().enumerate() {
-        let skipped = report.failed.is_empty() && !cancel.is_cancelled();
         if !started.contains(src) {
-            if !skipped {
+            if !archived {
                 continue; // never reached
             }
             progress(OpProgress {
