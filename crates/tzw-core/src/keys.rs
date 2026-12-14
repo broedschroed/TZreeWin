@@ -211,6 +211,8 @@ pub enum Command {
     Quit,
     /// V: view the highlighted file.
     View,
+    /// Ctrl-S in a file window: search in the tagged files.
+    SearchTagged,
     /// O, Alt-O / Ctrl-O in a file window. `true` = tagged files.
     Open(bool),
     /// E / Ctrl-E in a file window. `true` = tagged files.
@@ -496,6 +498,7 @@ pub static BINDINGS: &[Binding] = &[
     b(Fw, Char('u'), A, Cmd::UntagMenu),
     b(Both, Char('s'), A, Cmd::SortMenu),
     b(Fw, Char('v'), NO, Cmd::View),
+    b(Fw, Char('s'), C, Cmd::SearchTagged),
     b(Fw, Char('o'), NO, Cmd::Open(false)),
     b(Fw, Char('o'), A, Cmd::Open(false)),
     b(Fw, Char('o'), C, Cmd::Open(true)),

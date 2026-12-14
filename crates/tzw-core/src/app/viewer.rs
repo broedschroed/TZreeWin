@@ -17,7 +17,7 @@ use std::time::Duration;
 
 use super::{redraw, App, Effect};
 use crate::keys::Key;
-use crate::viewer::{Outcome, Viewer};
+use crate::viewer::{Outcome, SearchSpec, Viewer};
 
 /// Time spent on pending viewer work (search, goto line, Line mode
 /// line number) per timer tick.
@@ -52,6 +52,19 @@ impl App {
                 vec![Effect::Beep, Effect::Redraw]
             }
         }
+    }
+
+    /// Makes `spec` the search string of the next viewer, as if it had
+    /// been entered there.
+    pub(super) fn set_viewer_search(&mut self, spec: &SearchSpec) {
+        let st = self.viewer_search.get_or_insert_with(Default::default);
+        if st.spec.as_ref() != Some(spec) {
+            st.previous = st.spec.replace(spec.clone());
+        }
+        st.kind = spec.kind;
+        st.case_insensitive = spec.case_insensitive;
+        st.hit = None;
+        st.forward = true;
     }
 
     /// The open viewer.

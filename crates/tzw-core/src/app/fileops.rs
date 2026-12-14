@@ -41,9 +41,14 @@ use crate::ops::{self, Conflict, DestLayout, OpKind, OpPlan, OpProgress, OpRepor
 use crate::refresh::RefreshPlan;
 use crate::rename::{find_replace_ops, rename_numbered, try_apply_mask, valid_ops};
 use crate::rename_template::{self, Ctx, Stamp};
+use crate::search_tagged::SearchScope;
 use crate::tree::{CancelToken, DirId, Tree};
 use crate::view::{FileRef, WindowKind};
+use crate::viewer::{SearchKind, SearchSpec};
 use std::time::SystemTime;
+
+/// The sizes F6 offers for the piece the search in tagged files reads.
+const SEARCH_KB: [u16; 5] = [4, 8, 16, 32, 64];
 
 /// How Rename computes the new names (manual 3.3.1, 3.3.2).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -143,6 +148,13 @@ pub enum OpRequest {
     Refresh(RefreshPlan),
     /// Change permissions (see [`crate::chmod`]).
     Chmod(ChmodPlan),
+    /// Untag the files of `items` without the string (see
+    /// [`crate::search_tagged`]).
+    Search {
+        items: Vec<FileRef>,
+        spec: SearchSpec,
+        scope: SearchScope,
+    },
     /// Extract `archives` (the files of `items`) into `dest` (created if
     /// missing).
     Unpack {
@@ -167,6 +179,7 @@ impl OpRequest {
             OpRequest::Unpack { .. } => "extracted",
             OpRequest::Refresh(_) => "refreshed",
             OpRequest::Chmod(_) => "changed",
+            OpRequest::Search { .. } => "searched",
             OpRequest::Dir(op) => match op.action {
                 DirAction::Make(_) => "created",
                 DirAction::Rename(_) => "renamed",
@@ -190,6 +203,7 @@ impl OpRequest {
             OpRequest::Unpack { .. } => "Extracting",
             OpRequest::Refresh(_) => "Refreshing",
             OpRequest::Chmod(_) => "Changing",
+            OpRequest::Search { .. } => "Searching",
             OpRequest::Dir(op) => match op.action {
                 DirAction::Make(_) => "Creating",
                 DirAction::Rename(_) => "Renaming",
@@ -214,7 +228,9 @@ impl OpRequest {
                     out.push(p.dest.clone());
                 }
             }
-            OpRequest::Rename { items, .. } => out.extend(items.iter().filter_map(dir_of)),
+            OpRequest::Rename { items, .. } | OpRequest::Search { items, .. } => {
+                out.extend(items.iter().filter_map(dir_of))
+            }
             OpRequest::Pack {
                 items,
                 sources,
@@ -261,7 +277,7 @@ impl OpRequest {
     pub fn len(&self) -> usize {
         match self {
             OpRequest::Files(p) => p.items.len(),
-            OpRequest::Rename { items, .. } => items.len(),
+            OpRequest::Rename { items, .. } | OpRequest::Search { items, .. } => items.len(),
             OpRequest::Pack { items, .. } | OpRequest::Unpack { items, .. } => items.len(),
             OpRequest::Dir(_) | OpRequest::Refresh(_) => 1,
             OpRequest::Chmod(plan) => plan.targets.len(),
@@ -317,6 +333,9 @@ pub fn run_request(
         OpRequest::Dir(op) => crate::dirops::run(tree, op, cancel, progress),
         OpRequest::Refresh(plan) => crate::refresh::run(tree, plan, cancel, progress),
         OpRequest::Chmod(plan) => crate::chmod::run(tree, plan, cancel, progress),
+        OpRequest::Search { items, spec, scope } => {
+            crate::search_tagged::run(tree, items, spec, *scope, cancel, progress)
+        }
     }
 }
 
@@ -392,6 +411,8 @@ pub(super) struct OpDraft {
 #[derive(Debug)]
 pub(super) struct JobState {
     verb: &'static str,
+    /// The string of a search in tagged files, for its result line.
+    searched: Option<String>,
     /// See [`App::job_shows_files`].
     shows_files: bool,
     /// The files [`App::job_item`] can find, with their rows (empty unless
@@ -582,6 +603,10 @@ impl App {
             scroll: self.pane.scroll,
             dirs,
             verb: req.verb(),
+            searched: match req {
+                OpRequest::Search { spec, .. } => Some(spec.text.clone()),
+                _ => None,
+            },
             tag_side: self.tree.tag_side(),
             show_hidden: self.tree.show_hidden(),
             highlight,
@@ -661,6 +686,9 @@ impl App {
         self.ensure_visible();
         let message = if job.verb == "refreshed" {
             crate::refresh::summary(report, cancelled)
+        } else if let Some(text) = &job.searched {
+            let total = job.total.unwrap_or(0);
+            crate::search_tagged::summary(text, report, total, cancelled)
         } else {
             op_summary(job.verb, report, job.total, cancelled)
         };
@@ -1000,6 +1028,108 @@ impl App {
         };
         self.op_draft = Some(self.new_draft(None, scope, items, label.clone()));
         self.open_info(PromptKind::Rename, &text, label);
+        redraw()
+    }
+
+    /// Ctrl-S: opens the prompt of the search in tagged files. Kind and
+    /// case are those of the last search here or in the viewer.
+    pub(super) fn search_tagged_cmd(&mut self) -> Vec<Effect> {
+        let Some(items) = self.op_items(true) else {
+            return beep();
+        };
+        let (kind, case_insensitive) = self
+            .viewer_search
+            .as_ref()
+            .map_or((SearchKind::Text, true), |s| (s.kind, s.case_insensitive));
+        self.histories.view_search.end_browse();
+        let draft = self.new_draft(None, OpScope::Tagged, items, String::new());
+        self.op_draft = Some(draft);
+        self.open(
+            PromptKind::TaggedSearch {
+                kind,
+                case_insensitive,
+                scope: SearchScope::All,
+                kb: SEARCH_KB[0],
+            },
+            "",
+        );
+        redraw()
+    }
+
+    pub(super) fn tagged_search_key(&mut self, k: Key) -> Vec<Effect> {
+        let Some(PromptKind::TaggedSearch {
+            mut kind,
+            mut case_insensitive,
+            mut scope,
+            mut kb,
+        }) = self.pane.prompt.as_ref().map(|p| p.kind)
+        else {
+            return Vec::new();
+        };
+        if is(k, KeyCode::Esc) {
+            return self.cancel_op();
+        }
+        if is(k, KeyCode::Enter) {
+            let text = self.line_text();
+            let spec = match SearchSpec::parse(&text, kind, case_insensitive) {
+                Ok(s) => s,
+                Err(e) => {
+                    if let Some(p) = self.pane.prompt.as_mut() {
+                        p.info = e;
+                    }
+                    return beep();
+                }
+            };
+            self.histories.view_search.push(&text);
+            if let Err(fx) = self.check_fresh() {
+                return fx;
+            }
+            let Some(d) = self.op_draft.take() else {
+                return self.cancel_op();
+            };
+            self.close_prompt();
+            self.set_viewer_search(&spec);
+            return vec![Effect::StartOp(OpRequest::Search {
+                items: d.items,
+                spec,
+                scope,
+            })];
+        }
+        if is(k, KeyCode::F(2)) {
+            case_insensitive = !case_insensitive;
+        } else if is(k, KeyCode::F(4)) {
+            kind = kind.next();
+        } else if is(k, KeyCode::F(5)) {
+            scope = match scope {
+                SearchScope::All => SearchScope::First(kb),
+                SearchScope::First(_) => SearchScope::Last(kb),
+                SearchScope::Last(_) => SearchScope::All,
+            };
+        } else if is(k, KeyCode::F(6)) {
+            let i = SEARCH_KB.iter().position(|&s| s == kb).unwrap_or(0);
+            kb = SEARCH_KB[(i + 1) % SEARCH_KB.len()];
+            scope = match scope {
+                SearchScope::All => return beep(),
+                SearchScope::First(_) => SearchScope::First(kb),
+                SearchScope::Last(_) => SearchScope::Last(kb),
+            };
+        } else if let Some(entry) = history_key(&mut self.histories.view_search, k) {
+            if let Some(e) = entry {
+                self.set_line(&e);
+            }
+            return redraw();
+        } else if !self.edit(k) {
+            return Vec::new();
+        }
+        if let Some(p) = self.pane.prompt.as_mut() {
+            p.kind = PromptKind::TaggedSearch {
+                kind,
+                case_insensitive,
+                scope,
+                kb,
+            };
+            p.info.clear();
+        }
         redraw()
     }
 

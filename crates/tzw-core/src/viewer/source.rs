@@ -119,6 +119,17 @@ impl Source {
         self.fstats.get()
     }
 
+    /// True for a file that reports no size but has content (as in /proc):
+    /// nothing of it is mapped.
+    pub(crate) fn has_unsized_content(&self) -> bool {
+        use std::io::Read;
+        self.len == 0
+            && self
+                .file
+                .as_ref()
+                .is_some_and(|mut f| !matches!(f.read(&mut [0]), Ok(0)))
+    }
+
     /// Size of the mapped file.
     pub(crate) fn len(&self) -> usize {
         self.len

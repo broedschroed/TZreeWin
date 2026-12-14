@@ -858,6 +858,7 @@ impl App {
             }
             Command::Quit => self.open_menu(PromptKind::QuitConfirm),
             Command::View => self.view(),
+            Command::SearchTagged => self.search_tagged_cmd(),
             Command::Open(tagged) => self.launch_cmd(LaunchKind::Open, tagged),
             Command::Edit(tagged) => self.launch_cmd(LaunchKind::Edit, tagged),
             Command::AltEdit => self.launch_cmd(LaunchKind::AltEdit, false),

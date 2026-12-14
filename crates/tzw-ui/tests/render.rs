@@ -896,6 +896,33 @@ fn collapsed_directory_is_marked() {
 }
 
 #[test]
+fn the_ctrl_file_menu_and_the_search_prompt_fit_80_columns() {
+    let (_t, mut app) = sample();
+    press(&mut app, &[key(KeyCode::Enter)]);
+    let held = Some(Held::Ctrl);
+    let g = render_with(&app, 80, 24, &RenderCtx { held, ..ctx() });
+    let first = g.text_of_row(22);
+    assert!(first.contains("Rename  Search"), "{first}");
+    let second = g.text_of_row(23);
+    assert!(second.contains("F5 pack  \\ spec"), "{second}");
+
+    let ctrl = |c| {
+        let mut k = key(KeyCode::Char(c));
+        k.mods.ctrl = true;
+        k
+    };
+    press(&mut app, &[ctrl('t'), ctrl('s')]);
+    let g = draw(&mut app, 80, 24);
+    let label = g.text_of_row(22);
+    assert!(
+        label.starts_with("Search tagged (text, any case, whole file):"),
+        "{label}"
+    );
+    let hint = g.text_of_row(23);
+    assert!(hint.contains("F6 KB  Up/Down"), "{hint}");
+}
+
+#[test]
 fn ctrl_and_alt_show_their_own_commands() {
     let (_t, mut app) = sample();
     let menu = |app: &mut App, held| {
@@ -917,7 +944,10 @@ fn ctrl_and_alt_show_their_own_commands() {
     press(&mut app, &[key(KeyCode::Enter)]);
     let ctrl_file = menu(&mut app, Some(Held::Ctrl));
     assert!(ctrl_file.starts_with("CTRL FILE"), "{ctrl_file}");
-    assert!(ctrl_file.contains("Delete tagged"), "{ctrl_file}");
+    assert!(
+        ctrl_file.contains("Tagged:  Attrib  Copy  Delete"),
+        "{ctrl_file}"
+    );
     let alt_file = menu(&mut app, Some(Held::Alt));
     assert!(alt_file.starts_with("ALT FILE"), "{alt_file}");
     assert!(alt_file.contains("F5 extract"), "{alt_file}");
@@ -1098,7 +1128,7 @@ fn the_ctrl_menus_name_the_hidden_files_key() {
     assert!(dir.contains("Hidden"), "{dir}");
     press(&mut app, &[key(KeyCode::Enter)]);
     let file = menu(&mut app);
-    for item in ["Hidden", "Delete tagged", "tags-only"] {
+    for item in ["Hidden", "Tagged:", "Delete", "tags-only"] {
         assert!(file.contains(item), "{item}: {file}");
     }
 }

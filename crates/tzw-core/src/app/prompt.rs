@@ -9,8 +9,10 @@ use crate::filter::{filter_suggestions, Filter};
 use crate::input::{History, InputLine};
 use crate::keys::{Key, KeyCode, Window};
 use crate::ops::Conflict;
+use crate::search_tagged::SearchScope;
 use crate::tree::DirId;
 use crate::view::{Sort, SortKey};
+use crate::viewer::SearchKind;
 
 /// What an open prompt is for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -30,6 +32,15 @@ pub enum PromptKind {
     },
     /// `|`: prompted spell search.
     SpellSearch,
+    /// Ctrl-S: the string to search the tagged files for. `scope` is the
+    /// part of the files, `kb` its size (kept while the whole file is
+    /// searched).
+    TaggedSearch {
+        kind: SearchKind,
+        case_insensitive: bool,
+        scope: SearchScope,
+        kb: u16,
+    },
     /// I / Ctrl-I menu: T or I = tags, F = filter.
     Invert { all: bool },
     /// Alt-T / Alt-U menu: U or Up, D or Down.
@@ -130,6 +141,28 @@ impl Prompt {
             PromptKind::Filter { case: true } => "Filter (case sensitive):".into(),
             PromptKind::Treespec { .. } => "Treespec:".into(),
             PromptKind::SpellSearch => "Spell search:".into(),
+            // `info` is the parse error of the last Enter.
+            PromptKind::TaggedSearch { .. } if !self.info.is_empty() => {
+                format!("{}:", self.info)
+            }
+            PromptKind::TaggedSearch {
+                kind,
+                case_insensitive,
+                scope,
+                ..
+            } => {
+                let case = if case_insensitive {
+                    "any case"
+                } else {
+                    "case sensitive"
+                };
+                let part = match scope {
+                    SearchScope::All => "whole file".into(),
+                    SearchScope::First(kb) => format!("first {kb} KB"),
+                    SearchScope::Last(kb) => format!("last {kb} KB"),
+                };
+                format!("Search tagged ({}, {case}, {part}):", kind.name())
+            }
             PromptKind::Invert { .. } => "Invert: Tags  Filespec".into(),
             PromptKind::TagMenu { tag: true } => "Tag: Up  Down".into(),
             PromptKind::TagMenu { tag: false } => "Untag: Up  Down".into(),
@@ -216,6 +249,7 @@ impl Prompt {
                 | PromptKind::GraftDest
                 | PromptKind::MirrorDest { .. }
                 | PromptKind::Log
+                | PromptKind::TaggedSearch { .. }
         )
     }
 }
@@ -351,8 +385,12 @@ impl App {
         if let Some(fx) = self.history_window_key(kind, k) {
             return fx;
         }
-        // In the filter line F2 is the case option, not the Browse Window.
-        let browses = !matches!(kind, PromptKind::Filter { .. });
+        // In the filter and search lines F2 is the case option, not the
+        // Browse Window.
+        let browses = !matches!(
+            kind,
+            PromptKind::Filter { .. } | PromptKind::TaggedSearch { .. }
+        );
         if browses && is(k, KeyCode::F(2)) && !self.is_busy() {
             return self.open_browse();
         }
@@ -360,6 +398,7 @@ impl App {
             PromptKind::Filter { case } => self.filter_key(k, case),
             PromptKind::Treespec { .. } => self.treespec_key(k),
             PromptKind::SpellSearch => self.spell_key(k),
+            PromptKind::TaggedSearch { .. } => self.tagged_search_key(k),
             PromptKind::Invert { all } => self.invert_key(k, all),
             PromptKind::TagMenu { tag } => self.tag_menu_key(k, tag),
             PromptKind::Sort { ascending } => self.sort_key(k, ascending),

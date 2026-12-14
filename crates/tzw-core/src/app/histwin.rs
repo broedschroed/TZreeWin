@@ -37,6 +37,7 @@ fn history_of(kind: PromptKind) -> Option<HistoryId> {
         PromptKind::EditName { .. } => HistoryId::Edit,
         PromptKind::OpenWith => HistoryId::OpenWith,
         PromptKind::Attributes => HistoryId::Attributes,
+        PromptKind::TaggedSearch { .. } => HistoryId::ViewSearch,
         _ => return None,
     })
 }
@@ -51,6 +52,7 @@ pub(super) enum HistoryId {
     Edit,
     OpenWith,
     Attributes,
+    ViewSearch,
 }
 
 /// The letter or digit of a key, for bookmarks.
@@ -73,6 +75,7 @@ impl App {
             HistoryId::Edit => &h.edit,
             HistoryId::OpenWith => &h.open_with,
             HistoryId::Attributes => &h.attributes,
+            HistoryId::ViewSearch => &h.view_search,
         }
     }
 
@@ -87,6 +90,7 @@ impl App {
             HistoryId::Edit => &mut h.edit,
             HistoryId::OpenWith => &mut h.open_with,
             HistoryId::Attributes => &mut h.attributes,
+            HistoryId::ViewSearch => &mut h.view_search,
         }
     }
 

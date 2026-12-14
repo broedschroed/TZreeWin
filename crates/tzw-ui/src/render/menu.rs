@@ -106,22 +106,24 @@ const DIR_ALT: [&[Item]; 2] = [
 
 const FILE_CTRL: [&[Item]; 2] = [
     &[
-        ("A", "ttrib tagged"),
-        ("C", "opy tagged"),
-        ("D", "elete tagged"),
-        ("E", "dit tagged"),
-        ("O", "pen tagged"),
-        ("M", "ove tagged"),
+        ("", "Tagged:"),
+        ("A", "ttrib"),
+        ("C", "opy"),
+        ("D", "elete"),
+        ("E", "dit"),
+        ("M", "ove"),
+        ("O", "pen"),
+        ("R", "ename"),
+        ("S", "earch"),
     ],
     &[
-        ("R", "ename tagged"),
         ("T/U", " all"),
         ("H", "idden"),
-        ("F", " last filter"),
-        ("I", "nvert all"),
+        ("F", " last"),
+        ("I", "nvert"),
         ("Enter", " tags-only"),
         ("F5", " pack"),
-        ("\\", " last spec"),
+        ("\\", " spec"),
     ],
 ];
 
@@ -194,6 +196,9 @@ impl Renderer<'_> {
                 }
                 Some(PromptKind::Filter { .. }) => {
                     "Enter accept   Esc cancel   Up/Down history   F2 case sensitive   F4 current"
+                }
+                Some(PromptKind::TaggedSearch { .. }) => {
+                    "Enter  Esc  F2 case  F4 text/hex/unicode  F5 all/first/last  F6 KB  Up/Down"
                 }
                 Some(PromptKind::Rename) => {
                     "Enter accept   Esc cancel   Up/Down/F3 history   mask (* ? / <>) or \"old\"new\"codes"

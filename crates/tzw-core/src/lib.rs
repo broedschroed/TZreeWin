@@ -16,6 +16,7 @@ pub mod ops;
 pub mod refresh;
 pub mod rename;
 pub mod rename_template;
+pub mod search_tagged;
 pub mod tags;
 pub mod tree;
 pub mod view;

@@ -29,7 +29,8 @@ use std::time::{Duration, Instant};
 
 use index::LineIndex;
 use layout::Params;
-use source::Source;
+pub(crate) use search::{step_forward, Step};
+pub(crate) use source::Source;
 
 pub use keys::{Outcome, PromptKind, ViewerPrompt};
 pub use layout::{oem_glyph, LINE_CAP};
