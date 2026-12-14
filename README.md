@@ -55,7 +55,7 @@ markierten Datei ein: Name, Name mit beliebiger Endung, Endung, Größe,
 
 `Strg-S` im Dateifenster durchsucht die getaggten Dateien (Text, Hex oder
 Unicode; ganze Datei, Anfang oder Ende) und enttaggt die ohne Treffer. „Any
-case“ gilt nur für ASCII-Buchstaben, `ä` findet also kein `Ä`. Nicht lesbare
+case“ gilt auch für Umlaute (`ä` findet `Ä`). Nicht lesbare
 Dateien, auch solche, die sich währenddessen in der Größe ändern oder nicht
 per Memory-Mapping zu öffnen sind, bleiben getaggt und werden gezählt.
 

@@ -4,8 +4,10 @@
 //!
 //! - Text, Hex (pairs of hex digits, spaces optional) or Unicode (the text
 //!   as UTF-16LE) strings of at most 255 characters (F4 in the prompt).
-//! - Case-insensitive matching (F2) folds ASCII letters only; the default
-//!   is case-insensitive (ruling: the manual does not say).
+//! - Case-insensitive matching (F2) covers every letter with an upper and a
+//!   lower form of the same length (umlauts, Greek, Cyrillic), in the
+//!   encoding searched (UTF-8 or UTF-16LE); the default is case-insensitive
+//!   (ruling: the manual does not say).
 //! - Text strings: a `*` with characters on both sides stands for any
 //!   run of characters (possibly none) inside one line; a `*` at the start
 //!   or end of the string turns all `*` into plain characters.
@@ -57,11 +59,76 @@ pub struct SearchSpec {
     pub text: String,
     pub kind: SearchKind,
     pub case_insensitive: bool,
-    /// Byte parts separated by embedded `*` (one part: a plain string);
-    /// letters that fold are stored in lower case.
+    /// Byte parts separated by embedded `*` (one part: a plain string),
+    /// as entered.
     parts: Vec<Vec<u8>>,
-    /// Per byte of each part: compare case-insensitively.
-    fold: Vec<Vec<bool>>,
+    /// The parts with every letter in its other case, where it has one of
+    /// the same length and the search ignores case; byte for byte as long.
+    other: Vec<Vec<u8>>,
+    /// The lengths of the characters of each part: a character matches in
+    /// one case or the other as a whole.
+    units: Vec<Vec<usize>>,
+}
+
+/// The other case of `c`, if it is one character.
+fn other_case(c: char) -> Option<char> {
+    let single = |it: &mut dyn Iterator<Item = char>| {
+        let first = it.next()?;
+        (it.next().is_none() && first != c).then_some(first)
+    };
+    single(&mut c.to_lowercase()).or_else(|| single(&mut c.to_uppercase()))
+}
+
+/// The bytes of one part in the other case, and its character lengths.
+fn fold_part(part: &[u8], kind: SearchKind, case_insensitive: bool) -> (Vec<u8>, Vec<usize>) {
+    let chars: Option<Vec<char>> = match kind {
+        SearchKind::Text => std::str::from_utf8(part).ok().map(|s| s.chars().collect()),
+        SearchKind::Unicode => {
+            let units: Vec<u16> = part
+                .as_chunks::<2>()
+                .0
+                .iter()
+                .map(|&b| u16::from_le_bytes(b))
+                .collect();
+            String::from_utf16(&units).ok().map(|s| s.chars().collect())
+        }
+        SearchKind::Hex => None,
+    };
+    let Some(chars) = chars else {
+        // Raw bytes: ASCII letters only, none for a hex string.
+        let other = part
+            .iter()
+            .map(|&b| match kind {
+                SearchKind::Text if case_insensitive && b.is_ascii_lowercase() => b - 32,
+                SearchKind::Text if case_insensitive && b.is_ascii_uppercase() => b + 32,
+                _ => b,
+            })
+            .collect();
+        return (other, vec![1; part.len()]);
+    };
+    let encode = |c: char| -> Vec<u8> {
+        match kind {
+            SearchKind::Unicode => c
+                .encode_utf16(&mut [0; 2])
+                .iter()
+                .flat_map(|u| u.to_le_bytes())
+                .collect(),
+            _ => c.to_string().into_bytes(),
+        }
+    };
+    let mut other = Vec::with_capacity(part.len());
+    let mut units = Vec::with_capacity(chars.len());
+    for c in chars {
+        let own = encode(c);
+        let folded = case_insensitive
+            .then(|| other_case(c))
+            .flatten()
+            .map(encode)
+            .filter(|o| o.len() == own.len());
+        units.push(own.len());
+        other.extend(folded.unwrap_or(own));
+    }
+    (other, units)
 }
 
 impl SearchSpec {
@@ -92,57 +159,42 @@ impl SearchSpec {
                 }
             }
         };
-        let mut parts = Vec::new();
-        let mut fold = Vec::new();
-        for part in raw_parts {
-            let f: Vec<bool> = part
-                .iter()
-                .enumerate()
-                .map(|(i, &b)| {
-                    case_insensitive
-                        && b.is_ascii_alphabetic()
-                        && match kind {
-                            SearchKind::Text => true,
-                            SearchKind::Unicode => i % 2 == 0 && part.get(i + 1) == Some(&0),
-                            SearchKind::Hex => false,
-                        }
-                })
-                .collect();
-            let p: Vec<u8> = part
-                .iter()
-                .zip(&f)
-                .map(|(&b, &fo)| if fo { b.to_ascii_lowercase() } else { b })
-                .collect();
-            parts.push(p);
-            fold.push(f);
-        }
-        Ok(SearchSpec {
-            text: text.to_string(),
+        Ok(SearchSpec::from_parts(
+            text.to_string(),
+            raw_parts,
             kind,
             case_insensitive,
-            parts,
-            fold,
-        })
+        ))
     }
 
     /// A plain byte string.
     /// `needle` must not be empty (the callers check).
     pub(crate) fn bytes(needle: &[u8], case_insensitive: bool) -> SearchSpec {
-        let f: Vec<bool> = needle
-            .iter()
-            .map(|b| case_insensitive && b.is_ascii_alphabetic())
-            .collect();
-        let p = needle
-            .iter()
-            .zip(&f)
-            .map(|(&b, &fo)| if fo { b.to_ascii_lowercase() } else { b })
-            .collect();
-        SearchSpec {
-            text: String::from_utf8_lossy(needle).into_owned(),
-            kind: SearchKind::Text,
+        SearchSpec::from_parts(
+            String::from_utf8_lossy(needle).into_owned(),
+            vec![needle.to_vec()],
+            SearchKind::Text,
             case_insensitive,
-            parts: vec![p],
-            fold: vec![f],
+        )
+    }
+
+    fn from_parts(
+        text: String,
+        parts: Vec<Vec<u8>>,
+        kind: SearchKind,
+        case_insensitive: bool,
+    ) -> SearchSpec {
+        let (other, units) = parts
+            .iter()
+            .map(|p| fold_part(p, kind, case_insensitive))
+            .unzip();
+        SearchSpec {
+            text,
+            kind,
+            case_insensitive,
+            parts,
+            other,
+            units,
         }
     }
 
@@ -161,18 +213,17 @@ impl SearchSpec {
 
     fn part_at(&self, k: usize, hay: &[u8], at: usize) -> bool {
         let p = &self.parts[k];
-        let f = &self.fold[k];
-        hay.len() >= at + p.len()
-            && hay[at..at + p.len()]
-                .iter()
-                .zip(p.iter().zip(f))
-                .all(|(&h, (&n, &fo))| {
-                    if fo {
-                        h.to_ascii_lowercase() == n
-                    } else {
-                        h == n
-                    }
-                })
+        let o = &self.other[k];
+        if hay.len() < at + p.len() {
+            return false;
+        }
+        let hay = &hay[at..at + p.len()];
+        let mut i = 0;
+        self.units[k].iter().all(|&n| {
+            let r = i..i + n;
+            i += n;
+            hay[r.clone()] == p[r.clone()] || hay[r.clone()] == o[r]
+        })
     }
 
     /// The match starting at `at` (relative to `hay`, which starts at file
@@ -203,12 +254,7 @@ impl SearchSpec {
 
     /// Candidate starts: positions whose first byte can begin a match.
     fn first_matches(&self, b: u8) -> bool {
-        let n = self.parts[0][0];
-        if self.fold[0][0] {
-            b.to_ascii_lowercase() == n
-        } else {
-            b == n
-        }
+        b == self.parts[0][0] || b == self.other[0][0]
     }
 }
 

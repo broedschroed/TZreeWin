@@ -152,3 +152,27 @@ fn a_cancelled_search_has_no_answer() {
     let got = contains(&p, &spec("needle", Text), All, &cancel);
     assert_eq!(got.unwrap(), None);
 }
+
+#[test]
+fn any_case_covers_umlauts_and_other_letters() {
+    let t = tempfile::tempdir().unwrap();
+    let p = write(&t, "a", "ÄPFEL, Öl und Übermut; ΔΕΛΤΑ, МИР".as_bytes());
+    for word in ["äpfel", "Äpfel", "öl", "übermut", "δελτα", "мир", "ä*öl"] {
+        assert!(found(&p, &spec(word, Text), All), "{word}");
+    }
+    let exact = SearchSpec::parse("äpfel", Text, false).unwrap();
+    assert!(!found(&p, &exact, All));
+    assert!(!found(&p, &spec("apfel", Text), All));
+
+    let wide: Vec<u8> = "ÄPFEL".encode_utf16().flat_map(u16::to_le_bytes).collect();
+    let wide = write(&t, "w", &wide);
+    assert!(found(&wide, &spec("äpfel", Unicode), All));
+}
+
+#[test]
+fn any_case_never_mixes_the_bytes_of_two_letters() {
+    let t = tempfile::tempdir().unwrap();
+    // `р` is D1 80 and `Р` is D0 A0; D1 A0 is another letter.
+    let p = write(&t, "a", "Ѡ".as_bytes());
+    assert!(!found(&p, &spec("р", Text), All));
+}
