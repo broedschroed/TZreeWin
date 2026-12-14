@@ -866,7 +866,7 @@ fn ctrl_and_alt_show_their_own_commands() {
     assert!(normal.starts_with("DIR "), "{normal}");
     let ctrl_dir = menu(&mut app, Some(Held::Ctrl));
     assert!(ctrl_dir.starts_with("CTRL DIR"), "{ctrl_dir}");
-    assert!(ctrl_dir.contains("Tag all"), "{ctrl_dir}");
+    assert!(ctrl_dir.contains("T/U all"), "{ctrl_dir}");
     assert!(!ctrl_dir.contains("Quit"), "{ctrl_dir}");
     let alt_dir = menu(&mut app, Some(Held::Alt));
     assert!(alt_dir.starts_with("ALT DIR"), "{alt_dir}");
@@ -1429,4 +1429,37 @@ fn statistics_window_names_the_mount_and_has_no_average_without_files() {
     );
     assert_eq!(figure(&g, 40, "Displayed files"), "0", "{all}");
     assert_eq!(figure(&g, 40, "Average size"), "-", "{all}");
+}
+
+#[test]
+fn branch_tag_keys_and_the_filter_suggestion_are_shown_within_80_columns() {
+    let (_t, mut app) = sample();
+    let lines = |app: &App, held| {
+        let g = render_with(app, 80, 25, &RenderCtx { held, ..ctx() });
+        (g.text_of_row(23), g.text_of_row(24))
+    };
+    // Items that do not fit are left out: the last ones show all did.
+    let (first, second) = lines(&app, Some(Held::Ctrl));
+    assert!(first.contains("last spec"), "{first}");
+    assert!(
+        second.contains("F7/F8/F9 tag/untag/invert branch"),
+        "{second}"
+    );
+    assert!(second.contains("Tab/Home/End level"), "{second}");
+
+    // No file to suggest from in the directory window.
+    press(&mut app, &[key(KeyCode::Char('f'))]);
+    let (_, hint) = lines(&app, None);
+    assert!(hint.contains("F4 current"), "{hint}");
+    assert!(!hint.contains("Tab"), "{hint}");
+    press(
+        &mut app,
+        &[
+            key(KeyCode::Esc),
+            key(KeyCode::Enter),
+            key(KeyCode::Char('f')),
+        ],
+    );
+    let (_, hint) = lines(&app, None);
+    assert!(hint.contains("F4 current  Tab suggest"), "{hint}");
 }

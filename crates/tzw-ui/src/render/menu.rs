@@ -76,19 +76,17 @@ const FILE_MENU: [&[Item]; 2] = [
 
 const DIR_CTRL: [&[Item]; 2] = [
     &[
-        ("B", "ranch tagged"),
+        ("B/S/G", " tagged"),
         ("F", " last filter"),
-        ("G", "lobal tagged"),
+        ("H", "idden"),
         ("I", "nvert all"),
-        ("S", "howall tagged"),
-        ("T", "ag all"),
-        ("U", "ntag all"),
+        ("T/U", " all"),
+        ("\\", " last spec"),
     ],
     &[
         ("Enter", " tags-only"),
-        ("H", "idden files"),
-        ("\\", " last treespec"),
-        ("Tab/Home/End", " same level"),
+        ("F7/F8/F9", " tag/untag/invert branch"),
+        ("Tab/Home/End", " level"),
     ],
 ];
 
@@ -185,6 +183,10 @@ impl Renderer<'_> {
                 }
                 Some(PromptKind::PackName) => {
                     "Enter accept   Esc cancel   Tab/Shift-Tab type: .zip .tar .tar.gz .tar.xz .tar.bz2 .7z"
+                }
+                // Tab builds filters from the highlighted file.
+                Some(PromptKind::Filter { .. }) if self.app.cursor().file.is_some() => {
+                    "Enter  Esc cancel  Up/Down history  F2 case sensitive  F4 current  Tab suggest"
                 }
                 Some(PromptKind::Filter { .. }) => {
                     "Enter accept   Esc cancel   Up/Down history   F2 case sensitive   F4 current"
