@@ -437,6 +437,20 @@ pub(super) struct AskEach {
     /// Approved or not, files whose list entry changed meanwhile.
     pub(super) skipped: usize,
     pub(super) then: AskThen,
+    /// Highlighted row and scroll position before the questions: the
+    /// highlight follows the question and goes back at the end.
+    pub(super) view: (usize, usize),
+    /// Where each file stands in `items`.
+    pub(super) index: HashMap<FileRef, usize>,
+}
+
+/// What an answered question made of a file (see [`App::ask_mark`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AskMark {
+    /// Answered yes: the command will act on it.
+    Approved,
+    /// Answered no (or skipped): it stays as it is.
+    Declined,
 }
 
 /// Start of the F4 state in the tagged-delete prompt.
@@ -931,7 +945,7 @@ impl App {
             // The command goes, and the Browse Window opened from it.
             self.close_browse();
         }
-        self.ask = None;
+        self.drop_ask();
         let file = self.op_draft.take().is_some();
         let attr = self.attr_draft.take().is_some();
         let date = self.date_draft.take().is_some();
@@ -1215,7 +1229,7 @@ impl App {
     pub(super) fn cancel_op(&mut self) -> Vec<Effect> {
         self.close_prompt();
         self.op_draft = None;
-        self.ask = None;
+        self.drop_ask();
         self.ask_skipped = 0;
         redraw()
     }
@@ -1224,7 +1238,7 @@ impl App {
     pub(super) fn fail_op(&mut self, msg: String) -> Vec<Effect> {
         self.close_prompt();
         self.op_draft = None;
-        self.ask = None;
+        self.drop_ask();
         self.set_message(msg);
         beep()
     }
@@ -1599,16 +1613,61 @@ impl App {
         // A note left by questions whose job never started.
         self.ask_skipped = 0;
         let first = texts[0].clone();
+        let index = items.iter().enumerate().map(|(i, &r)| (r, i)).collect();
         self.ask = Some(AskEach {
+            index,
             items,
             texts,
             at: 0,
             approved: Vec::new(),
             skipped: 0,
             then,
+            view: (self.pane.file_row, self.pane.scroll),
         });
+        self.highlight_asked(0);
         self.open_info(PromptKind::AskEach, "", first);
         redraw()
+    }
+
+    /// While questions are open: what the answers so far made of `r`;
+    /// `None` for a file not yet asked about or not part of the questions.
+    pub fn ask_mark(&self, r: FileRef) -> Option<AskMark> {
+        let ask = self.ask.as_ref()?;
+        let i = *ask.index.get(&r)?;
+        if i >= ask.at {
+            return None;
+        }
+        Some(if ask.approved.binary_search(&i).is_ok() {
+            AskMark::Approved
+        } else {
+            AskMark::Declined
+        })
+    }
+
+    /// The highlight goes to the file question `i` is about.
+    fn highlight_asked(&mut self, i: usize) {
+        let Some(r) = self.ask.as_ref().and_then(|a| a.items.get(i).copied()) else {
+            return;
+        };
+        if let Some(row) = self.pane.files.iter().position(|&f| f == r) {
+            self.pane.file_row = row;
+            self.ensure_visible();
+        }
+    }
+
+    /// Puts the highlight back where it was before the questions.
+    pub(super) fn restore_asked_view(&mut self, view: (usize, usize)) {
+        let last = self.pane.files.len().saturating_sub(1);
+        self.pane.file_row = view.0.min(last);
+        self.pane.scroll = view.1;
+        self.ensure_visible();
+    }
+
+    /// The questions end without a request: the highlight goes back.
+    pub(super) fn drop_ask(&mut self) {
+        if let Some(ask) = self.ask.take() {
+            self.restore_asked_view(ask.view);
+        }
     }
 
     /// Y, N, A or Esc at a question.
@@ -1628,6 +1687,7 @@ impl App {
             .as_ref()
             .is_some_and(|d| self.draft_generation_ok(d))
         {
+            self.restore_asked_view(ask.view);
             return self.fail_op(STALE_MSG.into());
         }
         let fresh = |app: &App, i: usize| {
@@ -1657,9 +1717,12 @@ impl App {
             if let Some(p) = self.pane.prompt.as_mut() {
                 p.info = text;
             }
+            let at = ask.at;
             self.ask = Some(ask);
+            self.highlight_asked(at);
             return redraw();
         }
+        self.restore_asked_view(ask.view);
         self.finish_ask_each(ask)
     }
 

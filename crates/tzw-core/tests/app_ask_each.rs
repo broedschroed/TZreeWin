@@ -241,3 +241,30 @@ fn d_on_one_file_still_asks_once() {
     let fx = press(&mut app, "y");
     assert_eq!(deleted(&fx), Some(vec![fref(&app, "c.bin")]));
 }
+
+#[test]
+fn the_highlight_follows_the_questions_and_goes_back() {
+    let (_t, mut app) = sample();
+    let before = app.cursor().file;
+    press(&mut app, "C-d");
+    // F4 would turn the questions off: leave them on.
+    assert_eq!(
+        app.prompt().map(|p| p.kind),
+        Some(PromptKind::DeleteConfirm)
+    );
+    press(&mut app, "y");
+    assert_eq!(app.prompt().map(|p| p.kind), Some(PromptKind::AskEach));
+    assert_eq!(app.cursor().file, Some(fref(&app, "a.txt")));
+    press(&mut app, "n");
+    assert_eq!(app.cursor().file, Some(fref(&app, "b.txt")));
+    press(&mut app, "n");
+    assert_eq!(app.cursor().file, Some(fref(&app, "c.bin")));
+    // Every answer "No": nothing is deleted and the highlight is back.
+    press(&mut app, "n");
+    assert_eq!(app.cursor().file, before);
+
+    press(&mut app, "C-d y n");
+    assert_eq!(app.cursor().file, Some(fref(&app, "b.txt")));
+    press(&mut app, "Esc");
+    assert_eq!(app.cursor().file, before);
+}

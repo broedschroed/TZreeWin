@@ -54,7 +54,8 @@ use crate::view::{
 pub use browse::Browse;
 pub use drives::{LogEntry, LogEntryKind, LogList};
 pub use fileops::{
-    op_summary, run_request, AskThen, Notice, OpRequest, RenameSpec, ASK_EACH_LABEL, STALE_MSG,
+    op_summary, run_request, AskMark, AskThen, Notice, OpRequest, RenameSpec, ASK_EACH_LABEL,
+    STALE_MSG,
 };
 pub use histwin::HistoryRow;
 pub use launch::{LaunchKind, LaunchRequest};
@@ -470,7 +471,7 @@ impl App {
         self.close_viewer();
         self.close_prompt();
         self.op_draft = None;
-        self.ask = None;
+        self.drop_ask();
         self.ask_skipped = 0;
         self.rename_preview = false;
         self.dir_draft = None;
