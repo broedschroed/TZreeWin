@@ -66,6 +66,8 @@ pub enum PromptKind {
     IntoItself,
     /// Delete / Ctrl-Delete confirmation, Y / N.
     DeleteConfirm,
+    /// One question of the per-file questions (`Yes  No  All  Esc`).
+    AskEach,
     /// Rename / Ctrl-Rename input: rename mask or `"old"new"O` (3.3).
     Rename,
     /// F5 / Ctrl-F5: path and name of the archive to create (2.5, 2.6).
@@ -121,6 +123,9 @@ impl PathMode {
         }
     }
 }
+
+/// The keys of an [`PromptKind::AskEach`] question after its text.
+pub const ASK_EACH_MENU: &str = "  Yes  No  All  Esc";
 
 /// An open prompt or menu. Menus have an unused, empty `line`.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -179,6 +184,7 @@ impl Prompt {
             PromptKind::QuitConfirm => "Quit TZreeWin? (Y/N)".into(),
             PromptKind::Log => "Log drive (directory):".into(),
             PromptKind::ReleaseDrive { .. } => self.info.clone(),
+            PromptKind::AskEach => format!("{}{ASK_EACH_MENU}", self.info),
             PromptKind::OpDest
             | PromptKind::Rename
             | PromptKind::DeleteConfirm
@@ -447,6 +453,7 @@ impl App {
             PromptKind::FileExists => self.file_exists_key(k),
             PromptKind::IntoItself => self.itself_key(k),
             PromptKind::DeleteConfirm => self.delete_key(k),
+            PromptKind::AskEach => self.ask_each_key(k),
             PromptKind::Rename => self.rename_key(k),
             PromptKind::PackName => self.pack_name_key(k),
             PromptKind::ArchiveExists => self.archive_exists_key(k),

@@ -44,6 +44,7 @@ fn key(tok: &str) -> Key {
         "Backspace" => KeyCode::Backspace,
         "Delete" => KeyCode::Delete,
         "F3" => KeyCode::F(3),
+        "F4" => KeyCode::F(4),
         c if c.chars().count() == 1 => KeyCode::Char(c.chars().next().unwrap()),
         other => panic!("unknown key token {other:?}"),
     };
@@ -648,6 +649,10 @@ fn ctrl_delete_confirms_the_number_of_tagged_files() {
         // Other keys beep and keep the confirmation open.
         assert_eq!(press(&mut app, "x"), vec![Effect::Beep]);
         assert_eq!(prompt_kind(&app), Some(PromptKind::DeleteConfirm));
+        // The questions have their own tests.
+        if label(&app).contains("ask each: on") {
+            press(&mut app, "F4");
+        }
         let fx = press(&mut app, "y");
         let items = vec![fref(&app, "a.txt"), fref(&app, "b.txt")];
         assert_eq!(
@@ -820,7 +825,7 @@ fn finish_job_after_move_refreshes_the_list_and_keeps_a_sensible_highlight() {
 #[test]
 fn finish_job_after_delete_and_failure_message() {
     let (t, mut app) = sample();
-    press(&mut app, "t t C-d");
+    press(&mut app, "t t C-d F4");
     let fx = press(&mut app, "y");
     let req = start_op(&fx).unwrap().clone();
     // b.txt vanishes behind the App's back: that file fails.
@@ -850,7 +855,7 @@ fn finish_job_after_rename_highlights_the_renamed_file() {
 #[test]
 fn cancelled_job_message_and_tags() {
     let (_t, mut app) = sample();
-    press(&mut app, "t t C-d");
+    press(&mut app, "t t C-d F4");
     let fx = press(&mut app, "y");
     let req = start_op(&fx).unwrap().clone();
     let mut tree = app.take_tree_for_job(&req);
@@ -942,7 +947,7 @@ fn stale_draft_is_refused_at_every_consuming_step() {
     // (keys, keys after the graft, expected prompt before the graft)
     let cases: [(&str, &str); 6] = [
         ("Down d", "y"),
-        ("Down C-d", "y"),
+        ("Down C-d F4", "y"),
         ("Down r", "Enter"),
         ("Down C-r", "Enter"),
         ("Down C-m", "Enter"), // To: (dst) -> replace menu needs check
@@ -1134,7 +1139,7 @@ fn ctrl_delete_never_includes_filter_hidden_tagged_files() {
     for c in "*.txt".chars() {
         app.handle_key(Key::char(c));
     }
-    press(&mut app, "Enter C-d");
+    press(&mut app, "Enter C-d F4");
     let fx = press(&mut app, "y");
     match start_op(&fx) {
         Some(OpRequest::Files(p)) => {
@@ -1158,7 +1163,7 @@ fn ctrl_delete_never_includes_filter_hidden_tagged_files() {
     for c in "*.txt".chars() {
         app.handle_key(Key::char(c));
     }
-    press(&mut app, "Enter C-Enter C-d");
+    press(&mut app, "Enter C-Enter C-d F4");
     let fx = press(&mut app, "y");
     match start_op(&fx) {
         Some(OpRequest::Files(p)) => {

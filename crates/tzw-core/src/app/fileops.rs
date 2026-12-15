@@ -410,6 +410,30 @@ pub(super) struct OpDraft {
     pub(super) archive: Option<super::archive::ArchiveDraft>,
 }
 
+/// What the per-file questions are for.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum AskThen {
+    Delete,
+    Rename(RenameSpec),
+}
+
+/// The open per-file questions: `texts[i]` asks about `items[i]`.
+#[derive(Debug, Clone)]
+pub(super) struct AskEach {
+    pub(super) items: Vec<FileRef>,
+    pub(super) texts: Vec<String>,
+    /// The question that is open.
+    pub(super) at: usize,
+    /// Indices into `items` that were answered with yes.
+    pub(super) approved: Vec<usize>,
+    /// Approved or not, files whose list entry changed meanwhile.
+    pub(super) skipped: usize,
+    pub(super) then: AskThen,
+}
+
+/// Start of the F4 state in the tagged-delete prompt.
+pub const ASK_EACH_LABEL: &str = "  F4 ask each: ";
+
 /// State of the App while a request runs on a worker.
 #[derive(Debug)]
 pub(super) struct JobState {
@@ -582,6 +606,7 @@ impl App {
         };
         self.pane.prompt = None;
         self.op_draft = None;
+        self.ask = None;
         self.dir_draft = None;
         self.attr_draft = None;
         let file_action = !matches!(req, OpRequest::Dir(_) | OpRequest::Refresh(_));
@@ -881,6 +906,7 @@ impl App {
             // The command goes, and the Browse Window opened from it.
             self.close_browse();
         }
+        self.ask = None;
         let file = self.op_draft.take().is_some();
         let attr = self.attr_draft.take().is_some();
         if self.dir_draft.take().is_some() || file || attr {
@@ -989,8 +1015,9 @@ impl App {
                 .map(|r| self.tree.files(r.dir)[r.idx].size)
                 .sum();
             format!(
-                "Delete {} ({bytes} bytes)?  This cannot be undone. (Y/N)",
-                plural(items.len(), "tagged file")
+                "Delete {} ({bytes} bytes)?  This cannot be undone. (Y/N){}",
+                plural(items.len(), "tagged file"),
+                self.ask_each_label()
             )
         } else {
             format!(
@@ -1159,6 +1186,7 @@ impl App {
     pub(super) fn cancel_op(&mut self) -> Vec<Effect> {
         self.close_prompt();
         self.op_draft = None;
+        self.ask = None;
         redraw()
     }
 
@@ -1166,6 +1194,7 @@ impl App {
     pub(super) fn fail_op(&mut self, msg: String) -> Vec<Effect> {
         self.close_prompt();
         self.op_draft = None;
+        self.ask = None;
         self.set_message(msg);
         beep()
     }
@@ -1486,10 +1515,179 @@ impl App {
         if is(k, KeyCode::Esc) || is_char(k, 'n') {
             return self.cancel_op();
         }
+        let tagged = self
+            .op_draft
+            .as_ref()
+            .is_some_and(|d| d.scope != OpScope::One);
+        if tagged && is(k, KeyCode::F(4)) {
+            self.ask_each = !self.ask_each;
+            let suffix = self.ask_each_label();
+            if let Some(p) = self.pane.prompt.as_mut() {
+                let end = p.info.rfind(ASK_EACH_LABEL).unwrap_or(p.info.len());
+                p.info.truncate(end);
+                p.info.push_str(&suffix);
+            }
+            return redraw();
+        }
         if is_char(k, 'y') {
+            if tagged && self.ask_each {
+                if let Err(fx) = self.check_fresh() {
+                    return fx;
+                }
+                let Some(items) = self.op_draft.as_ref().map(|d| d.items.clone()) else {
+                    return self.cancel_op();
+                };
+                let texts = (items.iter())
+                    .map(|r| format!("Delete {}?", self.file_path(*r).display()))
+                    .collect();
+                return self.start_ask_each(items, texts, AskThen::Delete);
+            }
             return self.finish_op(Conflict::Ask);
         }
         beep()
+    }
+
+    /// The end of the tagged-delete prompt: the state of F4.
+    fn ask_each_label(&self) -> String {
+        format!(
+            "{ASK_EACH_LABEL}{}",
+            if self.ask_each { "on" } else { "off" }
+        )
+    }
+
+    /// Opens the first of the questions `texts` (one per item of `items`)
+    /// of the open command. Nothing runs until they are answered.
+    pub(super) fn start_ask_each(
+        &mut self,
+        items: Vec<FileRef>,
+        texts: Vec<String>,
+        then: AskThen,
+    ) -> Vec<Effect> {
+        if items.is_empty() || items.len() != texts.len() {
+            return self.cancel_op();
+        }
+        let first = texts[0].clone();
+        self.ask = Some(AskEach {
+            items,
+            texts,
+            at: 0,
+            approved: Vec::new(),
+            skipped: 0,
+            then,
+        });
+        self.open_info(PromptKind::AskEach, "", first);
+        redraw()
+    }
+
+    /// Y, N, A or Esc at a question.
+    pub(super) fn ask_each_key(&mut self, k: Key) -> Vec<Effect> {
+        if is(k, KeyCode::Esc) {
+            return self.cancel_op();
+        }
+        let Some(c) = menu_char(k).filter(|c| matches!(c, 'y' | 'n' | 'a')) else {
+            return beep();
+        };
+        let Some(mut ask) = self.ask.take() else {
+            return self.cancel_op();
+        };
+        // A relog made the references stale: the whole command goes.
+        if !self
+            .op_draft
+            .as_ref()
+            .is_some_and(|d| self.draft_generation_ok(d))
+        {
+            return self.fail_op(STALE_MSG.into());
+        }
+        let fresh = |app: &App, i: usize| {
+            let r = ask.items[i];
+            let name = app
+                .op_draft
+                .as_ref()
+                .and_then(|d| d.items.iter().position(|x| *x == r));
+            let want = name.and_then(|n| app.op_draft.as_ref().map(|d| &d.names[n]));
+            want.is_some_and(|(dir, name)| {
+                r.dir == *dir
+                    && app.tree.is_attached(r.dir)
+                    && app
+                        .tree
+                        .files(r.dir)
+                        .get(r.idx)
+                        .is_some_and(|f| f.name == *name && f.mode & 0o170000 != 0o040000)
+            })
+        };
+        let last = if c == 'a' {
+            ask.items.len() - 1
+        } else {
+            ask.at
+        };
+        for i in ask.at..=last {
+            if c == 'n' {
+                break;
+            }
+            if fresh(self, i) {
+                ask.approved.push(i);
+            } else {
+                ask.skipped += 1;
+            }
+        }
+        ask.at = last + 1;
+        if ask.at < ask.items.len() {
+            let text = ask.texts[ask.at].clone();
+            if let Some(p) = self.pane.prompt.as_mut() {
+                p.info = text;
+            }
+            self.ask = Some(ask);
+            return redraw();
+        }
+        self.finish_ask_each(ask)
+    }
+
+    /// The last answer: the request is made of the approved items.
+    fn finish_ask_each(&mut self, ask: AskEach) -> Vec<Effect> {
+        let AskEach {
+            items,
+            approved,
+            skipped,
+            then,
+            ..
+        } = ask;
+        let note = match skipped {
+            0 => String::new(),
+            n => format!(" ({} skipped: changed)", plural(n, "file")),
+        };
+        if approved.is_empty() {
+            let _ = self.cancel_op();
+            let what = match then {
+                AskThen::Delete => "deleted",
+                AskThen::Rename(_) => "renamed",
+            };
+            self.set_message(format!("Nothing {what}{note}"));
+            return redraw();
+        }
+        let chosen: Vec<FileRef> = approved.iter().map(|&i| items[i]).collect();
+        match then {
+            AskThen::Delete => {
+                if let Some(d) = self.op_draft.as_mut() {
+                    let keep: Vec<_> = (d.items.iter().cloned().zip(d.names.drain(..)))
+                        .filter(|(r, _)| chosen.contains(r))
+                        .collect();
+                    (d.items, d.names) = keep.into_iter().unzip();
+                }
+                let fx = self.finish_op(Conflict::Ask);
+                if !note.is_empty() {
+                    self.set_message(note.trim_start().trim_matches(['(', ')']).to_owned());
+                }
+                fx
+            }
+            AskThen::Rename(spec) => {
+                self.close_prompt();
+                self.op_draft = None;
+                vec![Effect::StartOp(OpRequest::Rename {
+                    items: chosen,
+                    spec,
+                })]
+            }
+        }
     }
 
     /// The new names a rename template gives `items` (in their order). The

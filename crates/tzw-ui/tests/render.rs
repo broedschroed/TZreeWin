@@ -820,7 +820,9 @@ fn a_file_job_keeps_the_list_with_the_progress_below() {
     app.handle_key(Key::plain(KeyCode::Enter));
     app.handle_key(Key::ctrl(KeyCode::Char('t')));
     app.handle_key(Key::ctrl(KeyCode::Char('d')));
-    let fx = app.handle_key(Key::char('y'));
+    app.handle_key(Key::char('y'));
+    // The questions: yes to all.
+    let fx = app.handle_key(Key::char('a'));
     let req = fx
         .into_iter()
         .find_map(|e| match e {
@@ -1533,4 +1535,40 @@ fn branch_tag_keys_and_the_filter_suggestion_are_shown_within_80_columns() {
     );
     let (_, hint) = lines(&app, None);
     assert!(hint.contains("F4 current  Tab suggest"), "{hint}");
+}
+
+#[test]
+fn the_question_line_of_a_delete_fits_80_columns_and_keeps_the_end() {
+    let t = tempfile::tempdir().unwrap();
+    let name = format!("{}-the-end.txt", "long".repeat(25));
+    fs::write(t.path().join(&name), "x").unwrap();
+    let mut tree = Tree::new(t.path().to_path_buf());
+    let r = tree.root();
+    log_dir(
+        &mut tree,
+        r,
+        true,
+        &LogOptions::default(),
+        &CancelToken::default(),
+        &mut |_| {},
+    )
+    .unwrap();
+    let mut app = App::new(tree);
+    press(&mut app, &[key(KeyCode::Enter), key(KeyCode::Char('t'))]);
+    press(&mut app, &[ctrl(KeyCode::Char('d'))]);
+    // The F4 state stays visible in the confirmation.
+    let rows = rows_text(&render(&app, 80, 25));
+    assert!(rows[23].contains("F4 ask each: on"), "{}", rows[23]);
+    assert!(
+        rows[23].contains("(Y/N)") || rows[23].contains("Delete"),
+        "{}",
+        rows[23]
+    );
+    typ(&mut app, "y");
+    let g = render(&app, 80, 25);
+    let rows = rows_text(&g);
+    let row = rows[23].trim_end();
+    assert!(row.ends_with("Yes  No  All  Esc"), "{row}");
+    assert!(row.contains("the-end.txt?"), "{row}");
+    assert!(row.chars().count() <= 80, "{row}");
 }

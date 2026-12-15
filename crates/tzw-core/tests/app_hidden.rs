@@ -127,7 +127,7 @@ fn commands_on_tagged_files_leave_hidden_ones_out() {
     press(&mut app, "C-t");
     press(&mut app, HIDE);
     press(&mut app, "s C-d");
-    let fx = press(&mut app, "y");
+    let fx = press(&mut app, "y a");
     let Some(Effect::StartOp(OpRequest::Files(plan))) =
         fx.iter().find(|e| matches!(e, Effect::StartOp(_)))
     else {

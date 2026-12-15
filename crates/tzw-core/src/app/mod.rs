@@ -50,10 +50,12 @@ use crate::view::{
 
 pub use browse::Browse;
 pub use drives::{LogEntry, LogEntryKind, LogList};
-pub use fileops::{op_summary, run_request, Notice, OpRequest, RenameSpec, STALE_MSG};
+pub use fileops::{
+    op_summary, run_request, AskThen, Notice, OpRequest, RenameSpec, ASK_EACH_LABEL, STALE_MSG,
+};
 pub use histwin::HistoryRow;
 pub use launch::{LaunchKind, LaunchRequest};
-pub use prompt::{PathMode, Prompt, PromptKind};
+pub use prompt::{PathMode, Prompt, PromptKind, ASK_EACH_MENU};
 pub use split::Side;
 pub use statistics::DriveStats;
 
@@ -213,6 +215,10 @@ pub struct App {
     list_rebuilds: u64,
     /// File operation command between its key and its request.
     op_draft: Option<fileops::OpDraft>,
+    /// The open per-file questions of a command (see `AskEach`).
+    ask: Option<fileops::AskEach>,
+    /// Ctrl-D asks for each tagged file (F4 in its prompt, per session).
+    ask_each: bool,
     /// Directory command between its key and its request.
     dir_draft: Option<dirops::DirDraft>,
     /// Tab / Ctrl-Tab case state of the open Rename / DirRename prompt.
@@ -329,6 +335,8 @@ impl App {
             op_draft: None,
             dir_draft: None,
             case_edit: None,
+            ask: None,
+            ask_each: true,
             attr_draft: None,
             browse: None,
             browse_last: None,
@@ -445,6 +453,7 @@ impl App {
         self.close_viewer();
         self.pane.prompt = None;
         self.op_draft = None;
+        self.ask = None;
         self.dir_draft = None;
         self.attr_draft = None;
         if self.is_busy() {
