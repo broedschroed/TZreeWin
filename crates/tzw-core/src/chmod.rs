@@ -18,7 +18,7 @@ use crate::dirops::{sys, Ident};
 use crate::ops::{untag_entry, OpProgress, OpReport, Phase};
 use crate::tree::{CancelToken, DirId, Tree};
 
-const LINK_REASON: &str = "symbolic link not changed";
+pub(crate) const LINK_REASON: &str = "symbolic link not changed";
 
 /// A parsed mode input.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -163,7 +163,7 @@ pub struct ChmodPlan {
     pub untag: bool,
 }
 
-fn path_of(tree: &Tree, t: &Target) -> PathBuf {
+pub(crate) fn path_of(tree: &Tree, t: &Target) -> PathBuf {
     let dir = tree.path(t.dir);
     match &t.name {
         Some(n) => dir.join(n),
@@ -173,7 +173,7 @@ fn path_of(tree: &Tree, t: &Target) -> PathBuf {
 
 /// The target itself (also a symbolic link), reached from the tree root
 /// without following any link below it.
-fn open_target(tree: &Tree, dir: DirId, name: Option<&OsString>) -> io::Result<OwnedFd> {
+pub(crate) fn open_target(tree: &Tree, dir: DirId, name: Option<&OsString>) -> io::Result<OwnedFd> {
     let mut chain = Vec::new();
     let mut top = dir;
     while let Some(p) = tree.parent(top) {

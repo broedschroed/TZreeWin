@@ -37,6 +37,7 @@ use super::{beep, redraw, App, Effect, Pane, PromptKind};
 use crate::chmod::ChmodPlan;
 use crate::dirops::{DirAction, DirOp};
 use crate::keys::{Key, KeyCode, OpScope, Window};
+use crate::newdate::DatePlan;
 use crate::ops::{self, Conflict, DestLayout, OpKind, OpPlan, OpProgress, OpReport, Phase};
 use crate::refresh::RefreshPlan;
 use crate::rename::{find_replace_ops, rename_numbered, try_apply_mask, valid_ops};
@@ -148,6 +149,8 @@ pub enum OpRequest {
     Refresh(RefreshPlan),
     /// Change permissions (see [`crate::chmod`]).
     Chmod(ChmodPlan),
+    /// Set file and directory times (see [`crate::newdate`]).
+    Date(DatePlan),
     /// Untag the files of `items` without the string (see
     /// [`crate::search_tagged`]).
     Search {
@@ -179,6 +182,7 @@ impl OpRequest {
             OpRequest::Unpack { .. } => "extracted",
             OpRequest::Refresh(_) => "refreshed",
             OpRequest::Chmod(_) => "changed",
+            OpRequest::Date(_) => "dated",
             OpRequest::Search { .. } => "searched",
             OpRequest::Dir(op) => match op.action {
                 DirAction::Make(_) => "created",
@@ -203,6 +207,7 @@ impl OpRequest {
             OpRequest::Unpack { .. } => "Extracting",
             OpRequest::Refresh(_) => "Refreshing",
             OpRequest::Chmod(_) => "Changing",
+            OpRequest::Date(_) => "Setting dates",
             OpRequest::Search { .. } => "Searching",
             OpRequest::Dir(op) => match op.action {
                 DirAction::Make(_) => "Creating",
@@ -260,8 +265,9 @@ impl OpRequest {
                 }
             }
             OpRequest::Refresh(_) => {}
-            OpRequest::Chmod(plan) => out.extend(
-                plan.targets
+            OpRequest::Chmod(ChmodPlan { targets, .. })
+            | OpRequest::Date(DatePlan { targets, .. }) => out.extend(
+                targets
                     .iter()
                     .filter(|t| (t.dir.0 as usize) < tree.dir_count())
                     .map(|t| tree.path(t.dir)),
@@ -281,6 +287,7 @@ impl OpRequest {
             OpRequest::Pack { items, .. } | OpRequest::Unpack { items, .. } => items.len(),
             OpRequest::Dir(_) | OpRequest::Refresh(_) => 1,
             OpRequest::Chmod(plan) => plan.targets.len(),
+            OpRequest::Date(plan) => plan.targets.len(),
         }
     }
 
@@ -336,6 +343,7 @@ pub fn run_request(
         OpRequest::Dir(op) => crate::dirops::run(tree, op, cancel, progress),
         OpRequest::Refresh(plan) => crate::refresh::run(tree, plan, cancel, progress),
         OpRequest::Chmod(plan) => crate::chmod::run(tree, plan, cancel, progress),
+        OpRequest::Date(plan) => crate::newdate::run(tree, plan, cancel, progress),
         OpRequest::Search { items, spec, scope } => {
             crate::search_tagged::run(tree, items, spec, *scope, cancel, progress)
         }
