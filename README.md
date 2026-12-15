@@ -5,7 +5,9 @@ tastaturgesteuerter, baumbasierter Dateimanager mit Split-Screen, geschrieben
 in Rust mit GTK 4. Er soll sich wie das Original verhalten (das Handbuch ist
 die Spezifikation), ist aber kein Teil davon.
 
-**Status:** v0.8.1. Neu gegenüber v0.8.0: Zweig taggen (Strg-F7/F8/F9),
+**Status:** v0.8.2. Neu gegenüber v0.8.1: Befehle ausführen (`X`, `Alt-X`),
+Terminal im markierten Verzeichnis (`Alt-T`), Entpacken mit `Shift-F5`.
+Neu in v0.8.1 gegenüber v0.8.0: Zweig taggen (Strg-F7/F8/F9),
 Filtervorschläge per Tab, Suche in getaggten Dateien (Strg-S), mitwandernde
 Markierung bei Dateiaktionen, keine leeren Dateifenster, Zeichensatz im
 Viewer (`C`).
