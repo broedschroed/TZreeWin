@@ -90,6 +90,7 @@ pub fn run_effects(app: &mut App, fx: Vec<Effect>) -> Option<OpReport> {
                 conflicts: report.conflicts.clone(),
                 skip_reasons: report.skip_reasons.clone(),
                 refused: report.refused,
+                kept: report.kept.clone(),
             });
             if let (Some(o), false) = (out.as_mut(), report.failed.is_empty()) {
                 o.failed = report

@@ -270,6 +270,9 @@ pub enum Command {
     /// C / Alt-C in the directory window: compare the directory (`true`:
     /// the branch) with a second one and tag the matching files.
     Compare(bool),
+    /// Alt-D in a file window: the Compare filter (Branch, Showall,
+    /// Global); in a Normal File Window C of the directory window.
+    CompareFilter,
     /// F3 / Shift-F3: read again what is shown. `true` = only the next
     /// level (directory window).
     Refresh(bool),
@@ -538,6 +541,7 @@ pub static BINDINGS: &[Binding] = &[
     b(Fw, Char('m'), NO, Cmd::Move(OpScope::One)),
     b(Fw, Char('m'), C, Cmd::Move(OpScope::Tagged)),
     b(Fw, Char('m'), A, Cmd::Move(OpScope::TaggedPaths)),
+    b(Fw, Char('d'), A, Cmd::CompareFilter),
     b(Fw, Char('d'), NO, Cmd::Delete(false)),
     b(Fw, Delete, NO, Cmd::Delete(false)),
     b(Fw, Char('d'), C, Cmd::Delete(true)),

@@ -20,6 +20,7 @@ mod ask_tests;
 mod attributes;
 mod browse;
 mod compare;
+mod comparefilter;
 mod dirops;
 mod drives;
 mod fileops;
@@ -53,6 +54,10 @@ use crate::view::{
 };
 
 pub use browse::Browse;
+pub use comparefilter::{
+    parse_tolerance, run_content, CompareFilterState, ContentPlan, FilterChoice, FilterOption,
+    NameScope, NO_MATCH,
+};
 pub use drives::{LogEntry, LogEntryKind, LogList};
 pub use fileops::{
     op_summary, run_request, AskMark, AskThen, Notice, OpRequest, RenameSpec, ASK_EACH_LABEL,
@@ -149,6 +154,8 @@ pub struct Pane {
     pub scroll: usize,
     /// Open prompt or menu, if any.
     pub prompt: Option<Prompt>,
+    /// The active Compare filter (Alt-D): `files` is a reduced list.
+    pub compare_filter: Option<CompareFilterState>,
 }
 
 impl Pane {
@@ -343,6 +350,7 @@ impl App {
                 display: DisplayMode::default(),
                 scroll: 0,
                 prompt: None,
+                compare_filter: None,
             },
             today: Date::from_system_time(SystemTime::now()),
             page_rows: DEFAULT_PAGE_ROWS,
@@ -767,15 +775,19 @@ impl App {
         };
         let structure_generation = self.tree.structure_generation();
         let tag_generation = tags_only.then(|| self.tree.tag_generation());
-        let unchanged = self.list_key.as_ref().is_some_and(|k| {
-            k.structure_generation == structure_generation
-                && k.tag_generation == tag_generation
-                && k.kind == kind
-                && k.dir == self.pane.dir
-                && k.tags_only == tags_only
-                && k.sort == self.pane.sort
-                && k.filter == self.pane.filter
-        });
+        // The Compare filter belongs to the windows of several directories.
+        let filter_out_of_place = self.pane.compare_filter.is_some()
+            && !matches!(self.pane.window, Window::File(k) if k != WindowKind::Normal);
+        let unchanged = !filter_out_of_place
+            && self.list_key.as_ref().is_some_and(|k| {
+                k.structure_generation == structure_generation
+                    && k.tag_generation == tag_generation
+                    && k.kind == kind
+                    && k.dir == self.pane.dir
+                    && k.tags_only == tags_only
+                    && k.sort == self.pane.sort
+                    && k.filter == self.pane.filter
+            });
         if unchanged {
             let len = self.pane.files.len();
             self.pane.file_row = self.pane.file_row.min(len.saturating_sub(1));
@@ -803,8 +815,15 @@ impl App {
 
     /// Recomputes [`Pane::files`]; the highlight follows the previously
     /// highlighted file (a linear scan, only on this rare path).
+    /// A rebuild ends the Compare filter and brings back the sort from
+    /// before it, unless another sort was chosen meanwhile.
     fn rebuild_list(&mut self, kind: WindowKind, tags_only: bool) {
         self.list_rebuilds += 1;
+        if let Some(st) = self.pane.compare_filter.take() {
+            if self.pane.sort == st.sort {
+                self.pane.sort = st.saved_sort;
+            }
+        }
         let old_row = self.pane.file_row;
         let keep = self.pane.files.get(old_row).copied();
         self.pane.files = collect_files(
@@ -954,6 +973,7 @@ impl App {
             Command::Graft => self.graft_cmd(),
             Command::Mirror => self.mirror_cmd(),
             Command::Compare(branch) => self.compare_cmd(branch),
+            Command::CompareFilter => self.compare_filter_cmd(),
             Command::Refresh(next_level) => self.refresh_cmd(next_level),
             Command::ToggleHidden => self.toggle_hidden(),
             Command::DisplayFormat => {

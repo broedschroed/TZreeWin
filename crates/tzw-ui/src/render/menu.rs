@@ -8,7 +8,9 @@
 //! While Ctrl or Alt is held, the lines list that modifier's commands.
 //! Only commands bound in the v1 keymap are listed (`docs/keymap-v1.md`).
 
-use tzw_core::app::{HistoryRow, LogEntryKind, LogList, PromptKind, ASK_EACH_LABEL, ASK_EACH_MENU};
+use tzw_core::app::{
+    FilterOption, HistoryRow, LogEntryKind, LogList, PromptKind, ASK_EACH_LABEL, ASK_EACH_MENU,
+};
 use tzw_core::input::InputLine;
 use tzw_core::keys::Window;
 
@@ -144,7 +146,11 @@ const FILE_ALT: [&[Item]; 2] = [
         ("U", "ntag"),
         ("X", " execute in terminal"),
     ],
-    &[("F5", " extract"), ("F", "ile display")],
+    &[
+        ("F5", " extract"),
+        ("F", "ile display"),
+        ("D", "uplicates (compare filter)"),
+    ],
 ];
 
 /// Width of the menu titles (`DIR`, `FILE`, `COMMANDS`).
@@ -193,6 +199,9 @@ impl Renderer<'_> {
                 Some(PromptKind::NewDate) => {
                     "Enter/Esc  Up/Dn history  F5 last  F6 now  Tab own  F7 times  F8 other  F9 mode"
                 }
+                Some(PromptKind::CompareFilterOptions { .. }) => {
+                    "Enter accept   Esc cancel   sizes this far apart count as equal: 0, 512, 4K, 2M"
+                }
                 Some(PromptKind::MakeDir) => {
                     "Enter accept   Esc cancel   / or \\ separate levels"
                 }
@@ -228,6 +237,10 @@ impl Renderer<'_> {
                 self.compare_keys(r2, criteria.case_sensitive);
                 return;
             }
+            if p.kind == PromptKind::CompareFilterMenu {
+                self.compare_filter_keys(r2);
+                return;
+            }
             let hint = match p.kind {
                 PromptKind::QuitConfirm => "Y or Q quits, any other key cancels",
                 PromptKind::MakePath
@@ -249,6 +262,9 @@ impl Renderer<'_> {
                     "Y replace  N/Enter keep (stay tagged)  D diff  O older  V never  R rename seq  Esc cancel"
                 }
                 PromptKind::IntoItself => "R copy as name(2)   Esc cancel",
+                PromptKind::CompareFilterOptions {
+                    option: FilterOption::ZeroBytes(_),
+                } => "Y list them too   N leave them out   Esc cancel",
                 PromptKind::AskEach => "Y yes   N skip this file   A yes to all that are left   Esc cancel all",
                 _ => "Press the highlighted letter   Esc cancel",
             };
@@ -454,6 +470,33 @@ impl Renderer<'_> {
             }
             c += self.g.put_str(r, c, cols - c, key, self.pal.menu_key);
             c += self.g.put_str(r, c, cols - c, rest, self.pal.normal);
+            c += 2;
+        }
+    }
+
+    /// The keys of the Compare filter menu; the key may be inside the word
+    /// (`siZe`).
+    fn compare_filter_keys(&mut self, r: usize) {
+        let items: [(&str, &str, &str); 9] = [
+            ("", "D", "uplicate"),
+            ("si", "Z", "e"),
+            ("", "C", "ontent"),
+            ("", "U", "nique"),
+            ("", "I", "dentical dates"),
+            ("", "N", "ewest"),
+            ("", "O", "ldest"),
+            ("", "A", "ll"),
+            ("", "Esc", ""),
+        ];
+        let cols = self.lay.cols;
+        let mut c = 0;
+        for (before, key, after) in items {
+            if c + str_width(before) + str_width(key) + str_width(after) > cols {
+                break;
+            }
+            c += self.g.put_str(r, c, cols - c, before, self.pal.normal);
+            c += self.g.put_str(r, c, cols - c, key, self.pal.menu_key);
+            c += self.g.put_str(r, c, cols - c, after, self.pal.normal);
             c += 2;
         }
     }

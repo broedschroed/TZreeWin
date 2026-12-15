@@ -80,7 +80,7 @@ impl Renderer<'_> {
         // untagged since the last refresh (1.7.1), so count those.
         let tagged = if !self.active {
             self.app.inactive_listed_tagged()
-        } else if self.pane.tags_only {
+        } else if self.pane.tags_only || self.pane.compare_filter.is_some() {
             let tree = self.app.tree();
             files
                 .iter()
@@ -105,7 +105,9 @@ impl Renderer<'_> {
     /// "No files" or "No files match the filter" (1.2.1). `any` tells
     /// whether the window's scope has files at all.
     fn no_files_message(&mut self, r: usize, any: bool) {
-        let msg = if any {
+        let msg = if self.pane.compare_filter.is_some() {
+            tzw_core::app::NO_MATCH
+        } else if any {
             "No files match the filter"
         } else {
             "No files"

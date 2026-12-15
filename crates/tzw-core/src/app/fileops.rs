@@ -170,6 +170,9 @@ pub enum OpRequest {
     /// Tag the files that match a second directory (see
     /// [`crate::compare::run`]).
     Compare(ComparePlan),
+    /// The Content choice of the Compare filter: which files have an
+    /// equal (see [`super::run_content`]); changes nothing.
+    CompareFilter(super::ContentPlan),
 }
 
 impl OpRequest {
@@ -189,6 +192,7 @@ impl OpRequest {
             OpRequest::Date(_) => "dated",
             OpRequest::Search { .. } => "searched",
             OpRequest::Compare(_) => "compared",
+            OpRequest::CompareFilter(_) => "filtered",
             OpRequest::Dir(op) => match op.action {
                 DirAction::Make(_) => "created",
                 DirAction::Rename(_) => "renamed",
@@ -214,7 +218,7 @@ impl OpRequest {
             OpRequest::Chmod(_) => "Changing",
             OpRequest::Date(_) => "Setting dates",
             OpRequest::Search { .. } => "Searching",
-            OpRequest::Compare(_) => "Comparing",
+            OpRequest::Compare(_) | OpRequest::CompareFilter(_) => "Comparing",
             OpRequest::Dir(op) => match op.action {
                 DirAction::Make(_) => "Creating",
                 DirAction::Rename(_) => "Renaming",
@@ -271,6 +275,9 @@ impl OpRequest {
                 }
             }
             OpRequest::Refresh(_) => {}
+            OpRequest::CompareFilter(plan) => {
+                out.extend(plan.files.iter().map(|(r, _, _)| r).filter_map(dir_of))
+            }
             OpRequest::Compare(plan) => {
                 out.extend(plan.first.iter().map(|(r, _)| r).filter_map(dir_of));
                 out.push(plan.second_dir.clone());
@@ -299,6 +306,7 @@ impl OpRequest {
             OpRequest::Chmod(plan) => plan.targets.len(),
             OpRequest::Date(plan) => plan.targets.len(),
             OpRequest::Compare(plan) => plan.first.len(),
+            OpRequest::CompareFilter(plan) => plan.files.len(),
         }
     }
 
@@ -356,6 +364,7 @@ pub fn run_request(
         OpRequest::Chmod(plan) => crate::chmod::run(tree, plan, cancel, progress),
         OpRequest::Date(plan) => crate::newdate::run(tree, plan, cancel, progress),
         OpRequest::Compare(plan) => crate::compare::run(tree, plan, cancel, progress),
+        OpRequest::CompareFilter(plan) => super::run_content(plan, cancel, progress),
         OpRequest::Search { items, spec, scope } => {
             crate::search_tagged::run(tree, items, spec, *scope, cancel, progress)
         }
@@ -503,6 +512,9 @@ pub(super) struct JobState {
     other: Option<(DirId, OsString)>,
     /// [`OpRequest::total`] (for "N not done" after an abort).
     total: Option<usize>,
+    /// The Content job of the Compare filter: the structure generation of
+    /// the tree its plan was made from.
+    filter: Option<u64>,
 }
 
 /// Events the front end may want to report besides the message line.
@@ -649,7 +661,13 @@ impl App {
         let file_action = !matches!(req, OpRequest::Dir(_) | OpRequest::Refresh(_));
         let in_files = |p: &Pane| matches!(p.window, Window::File(_));
         let shows_files = file_action && in_files(&self.pane);
-        let had_files = |p: &Pane| file_action && in_files(p) && !p.files.is_empty();
+        let filter = match req {
+            OpRequest::CompareFilter(_) => Some(self.tree.structure_generation()),
+            _ => None,
+        };
+        // The filter's job leaves the lists as they are.
+        let had_files =
+            |p: &Pane| file_action && filter.is_none() && in_files(p) && !p.files.is_empty();
         let kept = if shows_files {
             self.message = None;
             self.tree.clone()
@@ -678,6 +696,7 @@ impl App {
             highlight,
             row: self.pane.file_row,
             total: req.total(),
+            filter,
             status,
             other: self.inactive_current(),
         });
@@ -697,8 +716,16 @@ impl App {
             self.tree.set_tag_side(j.tag_side);
             self.tree.set_show_hidden(j.show_hidden);
         }
-        self.list_key = None;
-        self.invalidate_inactive();
+        // The Content job of the Compare filter changes nothing: the lists
+        // stay as they are (a rebuild would end the filter).
+        let unchanged = job
+            .as_ref()
+            .and_then(|j| j.filter)
+            .is_some_and(|g| g == self.tree.structure_generation());
+        if !unchanged {
+            self.list_key = None;
+            self.invalidate_inactive();
+        }
         *self.stats_cache.borrow_mut() = None;
         let mut d = self.pane.dir;
         // After a directory operation the highlight stays on the directory
@@ -750,7 +777,9 @@ impl App {
             self.pane.scroll = job.scroll;
         }
         self.ensure_visible();
-        let message = if job.verb == "refreshed" {
+        let message = if let Some(generation) = job.filter {
+            self.finish_content(report, generation)
+        } else if job.verb == "refreshed" {
             crate::refresh::summary(report, cancelled)
         } else if job.verb == "compared" {
             super::compare::summary(report, job.total.unwrap_or(0))

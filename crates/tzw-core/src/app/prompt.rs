@@ -4,6 +4,7 @@
 //! (1.3.4), the Invert, Alt-Tag/Untag and Alt-Sort menus and the quit
 //! confirmation. Treespec key handling lives in `treespec.rs`.
 
+use super::comparefilter::{FilterChoice, FilterOption};
 use super::{beep, redraw, App, Effect};
 use crate::filter::{filter_suggestions, Filter};
 use crate::input::{History, InputLine};
@@ -97,6 +98,14 @@ pub enum PromptKind {
     CompareDest,
     /// The criteria of C / Alt-C, as chosen so far.
     CompareOptions { criteria: crate::compare::Criteria },
+    /// Alt-D in a Branch, Showall or Global File Window: the Compare
+    /// filter menu.
+    CompareFilterMenu,
+    /// The step after a choice of that menu: the 0-byte question, the size
+    /// tolerance line, the scope of the names.
+    CompareFilterOptions {
+        option: super::comparefilter::FilterOption,
+    },
     /// A / Ctrl-A / Alt-A: the new mode.
     Attributes,
     /// N / Ctrl-N: the new date (the label, with mode and times, is in
@@ -226,6 +235,17 @@ impl Prompt {
             PromptKind::GraftDest => format!("Graft {} to:", self.info),
             PromptKind::CompareDest => format!("Compare {} with:", self.info),
             PromptKind::CompareOptions { criteria } => super::compare::options_label(&criteria),
+            PromptKind::CompareFilterMenu => "Compare filter: list only the files with".into(),
+            PromptKind::CompareFilterOptions { option } => match option {
+                FilterOption::ZeroBytes(_) => "List 0-byte files too? (Y/N)".into(),
+                FilterOption::Tolerance { .. } => "Size tolerance (bytes, K or M):".into(),
+                FilterOption::Scope(FilterChoice::Unique) => {
+                    "Unique names: All  across Drives  matching Paths".into()
+                }
+                FilterOption::Scope(_) => {
+                    "Duplicate names: All  across Drives  matching Paths".into()
+                }
+            },
             PromptKind::Execute { terminal: false } => "Execute:".into(),
             PromptKind::Execute { terminal: true } => "Execute in terminal:".into(),
             PromptKind::EditName { alt: false } => "Edit file:".into(),
@@ -279,6 +299,9 @@ impl Prompt {
                 | PromptKind::GraftDest
                 | PromptKind::MirrorDest { .. }
                 | PromptKind::CompareDest
+                | PromptKind::CompareFilterOptions {
+                    option: FilterOption::Tolerance { .. }
+                }
                 | PromptKind::Log
                 | PromptKind::TaggedSearch { .. }
         )
@@ -484,6 +507,10 @@ impl App {
                 self.dir_dest_key(k)
             }
             PromptKind::CompareOptions { criteria } => self.compare_options_key(k, criteria),
+            PromptKind::CompareFilterMenu => self.compare_filter_menu_key(k),
+            PromptKind::CompareFilterOptions { option } => {
+                self.compare_filter_options_key(k, option)
+            }
             PromptKind::Log => self.log_key(k),
             PromptKind::ReleaseDrive { unmount } => self.release_drive_key(k, unmount),
         }
@@ -568,6 +595,10 @@ impl App {
         };
         self.close_prompt();
         self.pane.sort = Sort { key, ascending };
+        if let Some(st) = self.pane.compare_filter.as_mut() {
+            // The sort chosen is the one to come back after the filter.
+            st.saved_sort = self.pane.sort;
+        }
         self.share_sort();
         self.refresh();
         redraw()

@@ -1784,3 +1784,106 @@ fn the_directory_menus_name_compare() {
     let alt = menu(&mut app, Some(Held::Alt));
     assert!(alt.contains("Compare branch"), "{alt}");
 }
+
+#[test]
+fn the_compare_filter_menus_fit_80_columns_and_show_a_number_sign() {
+    let t = tempfile::tempdir().unwrap();
+    let p = t.path();
+    for n in ["a/x.txt", "b/x.txt", "c/y.txt"] {
+        fs::create_dir_all(p.join(n).parent().unwrap()).unwrap();
+        write(&p.join(n), 3);
+    }
+    let mut app = logged_app(p);
+    let alt_d = Key::new(
+        KeyCode::Char('d'),
+        Mods {
+            alt: true,
+            ..Mods::default()
+        },
+    );
+    let fits = |g: &Grid| {
+        for r in [23, 24] {
+            let text = g.text_of_row(r);
+            assert!(str_width(text.trim_end()) <= 80, "{text}");
+        }
+    };
+    press(&mut app, &[Key::char('b'), alt_d]);
+    let g = draw(&mut app, 80, 25);
+    fits(&g);
+    let rows = rows_text(&g);
+    assert!(rows[23].starts_with("Compare filter"), "{}", rows[23]);
+    for k in [
+        "Duplicate",
+        "siZe",
+        "Content",
+        "Unique",
+        "Identical dates",
+        "Newest",
+        "Oldest",
+        "All",
+        "Esc",
+    ] {
+        assert!(rows[24].contains(k), "{k}: {}", rows[24]);
+    }
+    // siZe: the 0-byte question, then the tolerance line.
+    typ(&mut app, "z");
+    let g = draw(&mut app, 80, 25);
+    fits(&g);
+    assert!(
+        g.text_of_row(23).contains("0-byte"),
+        "{}",
+        g.text_of_row(23)
+    );
+    typ(&mut app, "n");
+    let g = draw(&mut app, 80, 25);
+    fits(&g);
+    assert!(
+        g.text_of_row(23).starts_with("Size tolerance"),
+        "{}",
+        g.text_of_row(23)
+    );
+    press(&mut app, &[key(KeyCode::Esc)]);
+    assert_eq!(
+        draw(&mut app, 80, 25).text_of_row(1).chars().next(),
+        Some(' ')
+    );
+    // Duplicate names: `#` in the filter indicator, the list is reduced.
+    press(&mut app, &[alt_d, Key::char('d')]);
+    let g = draw(&mut app, 80, 25);
+    assert!(g.text_of_row(1).starts_with("# "), "{}", g.text_of_row(1));
+    assert!(find_file_row(&g, "y.txt").is_none());
+    assert!(find_file_row(&g, "x.txt").is_some());
+    // An empty result says so.
+    press(&mut app, &[alt_d, Key::char('u')]);
+    let g = draw(&mut app, 80, 25);
+    assert!(find_file_row(&g, "No files match").is_some());
+    // The scope menu of the Global window.
+    press(
+        &mut app,
+        &[key(KeyCode::Esc), Key::char('g'), alt_d, Key::char('d')],
+    );
+    let g = draw(&mut app, 80, 25);
+    fits(&g);
+    let rows = rows_text(&g);
+    for k in ["All", "Drives", "Paths"] {
+        assert!(rows[23].contains(k), "{k}: {}", rows[23]);
+    }
+}
+
+#[test]
+fn the_alt_file_menu_names_the_compare_filter() {
+    let (_t, mut app) = sample();
+    press(&mut app, &[key(KeyCode::Enter)]);
+    app.set_page_rows(page_rows_for(&app, 100, 30));
+    let g = render_with(
+        &app,
+        100,
+        30,
+        &RenderCtx {
+            held: Some(Held::Alt),
+            ..ctx()
+        },
+    );
+    let text = format!("{}\n{}", g.text_of_row(28), g.text_of_row(29));
+    assert!(text.contains("Duplicates"), "{text}");
+}

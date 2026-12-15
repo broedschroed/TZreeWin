@@ -435,7 +435,12 @@ impl Renderer<'_> {
     fn filter_indicator(&mut self, c: usize) {
         let pane = self.pane;
         let filtered = !pane.filter.is_default();
-        let (ind, style) = if pane.tags_only {
+        let (ind, style) = if pane.compare_filter.is_some() {
+            // The Compare filter (1.7.2): files may be left out.
+            let mut s = self.pal.filter_active;
+            s.bold = s.bold || filtered;
+            ('#', s)
+        } else if pane.tags_only {
             let mut s = self.pal.tags_only;
             s.bold = s.bold || filtered;
             ('◆', s)
