@@ -613,6 +613,12 @@ impl App {
         self.pane.prompt.as_ref()
     }
 
+    /// True while the open rename line can change case with Tab (a single
+    /// file or directory, not a mask for tagged files).
+    pub fn case_edit_active(&self) -> bool {
+        self.case_edit.is_some()
+    }
+
     pub fn cursor(&self) -> Cursor {
         match self.pane.window {
             Window::File(_) => Cursor {

@@ -1602,6 +1602,31 @@ fn the_rename_hint_shows_f4_and_tab_within_80_columns() {
 }
 
 #[test]
+fn the_rename_hint_for_tagged_files_has_no_tab_case() {
+    let t = tempfile::tempdir().unwrap();
+    fs::write(t.path().join("a.txt"), "x").unwrap();
+    let mut tree = Tree::new(t.path().to_path_buf());
+    let r = tree.root();
+    log_dir(
+        &mut tree,
+        r,
+        true,
+        &LogOptions::default(),
+        &CancelToken::default(),
+        &mut |_| {},
+    )
+    .unwrap();
+    let mut app = App::new(tree);
+    press(&mut app, &[key(KeyCode::Enter), Key::char('t')]);
+    press(&mut app, &[Key::ctrl(KeyCode::Char('r'))]);
+    let rows = rows_text(&render(&app, 80, 25));
+    let hint = rows[24].trim_end();
+    assert!(hint.contains("F4 preview"), "{hint}");
+    assert!(!hint.contains("Tab"), "{hint}");
+    assert!(hint.chars().count() <= 80, "{hint}");
+}
+
+#[test]
 fn the_new_date_label_and_hint_fit_80_columns() {
     let t = tempfile::tempdir().unwrap();
     for n in ["a.txt", "b.txt", "c.txt"] {
