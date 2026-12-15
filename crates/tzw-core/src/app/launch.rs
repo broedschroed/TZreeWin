@@ -144,6 +144,17 @@ impl App {
         launch(kind, Vec::new())
     }
 
+    /// `O` / Alt-O in the directory window: the highlighted directory in the
+    /// desktop's file manager (the application for directories).
+    pub(super) fn open_dir_cmd(&mut self) -> Vec<Effect> {
+        let dir = self.tree.path(self.pane.dir);
+        if !dir.is_dir() {
+            self.set_message("Not a directory on this computer");
+            return beep();
+        }
+        launch(LaunchKind::Open, vec![dir])
+    }
+
     /// Where X runs: the directory of the highlighted file, else the
     /// highlighted directory.
     fn exec_dir(&self) -> PathBuf {

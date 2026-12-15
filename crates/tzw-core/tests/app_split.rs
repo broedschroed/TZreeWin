@@ -716,7 +716,7 @@ fn overwriting_a_file_does_not_hand_its_tag_to_the_new_content() {
 
 #[test]
 fn tagged_delete_and_move_use_only_the_active_sides_tags() {
-    for (cmd, gone_to) in [("C-d y", None), ("C-m", Some("dst"))] {
+    for (cmd, gone_to) in [("C-d y a", None), ("C-m", Some("dst"))] {
         let (t, mut app) = sample();
         let root = app.tree().root();
         // Left tags a.txt, right tags b.txt.

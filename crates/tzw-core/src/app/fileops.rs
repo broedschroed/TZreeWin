@@ -37,6 +37,7 @@ use super::{beep, redraw, App, Effect, Pane, PromptKind};
 use crate::chmod::ChmodPlan;
 use crate::dirops::{DirAction, DirOp};
 use crate::keys::{Key, KeyCode, OpScope, Window};
+use crate::newdate::DatePlan;
 use crate::ops::{self, Conflict, DestLayout, OpKind, OpPlan, OpProgress, OpReport, Phase};
 use crate::refresh::RefreshPlan;
 use crate::rename::{find_replace_ops, rename_numbered, try_apply_mask, valid_ops};
@@ -148,6 +149,8 @@ pub enum OpRequest {
     Refresh(RefreshPlan),
     /// Change permissions (see [`crate::chmod`]).
     Chmod(ChmodPlan),
+    /// Set file and directory times (see [`crate::newdate`]).
+    Date(DatePlan),
     /// Untag the files of `items` without the string (see
     /// [`crate::search_tagged`]).
     Search {
@@ -179,6 +182,7 @@ impl OpRequest {
             OpRequest::Unpack { .. } => "extracted",
             OpRequest::Refresh(_) => "refreshed",
             OpRequest::Chmod(_) => "changed",
+            OpRequest::Date(_) => "dated",
             OpRequest::Search { .. } => "searched",
             OpRequest::Dir(op) => match op.action {
                 DirAction::Make(_) => "created",
@@ -203,6 +207,7 @@ impl OpRequest {
             OpRequest::Unpack { .. } => "Extracting",
             OpRequest::Refresh(_) => "Refreshing",
             OpRequest::Chmod(_) => "Changing",
+            OpRequest::Date(_) => "Setting dates",
             OpRequest::Search { .. } => "Searching",
             OpRequest::Dir(op) => match op.action {
                 DirAction::Make(_) => "Creating",
@@ -260,8 +265,9 @@ impl OpRequest {
                 }
             }
             OpRequest::Refresh(_) => {}
-            OpRequest::Chmod(plan) => out.extend(
-                plan.targets
+            OpRequest::Chmod(ChmodPlan { targets, .. })
+            | OpRequest::Date(DatePlan { targets, .. }) => out.extend(
+                targets
                     .iter()
                     .filter(|t| (t.dir.0 as usize) < tree.dir_count())
                     .map(|t| tree.path(t.dir)),
@@ -281,6 +287,7 @@ impl OpRequest {
             OpRequest::Pack { items, .. } | OpRequest::Unpack { items, .. } => items.len(),
             OpRequest::Dir(_) | OpRequest::Refresh(_) => 1,
             OpRequest::Chmod(plan) => plan.targets.len(),
+            OpRequest::Date(plan) => plan.targets.len(),
         }
     }
 
@@ -336,6 +343,7 @@ pub fn run_request(
         OpRequest::Dir(op) => crate::dirops::run(tree, op, cancel, progress),
         OpRequest::Refresh(plan) => crate::refresh::run(tree, plan, cancel, progress),
         OpRequest::Chmod(plan) => crate::chmod::run(tree, plan, cancel, progress),
+        OpRequest::Date(plan) => crate::newdate::run(tree, plan, cancel, progress),
         OpRequest::Search { items, spec, scope } => {
             crate::search_tagged::run(tree, items, spec, *scope, cancel, progress)
         }
@@ -410,9 +418,35 @@ pub(super) struct OpDraft {
     pub(super) archive: Option<super::archive::ArchiveDraft>,
 }
 
+/// What the per-file questions are for.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum AskThen {
+    Delete,
+    Rename(RenameSpec),
+}
+
+/// The open per-file questions: `texts[i]` asks about `items[i]`.
+#[derive(Debug, Clone)]
+pub(super) struct AskEach {
+    pub(super) items: Vec<FileRef>,
+    pub(super) texts: Vec<String>,
+    /// The question that is open.
+    pub(super) at: usize,
+    /// Indices into `items` that were answered with yes.
+    pub(super) approved: Vec<usize>,
+    /// Approved or not, files whose list entry changed meanwhile.
+    pub(super) skipped: usize,
+    pub(super) then: AskThen,
+}
+
+/// Start of the F4 state in the tagged-delete prompt.
+pub const ASK_EACH_LABEL: &str = "  F4 ask each: ";
+
 /// State of the App while a request runs on a worker.
 #[derive(Debug)]
 pub(super) struct JobState {
+    /// Files the questions skipped because their entry changed.
+    skipped: usize,
     verb: &'static str,
     /// The string of a search in tagged files, for its result line.
     searched: Option<String>,
@@ -582,8 +616,10 @@ impl App {
         };
         self.pane.prompt = None;
         self.op_draft = None;
+        self.ask = None;
         self.dir_draft = None;
         self.attr_draft = None;
+        self.date_draft = None;
         let file_action = !matches!(req, OpRequest::Dir(_) | OpRequest::Refresh(_));
         let in_files = |p: &Pane| matches!(p.window, Window::File(_));
         let shows_files = file_action && in_files(&self.pane);
@@ -595,6 +631,7 @@ impl App {
             Tree::new(self.tree.path(self.tree.root()))
         };
         self.job = Some(JobState {
+            skipped: std::mem::take(&mut self.ask_skipped),
             shows_files,
             items: if shows_files {
                 self.listed_paths()
@@ -694,6 +731,10 @@ impl App {
             crate::search_tagged::summary(text, report, total, cancelled)
         } else {
             op_summary(job.verb, report, job.total, cancelled)
+        };
+        let message = match job.skipped {
+            0 => message,
+            n => format!("{message}. {} skipped: changed", plural(n, "file")),
         };
         // The job read the mounts again, and so does this, for a change
         // while it ran; what changed was dropped there.
@@ -817,16 +858,19 @@ impl App {
     /// (b) Every reference still names the same file.
     fn draft_names_ok(&self, d: &OpDraft) -> bool {
         d.items.len() == d.names.len()
-            && d.items.iter().zip(&d.names).all(|(r, (dir, name))| {
-                r.dir == *dir
-                    && (r.dir.0 as usize) < self.tree.dir_count()
-                    && self.tree.is_attached(r.dir)
-                    && self
-                        .tree
-                        .files(r.dir)
-                        .get(r.idx)
-                        .is_some_and(|f| f.name == *name && f.mode & 0o170000 != 0o040000)
-            })
+            && d.items
+                .iter()
+                .zip(&d.names)
+                .all(|(r, n)| self.entry_fresh(*r, n))
+    }
+
+    /// `r` still names the file `(dir, name)` it named when taken.
+    fn entry_fresh(&self, r: FileRef, (dir, name): &(DirId, OsString)) -> bool {
+        r.dir == *dir
+            && (r.dir.0 as usize) < self.tree.dir_count()
+            && self.tree.is_attached(r.dir)
+            && (self.tree.files(r.dir).get(r.idx))
+                .is_some_and(|f| f.name == *name && f.mode & 0o170000 != 0o040000)
     }
 
     /// Refuses a draft whose file references went stale (a relog finished
@@ -877,13 +921,21 @@ impl App {
     }
 
     pub(super) fn cancel_stale_draft(&mut self) {
-        if self.op_draft.is_some() || self.dir_draft.is_some() || self.attr_draft.is_some() {
+        let drafts = [
+            self.op_draft.is_some(),
+            self.dir_draft.is_some(),
+            self.attr_draft.is_some(),
+            self.date_draft.is_some(),
+        ];
+        if drafts.contains(&true) {
             // The command goes, and the Browse Window opened from it.
             self.close_browse();
         }
+        self.ask = None;
         let file = self.op_draft.take().is_some();
         let attr = self.attr_draft.take().is_some();
-        if self.dir_draft.take().is_some() || file || attr {
+        let date = self.date_draft.take().is_some();
+        if self.dir_draft.take().is_some() || file || attr || date {
             self.close_prompt();
             self.set_message(STALE_MSG);
             self.notice = Some(Notice::OpCancelledByRelog);
@@ -989,8 +1041,9 @@ impl App {
                 .map(|r| self.tree.files(r.dir)[r.idx].size)
                 .sum();
             format!(
-                "Delete {} ({bytes} bytes)?  This cannot be undone. (Y/N)",
-                plural(items.len(), "tagged file")
+                "Delete {} ({bytes} bytes)?  This cannot be undone. (Y/N){}",
+                plural(items.len(), "tagged file"),
+                self.ask_each_label()
             )
         } else {
             format!(
@@ -1024,6 +1077,7 @@ impl App {
             (format!("Rename {name} as:"), name)
         };
         self.histories.rename.end_browse();
+        self.rename_preview = false;
         let scope = if tagged {
             OpScope::Tagged
         } else {
@@ -1031,6 +1085,16 @@ impl App {
         };
         self.op_draft = Some(self.new_draft(None, scope, items, label.clone()));
         self.open_info(PromptKind::Rename, &text, label);
+        // Tab changes the case of a single name only.
+        self.case_edit = None;
+        if !tagged {
+            let utf8 = self
+                .op_draft
+                .as_ref()
+                .and_then(|d| d.items.first())
+                .is_some_and(|r| self.tree.files(r.dir)[r.idx].name.to_str().is_some());
+            self.case_edit = Some(crate::casing::CaseEdit::new(&text, utf8));
+        }
         redraw()
     }
 
@@ -1151,6 +1215,8 @@ impl App {
     pub(super) fn cancel_op(&mut self) -> Vec<Effect> {
         self.close_prompt();
         self.op_draft = None;
+        self.ask = None;
+        self.ask_skipped = 0;
         redraw()
     }
 
@@ -1158,6 +1224,7 @@ impl App {
     pub(super) fn fail_op(&mut self, msg: String) -> Vec<Effect> {
         self.close_prompt();
         self.op_draft = None;
+        self.ask = None;
         self.set_message(msg);
         beep()
     }
@@ -1478,10 +1545,228 @@ impl App {
         if is(k, KeyCode::Esc) || is_char(k, 'n') {
             return self.cancel_op();
         }
+        let tagged = self
+            .op_draft
+            .as_ref()
+            .is_some_and(|d| d.scope != OpScope::One);
+        if tagged && is(k, KeyCode::F(4)) {
+            self.ask_each = !self.ask_each;
+            let suffix = self.ask_each_label();
+            if let Some(p) = self.pane.prompt.as_mut() {
+                let end = p.info.rfind(ASK_EACH_LABEL).unwrap_or(p.info.len());
+                p.info.truncate(end);
+                p.info.push_str(&suffix);
+            }
+            return redraw();
+        }
         if is_char(k, 'y') {
+            if tagged && self.ask_each {
+                if let Err(fx) = self.check_fresh() {
+                    return fx;
+                }
+                let Some(items) = self.op_draft.as_ref().map(|d| d.items.clone()) else {
+                    return self.cancel_op();
+                };
+                let texts = (items.iter())
+                    .map(|r| format!("Delete {}?", self.file_path(*r).display()))
+                    .collect();
+                return self.start_ask_each(items, texts, AskThen::Delete);
+            }
             return self.finish_op(Conflict::Ask);
         }
         beep()
+    }
+
+    /// The end of the tagged-delete prompt: the state of F4.
+    fn ask_each_label(&self) -> String {
+        format!(
+            "{ASK_EACH_LABEL}{}",
+            if self.ask_each { "on" } else { "off" }
+        )
+    }
+
+    /// Opens the first of the questions `texts` (one per item of `items`)
+    /// of the open command. Nothing runs until they are answered.
+    pub(super) fn start_ask_each(
+        &mut self,
+        items: Vec<FileRef>,
+        texts: Vec<String>,
+        then: AskThen,
+    ) -> Vec<Effect> {
+        if items.is_empty() || items.len() != texts.len() {
+            return self.cancel_op();
+        }
+        // A note left by questions whose job never started.
+        self.ask_skipped = 0;
+        let first = texts[0].clone();
+        self.ask = Some(AskEach {
+            items,
+            texts,
+            at: 0,
+            approved: Vec::new(),
+            skipped: 0,
+            then,
+        });
+        self.open_info(PromptKind::AskEach, "", first);
+        redraw()
+    }
+
+    /// Y, N, A or Esc at a question.
+    pub(super) fn ask_each_key(&mut self, k: Key) -> Vec<Effect> {
+        if is(k, KeyCode::Esc) {
+            return self.cancel_op();
+        }
+        let Some(c) = menu_char(k).filter(|c| matches!(c, 'y' | 'n' | 'a')) else {
+            return beep();
+        };
+        let Some(mut ask) = self.ask.take() else {
+            return self.cancel_op();
+        };
+        // A relog made the references stale: the whole command goes.
+        if !self
+            .op_draft
+            .as_ref()
+            .is_some_and(|d| self.draft_generation_ok(d))
+        {
+            return self.fail_op(STALE_MSG.into());
+        }
+        let fresh = |app: &App, i: usize| {
+            app.op_draft.as_ref().is_some_and(|d| {
+                debug_assert_eq!(d.items[i], ask.items[i]);
+                app.entry_fresh(d.items[i], &d.names[i])
+            })
+        };
+        let last = if c == 'a' {
+            ask.items.len() - 1
+        } else {
+            ask.at
+        };
+        for i in ask.at..=last {
+            if c == 'n' {
+                break;
+            }
+            if fresh(self, i) {
+                ask.approved.push(i);
+            } else {
+                ask.skipped += 1;
+            }
+        }
+        ask.at = last + 1;
+        if ask.at < ask.items.len() {
+            let text = ask.texts[ask.at].clone();
+            if let Some(p) = self.pane.prompt.as_mut() {
+                p.info = text;
+            }
+            self.ask = Some(ask);
+            return redraw();
+        }
+        self.finish_ask_each(ask)
+    }
+
+    /// The last answer: the request is made of the approved items.
+    fn finish_ask_each(&mut self, ask: AskEach) -> Vec<Effect> {
+        let AskEach {
+            items,
+            approved,
+            skipped,
+            then,
+            ..
+        } = ask;
+        let note = match skipped {
+            0 => String::new(),
+            n => format!(" ({} skipped: changed)", plural(n, "file")),
+        };
+        if approved.is_empty() {
+            let _ = self.cancel_op();
+            let what = match then {
+                AskThen::Delete => "deleted",
+                AskThen::Rename(_) => "renamed",
+            };
+            self.set_message(format!("Nothing {what}{note}"));
+            return redraw();
+        }
+        let chosen: Vec<FileRef> = approved.iter().map(|&i| items[i]).collect();
+        let fx = match then {
+            AskThen::Delete => {
+                if let Some(d) = self.op_draft.as_mut() {
+                    let mut keep = vec![false; d.items.len()];
+                    for &i in &approved {
+                        keep[i] = true;
+                    }
+                    let mut k = keep.iter();
+                    d.items.retain(|_| *k.next().unwrap());
+                    let mut k = keep.iter();
+                    d.names.retain(|_| *k.next().unwrap());
+                }
+                self.finish_op(Conflict::Ask)
+            }
+            AskThen::Rename(spec) => {
+                // An answer given earlier may name another file by now.
+                let fresh = self.op_draft.as_ref().is_some_and(|d| {
+                    self.draft_generation_ok(d)
+                        && approved
+                            .iter()
+                            .all(|&i| self.entry_fresh(d.items[i], &d.names[i]))
+                });
+                if !fresh {
+                    return self.fail_op(STALE_MSG.into());
+                }
+                self.close_prompt();
+                self.op_draft = None;
+                let spec = match spec {
+                    RenameSpec::Each(all) => RenameSpec::Each(
+                        approved
+                            .iter()
+                            .filter_map(|&i| all.get(i).cloned())
+                            .collect(),
+                    ),
+                    s => s,
+                };
+                vec![Effect::StartOp(OpRequest::Rename {
+                    items: chosen,
+                    spec,
+                })]
+            }
+        };
+        // Shown after the job (it clears the message line).
+        if fx.iter().any(|e| matches!(e, Effect::StartOp(_))) {
+            self.ask_skipped = skipped;
+        }
+        fx
+    }
+
+    /// F4 preview: asks `old -> new` for each file whose name changes. The
+    /// draft goes back, narrowed to those files, for the freshness checks.
+    fn start_rename_preview(&mut self, mut d: OpDraft, spec: RenameSpec) -> Vec<Effect> {
+        let mut keep = vec![false; d.items.len()];
+        let mut names = Vec::new();
+        let mut texts = Vec::new();
+        for (i, r) in d.items.iter().enumerate() {
+            let old = &self.tree.files(r.dir)[r.idx].name;
+            let new = spec.name_of(i, old);
+            if new != *old {
+                texts.push(format!(
+                    "{} \u{2192} {}",
+                    old.to_string_lossy(),
+                    new.to_string_lossy()
+                ));
+                names.push(new);
+                keep[i] = true;
+            }
+        }
+        if names.is_empty() {
+            self.close_prompt();
+            self.set_message("Name unchanged");
+            return redraw();
+        }
+        let mut k = keep.iter();
+        d.items.retain(|_| *k.next().unwrap());
+        let mut k = keep.iter();
+        d.names.retain(|_| *k.next().unwrap());
+        let items = d.items.clone();
+        self.op_draft = Some(d);
+        self.case_edit = None;
+        self.start_ask_each(items, texts, AskThen::Rename(RenameSpec::Each(names)))
     }
 
     /// The new names a rename template gives `items` (in their order). The
@@ -1520,6 +1805,25 @@ impl App {
     }
 
     pub(super) fn rename_key(&mut self, k: Key) -> Vec<Effect> {
+        if let Some(fx) = self.case_key(k) {
+            return fx;
+        }
+        if is(k, KeyCode::F(4)) {
+            self.rename_preview = !self.rename_preview;
+            let label = self
+                .op_draft
+                .as_ref()
+                .map(|d| d.label.clone())
+                .unwrap_or_default();
+            if let Some(p) = self.pane.prompt.as_mut() {
+                p.info = if self.rename_preview {
+                    format!("{label}  Preview")
+                } else {
+                    label
+                };
+            }
+            return redraw();
+        }
         if is(k, KeyCode::Esc) {
             return self.cancel_op();
         }
@@ -1587,6 +1891,9 @@ impl App {
                     self.set_message("Name unchanged");
                     return redraw();
                 }
+            }
+            if self.rename_preview {
+                return self.start_rename_preview(d, spec);
             }
             return vec![Effect::StartOp(OpRequest::Rename {
                 items: d.items,

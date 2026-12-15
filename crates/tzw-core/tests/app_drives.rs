@@ -500,7 +500,7 @@ fn delete_confirmed_after_another_filesystem_was_mounted_deletes_nothing() {
     let (_t, base, ids, mut app) = swap_sample("r/m");
     press(&mut app, "Enter t");
     assert_eq!(tagged(&app), 1);
-    press(&mut app, "C-d");
+    press(&mut app, "C-d F4");
     assert!(matches!(
         app.prompt().map(|p| p.kind),
         Some(PromptKind::DeleteConfirm)
@@ -518,7 +518,7 @@ fn delete_confirmed_after_another_filesystem_was_mounted_deletes_nothing() {
 #[test]
 fn a_mount_swapped_between_the_question_and_the_work_stops_the_work() {
     let (_t, base, ids, mut app) = swap_sample("r/m");
-    press(&mut app, "Enter t C-d");
+    press(&mut app, "Enter t C-d F4");
     let fx = press(&mut app, "y");
     assert!(fx.iter().any(|e| matches!(e, Effect::StartOp(_))));
     swap(&ids, 1);
@@ -693,7 +693,7 @@ fn an_unrelated_mount_change_keeps_a_make_directory_prompt() {
 fn an_unrelated_mount_change_keeps_a_delete_question() {
     let (_t, base, ids, mut app) = swap_sample("r");
     go(&mut app, "k");
-    press(&mut app, "Enter t C-d");
+    press(&mut app, "Enter t C-d F4");
     // Seen only when the job runs: it does not concern r/k.
     ids.lock()
         .unwrap()

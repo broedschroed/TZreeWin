@@ -226,6 +226,9 @@ pub enum Command {
     /// Alt-T in the directory window: a terminal in the highlighted
     /// directory.
     TerminalHere,
+    /// O / Alt-O in the directory window: the highlighted directory in the
+    /// desktop's file manager.
+    OpenDir,
     /// `*`: log the entire branch.
     LogBranch,
     /// `+` / `=`: log one level of the current directory.
@@ -278,6 +281,10 @@ pub enum Command {
     Attributes(bool),
     /// A / Alt-A in the directory window: the current directory.
     DirAttributes,
+    /// N: new date of the highlighted file (directory window: of the
+    /// highlighted directory); Ctrl-N in a file window (`true`): of the
+    /// tagged files.
+    NewDate(bool),
     /// F8: split / unsplit the display (manual 1.8).
     Split,
     /// Tab in a Split Screen: move the highlight to the opposite side.
@@ -493,6 +500,9 @@ pub static BINDINGS: &[Binding] = &[
     // File windows
     b(Fw, Char('a'), NO, Cmd::Attributes(false)),
     b(Fw, Char('a'), C, Cmd::Attributes(true)),
+    b(D, Char('n'), NO, Cmd::NewDate(false)),
+    b(Fw, Char('n'), NO, Cmd::NewDate(false)),
+    b(Fw, Char('n'), C, Cmd::NewDate(true)),
     b(Fw, Enter, NO, Cmd::CloseFiles),
     b(Fw, Esc, NO, Cmd::CloseFiles),
     b(Fw, Left, NO, Cmd::ScrollPageUp),
@@ -515,6 +525,8 @@ pub static BINDINGS: &[Binding] = &[
     b(Both, Char('x'), NO, Cmd::Execute(false)),
     b(Both, Char('x'), A, Cmd::Execute(true)),
     b(D, Char('t'), A, Cmd::TerminalHere),
+    b(D, Char('o'), NO, Cmd::OpenDir),
+    b(D, Char('o'), A, Cmd::OpenDir),
     b(Fw, Char('c'), NO, Cmd::Copy(OpScope::One)),
     b(Fw, Char('c'), C, Cmd::Copy(OpScope::Tagged)),
     b(Fw, Char('c'), A, Cmd::Copy(OpScope::TaggedPaths)),

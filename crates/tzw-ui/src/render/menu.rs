@@ -8,7 +8,7 @@
 //! While Ctrl or Alt is held, the lines list that modifier's commands.
 //! Only commands bound in the v1 keymap are listed (`docs/keymap-v1.md`).
 
-use tzw_core::app::{HistoryRow, LogEntryKind, LogList, PromptKind};
+use tzw_core::app::{HistoryRow, LogEntryKind, LogList, PromptKind, ASK_EACH_LABEL, ASK_EACH_MENU};
 use tzw_core::input::InputLine;
 use tzw_core::keys::Window;
 
@@ -25,13 +25,12 @@ const DIR_MENU: [&[Item]; 2] = [
         ("F", "ilter"),
         ("G", "lobal"),
         ("I", "nvert"),
+        ("O", "penFM"),
         ("Q", "uit"),
         ("S", "howall"),
         ("T", "ag"),
         ("U", "ntag"),
         ("*", " log"),
-        ("+", " expand"),
-        ("-", " close"),
     ],
     &[
         ("M", "kdir"),
@@ -190,6 +189,9 @@ impl Renderer<'_> {
                 Some(PromptKind::Attributes) => {
                     "Enter accept  Esc cancel  Up/Down/F3 history  octal (644) or +x go-w u=rw,go=r"
                 }
+                Some(PromptKind::NewDate) => {
+                    "Enter/Esc  Up/Dn history  F5 last  F6 now  Tab own  F7 times  F8 other  F9 mode"
+                }
                 Some(PromptKind::MakeDir) => {
                     "Enter accept   Esc cancel   / or \\ separate levels"
                 }
@@ -206,8 +208,11 @@ impl Renderer<'_> {
                 Some(PromptKind::TaggedSearch { .. }) => {
                     "Enter Esc  F2 case  F4 text/hex/unicode  F5 all/first/last  F6 KB  F7 charset"
                 }
+                Some(PromptKind::Rename) if self.app.case_edit_active() => {
+                    "Enter  Esc  Up/Down history  Tab case (Ctrl: ext)  F4 preview  mask or \"old\"new\""
+                }
                 Some(PromptKind::Rename) => {
-                    "Enter accept   Esc cancel   Up/Down/F3 history   mask (* ? / <>) or \"old\"new\"codes"
+                    "Enter  Esc  Up/Down history  F4 preview  mask (* ? <>) or \"old\"new\"codes"
                 }
                 _ => "Enter accept   Esc cancel   Up/Down history",
             };
@@ -216,7 +221,8 @@ impl Renderer<'_> {
         }
         if let Some(p) = self.app.prompt() {
             let w = self.lay.cols;
-            self.g.put_str(r1, 0, w, &p.label(), self.pal.title);
+            let label = fit_prompt_label(p.kind, &p.label(), w);
+            self.g.put_str(r1, 0, w, &label, self.pal.title);
             let hint = match p.kind {
                 PromptKind::QuitConfirm => "Y or Q quits, any other key cancels",
                 PromptKind::MakePath
@@ -238,6 +244,7 @@ impl Renderer<'_> {
                     "Y replace  N/Enter keep (stay tagged)  D diff  O older  V never  R rename seq  Esc cancel"
                 }
                 PromptKind::IntoItself => "R copy as name(2)   Esc cancel",
+                PromptKind::AskEach => "Y yes   N skip this file   A yes to all that are left   Esc cancel all",
                 _ => "Press the highlighted letter   Esc cancel",
             };
             self.text(r2, hint);
@@ -519,4 +526,31 @@ pub(super) fn draw_input_line(
     if lw + before < cols {
         g.cursor = Some((r, lw + before));
     }
+}
+
+/// A prompt label that ends in keys to press (the per-file questions, the
+/// F4 state of the delete prompt): too long, the front gives way, so the
+/// keys stay visible. The end of a path is worth more than its start.
+fn fit_prompt_label(kind: PromptKind, label: &str, cols: usize) -> String {
+    if str_width(label) <= cols {
+        return label.to_owned();
+    }
+    let (front, tail, from_end) = match kind {
+        PromptKind::AskEach => match label.strip_suffix(ASK_EACH_MENU) {
+            Some(front) => (front, ASK_EACH_MENU, true),
+            None => return label.to_owned(),
+        },
+        PromptKind::DeleteConfirm => match label.rfind(ASK_EACH_LABEL) {
+            Some(at) => (&label[..at], &label[at..], false),
+            None => return label.to_owned(),
+        },
+        _ => return label.to_owned(),
+    };
+    let room = cols.saturating_sub(str_width(tail));
+    let front = if from_end {
+        keep_end(front, room)
+    } else {
+        keep_start(front, room)
+    };
+    format!("{front}{tail}")
 }

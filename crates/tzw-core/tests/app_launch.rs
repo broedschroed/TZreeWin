@@ -162,3 +162,12 @@ fn launched_files_are_reread_keeping_their_tags() {
         "nothing changed the second time"
     );
 }
+
+#[test]
+fn o_in_the_directory_window_opens_the_directory_in_the_file_manager() {
+    let (t, mut app) = sample();
+    let want = launch(&ch(&mut app, 'o')).unwrap();
+    assert_eq!(want.kind, LaunchKind::Open);
+    assert_eq!(want.files, vec![t.path().to_path_buf()]);
+    assert_eq!(launch(&with(&mut app, 'o', false, true)), Some(want));
+}

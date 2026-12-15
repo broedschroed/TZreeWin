@@ -4,6 +4,7 @@
 
 pub mod app;
 pub mod attrs;
+pub mod casing;
 pub mod chmod;
 pub mod dirops;
 pub mod filter;
@@ -12,6 +13,7 @@ pub mod hidden;
 pub mod input;
 pub mod keys;
 pub mod mounts;
+pub mod newdate;
 pub mod ops;
 pub mod refresh;
 pub mod rename;

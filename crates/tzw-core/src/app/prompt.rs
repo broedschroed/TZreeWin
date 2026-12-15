@@ -66,6 +66,8 @@ pub enum PromptKind {
     IntoItself,
     /// Delete / Ctrl-Delete confirmation, Y / N.
     DeleteConfirm,
+    /// One question of the per-file questions (`Yes  No  All  Esc`).
+    AskEach,
     /// Rename / Ctrl-Rename input: rename mask or `"old"new"O` (3.3).
     Rename,
     /// F5 / Ctrl-F5: path and name of the archive to create (2.5, 2.6).
@@ -92,6 +94,9 @@ pub enum PromptKind {
     MirrorDest { replace: Conflict, unlogged: bool },
     /// A / Ctrl-A / Alt-A: the new mode.
     Attributes,
+    /// N / Ctrl-N: the new date (the label, with mode and times, is in
+    /// [`Prompt::info`]).
+    NewDate,
     /// Command for files no application is known for.
     OpenWith,
     /// Open or edit more than a few tagged files? Y / N.
@@ -121,6 +126,9 @@ impl PathMode {
         }
     }
 }
+
+/// The keys of an [`PromptKind::AskEach`] question after its text.
+pub const ASK_EACH_MENU: &str = "  Yes  No  All  Esc";
 
 /// An open prompt or menu. Menus have an unused, empty `line`.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -179,6 +187,7 @@ impl Prompt {
             PromptKind::QuitConfirm => "Quit TZreeWin? (Y/N)".into(),
             PromptKind::Log => "Log drive (directory):".into(),
             PromptKind::ReleaseDrive { .. } => self.info.clone(),
+            PromptKind::AskEach => format!("{}{ASK_EACH_MENU}", self.info),
             PromptKind::OpDest
             | PromptKind::Rename
             | PromptKind::DeleteConfirm
@@ -188,7 +197,8 @@ impl Prompt {
             | PromptKind::MakeDir
             | PromptKind::DirRename
             | PromptKind::DirDelete
-            | PromptKind::Attributes => self.info.clone(),
+            | PromptKind::Attributes
+            | PromptKind::NewDate => self.info.clone(),
             PromptKind::Prune { unlogged } => format!(
                 "Prune {}{} - type PRUNE:",
                 self.info,
@@ -255,6 +265,7 @@ impl Prompt {
                 | PromptKind::Execute { .. }
                 | PromptKind::OpenWith
                 | PromptKind::Attributes
+                | PromptKind::NewDate
                 | PromptKind::MakeDir
                 | PromptKind::DirRename
                 | PromptKind::Prune { .. }
@@ -367,7 +378,26 @@ impl App {
         });
     }
 
+    /// Tab / Ctrl-Tab in the rename line: changes the case of the name or
+    /// of the extension (nothing for tagged files).
+    pub(super) fn case_key(&mut self, k: Key) -> Option<Vec<Effect>> {
+        if k.code != KeyCode::Tab || k.mods.alt || k.mods.shift {
+            return None;
+        }
+        let Some(edit) = self.case_edit.as_mut() else {
+            return Some(Vec::new());
+        };
+        if !edit.utf8 {
+            return Some(vec![Effect::Beep]);
+        }
+        let line = self.pane.prompt.as_ref()?.line.text.clone();
+        let text = edit.press(&line, k.mods.ctrl);
+        self.set_line(&text);
+        Some(vec![Effect::Redraw])
+    }
+
     pub(super) fn close_prompt(&mut self) {
+        self.case_edit = None;
         self.pane.prompt = None;
     }
 
@@ -428,6 +458,7 @@ impl App {
             PromptKind::FileExists => self.file_exists_key(k),
             PromptKind::IntoItself => self.itself_key(k),
             PromptKind::DeleteConfirm => self.delete_key(k),
+            PromptKind::AskEach => self.ask_each_key(k),
             PromptKind::Rename => self.rename_key(k),
             PromptKind::PackName => self.pack_name_key(k),
             PromptKind::ArchiveExists => self.archive_exists_key(k),
@@ -435,6 +466,7 @@ impl App {
             PromptKind::Execute { terminal } => self.execute_key(k, terminal),
             PromptKind::OpenWith => self.open_with_key(k),
             PromptKind::Attributes => self.attributes_key(k),
+            PromptKind::NewDate => self.new_date_key(k),
             PromptKind::ConfirmMany { edit } => self.confirm_many_key(k, edit),
             PromptKind::MakeDir => self.make_dir_key(k),
             PromptKind::DirRename => self.dir_rename_key(k),

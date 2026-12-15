@@ -15,6 +15,8 @@
 //! inactive side), `statistics` (the Extended Statistics window).
 
 mod archive;
+#[cfg(test)]
+mod ask_tests;
 mod attributes;
 mod browse;
 mod dirops;
@@ -24,6 +26,7 @@ mod hidden;
 mod histwin;
 mod launch;
 mod nav;
+mod newdate;
 pub(crate) mod prompt;
 mod refresh;
 mod split;
@@ -50,10 +53,12 @@ use crate::view::{
 
 pub use browse::Browse;
 pub use drives::{LogEntry, LogEntryKind, LogList};
-pub use fileops::{op_summary, run_request, Notice, OpRequest, RenameSpec, STALE_MSG};
+pub use fileops::{
+    op_summary, run_request, AskThen, Notice, OpRequest, RenameSpec, ASK_EACH_LABEL, STALE_MSG,
+};
 pub use histwin::HistoryRow;
 pub use launch::{LaunchKind, LaunchRequest};
-pub use prompt::{PathMode, Prompt, PromptKind};
+pub use prompt::{PathMode, Prompt, PromptKind, ASK_EACH_MENU};
 pub use split::Side;
 pub use statistics::DriveStats;
 
@@ -177,6 +182,8 @@ pub struct Histories {
     pub open_with: History,
     /// Mode inputs of the Attributes command.
     pub attributes: History,
+    /// Input lines of the New date command.
+    pub newdate: History,
     /// Directories logged with L.
     pub log: History,
 }
@@ -213,8 +220,18 @@ pub struct App {
     list_rebuilds: u64,
     /// File operation command between its key and its request.
     op_draft: Option<fileops::OpDraft>,
+    /// The open per-file questions of a command (see `AskEach`).
+    ask: Option<fileops::AskEach>,
+    /// Ctrl-D asks for each tagged file (F4 in its prompt, per session).
+    ask_each: bool,
+    /// Skipped by the questions, for the message after the job.
+    ask_skipped: usize,
+    /// F4 in the Rename prompt: ask for each new name (this command only).
+    rename_preview: bool,
     /// Directory command between its key and its request.
     dir_draft: Option<dirops::DirDraft>,
+    /// Tab / Ctrl-Tab case state of the open Rename / DirRename prompt.
+    case_edit: Option<crate::casing::CaseEdit>,
     /// The open Browse Window.
     browse: Option<Box<browse::Browse>>,
     /// The last directory picked in it.
@@ -225,6 +242,10 @@ pub struct App {
     statistics_cache: RefCell<Option<statistics::DriveCache>>,
     /// Attributes command between its key and its request.
     attr_draft: Option<attributes::AttrDraft>,
+    /// New date command between its key and its request.
+    date_draft: Option<newdate::DateDraft>,
+    /// The last line New date accepted, with its mode (F5).
+    last_date: Option<(String, crate::newdate::Mode)>,
     /// The home directory, which Prune and Graft never touch.
     home: Option<PathBuf>,
     /// Files waiting for the answer of an Open/Edit prompt.
@@ -326,7 +347,14 @@ impl App {
             list_rebuilds: 0,
             op_draft: None,
             dir_draft: None,
+            case_edit: None,
+            ask: None,
+            ask_each: true,
+            rename_preview: false,
+            ask_skipped: 0,
             attr_draft: None,
+            date_draft: None,
+            last_date: None,
             browse: None,
             browse_last: None,
             statistics: None,
@@ -440,10 +468,14 @@ impl App {
         self.close_browse();
         self.close_statistics();
         self.close_viewer();
-        self.pane.prompt = None;
+        self.close_prompt();
         self.op_draft = None;
+        self.ask = None;
+        self.ask_skipped = 0;
+        self.rename_preview = false;
         self.dir_draft = None;
         self.attr_draft = None;
+        self.date_draft = None;
         if self.is_busy() {
             // The tree is out on a job; finish_job rebuilds the lists.
             return;
@@ -579,6 +611,12 @@ impl App {
     /// Open prompt or one-key menu.
     pub fn prompt(&self) -> Option<&Prompt> {
         self.pane.prompt.as_ref()
+    }
+
+    /// True while the open rename line can change case with Tab (a single
+    /// file or directory, not a mask for tagged files).
+    pub fn case_edit_active(&self) -> bool {
+        self.case_edit.is_some()
     }
 
     pub fn cursor(&self) -> Cursor {
@@ -865,6 +903,7 @@ impl App {
             Command::EditName(alt) => self.edit_name_cmd(alt),
             Command::Execute(terminal) => self.execute_cmd(terminal),
             Command::TerminalHere => self.terminal_here_cmd(),
+            Command::OpenDir => self.open_dir_cmd(),
             Command::LogBranch => {
                 self.mounts_now();
                 if self.tree.is_door(self.pane.dir) {
@@ -912,6 +951,7 @@ impl App {
             Command::ExtColumn(wider) => self.move_ext_column(wider),
             Command::Attributes(tagged) => self.attributes_cmd(tagged),
             Command::DirAttributes => self.dir_attributes_cmd(),
+            Command::NewDate(tagged) => self.new_date_cmd(tagged),
             Command::Split => self.toggle_split(),
             Command::SwitchSide => self.switch_side(),
             Command::Pack(tagged) => self.pack_cmd(tagged),

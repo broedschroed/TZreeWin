@@ -147,7 +147,10 @@ impl App {
         let name = self.name_text();
         self.histories.rename.end_browse();
         let info = format!("Rename directory {name} as:");
-        self.open_dir_prompt(draft, PromptKind::DirRename, &name, info)
+        let utf8 = self.tree.dir_name(self.pane.dir).to_str().is_some();
+        let fx = self.open_dir_prompt(draft, PromptKind::DirRename, &name, info);
+        self.case_edit = Some(crate::casing::CaseEdit::new(&name, utf8));
+        fx
     }
 
     pub(super) fn dir_delete_cmd(&mut self) -> Vec<Effect> {
@@ -518,6 +521,9 @@ impl App {
     }
 
     pub(super) fn dir_rename_key(&mut self, k: Key) -> Vec<Effect> {
+        if let Some(fx) = self.case_key(k) {
+            return fx;
+        }
         if is(k, KeyCode::Esc) {
             return self.cancel_dir();
         }

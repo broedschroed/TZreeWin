@@ -56,6 +56,20 @@ nichts. In den Dateifenstern stehen die Endungen in einer eigenen Spalte,
 entfällt sie. `?` oder `/` zeigt die erweiterte Statistik zum Laufwerk. Das
 Fenster startet mit 110x40 Zeichen.
 
+## Löschen, Umbenennen, Datum
+
+`Strg-D` fragt bei getaggten Dateien (nach der Bestätigung) für jede Datei
+einzeln nach: `Y` löscht sie, `N` lässt sie aus, `A` nimmt sie und alle
+übrigen, `Esc` bricht alles ab. `F4` in der ersten Frage schaltet das für die
+laufende Sitzung ab. Beim Umbenennen einer einzelnen Datei oder eines
+Verzeichnisses wechselt `Tab` die Schreibung des Namens (`Strg-Tab` der
+Endung): GROSS, klein, Wortanfänge, Original. `F4` zeigt vorab für jede Datei,
+deren Name sich ändert, `alt → neu` und fragt nach. `N` (Dateifenster und
+Verzeichnisfenster) und `Strg-N` (getaggte Dateien) setzen Datum und Uhrzeit:
+neu setzen, verschieben (`+1d -2h e`) oder, bei `Strg-N`, durchzählen
+(`F9` wechselt, `F7` wählt Schreib-, Zugriffs- oder beide Zeiten). Die
+Erstellungszeit lässt sich unter Linux nicht setzen.
+
 ## Taggen und Suchen
 
 Im Verzeichnisfenster taggt `Strg-F7` alle zum Filter passenden Dateien des
@@ -139,8 +153,8 @@ ZEDTEK verbunden noch von ihr unterstützt oder autorisiert.
   Änderungszeiten, aber nicht Eigentümer, erweiterte Attribute/ACLs, die
   Zeiten symbolischer Links und setuid/setgid/sticky von Dateien; Hardlinks
   werden zu einzelnen Dateien.
-- Umbenennen: `%v` (Datenträgername) und das Umschalten der Groß-/Klein-
-  schreibung mit Tab fehlen.
+- Umbenennen: `%v` (Datenträgername), F5 „vorheriger Name“ und der
+  Umbenennschutz fehlen.
 - Nicht geplant: die Sync-Modi (F8) von Alt-Mirror, „As:“ (Umbenennen beim
   Kopieren), die Rückfrage je Datei bei vorhandenem Ziel (vorhandene Ziele
   bleiben getaggt und werden als Konflikt gemeldet), die Attribut-Optionen

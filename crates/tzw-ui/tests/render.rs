@@ -820,7 +820,9 @@ fn a_file_job_keeps_the_list_with_the_progress_below() {
     app.handle_key(Key::plain(KeyCode::Enter));
     app.handle_key(Key::ctrl(KeyCode::Char('t')));
     app.handle_key(Key::ctrl(KeyCode::Char('d')));
-    let fx = app.handle_key(Key::char('y'));
+    app.handle_key(Key::char('y'));
+    // The questions: yes to all.
+    let fx = app.handle_key(Key::char('a'));
     let req = fx
         .into_iter()
         .find_map(|e| match e {
@@ -970,7 +972,8 @@ fn normal_menus_show_split_and_the_directory_commands_within_100_columns() {
     let dir = menu(&mut app, None);
     // The last item of each line: everything before it fitted too.
     for item in [
-        "- close",
+        "OpenFM",
+        "* log",
         "Mkdir",
         "Rename",
         "Del",
@@ -1533,4 +1536,140 @@ fn branch_tag_keys_and_the_filter_suggestion_are_shown_within_80_columns() {
     );
     let (_, hint) = lines(&app, None);
     assert!(hint.contains("F4 current  Tab suggest"), "{hint}");
+}
+
+#[test]
+fn the_question_line_of_a_delete_fits_80_columns_and_keeps_the_end() {
+    let t = tempfile::tempdir().unwrap();
+    let name = format!("{}-the-end.txt", "long".repeat(25));
+    fs::write(t.path().join(&name), "x").unwrap();
+    let mut tree = Tree::new(t.path().to_path_buf());
+    let r = tree.root();
+    log_dir(
+        &mut tree,
+        r,
+        true,
+        &LogOptions::default(),
+        &CancelToken::default(),
+        &mut |_| {},
+    )
+    .unwrap();
+    let mut app = App::new(tree);
+    press(&mut app, &[key(KeyCode::Enter), key(KeyCode::Char('t'))]);
+    press(&mut app, &[ctrl(KeyCode::Char('d'))]);
+    // The F4 state stays visible in the confirmation.
+    let rows = rows_text(&render(&app, 80, 25));
+    assert!(rows[23].contains("F4 ask each: on"), "{}", rows[23]);
+    assert!(
+        rows[23].contains("(Y/N)") || rows[23].contains("Delete"),
+        "{}",
+        rows[23]
+    );
+    typ(&mut app, "y");
+    let g = render(&app, 80, 25);
+    let rows = rows_text(&g);
+    let row = rows[23].trim_end();
+    assert!(row.ends_with("Yes  No  All  Esc"), "{row}");
+    assert!(row.contains("the-end.txt?"), "{row}");
+    assert!(row.chars().count() <= 80, "{row}");
+}
+
+#[test]
+fn the_rename_hint_shows_f4_and_tab_within_80_columns() {
+    let t = tempfile::tempdir().unwrap();
+    fs::write(t.path().join("a.txt"), "x").unwrap();
+    let mut tree = Tree::new(t.path().to_path_buf());
+    let r = tree.root();
+    log_dir(
+        &mut tree,
+        r,
+        true,
+        &LogOptions::default(),
+        &CancelToken::default(),
+        &mut |_| {},
+    )
+    .unwrap();
+    let mut app = App::new(tree);
+    press(&mut app, &[key(KeyCode::Enter), key(KeyCode::Char('r'))]);
+    press(&mut app, &[key(KeyCode::F(4))]);
+    let rows = rows_text(&render(&app, 80, 25));
+    assert!(rows[23].contains("Preview"), "{}", rows[23]);
+    let hint = rows[24].trim_end();
+    assert!(
+        hint.contains("F4 preview") && hint.contains("Tab case"),
+        "{hint}"
+    );
+    assert!(hint.chars().count() <= 80, "{hint}");
+}
+
+#[test]
+fn the_rename_hint_for_tagged_files_has_no_tab_case() {
+    let t = tempfile::tempdir().unwrap();
+    fs::write(t.path().join("a.txt"), "x").unwrap();
+    let mut tree = Tree::new(t.path().to_path_buf());
+    let r = tree.root();
+    log_dir(
+        &mut tree,
+        r,
+        true,
+        &LogOptions::default(),
+        &CancelToken::default(),
+        &mut |_| {},
+    )
+    .unwrap();
+    let mut app = App::new(tree);
+    press(&mut app, &[key(KeyCode::Enter), Key::char('t')]);
+    press(&mut app, &[Key::ctrl(KeyCode::Char('r'))]);
+    let rows = rows_text(&render(&app, 80, 25));
+    let hint = rows[24].trim_end();
+    assert!(hint.contains("F4 preview"), "{hint}");
+    assert!(!hint.contains("Tab"), "{hint}");
+    assert!(hint.chars().count() <= 80, "{hint}");
+}
+
+#[test]
+fn the_new_date_label_and_hint_fit_80_columns() {
+    let t = tempfile::tempdir().unwrap();
+    for n in ["a.txt", "b.txt", "c.txt"] {
+        fs::write(t.path().join(n), "x").unwrap();
+    }
+    let mut tree = Tree::new(t.path().to_path_buf());
+    let r = tree.root();
+    log_dir(
+        &mut tree,
+        r,
+        true,
+        &LogOptions::default(),
+        &CancelToken::default(),
+        &mut |_| {},
+    )
+    .unwrap();
+    let mut app = App::new(tree);
+    let mut ctrl_n = key(KeyCode::Char('n'));
+    ctrl_n.mods.ctrl = true;
+    let mut ctrl_t = key(KeyCode::Char('t'));
+    ctrl_t.mods.ctrl = true;
+    press(
+        &mut app,
+        &[
+            key(KeyCode::Enter),
+            ctrl_t,
+            ctrl_n,
+            key(KeyCode::F(9)),
+            key(KeyCode::F(9)),
+            key(KeyCode::F(7)),
+            key(KeyCode::F(7)),
+        ],
+    );
+    let rows = rows_text(&render(&app, 80, 25));
+    let label = rows[23].trim_end();
+    assert!(
+        label.starts_with("New date (increment, all) of 3 tagged files:"),
+        "{label}"
+    );
+    let hint = rows[24].trim_end();
+    for k in ["F5", "F6 now", "Tab", "F7", "F8", "F9"] {
+        assert!(hint.contains(k), "{k}: {hint}");
+    }
+    assert!(hint.chars().count() <= 80, "{hint}");
 }

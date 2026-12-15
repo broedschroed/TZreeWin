@@ -97,7 +97,7 @@ fn at(t: &tempfile::TempDir, n: &str) -> PathBuf {
 #[test]
 fn highlight_follows_the_job() {
     let (t, mut app) = five();
-    let (_req, _tree) = start(&mut app, "C-d y");
+    let (_req, _tree) = start(&mut app, "C-d F4 y");
     assert!(app.is_busy() && app.job_shows_files());
     assert_eq!(listed_names(&app), ["a", "b", "c", "d", "e"]);
     app.job_item(&at(&t, "d"), Phase::Start);
@@ -119,7 +119,7 @@ fn highlight_follows_the_job() {
 #[test]
 fn a_finished_file_loses_its_tag_at_once() {
     let (t, mut app) = five();
-    let (_req, _tree) = start(&mut app, "C-d y");
+    let (_req, _tree) = start(&mut app, "C-d F4 y");
     assert_eq!(app.stats().tagged, 5);
     assert_eq!(app.scope_stats().1.tagged, 5);
     app.job_item(&at(&t, "a"), Phase::Start);
@@ -133,7 +133,7 @@ fn a_finished_file_loses_its_tag_at_once() {
 #[test]
 fn a_failed_file_keeps_it() {
     let (t, mut app) = five();
-    let (req, mut tree) = start(&mut app, "C-d y");
+    let (req, mut tree) = start(&mut app, "C-d F4 y");
     fs::remove_file(at(&t, "b")).unwrap();
     let (report, events) = run(&req, &mut tree);
     assert_eq!((report.done, report.failed.len()), (4, 1));
@@ -219,7 +219,7 @@ fn directory_commands_still_show_the_busy_screen() {
 fn a_tags_only_list_keeps_done_files_until_the_end() {
     let (t, mut app) = five();
     press(&mut app, "Esc C-Enter");
-    let (_req, _tree) = start(&mut app, "C-d y");
+    let (_req, _tree) = start(&mut app, "C-d F4 y");
     app.job_item(&at(&t, "a"), DONE);
     assert!(app.pane().tags_only);
     assert_eq!(listed_names(&app), ["a", "b", "c", "d", "e"]);
@@ -229,7 +229,7 @@ fn a_tags_only_list_keeps_done_files_until_the_end() {
 fn a_split_side_keeps_its_own_tags() {
     let (t, mut app) = five();
     press(&mut app, "F8");
-    let (_req, _tree) = start(&mut app, "C-d y");
+    let (_req, _tree) = start(&mut app, "C-d F4 y");
     let first = app.visible_files()[0];
     assert!(app.inactive_tagged(first));
     assert_eq!(app.inactive_listed_tagged(), 5);
@@ -241,7 +241,7 @@ fn a_split_side_keeps_its_own_tags() {
 #[test]
 fn a_reset_after_an_internal_error_leaves_the_copy() {
     let (t, mut app) = five();
-    let (req, mut tree) = start(&mut app, "C-d y");
+    let (req, mut tree) = start(&mut app, "C-d F4 y");
     app.job_item(&at(&t, "c"), Phase::Start);
     app.reset_after_error();
     assert!(app.job_shows_files());

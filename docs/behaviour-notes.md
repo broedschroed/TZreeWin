@@ -80,8 +80,8 @@ the original are used or included.
   times; it does not keep the owner, extended attributes (and ACLs), hard
   links (they become separate files), the times of symbolic links or
   setuid/setgid/sticky bits of files.
-- Rename: not there are `%v` (volume name) in a colon pair and Tab /
-  Ctrl-Tab to change the case in the input line. A case-only rename on
+- Rename: not there are `%v` (volume name) in a colon pair, F5 "previous
+  name" and "Rename protection". A case-only rename on
   a case-insensitive file system (vfat) is reported as a conflict.
 - Rename, Linux-specific: a single file whose name already has a colon
   (times in names) is renamed to the typed text as it is, unless the text
@@ -318,3 +318,40 @@ unit and headless tests only. Please try, in a real window:
   is logged (the window must stay usable).
 - Anything that feels slower than the original on a large tree, and any
   deviation from the manual; note it here as an issue.
+
+## Delete questions, rename preview, case change, New date
+
+- Ctrl-D with the per-file questions on (the default; F4 in the first prompt
+  toggles it for the rest of the session) asks all questions before the job
+  starts. Y approves this file, N skips it, A approves it and all the rest,
+  Esc cancels the whole command. Nothing is deleted until the last answer; a
+  file that changed meanwhile is skipped and counted in the result message.
+  A relog during the questions cancels the command.
+- The rename preview (F4 in the Rename prompt, off for each new rename) asks
+  the same way, `old -> new`, only for files whose name changes. If no name
+  changes the message is "Name unchanged".
+- Tab / Ctrl-Tab in the Rename prompt of a single file or directory cycle
+  the case of the name / the extension: ALL UPPER, lower, Word Caps, then the
+  original. The cycle always starts at ALL UPPER and is worked out from the
+  original text again, so it does not pile up; text typed or taken from the
+  history in between becomes the new original. A tagged rename ignores Tab.
+  A name that is not valid UTF-8 beeps.
+- New date (N, Ctrl-N) works in local time. The creation time cannot be set on
+  Linux, so only the written and the accessed time are offered. Symbolic links
+  are never followed or changed. An empty line is an error ("no date given"),
+  not a silent close. F8 (the other side's time) and F6 / Tab work in set
+  mode only; Tab uses the time F7 chose.
+- Increment (Ctrl-N, F9): the k-th tagged file in list order, counting from
+  0, gets start + k x step; a blank start is the file's own time and a missing
+  step is zero.
+- Enter in set mode on the time the single target already has (the
+  unchanged prefill, or Tab) closes with "Date unchanged" and changes
+  nothing: setting it would drop the fractions of a second the line cannot
+  show. For the tagged files (Ctrl-N) the prefill is the first file's time,
+  and Enter sets all of them to it.
+- Limits: the line drops fractions of a second, so a time set from it (also
+  the first file's time for the tagged files) loses them, and in the
+  repeated hour when summer time ends the round trip may pick the other
+  moment. A time outside what the file system holds may be clamped by the
+  kernel without an error; this is not detected. N is not in the bottom menu
+  lines.

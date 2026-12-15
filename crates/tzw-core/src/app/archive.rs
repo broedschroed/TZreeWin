@@ -518,7 +518,7 @@ impl Drop for Listing {
 }
 
 /// Local time `YYYY-MM-DD HH:MM:SS` (question marks if out of range).
-fn local_time(t: SystemTime) -> String {
+pub(super) fn local_time(t: SystemTime) -> String {
     let secs: libc::time_t = match t.duration_since(UNIX_EPOCH) {
         Ok(d) => i64::try_from(d.as_secs()).unwrap_or(i64::MAX),
         Err(e) => i64::try_from(e.duration().as_secs())
