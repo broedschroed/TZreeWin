@@ -13,7 +13,10 @@ use std::time::{Duration, SystemTime};
 
 use common::*;
 use tzw_core::app::{run_request, App, Effect, OpRequest, PromptKind};
-use tzw_core::compare::{BinaryRule, Criteria, Identical, SizeRule, Tolerance};
+use tzw_core::compare::{
+    read_side, BinaryRule, Criteria, Identical, SideError, SizeRule, Tolerance,
+};
+use tzw_core::ops::Phase;
 use tzw_core::tree::CancelToken;
 
 fn at(secs: u64) -> SystemTime {
@@ -85,7 +88,8 @@ fn start(app: &mut App) -> OpRequest {
     req
 }
 
-/// Runs `req` as the session does, `cancel` set before if asked.
+/// Runs `req` as the session does, `cancel` set before if asked; the
+/// number of files compared (progress events of files).
 fn run(app: &mut App, req: OpRequest, cancel: bool) -> usize {
     let token = CancelToken::default();
     if cancel {
@@ -93,7 +97,11 @@ fn run(app: &mut App, req: OpRequest, cancel: bool) -> usize {
     }
     let mut tree = app.take_tree_for_job(&req);
     let mut events = 0;
-    let report = run_request(&mut tree, &req, &token, &mut |_| events += 1);
+    let report = run_request(&mut tree, &req, &token, &mut |p| {
+        if matches!(p.phase, Phase::End { .. }) {
+            events += 1;
+        }
+    });
     app.finish_job(tree, &report, cancel);
     events
 }
@@ -168,18 +176,19 @@ fn a_missing_directory_gives_a_message_and_no_job() {
     assert_eq!(fx, [Effect::Beep]);
     assert!(app.prompt().is_none());
     assert!(app.message().unwrap().contains("not a directory"));
-    // A directory that goes before the start.
+    // A directory that goes before the job reads it: the job ends with
+    // the reason and tags nothing.
     let gone = tempfile::tempdir().unwrap();
-    open_options(&mut app, "a", false, gone.path());
+    let gone_path = gone.path().to_path_buf();
+    open_options(&mut app, "a", false, &gone_path);
     press(&mut app, "u");
-    fs::remove_dir(gone.path()).unwrap();
-    let fx = press(&mut app, "Enter");
-    assert!(
-        !fx.iter().any(|e| matches!(e, Effect::StartOp(_))),
-        "{fx:?}"
-    );
-    assert!(app.prompt().is_none());
-    assert!(app.message().is_some());
+    drop(gone);
+    let req = start(&mut app);
+    run(&mut app, req, false);
+    assert!(tagged(&app).is_empty());
+    let msg = app.message().unwrap_or_default();
+    assert!(msg.starts_with("Nothing tagged - "), "{msg}");
+    assert!(msg.contains(&gone_path.display().to_string()), "{msg}");
 }
 
 #[test]
@@ -412,8 +421,92 @@ fn the_tolerance_of_the_app_goes_into_the_plan() {
         OpRequest::Compare(plan) => {
             assert_eq!(plan.tol, tol);
             assert_eq!(plan.first.len(), 1);
-            assert_eq!(plan.second.len(), 1);
+            assert_eq!(plan.second_dir, o.path());
+            assert!(!plan.branch);
         }
         other => panic!("{other:?}"),
     }
+}
+
+/// Runs `req`, cancelling when `stop` says so for a progress event.
+fn run_cancelling(app: &mut App, req: OpRequest, stop: impl Fn(Phase) -> bool) {
+    let token = CancelToken::default();
+    let inner = token.clone();
+    let mut tree = app.take_tree_for_job(&req);
+    let report = run_request(&mut tree, &req, &token, &mut |p| {
+        if stop(p.phase) {
+            inner.cancel();
+        }
+    });
+    app.finish_job(tree, &report, token.is_cancelled());
+}
+
+#[test]
+fn esc_after_the_first_file_leaves_the_tags_as_before() {
+    let (_t, o, mut app) = dirs(&["x", "y", "z"], &["y"]);
+    tag(&mut app, "a/y");
+    let before = tagged(&app);
+    open_options(&mut app, "a", false, o.path());
+    press(&mut app, "u");
+    let req = start(&mut app);
+    run_cancelling(&mut app, req, |p| matches!(p, Phase::End { .. }));
+    assert_eq!(tagged(&app), before);
+    let msg = app.message().unwrap_or_default();
+    assert!(msg.contains("aborted"), "{msg}");
+}
+
+#[test]
+fn esc_while_the_second_branch_is_read_leaves_the_tags_as_before() {
+    let (_t, o, mut app) = dirs(&["x", "sub/y"], &["sub/y", "more/z"]);
+    tag(&mut app, "a/sub/y");
+    let before = tagged(&app);
+    open_options(&mut app, "a", true, o.path());
+    press(&mut app, "u");
+    let req = start(&mut app);
+    run_cancelling(&mut app, req, |p| p == Phase::Start);
+    assert_eq!(tagged(&app), before);
+    assert!(app.message().unwrap_or_default().contains("aborted"));
+    // A cancelled token: nothing read, nothing tagged.
+    let token = CancelToken::default();
+    token.cancel();
+    let r = read_side(o.path(), true, &token, &mut |_| {});
+    assert!(matches!(r, Err(SideError::Aborted)));
+}
+
+#[test]
+fn the_branch_walk_stays_on_its_file_system() {
+    use std::os::unix::fs::MetadataExt;
+    // /dev/shm is a file system of its own below /dev on most Linux
+    // systems; without one there is nothing to check.
+    let shm = Path::new("/dev/shm");
+    let dev = |p: &Path| fs::metadata(p).map(|m| m.dev()).ok();
+    if dev(shm).is_none() || dev(shm) == dev(Path::new("/dev")) {
+        eprintln!("no separate /dev/shm: skipped");
+        return;
+    }
+    let Ok(mine) = tempfile::Builder::new()
+        .prefix("tzw-compare")
+        .tempfile_in(shm)
+    else {
+        eprintln!("/dev/shm not writable: skipped");
+        return;
+    };
+    let name = mine.path().file_name().unwrap().to_owned();
+    let items = read_side(
+        Path::new("/dev"),
+        true,
+        &CancelToken::default(),
+        &mut |_| {},
+    )
+    .ok()
+    .unwrap();
+    assert!(
+        !items.iter().any(|i| i.path.file_name() == Some(&name)),
+        "the walk entered /dev/shm"
+    );
+    // Read directly it is found.
+    let items = read_side(shm, false, &CancelToken::default(), &mut |_| {})
+        .ok()
+        .unwrap();
+    assert!(items.iter().any(|i| i.path.file_name() == Some(&name)));
 }

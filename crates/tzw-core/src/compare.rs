@@ -340,25 +340,38 @@ fn read_block(r: &mut dyn Read, buf: &mut [u8]) -> io::Result<usize> {
 }
 
 /// A comparison for the worker (see [`run`]): the files of the tree to tag
-/// and the list they are compared with.
+/// and the directory they are compared with.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ComparePlan {
     /// The files of the first side with their names for the comparison
     /// (the path below the compared directory or branch).
     pub first: Vec<(FileRef, PathBuf)>,
-    /// The second side as read from the disk, sorted by name bytes.
-    pub second: Vec<Item>,
+    /// The second directory, read by the job (see [`read_side`]).
+    pub second_dir: PathBuf,
+    /// Compare with the whole branch below `second_dir` (by paths).
+    pub branch: bool,
     pub criteria: Criteria,
     pub tol: Tolerance,
 }
 
-/// Tags the files of `plan.first` that match on the tree's tag side; no
-/// tag is removed. Only a complete result tags anything: if the run is
-/// cancelled, every tag stays as it was.
+/// Why [`read_side`] gave no list.
+#[derive(Debug)]
+pub enum SideError {
+    /// The cancel token was set.
+    Aborted,
+    /// The directory itself could not be read.
+    Io(io::Error),
+}
+
+/// Reads the second directory, then tags the files of `plan.first` that
+/// match on the tree's tag side; no tag is removed. Only a complete result
+/// tags anything: if the run is cancelled, every tag stays as it was.
 ///
 /// The report counts the matching files as done and the others as
 /// skipped, so `done + skipped` is the number of files only when the run
-/// was complete. One progress event comes for each file compared.
+/// was complete; a second directory that cannot be read is the one entry
+/// of `failed`. Progress: a [`Phase::Start`] event for each directory
+/// read, a [`Phase::End`] event for each file compared.
 pub fn run(
     tree: &mut Tree,
     plan: &ComparePlan,
@@ -369,8 +382,10 @@ pub fn run(
     let mut refs = Vec::with_capacity(plan.first.len());
     let mut items = Vec::with_capacity(plan.first.len());
     for (r, name) in &plan.first {
-        let attached = (r.dir.0 as usize) < tree.dir_count() && tree.is_attached(r.dir);
-        let Some(e) = tree.files(r.dir).get(r.idx).filter(|_| attached) else {
+        if (r.dir.0 as usize) >= tree.dir_count() || !tree.is_attached(r.dir) {
+            continue;
+        }
+        let Some(e) = tree.files(r.dir).get(r.idx) else {
             continue;
         };
         items.push(Item {
@@ -382,6 +397,22 @@ pub fn run(
         refs.push(*r);
     }
     let total = items.len();
+    let mut on_dir = |path: &Path| {
+        progress(OpProgress {
+            done: 0,
+            total,
+            path: path.to_owned(),
+            phase: Phase::Start,
+        })
+    };
+    let second = match read_side(&plan.second_dir, plan.branch, cancel, &mut on_dir) {
+        Ok(s) => s,
+        Err(SideError::Aborted) => return report,
+        Err(SideError::Io(e)) => {
+            report.failed.push((plan.second_dir.clone(), e));
+            return report;
+        }
+    };
     let mut each = |n: usize| {
         progress(OpProgress {
             done: n,
@@ -390,14 +421,7 @@ pub fn run(
             phase: Phase::End { untag: false },
         })
     };
-    let found = matches(
-        &items,
-        &plan.second,
-        &plan.criteria,
-        plan.tol,
-        cancel,
-        &mut each,
-    );
+    let found = matches(&items, &second, &plan.criteria, plan.tol, cancel, &mut each);
     let Ok(found) = found else {
         return report;
     };
@@ -415,16 +439,31 @@ pub fn run(
 
 /// The regular files of the directory `dir` (`branch`: of everything
 /// below it too), sorted by name bytes; their names are the paths below
-/// `dir`. Symbolic links are neither followed nor listed. A subdirectory
-/// that cannot be read is left out; `dir` itself must be readable.
-pub fn read_side(dir: &Path, branch: bool) -> io::Result<Vec<Item>> {
+/// `dir`. Symbolic links are neither followed nor listed, and the walk
+/// stays on the file system of `dir` (a mounted directory below it is
+/// left out). A subdirectory that cannot be read is left out; `dir` itself
+/// must be readable. `on_dir` is called before each directory is read;
+/// the cancel token is checked there too.
+pub fn read_side(
+    dir: &Path,
+    branch: bool,
+    cancel: &CancelToken,
+    on_dir: &mut dyn FnMut(&Path),
+) -> Result<Vec<Item>, SideError> {
+    use std::os::unix::fs::MetadataExt;
+    let dev = std::fs::metadata(dir).map_err(SideError::Io)?.dev();
     let mut out = Vec::new();
     let mut pending = vec![PathBuf::new()];
     let mut first = true;
     while let Some(rel) = pending.pop() {
-        let entries = match std::fs::read_dir(dir.join(&rel)) {
+        if cancel.is_cancelled() {
+            return Err(SideError::Aborted);
+        }
+        let path = dir.join(&rel);
+        on_dir(&path);
+        let entries = match std::fs::read_dir(&path) {
             Ok(e) => e,
-            Err(e) if first => return Err(e),
+            Err(e) if first => return Err(SideError::Io(e)),
             Err(_) => continue,
         };
         first = false;
@@ -441,7 +480,7 @@ pub fn read_side(dir: &Path, branch: bool) -> io::Result<Vec<Item>> {
                     mtime: meta.modified().unwrap_or(SystemTime::UNIX_EPOCH),
                     path: entry.path(),
                 });
-            } else if branch && meta.is_dir() {
+            } else if branch && meta.is_dir() && meta.dev() == dev {
                 pending.push(name);
             }
         }

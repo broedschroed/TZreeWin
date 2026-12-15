@@ -9,17 +9,16 @@
 //! line as for Graft and Mirror, with a history of its own) - the options
 //! menu - the request. The draft is a [`super::dirops::DirDraft`], so the
 //! checks that the directory is still the one asked about are those of
-//! the directory commands. The second directory is read when the options
-//! menu is accepted, from the disk and without logging it.
+//! the directory commands. The second directory is read by the job, from
+//! the disk and without logging it.
 
 use std::fs;
-use std::os::unix::ffi::OsStrExt;
 use std::path::PathBuf;
 
 use super::fileops::{is_lossy, plural};
 use super::prompt::{is, menu_char};
 use super::{beep, redraw, App, Effect, OpRequest, PromptKind};
-use crate::compare::{self, BinaryRule, ComparePlan, Criteria, Identical, SizeRule, Tolerance};
+use crate::compare::{BinaryRule, ComparePlan, Criteria, Identical, SizeRule, Tolerance};
 use crate::keys::{Key, KeyCode};
 use crate::ops::OpReport;
 use crate::view::{collect_files, FileRef, Sort, SortKey, WindowKind};
@@ -237,7 +236,8 @@ impl App {
         out
     }
 
-    /// Enter in the options menu: reads the second directory and starts.
+    /// Enter in the options menu: starts the job (which reads the second
+    /// directory).
     fn start_compare(&mut self, criteria: Criteria) -> Vec<Effect> {
         let d = match self.fresh_dir() {
             Ok(d) => d,
@@ -245,22 +245,16 @@ impl App {
         };
         let branch = d.compare == Some(true);
         self.compare_criteria[usize::from(branch)] = criteria;
-        let second = match compare::read_side(&d.dest, branch) {
-            Ok(s) => s,
-            Err(e) => return self.fail_dir(format!("{}: {e}", d.dest.display())),
-        };
         let first = self.compare_first(d.dir, branch);
         if first.is_empty() {
             return self.fail_dir("No files to compare".into());
         }
-        debug_assert!(second
-            .windows(2)
-            .all(|w| w[0].name.as_bytes() <= w[1].name.as_bytes()));
         self.cancel_dir();
         vec![
             Effect::StartOp(OpRequest::Compare(ComparePlan {
                 first,
-                second,
+                second_dir: d.dest,
+                branch,
                 criteria,
                 tol: self.compare_tol,
             })),

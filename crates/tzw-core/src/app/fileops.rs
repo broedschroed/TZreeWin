@@ -272,7 +272,8 @@ impl OpRequest {
             }
             OpRequest::Refresh(_) => {}
             OpRequest::Compare(plan) => {
-                out.extend(plan.first.iter().map(|(r, _)| r).filter_map(dir_of))
+                out.extend(plan.first.iter().map(|(r, _)| r).filter_map(dir_of));
+                out.push(plan.second_dir.clone());
             }
             OpRequest::Chmod(ChmodPlan { targets, .. })
             | OpRequest::Date(DatePlan { targets, .. }) => out.extend(
