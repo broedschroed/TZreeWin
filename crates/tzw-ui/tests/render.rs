@@ -972,7 +972,8 @@ fn normal_menus_show_split_and_the_directory_commands_within_100_columns() {
     let dir = menu(&mut app, None);
     // The last item of each line: everything before it fitted too.
     for item in [
-        "- close",
+        "OpenFM",
+        "* log",
         "Mkdir",
         "Rename",
         "Del",
