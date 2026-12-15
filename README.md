@@ -5,7 +5,10 @@ tastaturgesteuerter, baumbasierter Dateimanager mit Split-Screen, geschrieben
 in Rust mit GTK 4. Er soll sich wie das Original verhalten (das Handbuch ist
 die Spezifikation), ist aber kein Teil davon.
 
-**Status:** v0.9.0. Neu gegenüber v0.8.2: Einzelabfrage beim Löschen
+**Status:** v0.9.1. Neu gegenüber v0.9.0: Die Einzelfragen beim Löschen und
+bei der Umbenennen-Vorschau bewegen die Markierung mit und zeigen die Antworten
+in der Dateiliste (Ja: Alarmfarbe, Nein: wie ungetaggt).
+Neu in v0.9.0 gegenüber v0.8.2: Einzelabfrage beim Löschen
 getaggter Dateien (`Strg-D`, mit `F4` abschaltbar), Vorschau beim Umbenennen
 (`F4`), Groß-/Kleinschreibung im Umbenennen-Prompt (`Tab`, `Strg-Tab`), neues
 Datum für Dateien und Verzeichnisse (`N`, `Strg-N`), Dateimanager im
