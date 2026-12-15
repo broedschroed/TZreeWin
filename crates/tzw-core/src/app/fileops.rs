@@ -437,6 +437,9 @@ pub(super) struct AskEach {
     /// Approved or not, files whose list entry changed meanwhile.
     pub(super) skipped: usize,
     pub(super) then: AskThen,
+    /// Highlighted row and scroll position before the questions: the
+    /// highlight follows the question and goes back at the end.
+    pub(super) view: (usize, usize),
 }
 
 /// Start of the F4 state in the tagged-delete prompt.
@@ -931,7 +934,7 @@ impl App {
             // The command goes, and the Browse Window opened from it.
             self.close_browse();
         }
-        self.ask = None;
+        self.drop_ask();
         let file = self.op_draft.take().is_some();
         let attr = self.attr_draft.take().is_some();
         let date = self.date_draft.take().is_some();
@@ -1215,7 +1218,7 @@ impl App {
     pub(super) fn cancel_op(&mut self) -> Vec<Effect> {
         self.close_prompt();
         self.op_draft = None;
-        self.ask = None;
+        self.drop_ask();
         self.ask_skipped = 0;
         redraw()
     }
@@ -1224,7 +1227,7 @@ impl App {
     pub(super) fn fail_op(&mut self, msg: String) -> Vec<Effect> {
         self.close_prompt();
         self.op_draft = None;
-        self.ask = None;
+        self.drop_ask();
         self.set_message(msg);
         beep()
     }
@@ -1606,9 +1609,37 @@ impl App {
             approved: Vec::new(),
             skipped: 0,
             then,
+            view: (self.pane.file_row, self.pane.scroll),
         });
+        self.highlight_asked(0);
         self.open_info(PromptKind::AskEach, "", first);
         redraw()
+    }
+
+    /// The highlight goes to the file question `i` is about.
+    fn highlight_asked(&mut self, i: usize) {
+        let Some(r) = self.ask.as_ref().and_then(|a| a.items.get(i).copied()) else {
+            return;
+        };
+        if let Some(row) = self.pane.files.iter().position(|&f| f == r) {
+            self.pane.file_row = row;
+            self.ensure_visible();
+        }
+    }
+
+    /// Puts the highlight back where it was before the questions.
+    pub(super) fn restore_asked_view(&mut self, view: (usize, usize)) {
+        let last = self.pane.files.len().saturating_sub(1);
+        self.pane.file_row = view.0.min(last);
+        self.pane.scroll = view.1;
+        self.ensure_visible();
+    }
+
+    /// The questions end without a request: the highlight goes back.
+    pub(super) fn drop_ask(&mut self) {
+        if let Some(ask) = self.ask.take() {
+            self.restore_asked_view(ask.view);
+        }
     }
 
     /// Y, N, A or Esc at a question.
@@ -1628,6 +1659,7 @@ impl App {
             .as_ref()
             .is_some_and(|d| self.draft_generation_ok(d))
         {
+            self.restore_asked_view(ask.view);
             return self.fail_op(STALE_MSG.into());
         }
         let fresh = |app: &App, i: usize| {
@@ -1657,9 +1689,12 @@ impl App {
             if let Some(p) = self.pane.prompt.as_mut() {
                 p.info = text;
             }
+            let at = ask.at;
             self.ask = Some(ask);
+            self.highlight_asked(at);
             return redraw();
         }
+        self.restore_asked_view(ask.view);
         self.finish_ask_each(ask)
     }
 

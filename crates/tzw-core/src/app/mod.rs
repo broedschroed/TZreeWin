@@ -470,7 +470,7 @@ impl App {
         self.close_viewer();
         self.close_prompt();
         self.op_draft = None;
-        self.ask = None;
+        self.drop_ask();
         self.ask_skipped = 0;
         self.rename_preview = false;
         self.dir_draft = None;
