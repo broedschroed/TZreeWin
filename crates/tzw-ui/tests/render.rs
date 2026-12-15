@@ -1572,3 +1572,31 @@ fn the_question_line_of_a_delete_fits_80_columns_and_keeps_the_end() {
     assert!(row.contains("the-end.txt?"), "{row}");
     assert!(row.chars().count() <= 80, "{row}");
 }
+
+#[test]
+fn the_rename_hint_shows_f4_and_tab_within_80_columns() {
+    let t = tempfile::tempdir().unwrap();
+    fs::write(t.path().join("a.txt"), "x").unwrap();
+    let mut tree = Tree::new(t.path().to_path_buf());
+    let r = tree.root();
+    log_dir(
+        &mut tree,
+        r,
+        true,
+        &LogOptions::default(),
+        &CancelToken::default(),
+        &mut |_| {},
+    )
+    .unwrap();
+    let mut app = App::new(tree);
+    press(&mut app, &[key(KeyCode::Enter), key(KeyCode::Char('r'))]);
+    press(&mut app, &[key(KeyCode::F(4))]);
+    let rows = rows_text(&render(&app, 80, 25));
+    assert!(rows[23].contains("Preview"), "{}", rows[23]);
+    let hint = rows[24].trim_end();
+    assert!(
+        hint.contains("F4 preview") && hint.contains("Tab case"),
+        "{hint}"
+    );
+    assert!(hint.chars().count() <= 80, "{hint}");
+}

@@ -223,6 +223,8 @@ pub struct App {
     ask_each: bool,
     /// Skipped by the questions, for the message after the job.
     ask_skipped: usize,
+    /// F4 in the Rename prompt: ask for each new name (this command only).
+    rename_preview: bool,
     /// Directory command between its key and its request.
     dir_draft: Option<dirops::DirDraft>,
     /// Tab / Ctrl-Tab case state of the open Rename / DirRename prompt.
@@ -341,6 +343,7 @@ impl App {
             case_edit: None,
             ask: None,
             ask_each: true,
+            rename_preview: false,
             ask_skipped: 0,
             attr_draft: None,
             browse: None,

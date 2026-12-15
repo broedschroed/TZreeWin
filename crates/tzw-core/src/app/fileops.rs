@@ -1061,6 +1061,7 @@ impl App {
             (format!("Rename {name} as:"), name)
         };
         self.histories.rename.end_browse();
+        self.rename_preview = false;
         let scope = if tagged {
             OpScope::Tagged
         } else {
@@ -1681,6 +1682,15 @@ impl App {
             AskThen::Rename(spec) => {
                 self.close_prompt();
                 self.op_draft = None;
+                let spec = match spec {
+                    RenameSpec::Each(all) => RenameSpec::Each(
+                        approved
+                            .iter()
+                            .filter_map(|&i| all.get(i).cloned())
+                            .collect(),
+                    ),
+                    s => s,
+                };
                 vec![Effect::StartOp(OpRequest::Rename {
                     items: chosen,
                     spec,
@@ -1692,6 +1702,40 @@ impl App {
             self.ask_skipped = skipped;
         }
         fx
+    }
+
+    /// F4 preview: asks `old -> new` for each file whose name changes. The
+    /// draft goes back, narrowed to those files, for the freshness checks.
+    fn start_rename_preview(&mut self, mut d: OpDraft, spec: RenameSpec) -> Vec<Effect> {
+        let mut keep = vec![false; d.items.len()];
+        let mut names = Vec::new();
+        let mut texts = Vec::new();
+        for (i, r) in d.items.iter().enumerate() {
+            let old = &self.tree.files(r.dir)[r.idx].name;
+            let new = spec.name_of(i, old);
+            if new != *old {
+                texts.push(format!(
+                    "{} \u{2192} {}",
+                    old.to_string_lossy(),
+                    new.to_string_lossy()
+                ));
+                names.push(new);
+                keep[i] = true;
+            }
+        }
+        if names.is_empty() {
+            self.close_prompt();
+            self.set_message("Name unchanged");
+            return redraw();
+        }
+        let mut k = keep.iter();
+        d.items.retain(|_| *k.next().unwrap());
+        let mut k = keep.iter();
+        d.names.retain(|_| *k.next().unwrap());
+        let items = d.items.clone();
+        self.op_draft = Some(d);
+        self.case_edit = None;
+        self.start_ask_each(items, texts, AskThen::Rename(RenameSpec::Each(names)))
     }
 
     /// The new names a rename template gives `items` (in their order). The
@@ -1732,6 +1776,22 @@ impl App {
     pub(super) fn rename_key(&mut self, k: Key) -> Vec<Effect> {
         if let Some(fx) = self.case_key(k) {
             return fx;
+        }
+        if is(k, KeyCode::F(4)) {
+            self.rename_preview = !self.rename_preview;
+            let label = self
+                .op_draft
+                .as_ref()
+                .map(|d| d.label.clone())
+                .unwrap_or_default();
+            if let Some(p) = self.pane.prompt.as_mut() {
+                p.info = if self.rename_preview {
+                    format!("{label}  Preview")
+                } else {
+                    label
+                };
+            }
+            return redraw();
         }
         if is(k, KeyCode::Esc) {
             return self.cancel_op();
@@ -1800,6 +1860,9 @@ impl App {
                     self.set_message("Name unchanged");
                     return redraw();
                 }
+            }
+            if self.rename_preview {
+                return self.start_rename_preview(d, spec);
             }
             return vec![Effect::StartOp(OpRequest::Rename {
                 items: d.items,

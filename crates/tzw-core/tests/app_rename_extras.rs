@@ -5,6 +5,7 @@
 mod common;
 
 use common::*;
+use tzw_core::app::Effect;
 
 #[test]
 fn tagged_files_are_numbered_in_list_order() {
@@ -127,4 +128,94 @@ fn tab_in_the_directory_rename_prompt() {
     assert_eq!(line(&app), "My Dir");
     press(&mut app, "Tab");
     assert_eq!(line(&app), "My dir");
+}
+
+fn label(app: &tzw_core::app::App) -> String {
+    app.prompt().expect("prompt open").label()
+}
+
+fn has(t: &tempfile::TempDir, n: &str) -> bool {
+    t.path().join(n).exists()
+}
+
+#[test]
+fn f4_previews_each_rename() {
+    let t = tempfile::tempdir().unwrap();
+    make(t.path(), &["a.txt", "b.txt"]);
+    let mut app = app_on(t.path());
+    press(&mut app, "Enter C-t C-r");
+    set_line(&mut app, "*.dat");
+    press(&mut app, "F4");
+    assert!(label(&app).contains("Preview"), "{}", label(&app));
+    let fx = press(&mut app, "Enter");
+    assert!(fx.iter().all(|e| !matches!(e, Effect::StartOp(_))));
+    let q = label(&app);
+    assert!(q.contains("a.txt") && q.contains("a.dat"), "{q}");
+    press(&mut app, "y");
+    let q = label(&app);
+    assert!(q.contains("b.txt") && q.contains("b.dat"), "{q}");
+    act(&mut app, "n");
+    assert!(has(&t, "a.dat") && !has(&t, "a.txt"));
+    assert!(has(&t, "b.txt") && !has(&t, "b.dat"));
+}
+
+#[test]
+fn a_rename_that_changes_nothing_is_not_asked() {
+    let t = tempfile::tempdir().unwrap();
+    make(t.path(), &["a.txt", "b.dat"]);
+    let mut app = app_on(t.path());
+    press(&mut app, "Enter C-t C-r");
+    set_line(&mut app, "*.dat");
+    press(&mut app, "F4 Enter");
+    assert!(label(&app).contains("a.txt"), "{}", label(&app));
+    act(&mut app, "y");
+    assert!(app.prompt().is_none());
+    assert!(has(&t, "a.dat") && has(&t, "b.dat") && !has(&t, "a.txt"));
+}
+
+#[test]
+fn esc_leaves_every_name() {
+    let t = tempfile::tempdir().unwrap();
+    make(t.path(), &["a.txt", "b.txt"]);
+    let mut app = app_on(t.path());
+    press(&mut app, "Enter C-t C-r");
+    set_line(&mut app, "*.dat");
+    press(&mut app, "F4 Enter y");
+    let fx = press(&mut app, "Esc");
+    assert!(fx.iter().all(|e| !matches!(e, Effect::StartOp(_))));
+    assert!(app.prompt().is_none());
+    assert!(has(&t, "a.txt") && has(&t, "b.txt") && !has(&t, "a.dat"));
+}
+
+#[test]
+fn preview_works_for_a_template_with_numbers() {
+    let t = tempfile::tempdir().unwrap();
+    make(t.path(), &["a.jpg", "b.jpg", "c.jpg"]);
+    let mut app = app_on(t.path());
+    press(&mut app, "Enter C-t C-r");
+    set_line(&mut app, "shot:01:.*");
+    press(&mut app, "F4 Enter");
+    assert!(label(&app).contains("shot01.jpg"), "{}", label(&app));
+    press(&mut app, "n");
+    assert!(label(&app).contains("shot02.jpg"), "{}", label(&app));
+    press(&mut app, "y");
+    assert!(label(&app).contains("shot03.jpg"), "{}", label(&app));
+    act(&mut app, "y");
+    assert!(has(&t, "a.jpg") && !has(&t, "shot01.jpg"));
+    assert!(has(&t, "shot02.jpg") && has(&t, "shot03.jpg"));
+}
+
+#[test]
+fn the_preview_is_off_again_for_the_next_rename() {
+    let t = tempfile::tempdir().unwrap();
+    make(t.path(), &["a.txt", "b.txt"]);
+    let mut app = app_on(t.path());
+    press(&mut app, "Enter C-t C-r");
+    press(&mut app, "F4");
+    assert!(label(&app).contains("Preview"));
+    press(&mut app, "Esc C-r");
+    assert!(!label(&app).contains("Preview"), "{}", label(&app));
+    set_line(&mut app, "*.dat");
+    act(&mut app, "Enter");
+    assert!(has(&t, "a.dat") && has(&t, "b.dat"));
 }

@@ -207,7 +207,7 @@ impl Renderer<'_> {
                     "Enter Esc  F2 case  F4 text/hex/unicode  F5 all/first/last  F6 KB  F7 charset"
                 }
                 Some(PromptKind::Rename) => {
-                    "Enter  Esc  Up/Down history  Tab case (Ctrl: ext)  mask (* ? <>) or \"old\"new\""
+                    "Enter  Esc  Up/Down history  Tab case (Ctrl: ext)  F4 preview  mask or \"old\"new\""
                 }
                 _ => "Enter accept   Esc cancel   Up/Down history",
             };
