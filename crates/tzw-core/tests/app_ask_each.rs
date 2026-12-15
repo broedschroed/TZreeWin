@@ -5,7 +5,7 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use tzw_core::app::{App, Effect, OpRequest, PromptKind};
+use tzw_core::app::{App, Effect, OpRequest, PromptKind, STALE_MSG};
 use tzw_core::keys::{Key, KeyCode, Mods};
 use tzw_core::ops::OpKind;
 use tzw_core::tree::{log_dir, CancelToken, LogOptions, Tree};
@@ -202,11 +202,9 @@ fn a_relog_during_the_questions_cancels() {
 }
 
 #[test]
-fn a_changed_entry_is_skipped_with_a_message() {
+fn a_graft_that_moves_an_approved_file_cancels_everything() {
     let (t, mut app) = sample();
-    press(&mut app, "C-d y n");
-    // b.txt is gone from the list behind the questions' back: a
-    // graft keeps the generation but moves the names.
+    press(&mut app, "C-d y y n");
     fs::write(t.path().join("a0.txt"), "new").unwrap();
     let sub = logged(t.path());
     let root = app.tree().root();
@@ -214,7 +212,23 @@ fn a_changed_entry_is_skipped_with_a_message() {
     let fx = press(&mut app, "y");
     no_job(&fx);
     assert!(app.prompt().is_none());
-    assert!(path_of(&t, "c.bin").exists());
+    assert_eq!(app.message(), Some(STALE_MSG));
+    assert!(path_of(&t, "a.txt").exists());
+}
+
+#[test]
+fn all_on_tens_of_thousands_of_files_is_fast() {
+    let t = tempfile::tempdir().unwrap();
+    for i in 0..20_000 {
+        fs::write(t.path().join(format!("f{i:05}")), "").unwrap();
+    }
+    let mut app = App::new(logged(t.path()));
+    press(&mut app, "Enter C-t");
+    let start = std::time::Instant::now();
+    press(&mut app, "C-d y");
+    let fx = press(&mut app, "a");
+    assert_eq!(deleted(&fx).map(|v| v.len()), Some(20_000));
+    assert!(start.elapsed().as_secs_f64() < 2.0, "{:?}", start.elapsed());
 }
 
 #[test]

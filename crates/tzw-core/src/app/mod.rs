@@ -15,6 +15,8 @@
 //! inactive side), `statistics` (the Extended Statistics window).
 
 mod archive;
+#[cfg(test)]
+mod ask_tests;
 mod attributes;
 mod browse;
 mod dirops;
@@ -219,6 +221,8 @@ pub struct App {
     ask: Option<fileops::AskEach>,
     /// Ctrl-D asks for each tagged file (F4 in its prompt, per session).
     ask_each: bool,
+    /// Skipped by the questions, for the message after the job.
+    ask_skipped: usize,
     /// Directory command between its key and its request.
     dir_draft: Option<dirops::DirDraft>,
     /// Tab / Ctrl-Tab case state of the open Rename / DirRename prompt.
@@ -337,6 +341,7 @@ impl App {
             case_edit: None,
             ask: None,
             ask_each: true,
+            ask_skipped: 0,
             attr_draft: None,
             browse: None,
             browse_last: None,

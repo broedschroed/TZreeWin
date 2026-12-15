@@ -437,6 +437,8 @@ pub const ASK_EACH_LABEL: &str = "  F4 ask each: ";
 /// State of the App while a request runs on a worker.
 #[derive(Debug)]
 pub(super) struct JobState {
+    /// Files the questions skipped because their entry changed.
+    skipped: usize,
     verb: &'static str,
     /// The string of a search in tagged files, for its result line.
     searched: Option<String>,
@@ -620,6 +622,7 @@ impl App {
             Tree::new(self.tree.path(self.tree.root()))
         };
         self.job = Some(JobState {
+            skipped: std::mem::take(&mut self.ask_skipped),
             shows_files,
             items: if shows_files {
                 self.listed_paths()
@@ -719,6 +722,10 @@ impl App {
             crate::search_tagged::summary(text, report, total, cancelled)
         } else {
             op_summary(job.verb, report, job.total, cancelled)
+        };
+        let message = match job.skipped {
+            0 => message,
+            n => format!("{message}. {} skipped: changed", plural(n, "file")),
         };
         // The job read the mounts again, and so does this, for a change
         // while it ran; what changed was dropped there.
@@ -842,16 +849,19 @@ impl App {
     /// (b) Every reference still names the same file.
     fn draft_names_ok(&self, d: &OpDraft) -> bool {
         d.items.len() == d.names.len()
-            && d.items.iter().zip(&d.names).all(|(r, (dir, name))| {
-                r.dir == *dir
-                    && (r.dir.0 as usize) < self.tree.dir_count()
-                    && self.tree.is_attached(r.dir)
-                    && self
-                        .tree
-                        .files(r.dir)
-                        .get(r.idx)
-                        .is_some_and(|f| f.name == *name && f.mode & 0o170000 != 0o040000)
-            })
+            && d.items
+                .iter()
+                .zip(&d.names)
+                .all(|(r, n)| self.entry_fresh(*r, n))
+    }
+
+    /// `r` still names the file `(dir, name)` it named when taken.
+    fn entry_fresh(&self, r: FileRef, (dir, name): &(DirId, OsString)) -> bool {
+        r.dir == *dir
+            && (r.dir.0 as usize) < self.tree.dir_count()
+            && self.tree.is_attached(r.dir)
+            && (self.tree.files(r.dir).get(r.idx))
+                .is_some_and(|f| f.name == *name && f.mode & 0o170000 != 0o040000)
     }
 
     /// Refuses a draft whose file references went stale (a relog finished
@@ -1599,20 +1609,9 @@ impl App {
             return self.fail_op(STALE_MSG.into());
         }
         let fresh = |app: &App, i: usize| {
-            let r = ask.items[i];
-            let name = app
-                .op_draft
-                .as_ref()
-                .and_then(|d| d.items.iter().position(|x| *x == r));
-            let want = name.and_then(|n| app.op_draft.as_ref().map(|d| &d.names[n]));
-            want.is_some_and(|(dir, name)| {
-                r.dir == *dir
-                    && app.tree.is_attached(r.dir)
-                    && app
-                        .tree
-                        .files(r.dir)
-                        .get(r.idx)
-                        .is_some_and(|f| f.name == *name && f.mode & 0o170000 != 0o040000)
+            app.op_draft.as_ref().is_some_and(|d| {
+                debug_assert_eq!(d.items[i], ask.items[i]);
+                app.entry_fresh(d.items[i], &d.names[i])
             })
         };
         let last = if c == 'a' {
@@ -1665,19 +1664,19 @@ impl App {
             return redraw();
         }
         let chosen: Vec<FileRef> = approved.iter().map(|&i| items[i]).collect();
-        match then {
+        let fx = match then {
             AskThen::Delete => {
                 if let Some(d) = self.op_draft.as_mut() {
-                    let keep: Vec<_> = (d.items.iter().cloned().zip(d.names.drain(..)))
-                        .filter(|(r, _)| chosen.contains(r))
-                        .collect();
-                    (d.items, d.names) = keep.into_iter().unzip();
+                    let mut keep = vec![false; d.items.len()];
+                    for &i in &approved {
+                        keep[i] = true;
+                    }
+                    let mut k = keep.iter();
+                    d.items.retain(|_| *k.next().unwrap());
+                    let mut k = keep.iter();
+                    d.names.retain(|_| *k.next().unwrap());
                 }
-                let fx = self.finish_op(Conflict::Ask);
-                if !note.is_empty() {
-                    self.set_message(note.trim_start().trim_matches(['(', ')']).to_owned());
-                }
-                fx
+                self.finish_op(Conflict::Ask)
             }
             AskThen::Rename(spec) => {
                 self.close_prompt();
@@ -1687,7 +1686,12 @@ impl App {
                     spec,
                 })]
             }
+        };
+        // Shown after the job (it clears the message line).
+        if fx.iter().any(|e| matches!(e, Effect::StartOp(_))) {
+            self.ask_skipped = skipped;
         }
+        fx
     }
 
     /// The new names a rename template gives `items` (in their order). The
