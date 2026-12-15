@@ -221,6 +221,11 @@ pub enum Command {
     AltEdit,
     /// E / Alt-E in the directory window. `true` = alternate editor.
     EditName(bool),
+    /// X / Alt-X: run a command line (`true`: in a terminal).
+    Execute(bool),
+    /// Alt-T in the directory window: a terminal in the highlighted
+    /// directory.
+    TerminalHere,
     /// `*`: log the entire branch.
     LogBranch,
     /// `+` / `=`: log one level of the current directory.
@@ -507,6 +512,9 @@ pub static BINDINGS: &[Binding] = &[
     b(Fw, Char('e'), A, Cmd::AltEdit),
     b(D, Char('e'), NO, Cmd::EditName(false)),
     b(D, Char('e'), A, Cmd::EditName(true)),
+    b(Both, Char('x'), NO, Cmd::Execute(false)),
+    b(Both, Char('x'), A, Cmd::Execute(true)),
+    b(D, Char('t'), A, Cmd::TerminalHere),
     b(Fw, Char('c'), NO, Cmd::Copy(OpScope::One)),
     b(Fw, Char('c'), C, Cmd::Copy(OpScope::Tagged)),
     b(Fw, Char('c'), A, Cmd::Copy(OpScope::TaggedPaths)),
@@ -521,6 +529,7 @@ pub static BINDINGS: &[Binding] = &[
     b(Fw, Char('r'), C, Cmd::Rename(true)),
     b(Fw, F(5), NO, Cmd::Pack(false)),
     b(Fw, F(5), C, Cmd::Pack(true)),
+    b(Fw, F(5), S, Cmd::Unpack(false)),
     b(Fw, F(5), A, Cmd::Unpack(false)),
     b(Fw, F(5), AS, Cmd::Unpack(false)),
     b(Fw, F(5), CS, Cmd::Unpack(true)),

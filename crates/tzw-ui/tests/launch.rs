@@ -52,6 +52,10 @@ impl Launcher for Fake {
         self.calls.borrow_mut().push(Call::Edit(files.to_vec()));
         Ok(())
     }
+
+    fn terminal(&mut self, config: &Config) -> Option<Vec<String>> {
+        config.terminal.clone()
+    }
 }
 
 fn session(root: &Path, config: &str) -> (Session, Rc<RefCell<Vec<Call>>>) {
@@ -220,4 +224,170 @@ fn f1_says_so_when_there_is_nowhere_for_the_manual() {
     s.handle_key(Key::plain(KeyCode::F(1)));
     assert!(calls.borrow().is_empty());
     assert!(s.app().message().unwrap().contains("manual"));
+}
+
+// -- eXecute and the terminal ------------------------------------------------------
+
+fn escape(s: &mut Session) {
+    s.handle_key(Key::plain(KeyCode::Esc));
+}
+
+fn type_line(s: &mut Session, text: &str) {
+    for c in text.chars() {
+        ch(s, c);
+    }
+    s.handle_key(Key::plain(KeyCode::Enter));
+}
+
+#[test]
+fn x_runs_a_command_line_in_the_current_directory() {
+    let t = tempfile::tempdir().unwrap();
+    file(t.path(), "a.txt", "x", 0o644);
+    let (mut s, calls) = session(t.path(), "");
+    escape(&mut s);
+    ch(&mut s, 'x');
+    type_line(&mut s, "touch 'a b'");
+    let want = Call::Spawn(
+        os("sh"),
+        vec![os("-c"), os("touch 'a b'")],
+        t.path().to_path_buf(),
+    );
+    assert_eq!(*calls.borrow(), [want]);
+}
+
+#[test]
+fn x_without_a_command_beeps_and_starts_nothing() {
+    let t = tempfile::tempdir().unwrap();
+    file(t.path(), "a.txt", "x", 0o644);
+    let (mut s, calls) = session(t.path(), "");
+    ch(&mut s, 'x');
+    s.handle_key(Key::plain(KeyCode::Enter));
+    assert!(calls.borrow().is_empty());
+}
+
+#[test]
+fn x_in_a_file_window_offers_an_executable_file() {
+    let t = tempfile::tempdir().unwrap();
+    file(t.path(), "it's.sh", "#!/bin/sh\n", 0o755);
+    file(t.path(), "z.txt", "x", 0o644);
+    let (mut s, calls) = session(t.path(), "");
+    ch(&mut s, 'x');
+    assert_eq!(s.app().prompt().unwrap().line.text, "'./it'\\''s.sh'");
+    s.handle_key(Key::plain(KeyCode::Enter));
+    let want = Call::Spawn(
+        os("sh"),
+        vec![os("-c"), os("'./it'\\''s.sh'")],
+        t.path().to_path_buf(),
+    );
+    assert_eq!(*calls.borrow(), [want]);
+    // A file that is not a program is not offered.
+    s.handle_key(Key::plain(KeyCode::Down));
+    ch(&mut s, 'x');
+    assert_eq!(s.app().prompt().unwrap().line.text, "");
+}
+
+#[test]
+fn alt_x_runs_the_command_in_a_terminal_that_waits() {
+    let t = tempfile::tempdir().unwrap();
+    file(t.path(), "a.txt", "x", 0o644);
+    let (mut s, calls) = session(t.path(), "terminal = myterm");
+    escape(&mut s);
+    alt(&mut s, 'x');
+    type_line(&mut s, "ls -l");
+    let calls = calls.borrow();
+    let [Call::Spawn(program, args, dir)] = calls.as_slice() else {
+        panic!("{calls:?}");
+    };
+    assert_eq!(program, &os("myterm"));
+    assert_eq!(dir, t.path());
+    assert_eq!(&args[..3], [os("-e"), os("sh"), os("-c")]);
+    let script = args[3].to_str().unwrap();
+    assert!(script.contains("read"), "{script}");
+    assert_eq!(&args[4..], [os("tzw"), os("ls -l")]);
+}
+
+#[test]
+fn alt_x_with_an_empty_line_opens_a_plain_terminal() {
+    let t = tempfile::tempdir().unwrap();
+    file(t.path(), "a.txt", "x", 0o644);
+    let (mut s, calls) = session(t.path(), "terminal = myterm");
+    escape(&mut s);
+    alt(&mut s, 'x');
+    s.handle_key(Key::plain(KeyCode::Enter));
+    let want = Call::Spawn(os("myterm"), vec![], t.path().to_path_buf());
+    assert_eq!(*calls.borrow(), [want]);
+}
+
+#[test]
+fn alt_t_opens_a_terminal_in_the_highlighted_directory() {
+    let t = tempfile::tempdir().unwrap();
+    fs::create_dir(t.path().join("sub")).unwrap();
+    file(t.path(), "a.txt", "x", 0o644);
+    let (mut s, calls) = session(t.path(), "terminal = myterm");
+    escape(&mut s);
+    s.handle_key(Key::plain(KeyCode::Down));
+    alt(&mut s, 't');
+    let want = Call::Spawn(os("myterm"), vec![], t.path().join("sub"));
+    assert_eq!(*calls.borrow(), [want]);
+}
+
+#[test]
+fn without_a_terminal_a_message_says_how_to_set_one() {
+    let t = tempfile::tempdir().unwrap();
+    file(t.path(), "a.txt", "x", 0o644);
+    let (mut s, calls) = session(t.path(), "");
+    escape(&mut s);
+    alt(&mut s, 't');
+    assert!(calls.borrow().is_empty());
+    let m = s.app().message().unwrap().to_string();
+    assert!(m.contains("terminal = "), "{m}");
+}
+
+#[test]
+fn terminals_get_their_own_options_for_the_directory_and_the_command() {
+    use tzw_ui::launch::terminal_args;
+    let dir = Path::new("/d");
+    let run = Some("cmd");
+    let words = |t: &str| t.split(' ').map(String::from).collect::<Vec<_>>();
+    let args = |t: &str, run| -> Vec<String> {
+        terminal_args(&words(t), dir, run)
+            .into_iter()
+            .map(|a| a.to_string_lossy().into_owned())
+            .collect()
+    };
+    assert_eq!(
+        args("/usr/bin/gnome-terminal", None),
+        ["--working-directory=/d"]
+    );
+    assert_eq!(
+        args("gnome-terminal", run)[..3],
+        ["--working-directory=/d", "--", "sh"]
+    );
+    assert_eq!(args("konsole", run)[..3], ["--workdir", "/d", "-e"]);
+    assert_eq!(args("xterm", run)[..2], ["-e", "sh"]);
+    assert_eq!(args("kitty", run)[..4], ["--directory", "/d", "sh", "-c"]);
+    assert_eq!(args("xterm -fa Mono", None), ["-fa", "Mono"]);
+    assert_eq!(
+        args("xfce4-terminal", run)[..2],
+        ["--working-directory=/d", "-x"]
+    );
+}
+
+#[test]
+fn the_terminal_is_taken_from_the_config_the_environment_or_the_desktop() {
+    use tzw_ui::launch::resolve_terminal;
+    let config = Config::parse("terminal = foot -a x");
+    assert_eq!(
+        resolve_terminal(&config, Some("envterm"), Some("desk")),
+        Some(vec!["foot".to_string(), "-a".into(), "x".into()])
+    );
+    let none = Config::default();
+    assert_eq!(
+        resolve_terminal(&none, Some("envterm --x"), Some("desk")),
+        Some(vec!["envterm".to_string(), "--x".into()])
+    );
+    assert_eq!(
+        resolve_terminal(&none, None, Some("desk")),
+        Some(vec!["desk".to_string()])
+    );
 }

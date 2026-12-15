@@ -675,3 +675,17 @@ fn pack_result_names_the_skip_reasons() {
     assert!(msg.contains("1 symbolic link not stored"), "{msg}");
     assert!(msg.contains("1 name not storable"), "{msg}");
 }
+
+#[test]
+fn shift_f5_extracts_like_alt_f5() {
+    let (t, mut app) = setup(true);
+    press(&mut app, "Down Down"); // pack.zip
+    press(&mut app, "S-F5");
+    assert_eq!(kind(&app), Some(PromptKind::OpDest));
+    assert!(
+        label(&app).contains("Extract pack.zip to:"),
+        "{}",
+        label(&app)
+    );
+    assert_eq!(line(&app), t.path().display().to_string());
+}

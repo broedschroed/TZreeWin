@@ -35,7 +35,7 @@ fn history_of(kind: PromptKind) -> Option<HistoryId> {
         }
         PromptKind::Rename | PromptKind::MakeDir | PromptKind::DirRename => HistoryId::Rename,
         PromptKind::EditName { .. } => HistoryId::Edit,
-        PromptKind::OpenWith => HistoryId::OpenWith,
+        PromptKind::OpenWith | PromptKind::Execute { .. } => HistoryId::OpenWith,
         PromptKind::Attributes => HistoryId::Attributes,
         PromptKind::TaggedSearch { .. } => HistoryId::ViewSearch,
         _ => return None,

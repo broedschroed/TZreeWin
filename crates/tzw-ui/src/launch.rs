@@ -29,6 +29,11 @@ pub trait Launcher {
     fn open(&mut self, file: &Path) -> Result<(), LaunchError>;
     /// Opens `files` in the desktop's text editor.
     fn edit(&mut self, files: &[PathBuf]) -> Result<(), LaunchError>;
+    /// The terminal program and its options: [`resolve_terminal`] with what
+    /// this launcher knows of the desktop.
+    fn terminal(&mut self, config: &Config) -> Option<Vec<String>> {
+        resolve_terminal(config, std::env::var("TERMINAL").ok().as_deref(), None)
+    }
 }
 
 /// A launcher without a desktop: it only runs commands.
@@ -65,6 +70,8 @@ pub struct Config {
     pub editor: Option<Vec<String>>,
     /// Command of the alternate editor; `None` = the editor.
     pub alt_editor: Option<Vec<String>>,
+    /// The terminal program and options; `None` = look for one.
+    pub terminal: Option<Vec<String>>,
 }
 
 impl Config {
@@ -82,6 +89,7 @@ impl Config {
             match key.trim() {
                 "editor" => config.editor = split_command(value),
                 "alt_editor" => config.alt_editor = split_command(value),
+                "terminal" => config.terminal = split_command(value),
                 _ => {}
             }
         }
@@ -132,6 +140,89 @@ fn is_program(path: &Path) -> bool {
         && (head == *b"\x7fELF" || head.starts_with(b"#!"))
 }
 
+/// Terminals looked for when nothing else says which one to use.
+const TERMINALS: [&str; 8] = [
+    "x-terminal-emulator",
+    "gnome-terminal",
+    "konsole",
+    "xfce4-terminal",
+    "mate-terminal",
+    "alacritty",
+    "kitty",
+    "xterm",
+];
+
+fn in_path(program: &str) -> bool {
+    std::env::var_os("PATH").is_some_and(|path| {
+        std::env::split_paths(&path).any(|d| {
+            std::fs::metadata(d.join(program))
+                .is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
+        })
+    })
+}
+
+/// The terminal to use: the config, `$TERMINAL`, the desktop's setting,
+/// then the first of [`TERMINALS`] that is installed.
+pub fn resolve_terminal(
+    config: &Config,
+    env: Option<&str>,
+    desktop: Option<&str>,
+) -> Option<Vec<String>> {
+    config
+        .terminal
+        .clone()
+        .or_else(|| env.and_then(split_command))
+        .or_else(|| desktop.and_then(split_command))
+        .or_else(|| {
+            TERMINALS
+                .iter()
+                .find(|t| in_path(t))
+                .map(|t| vec![t.to_string()])
+        })
+}
+
+/// The arguments for `terminal` (program first) to open in `dir` and, if
+/// given, run `command` and wait for Enter. Terminals differ in how they
+/// take the directory and the command; the common ones are known, any other
+/// is given `-e`.
+pub fn terminal_args(terminal: &[String], dir: &Path, command: Option<&str>) -> Vec<OsString> {
+    let name = terminal
+        .first()
+        .and_then(|p| Path::new(p).file_name())
+        .and_then(OsStr::to_str)
+        .unwrap_or_default();
+    let dir_opt = |flag: &str, joined: bool| -> Vec<OsString> {
+        if joined {
+            let mut o = OsString::from(flag);
+            o.push("=");
+            o.push(dir);
+            vec![o]
+        } else {
+            vec![flag.into(), dir.into()]
+        }
+    };
+    let (dir_args, exec): (Vec<OsString>, &[&str]) = match name {
+        "gnome-terminal" => (dir_opt("--working-directory", true), &["--"]),
+        "mate-terminal" | "xfce4-terminal" => (dir_opt("--working-directory", true), &["-x"]),
+        "tilix" => (dir_opt("--working-directory", true), &["-e"]),
+        "konsole" => (dir_opt("--workdir", false), &["-e"]),
+        "alacritty" => (dir_opt("--working-directory", false), &["-e"]),
+        "kitty" => (dir_opt("--directory", false), &[]),
+        "foot" => (dir_opt("--working-directory", true), &[]),
+        _ => (Vec::new(), &["-e"]),
+    };
+    let mut args: Vec<OsString> = terminal.iter().skip(1).map(OsString::from).collect();
+    args.extend(dir_args);
+    if let Some(command) = command {
+        args.extend(exec.iter().map(OsString::from));
+        // The command is its own `sh -c`, so that whatever it is the
+        // terminal waits afterwards.
+        let wait = "sh -c \"$1\"; s=$?; printf '\\n[exit status %s - press Enter to close] ' \"$s\"; read dummy";
+        args.extend(["sh", "-c", wait, "tzw", command].map(OsString::from));
+    }
+    args
+}
+
 /// What is left to do after [`run`].
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct Outcome {
@@ -160,6 +251,29 @@ fn with_command(
         .map(|e| format!("Cannot start {program}: {e}"))
 }
 
+/// X, Alt-X and Terminal here.
+fn run_line(
+    launcher: &mut dyn Launcher,
+    config: &Config,
+    command: &str,
+    dir: &Path,
+    terminal: bool,
+) -> Option<String> {
+    let (program, args) = if terminal {
+        let Some(term) = launcher.terminal(config) else {
+            return Some("No terminal; set \"terminal = ...\" in ~/.config/tzreewin/config".into());
+        };
+        let run = (!command.is_empty()).then_some(command);
+        (term[0].clone(), terminal_args(&term, dir, run))
+    } else {
+        ("sh".to_string(), vec!["-c".into(), command.into()])
+    };
+    launcher
+        .spawn(OsStr::new(&program), &args, dir)
+        .err()
+        .map(|e| format!("Cannot start {program}: {e}"))
+}
+
 pub fn run(launcher: &mut dyn Launcher, config: &Config, req: &LaunchRequest) -> Outcome {
     let mut outcome = Outcome::default();
     let files = &req.files;
@@ -181,6 +295,14 @@ pub fn run(launcher: &mut dyn Launcher, config: &Config, req: &LaunchRequest) ->
                     }
                 }
             }
+            return outcome;
+        }
+        LaunchKind::Run {
+            ref command,
+            ref dir,
+            terminal,
+        } => {
+            outcome.message = run_line(launcher, config, command, dir, terminal);
             return outcome;
         }
         LaunchKind::With(ref line) => {

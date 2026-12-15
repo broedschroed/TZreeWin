@@ -31,7 +31,7 @@ the original are used or included.
 | Move without replace | Move must not clobber a file that appears meanwhile | Atomic `renameat2(RENAME_NOREPLACE)` via a shared helper (new dependency `libc`, Linux/Unix only); hard link plus delete or copy plus delete only as fallback on EINVAL, ENOSYS, EXDEV | Atomic, keeps inode, owner and xattrs, avoids races and the hard-link protection of modern kernels | Unsafe-adjacent syscall code; fallback paths are less atomic |
 | Split screen tags (1.8) | Each side has its own tags; sort order common by default ("Same") | Tags per side, copied when splitting, the other side's lost when unsplitting; sort order shared; spell-search strings shared (manual keeps them per side) | Manual over the plan | Shared spell search differs slightly |
 | Tag storage | n/a | One tag bit per side on each file entry, selected by a tree-wide side marker | Tab is O(1) and tags follow a file through rename | A tag of the other side is lost when a file is overwritten |
-| Archive keys (2.5, 2.6, Alt-F5 text) | F5 archive, Ctrl-F5 archive tagged, Alt-F5 opens an archive as a tree, a non-archive opens in the viewer | F5 / Ctrl-F5 pack, Alt-F5 extracts instead of opening a tree, a non-archive highlighted file opens in the viewer; Ctrl-Shift-F5 extracts tagged archives (TZreeWin extension, Ctrl-Alt-Fn switches the Linux console) | Tree view of archives not built | Different from the original in a visible way |
+| Archive keys (2.5, 2.6, Alt-F5 text) | F5 archive, Ctrl-F5 archive tagged, Alt-F5 opens an archive as a tree, a non-archive opens in the viewer | F5 / Ctrl-F5 pack, Shift-F5 (also Alt-F5) extracts instead of opening a tree, a non-archive highlighted file opens in the viewer; Ctrl-Shift-F5 extracts tagged archives (TZreeWin extension, Ctrl-Alt-Fn switches the Linux console) | Tree view of archives not built | Different from the original in a visible way |
 | Archive type choice | Archiver is picked with letter keys | Tab / Shift-Tab cycles the type in the name prompt (by extension) | Letters would type into the line | Different keys |
 | Archive formats | Several archivers | zip, tar (gz, xz, bz2), 7z; pure-Rust permissive libraries; no RAR | RAR code is non-free | RAR users cannot use it |
 | Viewer (3.8) | Many modes and editing | Read-only; five display modes per manual; case-insensitive search by default; 8 KiB line cap; searches and indexing run in 8 ms resumable slices; memory-mapped files | Large files must open at once | Long lines are cut; see gaps |
@@ -123,8 +123,14 @@ the original are used or included.
   non-UTF-8 name are not stored (within a session they keep their exact
   path). With several instances, the last change of a list wins.
 - Alt-F5 (extract) is taken by GNOME/Mutter (it un-maximizes the window)
-  and never reaches the program there; Alt-Shift-F5 does the same and works
-  everywhere.
+  and never reaches the program there; Shift-F5 (also Alt-Shift-F5) does the
+  same and works everywhere.
+- eXecute (X, Alt-X) and Alt-T: the command line goes to `sh -c` unchanged,
+  as the user typed it; there is no Batch parameter or environment expansion
+  of the original. Without a terminal the output is discarded. A terminal
+  started from a terminal-less launcher is looked up in the config, `$TERMINAL`,
+  the desktop setting and a list of known ones; the options for directory and
+  command are known for the common terminals only.
 - Performance notes: relogging is incremental, but sorting still costs about
   190 ms per 200,000 files on a rebuild; per-key work in the Directory Window
   grows with the number of directories.
@@ -291,7 +297,7 @@ unit and headless tests only. Please try, in a real window:
   history and Tab list, conflicts, Esc to abort, delete, rename masks.
 - Directory commands on scratch data first: M, R, D, Alt-P (check the prompt
   at a narrow window), Alt-G within one and to another disk, Alt-M with F4.
-- Pack (F5, Ctrl-F5) and extract (Alt-F5, Ctrl-Shift-F5) with zip, tar.gz,
+- Pack (F5, Ctrl-F5) and extract (Shift-F5, Ctrl-Shift-F5) with zip, tar.gz,
   7z; extraction into a nearly full file system.
 - Viewer: open a very large file, all five modes, search (also while
   searching a huge file), bookmarks, Line mode, archive member list.

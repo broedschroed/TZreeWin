@@ -27,6 +27,13 @@ pub enum LaunchKind {
     AltEdit,
     /// This command line, the files appended.
     With(String),
+    /// A command line for `sh -c` in `dir`; `terminal`: in a terminal
+    /// window (an empty line opens just the terminal). `files` is empty.
+    Run {
+        command: String,
+        dir: PathBuf,
+        terminal: bool,
+    },
 }
 
 /// A program to start. The paths are absolute.
@@ -34,6 +41,11 @@ pub enum LaunchKind {
 pub struct LaunchRequest {
     pub kind: LaunchKind,
     pub files: Vec<PathBuf>,
+}
+
+/// `s` as one word for a shell: in single quotes.
+fn shell_quote(s: &str) -> String {
+    format!("'{}'", s.replace('\'', "'\\''"))
 }
 
 fn launch(kind: LaunchKind, files: Vec<PathBuf>) -> Vec<Effect> {
@@ -73,6 +85,72 @@ impl App {
             LaunchKind::Open
         };
         launch(kind, files)
+    }
+
+    /// `X` / Alt-X: asks for a command line to run in the directory of the
+    /// highlighted file, or the highlighted directory. An executable file is
+    /// offered as the command.
+    pub(super) fn execute_cmd(&mut self, terminal: bool) -> Vec<Effect> {
+        let offer = self.current_file().and_then(|r| {
+            let f = &self.tree.files(r.dir)[r.idx];
+            let program = f.mode & 0o170000 == 0o100000 && f.mode & 0o111 != 0;
+            program.then(|| shell_quote(&format!("./{}", f.name.to_string_lossy())))
+        });
+        self.histories.open_with.end_browse();
+        self.open(PromptKind::Execute { terminal }, &offer.unwrap_or_default());
+        redraw()
+    }
+
+    pub(super) fn execute_key(&mut self, k: Key, terminal: bool) -> Vec<Effect> {
+        if is(k, KeyCode::Esc) {
+            self.close_prompt();
+            return redraw();
+        }
+        if is(k, KeyCode::Enter) {
+            let command = self.line_text();
+            let command = command.trim();
+            if command.is_empty() && !terminal {
+                return beep();
+            }
+            if !command.is_empty() {
+                self.histories.open_with.push(command);
+            }
+            let dir = self.exec_dir();
+            self.close_prompt();
+            let kind = LaunchKind::Run {
+                command: command.to_string(),
+                dir,
+                terminal,
+            };
+            return launch(kind, Vec::new());
+        }
+        match history_key(&mut self.histories.open_with, k) {
+            Some(Some(entry)) => self.set_line(&entry),
+            Some(None) => return Vec::new(),
+            None if !self.edit(k) => return Vec::new(),
+            None => {}
+        }
+        redraw()
+    }
+
+    /// Alt-T in the directory window: a terminal in the highlighted
+    /// directory.
+    pub(super) fn terminal_here_cmd(&mut self) -> Vec<Effect> {
+        let kind = LaunchKind::Run {
+            command: String::new(),
+            dir: self.tree.path(self.pane.dir),
+            terminal: true,
+        };
+        launch(kind, Vec::new())
+    }
+
+    /// Where X runs: the directory of the highlighted file, else the
+    /// highlighted directory.
+    fn exec_dir(&self) -> PathBuf {
+        match self.current_file() {
+            Some(r) => self.tree.path(r.dir),
+            None => self.tree.path(self.pane.dir),
+        }
     }
 
     /// `E` / Alt-E in the directory window: ask for the file.

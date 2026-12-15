@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use gtk4::gio;
 use gtk4::prelude::*;
 
-use crate::launch::{LaunchError, Launcher};
+use crate::launch::{resolve_terminal, Config, LaunchError, Launcher};
 
 pub(super) struct DesktopLauncher;
 
@@ -31,6 +31,25 @@ impl Launcher for DesktopLauncher {
             .and_then(|t| gio::AppInfo::default_for_type(&t, false))
             .ok_or(LaunchError::NoApplication)?;
         start(&app, &[file.to_path_buf()])
+    }
+
+    fn terminal(&mut self, config: &Config) -> Option<Vec<String>> {
+        // The terminal chosen in the desktop's settings (Cinnamon, GNOME).
+        let desktop = [
+            "org.cinnamon.desktop.default-applications.terminal",
+            "org.gnome.desktop.default-applications.terminal",
+        ]
+        .into_iter()
+        .find_map(|schema| {
+            let source = gio::SettingsSchemaSource::default()?;
+            source.lookup(schema, true)?;
+            Some(gio::Settings::new(schema).string("exec").to_string())
+        });
+        resolve_terminal(
+            config,
+            std::env::var("TERMINAL").ok().as_deref(),
+            desktop.as_deref(),
+        )
     }
 
     fn edit(&mut self, files: &[PathBuf]) -> Result<(), LaunchError> {

@@ -33,7 +33,17 @@ beiden Dateien löschen (`~/.local/share/applications/tzreewin.desktop`).
 ```
 editor = xed
 alt_editor = x-terminal-emulator -e nano
+terminal = gnome-terminal
 ```
+
+`X` fragt nach einer Befehlszeile und führt sie im Verzeichnis der markierten
+Datei bzw. des markierten Verzeichnisses aus (ohne Terminal; eine markierte
+ausführbare Datei steht schon in der Zeile). `Alt-X` tut das in einem
+Terminalfenster, das danach auf Enter wartet; mit leerer Zeile öffnet es nur
+das Terminal. Im Verzeichnisfenster öffnet `Alt-T` ein Terminal im markierten
+Verzeichnis. Welches Terminal: `terminal` in der Datei oben, sonst
+`$TERMINAL`, die Einstellung des Desktops und zuletzt ein installiertes
+(gnome-terminal, konsole, xterm ...). Ein Archiv entpackt `Shift-F5`.
 
 ## Baum und Anzeige
 
@@ -104,8 +114,9 @@ ZEDTEK verbunden noch von ihr unterstützt oder autorisiert.
   RAR-Bibliothek (`unrar` hat eine unfreie Lizenz). TZreeWin erkennt RAR-Dateien
   und meldet „RAR archives are not supported“, statt sie zu öffnen.
 - Archive werden in v1 nicht wie im Original mit Alt-F5 als Verzeichnisbaum
-  geöffnet; Alt-F5 entpackt stattdessen (siehe `docs/keymap-v1.md`). Eine
-  Datei, die kein Archiv ist, öffnet Alt-F5 wie im Original im Viewer.
+  geöffnet; Shift-F5 (und Alt-F5) entpackt stattdessen (siehe
+  `docs/keymap-v1.md`). Eine Datei, die kein Archiv ist, öffnet es wie im
+  Original im Viewer.
 - ZIP-Namen mit Backslash (`ordner\datei.txt`, unter Windows erzeugt) werden
   als eine Datei mit `\` im Namen entpackt, nicht als Unterverzeichnis.
 - TAR-Hardlinks werden als unabhängige Kopien entpackt (nur wenn das Ziel im
@@ -147,7 +158,7 @@ ZEDTEK verbunden noch von ihr unterstützt oder autorisiert.
 - Die Verzeichnis-Lesezeichen (F11, `[` `]`) fehlen.
 - Das Handbuch ist erst ein Gerüst.
 - Alt-F5 (Entpacken) fängt GNOME/Mutter ab (Fenster wird
-  verkleinert), die Taste kommt dort nie im Programm an; Alt-Shift-F5 tut
-  dasselbe und funktioniert überall.
+  verkleinert), die Taste kommt dort nie im Programm an; Shift-F5 (und
+  Alt-Shift-F5) tun dasselbe und funktionieren überall.
 - Der Viewer nutzt Memory-Mapping mit einem process-weiten SIGBUS-Handler
   (unsafe); eine pread-basierte Alternative ist zurückgestellt.

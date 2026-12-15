@@ -863,6 +863,8 @@ impl App {
             Command::Edit(tagged) => self.launch_cmd(LaunchKind::Edit, tagged),
             Command::AltEdit => self.launch_cmd(LaunchKind::AltEdit, false),
             Command::EditName(alt) => self.edit_name_cmd(alt),
+            Command::Execute(terminal) => self.execute_cmd(terminal),
+            Command::TerminalHere => self.terminal_here_cmd(),
             Command::LogBranch => {
                 self.mounts_now();
                 if self.tree.is_door(self.pane.dir) {

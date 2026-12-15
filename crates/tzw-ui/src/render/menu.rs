@@ -44,6 +44,7 @@ const DIR_MENU: [&[Item]; 2] = [
         ("F8", " split"),
         ("L", "og"),
         ("<>", " drive"),
+        ("X", " execute"),
     ],
 ];
 
@@ -62,9 +63,11 @@ const FILE_MENU: [&[Item]; 2] = [
         ("T", "ag"),
         ("U", "ntag"),
         ("V", "iew"),
+        ("X", " execute"),
     ],
     &[
         ("Enter/Esc", " dirs"),
+        ("S-F5", " extract"),
         ("\\", " treespec"),
         ("|", " spell"),
         ("F3", " refresh"),
@@ -100,6 +103,8 @@ const DIR_ALT: [&[Item]; 2] = [
         ("P", "rune"),
         ("R", "elease drive"),
         ("S", "ort"),
+        ("T", "erminal here"),
+        ("X", " execute in terminal"),
     ],
     &[],
 ];
@@ -137,6 +142,7 @@ const FILE_ALT: [&[Item]; 2] = [
         ("S", "ort"),
         ("T", "ag"),
         ("U", "ntag"),
+        ("X", " execute in terminal"),
     ],
     &[("F5", " extract"), ("F", "ile display")],
 ];

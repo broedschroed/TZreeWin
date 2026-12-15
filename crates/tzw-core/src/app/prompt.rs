@@ -74,6 +74,8 @@ pub enum PromptKind {
     ArchiveExists,
     /// `E` / Alt-E in the directory window: the file to edit.
     EditName { alt: bool },
+    /// X / Alt-X: a command line to run (`terminal`: in a terminal).
+    Execute { terminal: bool },
     /// Directory window M: the directories to create.
     MakeDir,
     /// Directory window R: the new name of the current directory.
@@ -207,6 +209,8 @@ impl Prompt {
                 format!("Mirror {} to [{option}{note}]:", self.info)
             }
             PromptKind::GraftDest => format!("Graft {} to:", self.info),
+            PromptKind::Execute { terminal: false } => "Execute:".into(),
+            PromptKind::Execute { terminal: true } => "Execute in terminal:".into(),
             PromptKind::EditName { alt: false } => "Edit file:".into(),
             PromptKind::EditName { alt: true } => "Edit file (alternate editor):".into(),
             PromptKind::MakePath => {
@@ -248,6 +252,7 @@ impl Prompt {
                 | PromptKind::Rename
                 | PromptKind::PackName
                 | PromptKind::EditName { .. }
+                | PromptKind::Execute { .. }
                 | PromptKind::OpenWith
                 | PromptKind::Attributes
                 | PromptKind::MakeDir
@@ -427,6 +432,7 @@ impl App {
             PromptKind::PackName => self.pack_name_key(k),
             PromptKind::ArchiveExists => self.archive_exists_key(k),
             PromptKind::EditName { alt } => self.edit_name_key(k, alt),
+            PromptKind::Execute { terminal } => self.execute_key(k, terminal),
             PromptKind::OpenWith => self.open_with_key(k),
             PromptKind::Attributes => self.attributes_key(k),
             PromptKind::ConfirmMany { edit } => self.confirm_many_key(k, edit),
