@@ -443,7 +443,7 @@ pub fn run(
 /// stays on the file system of `dir` (a mounted directory below it is
 /// left out). A subdirectory that cannot be read is left out; `dir` itself
 /// must be readable. `on_dir` is called before each directory is read;
-/// the cancel token is checked there too.
+/// the cancel token is checked before each directory and each entry.
 pub fn read_side(
     dir: &Path,
     branch: bool,
@@ -468,6 +468,10 @@ pub fn read_side(
         };
         first = false;
         for entry in entries.flatten() {
+            // A large directory, or a slow file system: Esc between entries.
+            if cancel.is_cancelled() {
+                return Err(SideError::Aborted);
+            }
             // Not followed: the entry itself.
             let Ok(meta) = entry.metadata() else {
                 continue;

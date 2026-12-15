@@ -504,9 +504,33 @@ fn the_branch_walk_stays_on_its_file_system() {
         !items.iter().any(|i| i.path.file_name() == Some(&name)),
         "the walk entered /dev/shm"
     );
+    // A link to a directory there is not followed either.
+    let links = tempfile::tempdir().unwrap();
+    symlink(shm, links.path().join("shm")).unwrap();
+    let items = read_side(links.path(), true, &CancelToken::default(), &mut |_| {})
+        .ok()
+        .unwrap();
+    assert!(items.is_empty(), "{items:?}");
     // Read directly it is found.
     let items = read_side(shm, false, &CancelToken::default(), &mut |_| {})
         .ok()
         .unwrap();
     assert!(items.iter().any(|i| i.path.file_name() == Some(&name)));
+}
+
+#[test]
+fn esc_inside_a_large_directory_stops_the_read() {
+    let big = tempfile::tempdir().unwrap();
+    for i in 0..300 {
+        fs::write(big.path().join(format!("f{i}")), "x").unwrap();
+    }
+    // Cancelled after the check before the directory: only the check
+    // between its entries can see it.
+    let token = CancelToken::default();
+    let inner = token.clone();
+    let r = read_side(big.path(), false, &token, &mut |_| inner.cancel());
+    assert!(matches!(r, Err(SideError::Aborted)), "{r:?}");
+    // Not cancelled: all of them.
+    let r = read_side(big.path(), false, &CancelToken::default(), &mut |_| {});
+    assert_eq!(r.ok().unwrap().len(), 300);
 }
