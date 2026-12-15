@@ -54,7 +54,8 @@ use crate::view::{
 pub use browse::Browse;
 pub use drives::{LogEntry, LogEntryKind, LogList};
 pub use fileops::{
-    op_summary, run_request, AskThen, Notice, OpRequest, RenameSpec, ASK_EACH_LABEL, STALE_MSG,
+    op_summary, run_request, AskMark, AskThen, Notice, OpRequest, RenameSpec, ASK_EACH_LABEL,
+    STALE_MSG,
 };
 pub use histwin::HistoryRow;
 pub use launch::{LaunchKind, LaunchRequest};

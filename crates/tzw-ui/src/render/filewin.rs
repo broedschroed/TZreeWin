@@ -6,6 +6,7 @@
 
 use std::time::SystemTime;
 
+use tzw_core::app::AskMark;
 use tzw_core::attrs::mode_string;
 use tzw_core::filter::Date;
 use tzw_core::tree::DirId;
@@ -170,8 +171,18 @@ impl Renderer<'_> {
         let w = self.lay.left_w;
         let tagged = self.is_tagged(f, tree.is_tagged(e));
         let tag_bg = self.pal.tag_bg.unwrap_or(self.pal.list.bg);
+        // Answers so far to the per-file questions of Ctrl-D / F4 rename.
+        let mark = self.app.ask_mark(f);
         let style = if current && self.active {
             self.pal.highlight
+        } else if mark == Some(AskMark::Approved) {
+            Style {
+                fg: self.pal.error.fg,
+                bg: self.pal.list.bg,
+                bold: true,
+            }
+        } else if mark == Some(AskMark::Declined) {
+            self.pal.list
         } else if tagged && self.pal.tagged_line {
             Style {
                 bg: tag_bg,
@@ -187,7 +198,7 @@ impl Renderer<'_> {
                 self.pal.highlight
             } else {
                 // On the highlight bar the mark stands on the bar.
-                let bg = if current && self.active {
+                let bg = if (current && self.active) || mark.is_some() {
                     style.bg
                 } else {
                     tag_bg

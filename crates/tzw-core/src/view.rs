@@ -73,7 +73,7 @@ pub struct Sort {
 }
 
 /// Reference to a file: directory plus index into `Tree::files(dir)`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct FileRef {
     pub dir: DirId,
     pub idx: usize,

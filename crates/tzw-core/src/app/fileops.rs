@@ -440,6 +440,17 @@ pub(super) struct AskEach {
     /// Highlighted row and scroll position before the questions: the
     /// highlight follows the question and goes back at the end.
     pub(super) view: (usize, usize),
+    /// Where each file stands in `items`.
+    pub(super) index: HashMap<FileRef, usize>,
+}
+
+/// What an answered question made of a file (see [`App::ask_mark`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AskMark {
+    /// Answered yes: the command will act on it.
+    Approved,
+    /// Answered no (or skipped): it stays as it is.
+    Declined,
 }
 
 /// Start of the F4 state in the tagged-delete prompt.
@@ -1602,7 +1613,9 @@ impl App {
         // A note left by questions whose job never started.
         self.ask_skipped = 0;
         let first = texts[0].clone();
+        let index = items.iter().enumerate().map(|(i, &r)| (r, i)).collect();
         self.ask = Some(AskEach {
+            index,
             items,
             texts,
             at: 0,
@@ -1614,6 +1627,21 @@ impl App {
         self.highlight_asked(0);
         self.open_info(PromptKind::AskEach, "", first);
         redraw()
+    }
+
+    /// While questions are open: what the answers so far made of `r`;
+    /// `None` for a file not yet asked about or not part of the questions.
+    pub fn ask_mark(&self, r: FileRef) -> Option<AskMark> {
+        let ask = self.ask.as_ref()?;
+        let i = *ask.index.get(&r)?;
+        if i >= ask.at {
+            return None;
+        }
+        Some(if ask.approved.binary_search(&i).is_ok() {
+            AskMark::Approved
+        } else {
+            AskMark::Declined
+        })
     }
 
     /// The highlight goes to the file question `i` is about.
