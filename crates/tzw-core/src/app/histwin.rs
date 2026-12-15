@@ -37,6 +37,7 @@ fn history_of(kind: PromptKind) -> Option<HistoryId> {
         PromptKind::EditName { .. } => HistoryId::Edit,
         PromptKind::OpenWith | PromptKind::Execute { .. } => HistoryId::OpenWith,
         PromptKind::Attributes => HistoryId::Attributes,
+        PromptKind::NewDate => HistoryId::NewDate,
         PromptKind::TaggedSearch { .. } => HistoryId::ViewSearch,
         _ => return None,
     })
@@ -52,6 +53,7 @@ pub(super) enum HistoryId {
     Edit,
     OpenWith,
     Attributes,
+    NewDate,
     ViewSearch,
 }
 
@@ -75,6 +77,7 @@ impl App {
             HistoryId::Edit => &h.edit,
             HistoryId::OpenWith => &h.open_with,
             HistoryId::Attributes => &h.attributes,
+            HistoryId::NewDate => &h.newdate,
             HistoryId::ViewSearch => &h.view_search,
         }
     }
@@ -90,6 +93,7 @@ impl App {
             HistoryId::Edit => &mut h.edit,
             HistoryId::OpenWith => &mut h.open_with,
             HistoryId::Attributes => &mut h.attributes,
+            HistoryId::NewDate => &mut h.newdate,
             HistoryId::ViewSearch => &mut h.view_search,
         }
     }

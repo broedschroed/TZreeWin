@@ -27,7 +27,7 @@ pub fn config_dir(xdg_config_home: Option<OsString>, home: Option<OsString>) -> 
     Some(base.join("tzreewin"))
 }
 
-const NAMES: [&str; 10] = [
+const NAMES: [&str; 11] = [
     "filter",
     "treespec",
     "spell",
@@ -38,9 +38,10 @@ const NAMES: [&str; 10] = [
     "openwith",
     "attributes",
     "log",
+    "newdate",
 ];
 
-fn lists(h: &Histories) -> [&History; 10] {
+fn lists(h: &Histories) -> [&History; 11] {
     [
         &h.filter,
         &h.treespec,
@@ -52,6 +53,7 @@ fn lists(h: &Histories) -> [&History; 10] {
         &h.open_with,
         &h.attributes,
         &h.log,
+        &h.newdate,
     ]
 }
 
@@ -74,13 +76,13 @@ fn storable(h: &History) -> History {
 #[derive(Debug)]
 pub struct HistoryStore {
     dir: PathBuf,
-    saved: [History; 10],
+    saved: [History; 11],
 }
 
 impl HistoryStore {
     /// Reads the histories in `dir`; missing files give empty lists.
     pub fn load(dir: PathBuf) -> (HistoryStore, Histories) {
-        let [filter, treespec, spell, dest, rename, view_search, edit, open_with, attributes, log] =
+        let [filter, treespec, spell, dest, rename, view_search, edit, open_with, attributes, log, newdate] =
             NAMES.map(|n| History::load(&dir.join(n)));
         let h = Histories {
             filter,
@@ -93,6 +95,7 @@ impl HistoryStore {
             open_with,
             attributes,
             log,
+            newdate,
         };
         let saved = lists(&h).map(storable);
         (HistoryStore { dir, saved }, h)

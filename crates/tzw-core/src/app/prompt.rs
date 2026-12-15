@@ -94,6 +94,9 @@ pub enum PromptKind {
     MirrorDest { replace: Conflict, unlogged: bool },
     /// A / Ctrl-A / Alt-A: the new mode.
     Attributes,
+    /// N / Ctrl-N: the new date (the label, with mode and times, is in
+    /// [`Prompt::info`]).
+    NewDate,
     /// Command for files no application is known for.
     OpenWith,
     /// Open or edit more than a few tagged files? Y / N.
@@ -194,7 +197,8 @@ impl Prompt {
             | PromptKind::MakeDir
             | PromptKind::DirRename
             | PromptKind::DirDelete
-            | PromptKind::Attributes => self.info.clone(),
+            | PromptKind::Attributes
+            | PromptKind::NewDate => self.info.clone(),
             PromptKind::Prune { unlogged } => format!(
                 "Prune {}{} - type PRUNE:",
                 self.info,
@@ -261,6 +265,7 @@ impl Prompt {
                 | PromptKind::Execute { .. }
                 | PromptKind::OpenWith
                 | PromptKind::Attributes
+                | PromptKind::NewDate
                 | PromptKind::MakeDir
                 | PromptKind::DirRename
                 | PromptKind::Prune { .. }
@@ -461,6 +466,7 @@ impl App {
             PromptKind::Execute { terminal } => self.execute_key(k, terminal),
             PromptKind::OpenWith => self.open_with_key(k),
             PromptKind::Attributes => self.attributes_key(k),
+            PromptKind::NewDate => self.new_date_key(k),
             PromptKind::ConfirmMany { edit } => self.confirm_many_key(k, edit),
             PromptKind::MakeDir => self.make_dir_key(k),
             PromptKind::DirRename => self.dir_rename_key(k),

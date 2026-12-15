@@ -278,6 +278,10 @@ pub enum Command {
     Attributes(bool),
     /// A / Alt-A in the directory window: the current directory.
     DirAttributes,
+    /// N: new date of the highlighted file (directory window: of the
+    /// highlighted directory); Ctrl-N in a file window (`true`): of the
+    /// tagged files.
+    NewDate(bool),
     /// F8: split / unsplit the display (manual 1.8).
     Split,
     /// Tab in a Split Screen: move the highlight to the opposite side.
@@ -493,6 +497,9 @@ pub static BINDINGS: &[Binding] = &[
     // File windows
     b(Fw, Char('a'), NO, Cmd::Attributes(false)),
     b(Fw, Char('a'), C, Cmd::Attributes(true)),
+    b(D, Char('n'), NO, Cmd::NewDate(false)),
+    b(Fw, Char('n'), NO, Cmd::NewDate(false)),
+    b(Fw, Char('n'), C, Cmd::NewDate(true)),
     b(Fw, Enter, NO, Cmd::CloseFiles),
     b(Fw, Esc, NO, Cmd::CloseFiles),
     b(Fw, Left, NO, Cmd::ScrollPageUp),

@@ -26,6 +26,7 @@ mod hidden;
 mod histwin;
 mod launch;
 mod nav;
+mod newdate;
 pub(crate) mod prompt;
 mod refresh;
 mod split;
@@ -181,6 +182,8 @@ pub struct Histories {
     pub open_with: History,
     /// Mode inputs of the Attributes command.
     pub attributes: History,
+    /// Input lines of the New date command.
+    pub newdate: History,
     /// Directories logged with L.
     pub log: History,
 }
@@ -239,6 +242,10 @@ pub struct App {
     statistics_cache: RefCell<Option<statistics::DriveCache>>,
     /// Attributes command between its key and its request.
     attr_draft: Option<attributes::AttrDraft>,
+    /// New date command between its key and its request.
+    date_draft: Option<newdate::DateDraft>,
+    /// The last line New date accepted, with its mode (F5).
+    last_date: Option<(String, crate::newdate::Mode)>,
     /// The home directory, which Prune and Graft never touch.
     home: Option<PathBuf>,
     /// Files waiting for the answer of an Open/Edit prompt.
@@ -346,6 +353,8 @@ impl App {
             rename_preview: false,
             ask_skipped: 0,
             attr_draft: None,
+            date_draft: None,
+            last_date: None,
             browse: None,
             browse_last: None,
             statistics: None,
@@ -464,6 +473,7 @@ impl App {
         self.ask = None;
         self.dir_draft = None;
         self.attr_draft = None;
+        self.date_draft = None;
         if self.is_busy() {
             // The tree is out on a job; finish_job rebuilds the lists.
             return;
@@ -932,6 +942,7 @@ impl App {
             Command::ExtColumn(wider) => self.move_ext_column(wider),
             Command::Attributes(tagged) => self.attributes_cmd(tagged),
             Command::DirAttributes => self.dir_attributes_cmd(),
+            Command::NewDate(tagged) => self.new_date_cmd(tagged),
             Command::Split => self.toggle_split(),
             Command::SwitchSide => self.switch_side(),
             Command::Pack(tagged) => self.pack_cmd(tagged),

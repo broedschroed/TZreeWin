@@ -619,6 +619,7 @@ impl App {
         self.ask = None;
         self.dir_draft = None;
         self.attr_draft = None;
+        self.date_draft = None;
         let file_action = !matches!(req, OpRequest::Dir(_) | OpRequest::Refresh(_));
         let in_files = |p: &Pane| matches!(p.window, Window::File(_));
         let shows_files = file_action && in_files(&self.pane);
@@ -920,14 +921,21 @@ impl App {
     }
 
     pub(super) fn cancel_stale_draft(&mut self) {
-        if self.op_draft.is_some() || self.dir_draft.is_some() || self.attr_draft.is_some() {
+        let drafts = [
+            self.op_draft.is_some(),
+            self.dir_draft.is_some(),
+            self.attr_draft.is_some(),
+            self.date_draft.is_some(),
+        ];
+        if drafts.contains(&true) {
             // The command goes, and the Browse Window opened from it.
             self.close_browse();
         }
         self.ask = None;
         let file = self.op_draft.take().is_some();
         let attr = self.attr_draft.take().is_some();
-        if self.dir_draft.take().is_some() || file || attr {
+        let date = self.date_draft.take().is_some();
+        if self.dir_draft.take().is_some() || file || attr || date {
             self.close_prompt();
             self.set_message(STALE_MSG);
             self.notice = Some(Notice::OpCancelledByRelog);

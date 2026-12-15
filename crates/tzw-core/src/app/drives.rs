@@ -102,6 +102,7 @@ impl App {
             self.carry_op_draft(before, now);
             self.carry_dir_draft(before, now);
             self.carry_attr_draft(before, now);
+            self.carry_date_draft(before, now);
         }
         self.after_mount_change();
         touched
@@ -114,6 +115,7 @@ impl App {
         out.extend(self.op_draft_paths());
         out.extend(self.dir_draft_paths());
         out.extend(self.attr_draft_paths());
+        out.extend(self.date_draft_paths());
         let real: Vec<PathBuf> = (out.iter())
             .map(|p| self.tree.mounts().real_as_far_as_possible(p))
             .collect();

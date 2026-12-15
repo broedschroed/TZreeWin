@@ -159,3 +159,16 @@ fn marks_and_bookmarks_survive_a_restart() {
         "the list itself stays plain lines"
     );
 }
+
+#[test]
+fn new_date_lines_are_kept() {
+    let t = tempfile::tempdir().unwrap();
+    let store = t.path().join("h");
+    let mut s = session(t.path(), &store);
+    s.app_mut().histories_mut().newdate.push("+1d");
+    press(&mut s, KeyCode::Down); // any key saves what changed
+    assert_eq!(fs::read_to_string(store.join("newdate")).unwrap(), "+1d\n");
+
+    let s = session(t.path(), &store);
+    assert_eq!(s.app().histories().newdate.entries(), ["+1d"]);
+}

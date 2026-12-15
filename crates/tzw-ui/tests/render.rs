@@ -1600,3 +1600,50 @@ fn the_rename_hint_shows_f4_and_tab_within_80_columns() {
     );
     assert!(hint.chars().count() <= 80, "{hint}");
 }
+
+#[test]
+fn the_new_date_label_and_hint_fit_80_columns() {
+    let t = tempfile::tempdir().unwrap();
+    for n in ["a.txt", "b.txt", "c.txt"] {
+        fs::write(t.path().join(n), "x").unwrap();
+    }
+    let mut tree = Tree::new(t.path().to_path_buf());
+    let r = tree.root();
+    log_dir(
+        &mut tree,
+        r,
+        true,
+        &LogOptions::default(),
+        &CancelToken::default(),
+        &mut |_| {},
+    )
+    .unwrap();
+    let mut app = App::new(tree);
+    let mut ctrl_n = key(KeyCode::Char('n'));
+    ctrl_n.mods.ctrl = true;
+    let mut ctrl_t = key(KeyCode::Char('t'));
+    ctrl_t.mods.ctrl = true;
+    press(
+        &mut app,
+        &[
+            key(KeyCode::Enter),
+            ctrl_t,
+            ctrl_n,
+            key(KeyCode::F(9)),
+            key(KeyCode::F(9)),
+            key(KeyCode::F(7)),
+            key(KeyCode::F(7)),
+        ],
+    );
+    let rows = rows_text(&render(&app, 80, 25));
+    let label = rows[23].trim_end();
+    assert!(
+        label.starts_with("New date (increment, all) of 3 tagged files:"),
+        "{label}"
+    );
+    let hint = rows[24].trim_end();
+    for k in ["F5", "F6 now", "Tab", "F7", "F8", "F9"] {
+        assert!(hint.contains(k), "{k}: {hint}");
+    }
+    assert!(hint.chars().count() <= 80, "{hint}");
+}

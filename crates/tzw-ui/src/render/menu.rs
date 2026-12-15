@@ -190,6 +190,9 @@ impl Renderer<'_> {
                 Some(PromptKind::Attributes) => {
                     "Enter accept  Esc cancel  Up/Down/F3 history  octal (644) or +x go-w u=rw,go=r"
                 }
+                Some(PromptKind::NewDate) => {
+                    "Enter/Esc  Up/Dn history  F5 last  F6 now  Tab own  F7 times  F8 other  F9 mode"
+                }
                 Some(PromptKind::MakeDir) => {
                     "Enter accept   Esc cancel   / or \\ separate levels"
                 }
