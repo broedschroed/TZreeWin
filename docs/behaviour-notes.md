@@ -344,7 +344,13 @@ unit and headless tests only. Please try, in a real window:
 - Increment (Ctrl-N, F9): the k-th tagged file in list order, counting from
   0, gets start + k x step; a blank start is the file's own time and a missing
   step is zero.
-- Limits: the prefill of set mode drops fractions of a second, and in the
+- Enter in set mode on the time the single target already has (the
+  unchanged prefill, or Tab) closes with "Date unchanged" and changes
+  nothing: setting it would drop the fractions of a second the line cannot
+  show. For the tagged files (Ctrl-N) the prefill is the first file's time,
+  and Enter sets all of them to it.
+- Limits: the line drops fractions of a second, so a time set from it (also
+  the first file's time for the tagged files) loses them, and in the
   repeated hour when summer time ends the round trip may pick the other
   moment. A time outside what the file system holds may be clamped by the
   kernel without an error; this is not detected. N is not in the bottom menu

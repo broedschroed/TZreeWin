@@ -365,3 +365,61 @@ fn a_date_sorted_list_follows_the_new_date() {
     assert!(a > b, "{after:?}");
     assert_eq!(current_name(&app), "a.txt", "the highlight goes along");
 }
+
+fn nanos(path: &Path) -> u32 {
+    fs::symlink_metadata(path)
+        .unwrap()
+        .modified()
+        .unwrap()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .subsec_nanos()
+}
+
+fn starts_a_job(fx: &[Effect]) -> bool {
+    fx.iter().any(|e| matches!(e, Effect::StartOp(_)))
+}
+
+#[test]
+fn enter_on_the_unchanged_time_changes_nothing() {
+    let (t, mut app) = sample();
+    let a = t.path().join("a.txt");
+    // Part of a second the line cannot show.
+    let fine = at(A_TIME) + Duration::from_millis(500);
+    set_times(&a, fine, fine);
+    press(&mut app, "Enter n");
+    let fx = press(&mut app, "Enter");
+    assert!(!starts_a_job(&fx), "{fx:?}");
+    assert!(app.input().is_none());
+    assert_eq!(app.message(), Some("Date unchanged"));
+    assert_eq!(nanos(&a), 500_000_000);
+    // Tab puts the same time back: unchanged as well.
+    press(&mut app, "n");
+    set_line(&mut app, "1999-01-01");
+    let fx = press(&mut app, "Tab Enter");
+    assert!(!starts_a_job(&fx), "{fx:?}");
+    assert_eq!(app.message(), Some("Date unchanged"));
+}
+
+#[test]
+fn the_written_time_for_the_accessed_one_is_a_change() {
+    let (t, mut app) = sample();
+    let a = t.path().join("a.txt");
+    set_times(&a, at(B_TIME), at(A_TIME));
+    press(&mut app, "Enter n F7");
+    let fx = press(&mut app, "Enter");
+    assert!(starts_a_job(&fx), "{fx:?}");
+    run_effects(&mut app, fx);
+    assert_eq!(accessed(&a), A_TIME);
+}
+
+#[test]
+fn ctrl_n_on_the_first_files_time_sets_all_to_it() {
+    let (t, mut app) = sample();
+    press(&mut app, "Enter C-t C-n");
+    assert_eq!(line(&app), "2020-09-13 12:26:40");
+    let fx = press(&mut app, "Enter");
+    assert!(starts_a_job(&fx), "{fx:?}");
+    run_effects(&mut app, fx);
+    assert_eq!(written(&t.path().join("b.txt")), A_TIME);
+}

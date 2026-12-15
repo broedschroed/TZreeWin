@@ -1085,6 +1085,8 @@ impl App {
         };
         self.op_draft = Some(self.new_draft(None, scope, items, label.clone()));
         self.open_info(PromptKind::Rename, &text, label);
+        // Tab changes the case of a single name only.
+        self.case_edit = None;
         if !tagged {
             let utf8 = self
                 .op_draft
@@ -1214,6 +1216,7 @@ impl App {
         self.close_prompt();
         self.op_draft = None;
         self.ask = None;
+        self.ask_skipped = 0;
         redraw()
     }
 
@@ -1593,6 +1596,8 @@ impl App {
         if items.is_empty() || items.len() != texts.len() {
             return self.cancel_op();
         }
+        // A note left by questions whose job never started.
+        self.ask_skipped = 0;
         let first = texts[0].clone();
         self.ask = Some(AskEach {
             items,
@@ -1696,6 +1701,16 @@ impl App {
                 self.finish_op(Conflict::Ask)
             }
             AskThen::Rename(spec) => {
+                // An answer given earlier may name another file by now.
+                let fresh = self.op_draft.as_ref().is_some_and(|d| {
+                    self.draft_generation_ok(d)
+                        && approved
+                            .iter()
+                            .all(|&i| self.entry_fresh(d.items[i], &d.names[i]))
+                });
+                if !fresh {
+                    return self.fail_op(STALE_MSG.into());
+                }
                 self.close_prompt();
                 self.op_draft = None;
                 let spec = match spec {

@@ -447,8 +447,16 @@ fn change(tree: &Tree, t: &Target, plan: &DatePlan, k: usize) -> io::Result<Opti
     if st.st_mode & libc::S_IFMT == libc::S_IFLNK {
         return Ok(None);
     }
-    if Some(sys::ident_of(&st)) != t.ident {
-        return Err(io::Error::other("changed meanwhile, left alone"));
+    match t.ident {
+        None => {
+            return Err(io::Error::other(
+                "could not be opened when the command was given, left alone",
+            ))
+        }
+        Some(id) if id != sys::ident_of(&st) => {
+            return Err(io::Error::other("changed meanwhile, left alone"))
+        }
+        Some(_) => {}
     }
     let new = |secs: i64, nanos: i64| {
         plan.spec

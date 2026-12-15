@@ -84,6 +84,20 @@ fn tab_does_nothing_for_tagged_files() {
 }
 
 #[test]
+fn a_reset_leaves_no_case_state_for_a_tagged_rename() {
+    let t = tempfile::tempdir().unwrap();
+    make(t.path(), &["a.txt", "b.txt"]);
+    let mut app = app_on(t.path());
+    press(&mut app, "Enter r");
+    app.reset_after_error();
+    assert!(app.prompt().is_none());
+    press(&mut app, "C-t C-r");
+    set_line(&mut app, "x*.txt");
+    press(&mut app, "Tab");
+    assert_eq!(line(&app), "x*.txt");
+}
+
+#[test]
 fn tab_beeps_on_a_non_utf8_name() {
     use std::os::unix::ffi::OsStrExt;
     let t = tempfile::tempdir().unwrap();

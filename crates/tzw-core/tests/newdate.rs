@@ -625,3 +625,24 @@ fn the_request_runs_as_a_job() {
     assert_eq!((r.done, ends), (2, 2));
     assert_eq!(mtime(&tmp.path().join("b")), 1781519696);
 }
+
+#[test]
+fn a_target_not_identified_at_the_start_says_so() {
+    zone();
+    let (tmp, mut tree) = sample(&["a"], OLD, OLD);
+    let mut p = plan(
+        &tree,
+        &["a"],
+        "2026-06-15 12:34:56",
+        Mode::Set,
+        Which::Written,
+    );
+    p.targets[0].ident = None;
+    let r = go(&mut tree, &p);
+    assert_eq!(r.done, 0);
+    assert_eq!(r.failed.len(), 1);
+    let e = r.failed[0].1.to_string();
+    assert!(e.contains("could not be opened"), "{e}");
+    assert!(!e.contains("changed meanwhile"), "{e}");
+    assert_eq!(mtime(&tmp.path().join("a")), OLD);
+}

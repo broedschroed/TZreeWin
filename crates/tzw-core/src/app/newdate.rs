@@ -276,6 +276,25 @@ impl App {
         }
     }
 
+    /// Set mode, one target, and the line is the time it already has (as
+    /// the line writes it): setting it would only lose the part of a
+    /// second the line cannot show (or move an hour of a summer time
+    /// change). Several targets get the first one's time, as asked.
+    fn date_unchanged(&self, d: &DateDraft, text: &str) -> bool {
+        let [t] = d.targets.as_slice() else {
+            return false;
+        };
+        if d.mode != Mode::Set || (t.dir.0 as usize) >= self.tree.dir_count() {
+            return false;
+        }
+        let path = chmod::path_of(&self.tree, t);
+        let same = |w| own_time(&path, w).map(local_time).as_deref() == Some(text);
+        match d.which {
+            Which::Both => same(Which::Written) && same(Which::Accessed),
+            w => same(w),
+        }
+    }
+
     fn accept_new_date(&mut self) -> Vec<Effect> {
         let text = self.line_text();
         let Some(mode) = self.date_draft.as_ref().map(|d| d.mode) else {
@@ -291,6 +310,7 @@ impl App {
                 return beep();
             }
         };
+        let unchanged = (self.date_draft.as_ref()).is_some_and(|d| self.date_unchanged(d, &text));
         self.histories.newdate.push(&text);
         self.last_date = Some((text, mode));
         let Some(d) = self.date_draft.take() else {
@@ -300,6 +320,10 @@ impl App {
         if d.generation != self.tree.structure_generation() {
             self.set_message(STALE_MSG);
             return beep();
+        }
+        if unchanged {
+            self.set_message("Date unchanged");
+            return redraw();
         }
         vec![
             Effect::StartOp(OpRequest::Date(DatePlan {

@@ -468,9 +468,11 @@ impl App {
         self.close_browse();
         self.close_statistics();
         self.close_viewer();
-        self.pane.prompt = None;
+        self.close_prompt();
         self.op_draft = None;
         self.ask = None;
+        self.ask_skipped = 0;
+        self.rename_preview = false;
         self.dir_draft = None;
         self.attr_draft = None;
         self.date_draft = None;
