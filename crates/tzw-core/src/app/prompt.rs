@@ -367,7 +367,26 @@ impl App {
         });
     }
 
+    /// Tab / Ctrl-Tab in the rename line: changes the case of the name or
+    /// of the extension (nothing for tagged files).
+    pub(super) fn case_key(&mut self, k: Key) -> Option<Vec<Effect>> {
+        if k.code != KeyCode::Tab || k.mods.alt || k.mods.shift {
+            return None;
+        }
+        let Some(edit) = self.case_edit.as_mut() else {
+            return Some(Vec::new());
+        };
+        if !edit.utf8 {
+            return Some(vec![Effect::Beep]);
+        }
+        let line = self.pane.prompt.as_ref()?.line.text.clone();
+        let text = edit.press(&line, k.mods.ctrl);
+        self.set_line(&text);
+        Some(vec![Effect::Redraw])
+    }
+
     pub(super) fn close_prompt(&mut self) {
+        self.case_edit = None;
         self.pane.prompt = None;
     }
 

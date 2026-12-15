@@ -4,6 +4,7 @@
 
 pub mod app;
 pub mod attrs;
+pub mod casing;
 pub mod chmod;
 pub mod dirops;
 pub mod filter;

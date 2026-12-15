@@ -215,6 +215,8 @@ pub struct App {
     op_draft: Option<fileops::OpDraft>,
     /// Directory command between its key and its request.
     dir_draft: Option<dirops::DirDraft>,
+    /// Tab / Ctrl-Tab case state of the open Rename / DirRename prompt.
+    case_edit: Option<crate::casing::CaseEdit>,
     /// The open Browse Window.
     browse: Option<Box<browse::Browse>>,
     /// The last directory picked in it.
@@ -326,6 +328,7 @@ impl App {
             list_rebuilds: 0,
             op_draft: None,
             dir_draft: None,
+            case_edit: None,
             attr_draft: None,
             browse: None,
             browse_last: None,

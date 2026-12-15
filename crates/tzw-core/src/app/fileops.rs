@@ -1031,6 +1031,14 @@ impl App {
         };
         self.op_draft = Some(self.new_draft(None, scope, items, label.clone()));
         self.open_info(PromptKind::Rename, &text, label);
+        if !tagged {
+            let utf8 = self
+                .op_draft
+                .as_ref()
+                .and_then(|d| d.items.first())
+                .is_some_and(|r| self.tree.files(r.dir)[r.idx].name.to_str().is_some());
+            self.case_edit = Some(crate::casing::CaseEdit::new(&text, utf8));
+        }
         redraw()
     }
 
@@ -1520,6 +1528,9 @@ impl App {
     }
 
     pub(super) fn rename_key(&mut self, k: Key) -> Vec<Effect> {
+        if let Some(fx) = self.case_key(k) {
+            return fx;
+        }
         if is(k, KeyCode::Esc) {
             return self.cancel_op();
         }
