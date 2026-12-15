@@ -72,11 +72,17 @@ pub struct Config {
     pub alt_editor: Option<Vec<String>>,
     /// The terminal program and options; `None` = look for one.
     pub terminal: Option<Vec<String>>,
+    /// Compare (C, Alt-C): a time difference of up to two seconds counts
+    /// as none (`compare_ignore_2s = yes`).
+    pub compare_ignore_2s: bool,
+    /// Compare: a time difference of exactly one hour counts as none
+    /// (`compare_ignore_1h = yes`).
+    pub compare_ignore_1h: bool,
 }
 
 impl Config {
-    /// Lines `key = command`; `#` starts a comment line, unknown keys are
-    /// ignored.
+    /// Lines `key = command` (or `key = yes` / `no` for the switches);
+    /// `#` starts a comment line, unknown keys are ignored.
     pub fn parse(text: &str) -> Config {
         let mut config = Config::default();
         for line in text.lines().map(str::trim) {
@@ -90,6 +96,8 @@ impl Config {
                 "editor" => config.editor = split_command(value),
                 "alt_editor" => config.alt_editor = split_command(value),
                 "terminal" => config.terminal = split_command(value),
+                "compare_ignore_2s" => config.compare_ignore_2s = is_yes(value),
+                "compare_ignore_1h" => config.compare_ignore_1h = is_yes(value),
                 _ => {}
             }
         }
@@ -102,6 +110,14 @@ impl Config {
             .map(|t| Config::parse(&t))
             .unwrap_or_default()
     }
+}
+
+/// `yes`, `on`, `true` or `1` (any case).
+fn is_yes(value: &str) -> bool {
+    matches!(
+        value.trim().to_ascii_lowercase().as_str(),
+        "yes" | "on" | "true" | "1"
+    )
 }
 
 /// Splits a command line into program and arguments at blanks; `'...'` and

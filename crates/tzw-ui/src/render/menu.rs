@@ -21,6 +21,7 @@ pub(super) type Item = (&'static str, &'static str);
 const DIR_MENU: [&[Item]; 2] = [
     &[
         ("B", "ranch"),
+        ("C", "ompare"),
         ("E", "dit"),
         ("F", "ilter"),
         ("G", "lobal"),
@@ -105,7 +106,7 @@ const DIR_ALT: [&[Item]; 2] = [
         ("T", "erminal here"),
         ("X", " execute in terminal"),
     ],
-    &[],
+    &[("C", "ompare branch")],
 ];
 
 const FILE_CTRL: [&[Item]; 2] = [
@@ -174,7 +175,7 @@ impl Renderer<'_> {
                 _ if history.is_some() => {
                     "Enter take  Esc close  Ins mark  Del remove  Ctrl-letter bookmark  + append"
                 }
-                Some(PromptKind::OpDest | PromptKind::GraftDest) => {
+                Some(PromptKind::OpDest | PromptKind::GraftDest | PromptKind::CompareDest) => {
                     "Enter accept  Esc cancel  F2 browse  Up/Down/F3 history  Tab/Shift-Tab dirs"
                 }
                 Some(PromptKind::MirrorDest { .. }) => {
@@ -223,6 +224,10 @@ impl Renderer<'_> {
             let w = self.lay.cols;
             let label = fit_prompt_label(p.kind, &p.label(), w);
             self.g.put_str(r1, 0, w, &label, self.pal.title);
+            if let PromptKind::CompareOptions { criteria } = p.kind {
+                self.compare_keys(r2, criteria.case_sensitive);
+                return;
+            }
             let hint = match p.kind {
                 PromptKind::QuitConfirm => "Y or Q quits, any other key cancels",
                 PromptKind::MakePath
@@ -423,6 +428,33 @@ impl Renderer<'_> {
             self.g.fill(r, 1, cols - 2, ' ', style);
             self.g
                 .put_str(r, 2, w, &keep_end_or_start(&rows[i], w), style);
+        }
+    }
+
+    /// The keys of the compare options, the case option with its state.
+    fn compare_keys(&mut self, r: usize, case_sensitive: bool) {
+        let case = if case_sensitive { "ase:yes" } else { "ase:no" };
+        let items: [Item; 10] = [
+            ("I", "dentical"),
+            ("U", "nique"),
+            ("N", "ewer"),
+            ("O", "lder"),
+            ("S", "ize"),
+            ("B", "inary"),
+            ("C", case),
+            ("F12", " reset"),
+            ("Enter", ""),
+            ("Esc", ""),
+        ];
+        let cols = self.lay.cols;
+        let mut c = 0;
+        for (key, rest) in items {
+            if c + str_width(key) + str_width(rest) > cols {
+                break;
+            }
+            c += self.g.put_str(r, c, cols - c, key, self.pal.menu_key);
+            c += self.g.put_str(r, c, cols - c, rest, self.pal.normal);
+            c += 2;
         }
     }
 

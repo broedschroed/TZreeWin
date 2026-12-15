@@ -32,7 +32,9 @@ use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
-use crate::tree::CancelToken;
+use crate::ops::{OpProgress, OpReport, Phase};
+use crate::tree::{CancelToken, Tree};
+use crate::view::FileRef;
 
 /// Size of one block of a content comparison.
 pub const BLOCK: usize = 64 * 1024;
@@ -335,4 +337,115 @@ fn read_block(r: &mut dyn Read, buf: &mut [u8]) -> io::Result<usize> {
         }
     }
     Ok(n)
+}
+
+/// A comparison for the worker (see [`run`]): the files of the tree to tag
+/// and the list they are compared with.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ComparePlan {
+    /// The files of the first side with their names for the comparison
+    /// (the path below the compared directory or branch).
+    pub first: Vec<(FileRef, PathBuf)>,
+    /// The second side as read from the disk, sorted by name bytes.
+    pub second: Vec<Item>,
+    pub criteria: Criteria,
+    pub tol: Tolerance,
+}
+
+/// Tags the files of `plan.first` that match on the tree's tag side; no
+/// tag is removed. Only a complete result tags anything: if the run is
+/// cancelled, every tag stays as it was.
+///
+/// The report counts the matching files as done and the others as
+/// skipped, so `done + skipped` is the number of files only when the run
+/// was complete. One progress event comes for each file compared.
+pub fn run(
+    tree: &mut Tree,
+    plan: &ComparePlan,
+    cancel: &CancelToken,
+    progress: &mut dyn FnMut(OpProgress),
+) -> OpReport {
+    let mut report = OpReport::default();
+    let mut refs = Vec::with_capacity(plan.first.len());
+    let mut items = Vec::with_capacity(plan.first.len());
+    for (r, name) in &plan.first {
+        let attached = (r.dir.0 as usize) < tree.dir_count() && tree.is_attached(r.dir);
+        let Some(e) = tree.files(r.dir).get(r.idx).filter(|_| attached) else {
+            continue;
+        };
+        items.push(Item {
+            name: name.clone().into_os_string(),
+            size: e.size,
+            mtime: e.mtime,
+            path: tree.path(r.dir).join(&e.name),
+        });
+        refs.push(*r);
+    }
+    let total = items.len();
+    let mut each = |n: usize| {
+        progress(OpProgress {
+            done: n,
+            total,
+            path: items[n - 1].path.clone(),
+            phase: Phase::End { untag: false },
+        })
+    };
+    let found = matches(
+        &items,
+        &plan.second,
+        &plan.criteria,
+        plan.tol,
+        cancel,
+        &mut each,
+    );
+    let Ok(found) = found else {
+        return report;
+    };
+    if cancel.is_cancelled() {
+        // Esc came after the last file: nothing is tagged all the same.
+        return report;
+    }
+    for &i in &found {
+        tree.set_tag(refs[i].dir, refs[i].idx, true);
+    }
+    report.done = found.len();
+    report.skipped = plan.first.len() - found.len();
+    report
+}
+
+/// The regular files of the directory `dir` (`branch`: of everything
+/// below it too), sorted by name bytes; their names are the paths below
+/// `dir`. Symbolic links are neither followed nor listed. A subdirectory
+/// that cannot be read is left out; `dir` itself must be readable.
+pub fn read_side(dir: &Path, branch: bool) -> io::Result<Vec<Item>> {
+    let mut out = Vec::new();
+    let mut pending = vec![PathBuf::new()];
+    let mut first = true;
+    while let Some(rel) = pending.pop() {
+        let entries = match std::fs::read_dir(dir.join(&rel)) {
+            Ok(e) => e,
+            Err(e) if first => return Err(e),
+            Err(_) => continue,
+        };
+        first = false;
+        for entry in entries.flatten() {
+            // Not followed: the entry itself.
+            let Ok(meta) = entry.metadata() else {
+                continue;
+            };
+            let name = rel.join(entry.file_name());
+            if meta.is_file() {
+                out.push(Item {
+                    name: name.into_os_string(),
+                    size: meta.len(),
+                    mtime: meta.modified().unwrap_or(SystemTime::UNIX_EPOCH),
+                    path: entry.path(),
+                });
+            } else if branch && meta.is_dir() {
+                pending.push(name);
+            }
+        }
+    }
+    out.sort_by(|a, b| a.name.as_bytes().cmp(b.name.as_bytes()));
+    Ok(out)
 }

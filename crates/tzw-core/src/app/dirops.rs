@@ -24,7 +24,7 @@ use crate::tree::DirId;
 /// A directory command between its key and its request.
 #[derive(Debug, Clone)]
 pub(super) struct DirDraft {
-    dir: DirId,
+    pub(super) dir: DirId,
     name: std::ffi::OsString,
     ident: Ident,
     generation: u64,
@@ -32,8 +32,10 @@ pub(super) struct DirDraft {
     /// the accepted destination and the replace option.
     pub(super) tabs: Vec<(String, PathBuf)>,
     tab: Option<usize>,
-    dest: PathBuf,
+    pub(super) dest: PathBuf,
     replace: Option<Conflict>,
+    /// C / Alt-C (`Some(true)`: the branch).
+    pub(super) compare: Option<bool>,
 }
 
 impl App {
@@ -68,7 +70,7 @@ impl App {
 
     /// A draft for the current directory; `None` with a message if it
     /// cannot be read.
-    fn dir_draft_now(&mut self) -> Option<DirDraft> {
+    pub(super) fn dir_draft_now(&mut self) -> Option<DirDraft> {
         let dir = self.pane.dir;
         match dirops::ident_at(&self.tree.path(dir)) {
             Ok(ident) => Some(DirDraft {
@@ -80,6 +82,7 @@ impl App {
                 tab: None,
                 dest: PathBuf::new(),
                 replace: None,
+                compare: None,
             }),
             Err(e) => {
                 self.set_message(format!("Cannot read this directory: {e}"));
@@ -110,7 +113,7 @@ impl App {
         false
     }
 
-    fn open_dir_prompt(
+    pub(super) fn open_dir_prompt(
         &mut self,
         draft: DirDraft,
         kind: PromptKind,
@@ -266,8 +269,16 @@ impl App {
         if is(k, KeyCode::Esc) {
             return self.cancel_dir();
         }
+        let compare = matches!(
+            self.pane.prompt.as_ref().map(|p| p.kind),
+            Some(PromptKind::CompareDest)
+        );
         if is(k, KeyCode::Enter) {
-            return self.accept_dir_dest();
+            return if compare {
+                self.accept_compare_dest()
+            } else {
+                self.accept_dir_dest()
+            };
         }
         if is(k, KeyCode::F(4)) {
             return self.cycle_replace();
@@ -291,7 +302,12 @@ impl App {
             self.set_line(&t);
             return redraw();
         }
-        if let Some(entry) = history_key(&mut self.histories.dest, k) {
+        let history = if compare {
+            &mut self.histories.compare
+        } else {
+            &mut self.histories.dest
+        };
+        if let Some(entry) = history_key(history, k) {
             if let Some(e) = entry {
                 self.set_line(&e);
             }
@@ -436,14 +452,14 @@ impl App {
         redraw()
     }
 
-    fn fail_dir(&mut self, msg: String) -> Vec<Effect> {
+    pub(super) fn fail_dir(&mut self, msg: String) -> Vec<Effect> {
         self.cancel_dir();
         self.set_message(msg);
         beep()
     }
 
     /// The draft, if its directory is still the one it was made for.
-    fn fresh_dir(&mut self) -> Result<DirDraft, Vec<Effect>> {
+    pub(super) fn fresh_dir(&mut self) -> Result<DirDraft, Vec<Effect>> {
         let fresh = self.dir_draft.as_ref().filter(|d| {
             d.generation == self.tree.structure_generation()
                 && (d.dir.0 as usize) < self.tree.dir_count()

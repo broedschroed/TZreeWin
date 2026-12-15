@@ -54,6 +54,7 @@ fn takes_directory(kind: PromptKind) -> bool {
             | PromptKind::Log
             | PromptKind::GraftDest
             | PromptKind::MirrorDest { .. }
+            | PromptKind::CompareDest
             | PromptKind::Treespec { .. }
     )
 }

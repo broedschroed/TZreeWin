@@ -19,6 +19,7 @@ mod archive;
 mod ask_tests;
 mod attributes;
 mod browse;
+mod compare;
 mod dirops;
 mod drives;
 mod fileops;
@@ -187,6 +188,8 @@ pub struct Histories {
     pub newdate: History,
     /// Directories logged with L.
     pub log: History,
+    /// Second directories of C / Alt-C.
+    pub compare: History,
 }
 
 /// Default number of visible rows until the GUI reports the real size.
@@ -290,6 +293,11 @@ pub struct App {
     /// The collapsed directories as the Treespec prompt found them (Esc
     /// collapses them again).
     treespec_collapsed: Vec<DirId>,
+    /// The criteria last used by C (`[0]`) and Alt-C (`[1]`), for this
+    /// session.
+    compare_criteria: [crate::compare::Criteria; 2],
+    /// The time tolerance of the comparisons (from the configuration).
+    compare_tol: crate::compare::Tolerance,
 }
 
 /// Everything [`Pane::files`] depends on. The tag generation only matters
@@ -378,6 +386,8 @@ impl App {
             release_unmount: None,
             queued_logs: Vec::new(),
             treespec_collapsed: Vec::new(),
+            compare_criteria: Default::default(),
+            compare_tol: Default::default(),
         };
         app.refresh();
         app
@@ -943,6 +953,7 @@ impl App {
             Command::Prune => self.prune_cmd(),
             Command::Graft => self.graft_cmd(),
             Command::Mirror => self.mirror_cmd(),
+            Command::Compare(branch) => self.compare_cmd(branch),
             Command::Refresh(next_level) => self.refresh_cmd(next_level),
             Command::ToggleHidden => self.toggle_hidden(),
             Command::DisplayFormat => {

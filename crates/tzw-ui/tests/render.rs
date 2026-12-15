@@ -1724,3 +1724,63 @@ fn answered_questions_show_in_the_file_list() {
         "declined files look like untagged ones"
     );
 }
+
+#[test]
+fn the_compare_prompt_and_options_fit_80_columns() {
+    let (t, mut app) = sample();
+    press(&mut app, &[key(KeyCode::Down)]);
+    press(&mut app, &[key(KeyCode::Char('c'))]);
+    let rows = rows_text(&render(&app, 80, 25));
+    assert!(rows[23].starts_with("Compare docs with:"), "{}", rows[23]);
+    assert!(rows[24].contains("F2 browse"), "{}", rows[24]);
+    let src = t.path().join("src").display().to_string();
+    typ(&mut app, &src);
+    press(&mut app, &[key(KeyCode::Enter)]);
+    let rows = rows_text(&render(&app, 80, 25));
+    assert!(rows[23].starts_with("Nothing to compare"), "{}", rows[23]);
+    for k in [
+        "Identical",
+        "Unique",
+        "Newer",
+        "Older",
+        "Size",
+        "Binary",
+        "Case:yes",
+        "F12",
+        "Esc",
+    ] {
+        assert!(rows[24].contains(k), "{k}: {}", rows[24]);
+    }
+    // Everything chosen.
+    typ(&mut app, "iiiinosssbbc");
+    let rows = rows_text(&render(&app, 80, 25));
+    let label = rows[23].trim_end();
+    assert_eq!(
+        label,
+        "Identical name+size+date  Newer  Older  Size differs  Binary different"
+    );
+    assert!(rows[24].contains("Case:no"), "{}", rows[24]);
+    typ(&mut app, "u");
+    let rows = rows_text(&render(&app, 80, 25));
+    assert!(
+        rows[23].trim_end().ends_with("Binary different"),
+        "{}",
+        rows[23]
+    );
+    assert!(rows[23].trim_end().chars().count() <= 80);
+    assert!(rows[24].trim_end().chars().count() <= 80);
+}
+
+#[test]
+fn the_directory_menus_name_compare() {
+    let (_t, mut app) = sample();
+    let menu = |app: &mut App, held| {
+        app.set_page_rows(page_rows_for(app, 100, 30));
+        let g = render_with(app, 100, 30, &RenderCtx { held, ..ctx() });
+        format!("{}\n{}", g.text_of_row(28), g.text_of_row(29))
+    };
+    let plain = menu(&mut app, None);
+    assert!(plain.contains("Compare"), "{plain}");
+    let alt = menu(&mut app, Some(Held::Alt));
+    assert!(alt.contains("Compare branch"), "{alt}");
+}

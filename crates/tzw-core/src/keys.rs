@@ -267,6 +267,9 @@ pub enum Command {
     Graft,
     /// Alt-M in the directory window: copy the branch.
     Mirror,
+    /// C / Alt-C in the directory window: compare the directory (`true`:
+    /// the branch) with a second one and tag the matching files.
+    Compare(bool),
     /// F3 / Shift-F3: read again what is shown. `true` = only the next
     /// level (directory window).
     Refresh(bool),
@@ -495,6 +498,8 @@ pub static BINDINGS: &[Binding] = &[
     b(D, Char('p'), A, Cmd::Prune),
     b(D, Char('g'), A, Cmd::Graft),
     b(D, Char('m'), A, Cmd::Mirror),
+    b(D, Char('c'), NO, Cmd::Compare(false)),
+    b(D, Char('c'), A, Cmd::Compare(true)),
     b(D, Char('a'), NO, Cmd::DirAttributes),
     b(D, Char('a'), A, Cmd::DirAttributes),
     // File windows

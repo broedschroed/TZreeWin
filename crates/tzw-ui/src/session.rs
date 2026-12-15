@@ -411,6 +411,11 @@ impl Session {
     }
 
     pub fn set_config(&mut self, config: Config) {
+        self.app
+            .set_compare_tolerance(tzw_core::compare::Tolerance {
+                two_seconds: config.compare_ignore_2s,
+                one_hour: config.compare_ignore_1h,
+            });
         self.config = config;
     }
 

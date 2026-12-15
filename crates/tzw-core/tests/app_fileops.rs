@@ -463,11 +463,16 @@ fn file_commands_are_not_bound_in_the_directory_window() {
     press(&mut app, "Esc");
     // M, D, Del and R are the directory commands there (tests/app_dirops.rs);
     // on the root they have nothing to do with the files either.
-    for k in ["c", "d", "r", "C-c", "C-d", "C-r", "Delete"] {
+    for k in ["d", "r", "C-c", "C-d", "C-r", "Delete"] {
         let fx = press(&mut app, k);
         no_start_op(&fx);
         assert!(app.prompt().is_none(), "{k}");
     }
+    // C is Compare there (tests/app_compare.rs), not Copy.
+    let fx = press(&mut app, "c");
+    no_start_op(&fx);
+    assert_eq!(app.prompt().map(|p| p.kind), Some(PromptKind::CompareDest));
+    press(&mut app, "Esc");
     press(&mut app, "m");
     assert_eq!(app.prompt().map(|p| p.kind), Some(PromptKind::MakeDir));
 }

@@ -92,6 +92,11 @@ pub enum PromptKind {
     /// Directory window Alt-M: "Mirror X to:" with the replace option
     /// (F4) and whether parts of the branch are not logged.
     MirrorDest { replace: Conflict, unlogged: bool },
+    /// C / Alt-C in the directory window: the second directory (the
+    /// label, with the name of the directory, is in [`Prompt::info`]).
+    CompareDest,
+    /// The criteria of C / Alt-C, as chosen so far.
+    CompareOptions { criteria: crate::compare::Criteria },
     /// A / Ctrl-A / Alt-A: the new mode.
     Attributes,
     /// N / Ctrl-N: the new date (the label, with mode and times, is in
@@ -219,6 +224,8 @@ impl Prompt {
                 format!("Mirror {} to [{option}{note}]:", self.info)
             }
             PromptKind::GraftDest => format!("Graft {} to:", self.info),
+            PromptKind::CompareDest => format!("Compare {} with:", self.info),
+            PromptKind::CompareOptions { criteria } => super::compare::options_label(&criteria),
             PromptKind::Execute { terminal: false } => "Execute:".into(),
             PromptKind::Execute { terminal: true } => "Execute in terminal:".into(),
             PromptKind::EditName { alt: false } => "Edit file:".into(),
@@ -271,6 +278,7 @@ impl Prompt {
                 | PromptKind::Prune { .. }
                 | PromptKind::GraftDest
                 | PromptKind::MirrorDest { .. }
+                | PromptKind::CompareDest
                 | PromptKind::Log
                 | PromptKind::TaggedSearch { .. }
         )
@@ -472,7 +480,10 @@ impl App {
             PromptKind::DirRename => self.dir_rename_key(k),
             PromptKind::DirDelete => self.dir_delete_key(k),
             PromptKind::Prune { .. } => self.prune_key(k),
-            PromptKind::GraftDest | PromptKind::MirrorDest { .. } => self.dir_dest_key(k),
+            PromptKind::GraftDest | PromptKind::MirrorDest { .. } | PromptKind::CompareDest => {
+                self.dir_dest_key(k)
+            }
+            PromptKind::CompareOptions { criteria } => self.compare_options_key(k, criteria),
             PromptKind::Log => self.log_key(k),
             PromptKind::ReleaseDrive { unmount } => self.release_drive_key(k, unmount),
         }
