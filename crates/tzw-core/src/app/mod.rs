@@ -903,6 +903,7 @@ impl App {
             Command::EditName(alt) => self.edit_name_cmd(alt),
             Command::Execute(terminal) => self.execute_cmd(terminal),
             Command::TerminalHere => self.terminal_here_cmd(),
+            Command::OpenDir => self.open_dir_cmd(),
             Command::LogBranch => {
                 self.mounts_now();
                 if self.tree.is_door(self.pane.dir) {
