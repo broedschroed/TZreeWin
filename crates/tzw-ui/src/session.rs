@@ -492,7 +492,7 @@ impl Session {
             Ok(()) if self.jump_to(topic, file) => "Opening the manual ...".into(),
             Ok(()) => match self.launcher.open(file) {
                 Ok(()) => "Opening the manual ...".into(),
-                Err(LaunchError::NoApplication) => {
+                Err(LaunchError::NoApplication | LaunchError::WouldRun) => {
                     format!("No PDF viewer; the manual is {}", file.display())
                 }
                 Err(LaunchError::Failed(e)) => format!("Cannot open the manual: {e}"),

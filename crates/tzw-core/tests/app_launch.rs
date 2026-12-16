@@ -189,6 +189,20 @@ fn files_without_an_application_are_asked_for_after_the_run_question() {
 }
 
 #[test]
+fn more_files_without_an_application_join_the_open_with_question() {
+    let (t, mut app) = sample();
+    let [a, b] = ["f1.txt", "f2.txt"].map(|n| t.path().join(n));
+    app.ask_open_with(vec![a.clone()]);
+    ch(&mut app, 'l');
+    app.ask_open_with(vec![b.clone(), a.clone()]);
+    let p = app.prompt().unwrap();
+    assert_eq!(p.label(), "Open 2 files with:");
+    assert_eq!(p.line.text, "l");
+    let r = launch(&key(&mut app, KeyCode::Enter)).unwrap();
+    assert_eq!(r.files, [a, b]);
+}
+
+#[test]
 fn launched_files_are_reread_keeping_their_tags() {
     let (t, mut app) = sample();
     key(&mut app, KeyCode::Enter);

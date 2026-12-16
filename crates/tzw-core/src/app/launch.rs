@@ -240,7 +240,21 @@ impl App {
 
     /// Asks for the command to open `files` with (no application is known
     /// for them).
+    /// While the question is open, more files join it (the line stays).
     pub fn ask_open_with(&mut self, files: Vec<PathBuf>) {
+        let mut files = files;
+        let open = self
+            .prompt()
+            .is_some_and(|p| p.kind == PromptKind::OpenWith);
+        if open {
+            let mut all = std::mem::take(&mut self.pending_launch);
+            for f in files {
+                if !all.contains(&f) {
+                    all.push(f);
+                }
+            }
+            files = all;
+        }
         let name = match files.as_slice() {
             [one] => one
                 .file_name()
@@ -249,8 +263,15 @@ impl App {
             many => format!("{} files", many.len()),
         };
         self.pending_launch = files;
+        let label = format!("Open {name} with:");
+        if open {
+            if let Some(p) = self.pane.prompt.as_mut() {
+                p.info = label;
+            }
+            return;
+        }
         self.histories.open_with.end_browse();
-        self.open_info(PromptKind::OpenWith, "", format!("Open {name} with:"));
+        self.open_info(PromptKind::OpenWith, "", label);
     }
 
     /// Asks before Open runs `programs` (one question for all of them);

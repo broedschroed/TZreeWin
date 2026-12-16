@@ -74,8 +74,12 @@ impl Launcher for Fake {
         self.viewer.map(String::from)
     }
 
-    fn runs_when_opened(&mut self, file: &Path) -> bool {
-        file.extension() == Some(OsStr::new(DESKTOP_RUNS))
+    fn open_document(&mut self, file: &Path) -> Result<(), LaunchError> {
+        let name = file.file_name().unwrap().to_string_lossy();
+        if file.extension() == Some(OsStr::new(DESKTOP_RUNS)) || name.contains(".run.") {
+            return Err(LaunchError::WouldRun);
+        }
+        self.open(file)
     }
 }
 
@@ -478,7 +482,7 @@ fn x_runs_a_command_line_in_the_current_directory() {
     ch(&mut s, 'x');
     type_line(&mut s, "touch 'a b'");
     let want = Call::Spawn(
-        os("sh"),
+        os("/bin/sh"),
         vec![os("-c"), os("touch 'a b'")],
         t.path().to_path_buf(),
     );
@@ -505,7 +509,7 @@ fn x_in_a_file_window_offers_an_executable_file() {
     assert_eq!(s.app().prompt().unwrap().line.text, "'./it'\\''s.sh'");
     s.handle_key(Key::plain(KeyCode::Enter));
     let want = Call::Spawn(
-        os("sh"),
+        os("/bin/sh"),
         vec![os("-c"), os("'./it'\\''s.sh'")],
         t.path().to_path_buf(),
     );
@@ -530,7 +534,7 @@ fn alt_x_runs_the_command_in_a_terminal_that_waits() {
     };
     assert_eq!(program, &os("myterm"));
     assert_eq!(dir, t.path());
-    assert_eq!(&args[..3], [os("-e"), os("sh"), os("-c")]);
+    assert_eq!(&args[..3], [os("-e"), os("/bin/sh"), os("-c")]);
     let script = args[3].to_str().unwrap();
     assert!(script.contains("read"), "{script}");
     assert_eq!(&args[4..], [os("tzw"), os("ls -l")]);
@@ -591,11 +595,14 @@ fn terminals_get_their_own_options_for_the_directory_and_the_command() {
     );
     assert_eq!(
         args("gnome-terminal", run)[..3],
-        ["--working-directory=/d", "--", "sh"]
+        ["--working-directory=/d", "--", "/bin/sh"]
     );
     assert_eq!(args("konsole", run)[..3], ["--workdir", "/d", "-e"]);
-    assert_eq!(args("xterm", run)[..2], ["-e", "sh"]);
-    assert_eq!(args("kitty", run)[..4], ["--directory", "/d", "sh", "-c"]);
+    assert_eq!(args("xterm", run)[..2], ["-e", "/bin/sh"]);
+    assert_eq!(
+        args("kitty", run)[..4],
+        ["--directory", "/d", "/bin/sh", "-c"]
+    );
     assert_eq!(args("xterm -fa Mono", None), ["-fa", "Mono"]);
     assert_eq!(
         args("xfce4-terminal", run)[..2],
@@ -695,7 +702,7 @@ fn diff_in_terminal_is_the_last_resort() {
     };
     assert_eq!(program, &os("myterm"));
     assert_eq!(dir, t.path());
-    assert_eq!(&args[..3], [os("-e"), os("sh"), os("-c")]);
+    assert_eq!(&args[..3], [os("-e"), os("/bin/sh"), os("-c")]);
     assert!(args[3].to_str().unwrap().contains("read"));
     let tail = [
         os("tzw"),
@@ -844,4 +851,129 @@ fn a_program_in_the_browsed_folder_is_not_started_through_a_relative_path_entry(
         err.to_string().contains("No such file or directory"),
         "{err}"
     );
+}
+
+#[test]
+fn started_programs_get_only_absolute_path_entries() {
+    use tzw_ui::launch::{clean_path, start, DEFAULT_PATH};
+    let t = tempfile::tempdir().unwrap();
+    let bin = t.path().join("bin");
+    fs::create_dir(&bin).unwrap();
+    let tool = file(
+        &bin,
+        "tool",
+        "#!/bin/sh\nprintf '%s' \"$PATH\" > \"$0.path\"\n",
+        0o755,
+    );
+    let path = std::env::join_paths([
+        OsStr::new(""),
+        OsStr::new("."),
+        OsStr::new("rel"),
+        bin.as_os_str(),
+        OsStr::new("/usr/bin"),
+    ])
+    .unwrap();
+    let mut child = start(OsStr::new("tool"), &[], t.path(), Some(&path)).unwrap();
+    assert!(child.wait().unwrap().success());
+    let seen = fs::read_to_string(tool.with_file_name("tool.path")).unwrap();
+    assert_eq!(seen, format!("{}:/usr/bin", bin.display()));
+    assert_eq!(clean_path(Some(&path)), OsString::from(seen));
+    // Unset, or nothing absolute in it: the usual system directories.
+    assert_eq!(DEFAULT_PATH, "/usr/local/bin:/usr/bin:/bin");
+    assert_eq!(clean_path(None), OsString::from(DEFAULT_PATH));
+    assert_eq!(
+        clean_path(Some(OsStr::new(".::rel"))),
+        OsString::from(DEFAULT_PATH)
+    );
+}
+
+#[test]
+fn diff_in_the_terminal_is_started_by_its_absolute_path() {
+    let t = tempfile::tempdir().unwrap();
+    file(t.path(), "a.txt", "a", 0o644);
+    file(t.path(), "a.txt.bak", "b", 0o644);
+    let (mut s, calls) = session_with(
+        t.path(),
+        "terminal = myterm",
+        None,
+        vec![("diff", PathBuf::from("/usr/bin/diff"))],
+    );
+    ch(&mut s, 'j');
+    s.handle_key(Key::plain(KeyCode::Enter));
+    let calls = calls.borrow();
+    let [Call::Spawn(_, args, _)] = calls.as_slice() else {
+        panic!("{calls:?}");
+    };
+    assert_eq!(args[1], os("/bin/sh"));
+    assert_eq!(args[5], os("/usr/bin/diff"));
+}
+
+#[test]
+fn a_confirmed_file_without_an_application_joins_the_open_with_question() {
+    let t = tempfile::tempdir().unwrap();
+    let a = file(t.path(), "a.zzz", "x", 0o644);
+    let b = file(t.path(), "b.run.zzz", "x", 0o644);
+    let (mut s, calls) = session(t.path(), "");
+    ch(&mut s, 't');
+    ch(&mut s, 't');
+    let ctrl = Mods {
+        ctrl: true,
+        ..Mods::default()
+    };
+    s.handle_key(Key::new(KeyCode::Char('o'), ctrl));
+    assert_eq!(s.app().prompt().unwrap().label(), "Run b.run.zzz?  Yes  No");
+    ch(&mut s, 'y');
+    assert_eq!(s.app().prompt().unwrap().label(), "Open 2 files with:");
+    type_line(&mut s, "tool");
+    let want = Call::Spawn(
+        os("tool"),
+        vec![a.into_os_string(), b.into_os_string()],
+        t.path().to_path_buf(),
+    );
+    assert_eq!(*calls.borrow(), [want]);
+}
+
+#[test]
+fn applications_that_run_the_file_are_told_from_viewers() {
+    use tzw_ui::launch::command_runs_files;
+    let runs = |line: &str| command_runs_files(&split_command(line).unwrap());
+    for line in [
+        "wine start /unix %f",
+        "/usr/bin/wine64 %f",
+        "wine-stable %f",
+        "java -jar %f",
+        "/usr/bin/python3.12 %f",
+        "perl %f",
+        "mono %f",
+        "dotnet %f",
+        "pwsh -File %f",
+        "php8.2 %f",
+        "sh -c \"exec %f\"",
+        "/bin/bash %f",
+        "gtk-launch %f",
+        "xdg-open %f",
+        "gio open %f",
+        "env WINEPREFIX=/x wine %f",
+        "/usr/bin/env -u X LANG=C python3 %f",
+        "env -S \"x %f\"",
+        "flatpak run --command=wine org.example.App %f",
+        "/usr/bin/flatpak run --branch=stable org.winehq.Wine %f",
+        "flatpak run com.usebottles.bottles %f",
+    ] {
+        assert!(runs(line), "{line}");
+    }
+    for line in [
+        "xed %U",
+        "eog %U",
+        "file-roller %U",
+        "env BAMF_DESKTOP_FILE_HINT=/x.desktop /snap/bin/vlc %U",
+        "/usr/bin/flatpak run --branch=stable --arch=x86_64 --command=evince org.gnome.Evince %U",
+        "flatpak run org.gnome.Loupe %U",
+        "/usr/bin/shotwell %U",
+        "javaviewer %f",
+        "dashboard %f",
+    ] {
+        assert!(!runs(line), "{line}");
+    }
+    assert!(!command_runs_files(&[]));
 }

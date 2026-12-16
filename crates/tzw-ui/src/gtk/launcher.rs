@@ -7,14 +7,16 @@ use std::path::{Path, PathBuf};
 use gtk4::prelude::*;
 use gtk4::{gio, glib};
 
-use crate::launch::{resolve_terminal, Config, LaunchError, Launcher};
+use crate::launch::{
+    child_path, command_runs_files, resolve_terminal, split_command, Config, LaunchError, Launcher,
+};
 
 pub(super) struct DesktopLauncher;
 
 /// Content types whose application may start the file as a program: binaries
 /// and scripts (`x-executable` and its subtypes), desktop entries, Windows
-/// programs (Wine), Java archives, AppImages.
-const PROGRAM_TYPES: [&str; 10] = [
+/// programs (Wine), Java archives, AppImages, scripts of other languages.
+const PROGRAM_TYPES: [&str; 14] = [
     "application/x-executable",
     "application/x-desktop",
     "application/x-ms-dos-executable",
@@ -25,13 +27,44 @@ const PROGRAM_TYPES: [&str; 10] = [
     "application/x-java-archive",
     "application/x-java-jnlp-file",
     "application/vnd.appimage",
+    "text/vbscript",
+    "application/x-powershell",
+    "application/x-php",
+    "text/tcl",
 ];
+
+/// Wine registers one type per Windows extension under this prefix.
+const WINE_TYPE_PREFIX: &str = "application/x-wine-extension-";
 
 /// True if `content_type` is or derives from one of [`PROGRAM_TYPES`].
 fn is_program_type(content_type: &str) -> bool {
-    PROGRAM_TYPES
-        .iter()
-        .any(|t| gio::content_type_is_a(content_type, t))
+    content_type.starts_with(WINE_TYPE_PREFIX)
+        || PROGRAM_TYPES
+            .iter()
+            .any(|t| gio::content_type_is_a(content_type, t))
+}
+
+/// The command line of `app` (its `Exec`), split into words.
+fn command_of(app: &gio::AppInfo) -> Vec<String> {
+    app.commandline()
+        .and_then(|c| split_command(&c.to_string_lossy()))
+        .unwrap_or_else(|| vec![app.executable().to_string_lossy().into_owned()])
+}
+
+/// True if `app` would run a file of `content_type` instead of showing it:
+/// its program runs files ([`command_runs_files`]), or the type is a
+/// program type and the application is not the text editor (a desktop
+/// entry or script the editor gets is only shown).
+fn runs_file(app: &gio::AppInfo, content_type: &str) -> bool {
+    if command_runs_files(&command_of(app)) {
+        return true;
+    }
+    if !is_program_type(content_type) {
+        return false;
+    }
+    let editor = gio::AppInfo::default_for_type("text/plain", false);
+    let id = app_id(app);
+    id.is_none() || id != editor.as_ref().and_then(app_id)
 }
 
 /// The content type of `file` (following links).
@@ -51,9 +84,14 @@ fn app_id(app: &gio::AppInfo) -> Option<String> {
     app.id().map(|id| id.to_string())
 }
 
+/// Starts `app` with `files`; it gets the clean `PATH` ([`child_path`]) as
+/// programs started directly do (set for the child only, not for this
+/// process).
 fn start(app: &gio::AppInfo, files: &[PathBuf]) -> Result<(), LaunchError> {
     let files: Vec<gio::File> = files.iter().map(gio::File::for_path).collect();
-    app.launch(&files, None::<&gio::AppLaunchContext>)
+    let context = gio::AppLaunchContext::new();
+    context.setenv("PATH", child_path());
+    app.launch(&files, Some(&context))
         .map_err(|e| LaunchError::Failed(e.to_string()))
 }
 
@@ -64,21 +102,15 @@ impl Launcher for DesktopLauncher {
         start(&app, &[file.to_path_buf()])
     }
 
-    /// A program type whose application is not the text editor (a desktop
-    /// entry or script the editor gets is only shown, not run).
-    fn runs_when_opened(&mut self, file: &Path) -> bool {
-        let Ok(t) = content_type(file) else {
-            return false;
-        };
-        if !is_program_type(&t) {
-            return false;
+    /// One look at the type and the application, then that application
+    /// starts (or the answer is `WouldRun`).
+    fn open_document(&mut self, file: &Path) -> Result<(), LaunchError> {
+        let t = content_type(file)?;
+        let app = gio::AppInfo::default_for_type(&t, false).ok_or(LaunchError::NoApplication)?;
+        if runs_file(&app, &t) {
+            return Err(LaunchError::WouldRun);
         }
-        let Some(app) = gio::AppInfo::default_for_type(&t, false) else {
-            return false;
-        };
-        let editor = gio::AppInfo::default_for_type("text/plain", false);
-        let id = app_id(&app);
-        id.is_none() || id != editor.as_ref().and_then(app_id)
+        start(&app, &[file.to_path_buf()])
     }
 
     fn terminal(&mut self, config: &Config) -> Option<Vec<String>> {
@@ -124,6 +156,11 @@ mod tests {
             "application/x-shellscript",
             "application/x-desktop",
             "application/x-ms-dos-executable",
+            "application/x-wine-extension-vbs",
+            "text/vbscript",
+            "application/x-powershell",
+            "application/x-php",
+            "text/tcl",
         ] {
             assert!(is_program_type(t), "{t}");
         }
