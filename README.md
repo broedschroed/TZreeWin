@@ -5,7 +5,12 @@ tastaturgesteuerter, baumbasierter Dateimanager mit Split-Screen, geschrieben
 in Rust mit GTK 4. Er soll sich wie das Original verhalten (das Handbuch ist
 die Spezifikation), ist aber kein Teil davon.
 
-**Status:** v0.9.1. Neu gegenüber v0.9.0: Die Einzelfragen beim Löschen und
+**Status:** v0.10.0. Neu gegenüber v0.9.1: Verzeichnisse und Zweige
+vergleichen (`C`, `Alt-C`: Treffer werden getaggt), Duplikate in Zweig-,
+Showall- und Global-Fenstern filtern (`Alt-D`) und zwei Dateien in einem
+externen Programm vergleichen (`J`, `Strg-J`, `Alt-J`; Konfiguration
+`compare`, `alt_compare`).
+Neu in v0.9.1 gegenüber v0.9.0: Die Einzelfragen beim Löschen und
 bei der Umbenennen-Vorschau bewegen die Markierung mit und zeigen die Antworten
 in der Dateiliste (Ja: Alarmfarbe, Nein: wie ungetaggt).
 Neu in v0.9.0 gegenüber v0.8.2: Einzelabfrage beim Löschen
@@ -19,11 +24,6 @@ Neu in v0.8.1 gegenüber v0.8.0: Zweig taggen (Strg-F7/F8/F9),
 Filtervorschläge per Tab, Suche in getaggten Dateien (Strg-S), mitwandernde
 Markierung bei Dateiaktionen, keine leeren Dateifenster, Zeichensatz im
 Viewer (`C`).
-
-In Arbeit für die nächste Version: Verzeichnisse vergleichen (`C`, `Alt-C`:
-Treffer werden getaggt), Duplikate in Zweig-, Showall- und Global-Fenstern
-filtern (`Alt-D`) und zwei Dateien in einem externen Programm vergleichen
-(`J`, `Strg-J`, `Alt-J`; Konfiguration `compare`, `alt_compare`).
 
 ## Bauen und starten
 
