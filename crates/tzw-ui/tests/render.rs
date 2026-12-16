@@ -532,6 +532,41 @@ fn status_message_line() {
     assert_eq!(g.cells[r * 80 + c].fg, p.error.fg);
 }
 
+#[test]
+fn status_message_goes_to_the_statistics_panel_when_it_fits() {
+    let (_t, mut app) = sample();
+    app.set_message("No tagged files match the filter");
+    let g = draw(&mut app, 120, 40);
+    let r = find_row(&g, "No tagged files").unwrap();
+    // In the right-hand panel, above the bottom border, and in error color.
+    assert!(r < 38, "row {r}");
+    assert!(right_panel(&g, r).contains("No tagged files"));
+    let c = col_of(&g, r, "No tagged").unwrap();
+    assert!(c > 120 - 34, "column {c}");
+    assert_eq!(g.cells[r * 120 + c].fg, default_palette().error.fg);
+    // The menu's first line stays.
+    assert!(g.text_of_row(38).contains("DIR"));
+    assert!(find_row(&g, "DISK Statistics").is_some());
+}
+
+#[test]
+fn a_long_status_message_wraps_in_the_statistics_panel() {
+    let (_t, mut app) = sample();
+    app.set_message("Cannot read /a/very/long/path/name/that/does/not/fit: Permission denied");
+    let g = draw(&mut app, 120, 40);
+    let first = find_row(&g, "Cannot read").unwrap();
+    assert!(!right_panel(&g, first + 1).trim().is_empty());
+    assert!(g.text_of_row(38).contains("DIR"));
+}
+
+#[test]
+fn status_message_keeps_the_menu_line_when_the_panel_is_too_short() {
+    let (_t, mut app) = sample();
+    app.set_message("No tagged files match the filter");
+    let g = draw(&mut app, 80, 24);
+    assert!(find_row(&g, "No tagged files").unwrap() >= 22);
+}
+
 // ---------------------------------------------------------------------------
 // Size limits, names, dates
 // ---------------------------------------------------------------------------
@@ -811,7 +846,8 @@ fn busy_app_renders_a_busy_screen_without_reading_the_placeholder_tree() {
     let _ = tzw_ui::render::current_path(&app);
     app.finish_job(tree, &tzw_core::ops::OpReport::default(), false);
     let g = render(&app, 100, 30);
-    assert!(g.text_of_row(g.rows - 2).contains("0 deleted"));
+    // The result message sits at the bottom of the statistics panel.
+    assert!(find_row(&g, "0 deleted").is_some());
 }
 
 #[test]

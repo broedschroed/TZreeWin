@@ -389,3 +389,7 @@ unit and headless tests only. Please try, in a real window:
   so the search is used. The `J compare` entry shows in the menu line only
   where it fits (wide windows).
 - Not built: JFC in the "file exists" prompt, TFC parameters.
+
+## Status messages
+
+A status message (for example "No tagged files match the filter") is shown at the bottom of the statistics panel in the right-hand column, wrapped to its width, so the first menu line stays visible. Where the panel has no spare rows (small windows such as 80x24), in a Split Screen, and in the other full-screen views, the message keeps the first menu line as before.

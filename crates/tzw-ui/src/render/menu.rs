@@ -289,7 +289,13 @@ impl Renderer<'_> {
             (Some(Held::Alt), true) => ("ALT FILE", FILE_ALT),
         };
         // A held modifier's menu goes before a status message.
-        match self.app.message().filter(|_| self.ctx.held.is_none()) {
+        // A message that fits in the statistics panel stays out of the menu.
+        let in_panel = self.panel_message().is_some();
+        match self
+            .app
+            .message()
+            .filter(|_| self.ctx.held.is_none() && !in_panel)
+        {
             Some(msg) => {
                 let w = self.lay.cols;
                 self.g.put_str(r1, 0, w, msg, self.pal.error);
