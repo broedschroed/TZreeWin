@@ -5,7 +5,10 @@ tastaturgesteuerter, baumbasierter Dateimanager mit Split-Screen, geschrieben
 in Rust mit GTK 4. Er soll sich wie das Original verhalten (das Handbuch ist
 die Spezifikation), ist aber kein Teil davon.
 
-**Status:** v0.10.0. Neu gegenüber v0.9.1: Verzeichnisse und Zweige
+**Status:** v0.10.1. Neu gegenüber v0.10.0: Statusmeldungen stehen unten im
+Statistikfeld, die erste Menüzeile bleibt sichtbar (in kleinen Fenstern, im
+geteilten Bildschirm und in Vollbild-Ansichten wie bisher in der Menüzeile).
+Neu in v0.10.0 gegenüber v0.9.1: Verzeichnisse und Zweige
 vergleichen (`C`, `Alt-C`: Treffer werden getaggt), Duplikate in Zweig-,
 Showall- und Global-Fenstern filtern (`Alt-D`) und zwei Dateien in einem
 externen Programm vergleichen (`J`, `Strg-J`, `Alt-J`; Konfiguration
