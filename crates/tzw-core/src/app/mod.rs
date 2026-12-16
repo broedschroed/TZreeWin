@@ -24,6 +24,7 @@ mod comparefilter;
 mod dirops;
 mod drives;
 mod fileops;
+mod help;
 mod hidden;
 mod histwin;
 mod launch;
@@ -63,6 +64,7 @@ pub use fileops::{
     op_summary, run_request, AskMark, AskThen, Notice, OpRequest, RenameSpec, ASK_EACH_LABEL,
     STALE_MSG,
 };
+pub use help::HelpTopic;
 pub use histwin::HistoryRow;
 pub use launch::{LaunchKind, LaunchRequest};
 pub use prompt::{PathMode, Prompt, PromptKind, ASK_EACH_MENU};
@@ -105,8 +107,8 @@ pub enum Effect {
     /// Run a file operation (Copy, Move, Delete, Rename), see
     /// [`run_request`], [`App::take_tree_for_job`] and [`App::finish_job`].
     StartOp(OpRequest),
-    /// F1: show the manual.
-    OpenManual,
+    /// F1: show the manual at this topic.
+    OpenManual(HelpTopic),
     /// Start a program (Open, Edit).
     Launch(LaunchRequest),
     /// Open the viewer on this file: the front end calls
@@ -858,7 +860,7 @@ impl App {
         // F1 works everywhere and changes nothing that is open.
         if k.code == crate::keys::KeyCode::F(1) && !k.mods.ctrl && !k.mods.alt {
             if !k.mods.shift {
-                return vec![Effect::OpenManual];
+                return vec![Effect::OpenManual(self.help_topic())];
             }
             self.set_message(ABOUT);
             return redraw();

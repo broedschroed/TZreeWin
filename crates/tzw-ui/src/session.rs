@@ -1079,7 +1079,7 @@ impl Session {
                     self.volumes.unmount(path, name);
                     push_once(&mut out, Effect::Redraw);
                 }
-                Effect::OpenManual => {
+                Effect::OpenManual(_topic) => {
                     self.open_manual();
                     push_once(&mut out, Effect::Redraw);
                 }

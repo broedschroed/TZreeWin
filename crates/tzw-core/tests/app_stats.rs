@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 use common::*;
-use tzw_core::app::{App, Effect};
+use tzw_core::app::{App, Effect, HelpTopic};
 use tzw_core::keys::{Key, KeyCode, Window};
 use tzw_core::mounts::Mounts;
 use tzw_core::tree::{log_dir, CancelToken, DirId, LogOptions, Tree};
@@ -168,7 +168,10 @@ fn other_keys_beep_and_change_nothing() {
     }
     assert_eq!(press(&mut app, "F3"), vec![Effect::Redraw]);
     assert!(app.statistics().is_some());
-    assert_eq!(press(&mut app, "F1"), vec![Effect::OpenManual]);
+    assert_eq!(
+        press(&mut app, "F1"),
+        vec![Effect::OpenManual(HelpTopic::Statistics)]
+    );
     assert!(app.statistics().is_some());
 }
 

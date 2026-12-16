@@ -39,6 +39,12 @@ pub(super) struct DirDraft {
 }
 
 impl App {
+    /// The open directory command is a Mirror (it has a replace option);
+    /// `None` without one.
+    pub(super) fn dir_draft_is_mirror(&self) -> Option<bool> {
+        self.dir_draft.as_ref().map(|d| d.replace.is_some())
+    }
+
     pub(super) fn dir_draft_generation(&self) -> Option<u64> {
         self.dir_draft.as_ref().map(|d| d.generation)
     }
