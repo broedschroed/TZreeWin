@@ -33,10 +33,27 @@ pub(crate) struct Anchor {
     path: PathBuf,
 }
 
+/// Where open descriptors are reached by path.
+const FD_DIR: &str = "/proc/self/fd";
+
+/// `Ok` if `fd_dir` (`/proc/self/fd`) is there; else an error that says
+/// the files cannot be reached safely without it.
+fn fd_dir_available(fd_dir: &Path) -> io::Result<()> {
+    if fd_dir.is_dir() {
+        Ok(())
+    } else {
+        Err(io::Error::other(format!(
+            "{} is not available (/proc not mounted): files are only reached through it, left alone",
+            fd_dir.display()
+        )))
+    }
+}
+
 impl Anchor {
-    fn new(fd: OwnedFd) -> Anchor {
-        let path = PathBuf::from(format!("/proc/self/fd/{}", fd.as_raw_fd()));
-        Anchor { fd, path }
+    fn new(fd: OwnedFd) -> io::Result<Anchor> {
+        fd_dir_available(Path::new(FD_DIR))?;
+        let path = Path::new(FD_DIR).join(fd.as_raw_fd().to_string());
+        Ok(Anchor { fd, path })
     }
 
     /// The directory itself.
@@ -52,17 +69,24 @@ impl Anchor {
 
     /// Opens the directory `path` (following links: a path the user chose).
     pub(crate) fn open_path(path: &Path) -> io::Result<Anchor> {
-        sys::locate(path).map(Anchor::new)
+        Anchor::new(sys::locate(path)?)
     }
 
     /// Opens (with `create`: makes first) the subdirectory `name` without
-    /// following a link.
+    /// following a link. Some FUSE and network file systems refuse making
+    /// a directory that exists with `EACCES` or `EPERM`: after any error of
+    /// making it, an existing directory is still opened.
     pub(crate) fn child(&self, name: &OsStr, create: bool) -> io::Result<Anchor> {
         let fd = self.fd.as_raw_fd();
         if create {
-            sys::mkdir_at(fd, name, 0o777)?;
+            if let Err(e) = sys::mkdir_at(fd, name, 0o777) {
+                return match sys::locate_child(fd, name) {
+                    Ok(child) => Anchor::new(child),
+                    Err(_) => Err(e),
+                };
+            }
         }
-        sys::locate_child(fd, name).map(Anchor::new)
+        Anchor::new(sys::locate_child(fd, name)?)
     }
 }
 
@@ -144,5 +168,17 @@ impl DestDirs {
             self.open.insert(rel.to_vec(), dir);
         }
         Ok(&self.open[rel])
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn without_proc_the_message_says_so() {
+        let e = fd_dir_available(Path::new("/no/such/proc/self/fd")).unwrap_err();
+        assert!(e.to_string().contains("/proc"), "{e}");
+        assert!(fd_dir_available(Path::new("/proc/self/fd")).is_ok());
     }
 }

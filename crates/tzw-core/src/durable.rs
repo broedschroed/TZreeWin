@@ -123,9 +123,19 @@ impl Stamp {
     }
 
     /// True if `now` is still the file of the stamp.
-    pub(crate) fn holds(&self, now: &Metadata) -> bool {
+    ///
+    /// Modification times are compared at whole seconds when either side
+    /// has none (GVfs reports whole seconds, a first stat may not). Another
+    /// inode number on the same device counts as the same file only where
+    /// `synthetic()` says the file system makes inode numbers up (vfat,
+    /// exFAT, CIFS without server inodes, FUSE): there they change when the
+    /// file drops out of the cache.
+    pub(crate) fn holds(&self, now: &Metadata, synthetic: &dyn Fn() -> bool) -> bool {
         let n = Stamp::of(now);
-        (self.id, self.size, self.mtime) == (n.id, n.size, n.mtime)
+        let same_id = self.id == n.id || (self.id.0 == n.id.0 && synthetic());
+        same_id
+            && self.size == n.size
+            && same_time(self.mtime, n.mtime)
             && (self.mode ^ n.mode) & self.mode_mask == 0
             && self
                 .ctime
@@ -134,13 +144,71 @@ impl Stamp {
 
     /// `Ok` if `now` is still the file the tree lists, else the error that
     /// says so (for a stamp of [`Stamp::listed`]).
-    pub(crate) fn check_listed(&self, now: &Metadata) -> io::Result<()> {
-        if self.holds(now) {
+    pub(crate) fn check_listed(
+        &self,
+        now: &Metadata,
+        synthetic: &dyn Fn() -> bool,
+    ) -> io::Result<()> {
+        if self.holds(now, synthetic) {
             Ok(())
         } else {
             Err(changed_since_listed())
         }
     }
+}
+
+/// Seconds and nanoseconds of a time since the epoch (negative seconds
+/// before it, nanoseconds always counting forward).
+fn parts(t: SystemTime) -> (i64, u32) {
+    match t.duration_since(SystemTime::UNIX_EPOCH) {
+        Ok(d) => (d.as_secs() as i64, d.subsec_nanos()),
+        Err(e) => {
+            let d = e.duration();
+            match d.subsec_nanos() {
+                0 => (-(d.as_secs() as i64), 0),
+                n => (-(d.as_secs() as i64) - 1, 1_000_000_000 - n),
+            }
+        }
+    }
+}
+
+/// Equal times; at whole seconds when either has no nanoseconds.
+fn same_time(a: SystemTime, b: SystemTime) -> bool {
+    let (a, b) = (parts(a), parts(b));
+    if a.1 == 0 || b.1 == 0 {
+        a.0 == b.0
+    } else {
+        a == b
+    }
+}
+
+/// `f_type` values of file systems whose inode numbers are made up and may
+/// change while the file stays: vfat, exFAT, CIFS/SMB (without server
+/// inode numbers), SMB2 and FUSE (without `use_ino`, as sshfs).
+const SYNTHETIC_INODES: [i64; 6] = [
+    0x4d44,      // MSDOS_SUPER_MAGIC
+    0x2011_bab0, // EXFAT_SUPER_MAGIC
+    0xff53_4d42, // CIFS_SUPER_MAGIC
+    0xfe53_4d42, // SMB2_SUPER_MAGIC
+    0x517b,      // SMB_SUPER_MAGIC
+    FUSE_SUPER_MAGIC,
+];
+
+/// True if the file system of the directory `dir` has synthetic inode
+/// numbers (see [`SYNTHETIC_INODES`]); false if that cannot be found out.
+pub(crate) fn real_synthetic_inodes(dir: &Path) -> bool {
+    let Ok(c) = std::ffi::CString::new(dir.as_os_str().as_encoded_bytes()) else {
+        return false;
+    };
+    // SAFETY: an all-zero statfs is a valid value of the plain C struct.
+    let mut st: libc::statfs = unsafe { std::mem::zeroed() };
+    // SAFETY: `c` is a live NUL-terminated string, `st` a local.
+    if unsafe { libc::statfs(c.as_ptr(), &mut st) } < 0 {
+        return false;
+    }
+    #[allow(clippy::unnecessary_cast)] // f_type differs between targets.
+    let t = st.f_type as i64 & 0xffff_ffff;
+    SYNTHETIC_INODES.contains(&t)
 }
 
 /// The reason a file is refused because it is not what the tree lists:
@@ -165,9 +233,17 @@ pub(crate) struct Copy {
 }
 
 /// Removes `src` only while it is still the file that was copied.
-pub(crate) fn remove_if_unchanged(src: &Path, stamp: &Stamp) -> io::Result<()> {
+///
+/// `synthetic` tells for the directory of `src` whether its inode numbers
+/// are made up (see [`Stamp::holds`]).
+pub(crate) fn remove_if_unchanged(
+    src: &Path,
+    stamp: &Stamp,
+    synthetic: fn(&Path) -> bool,
+) -> io::Result<()> {
     let now = fs::symlink_metadata(src)?;
-    if !stamp.holds(&now) {
+    let dir = src.parent().unwrap_or(Path::new("."));
+    if !stamp.holds(&now, &|| synthetic(dir)) {
         return Err(io::Error::other("source changed after it was copied; kept"));
     }
     fs::remove_file(src)
@@ -232,4 +308,63 @@ pub(crate) fn unflushed(
     };
     let msg = format!("source kept: the copy could not be written to the disk and {what} ({e})");
     (io::Error::new(e.kind(), msg), !removed)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::Duration;
+
+    fn at(secs: u64, nanos: u32) -> SystemTime {
+        SystemTime::UNIX_EPOCH + Duration::new(secs, nanos)
+    }
+
+    fn set_mtime(p: &Path, t: SystemTime) {
+        File::options()
+            .write(true)
+            .open(p)
+            .unwrap()
+            .set_modified(t)
+            .unwrap();
+    }
+
+    #[test]
+    fn whole_second_times_match_any_nanoseconds_of_that_second() {
+        let t = tempfile::tempdir().unwrap();
+        let a = t.path().join("a");
+        fs::write(&a, "a").unwrap();
+        set_mtime(&a, at(1_000_000_000, 123_456_789));
+        let m = fs::symlink_metadata(&a).unwrap();
+        let mut s = Stamp::of(&m);
+        s.ctime = None;
+        s.mtime = at(1_000_000_000, 0);
+        assert!(s.holds(&m, &|| false));
+        s.mtime = at(1_000_000_001, 0);
+        assert!(!s.holds(&m, &|| false));
+        // Both precise: the nanoseconds count.
+        s.mtime = at(1_000_000_000, 123_456_788);
+        assert!(!s.holds(&m, &|| false));
+    }
+
+    #[test]
+    fn another_inode_counts_only_where_inodes_are_synthetic() {
+        let t = tempfile::tempdir().unwrap();
+        let a = t.path().join("a");
+        fs::write(&a, "same").unwrap();
+        set_mtime(&a, at(1_000_000_000, 0));
+        let mut s = Stamp::of(&fs::symlink_metadata(&a).unwrap());
+        s.ctime = None;
+        // Another file of the same size and time (a new inode).
+        let b = t.path().join("b");
+        fs::write(&b, "SAME").unwrap();
+        set_mtime(&b, at(1_000_000_000, 0));
+        fs::rename(&b, &a).unwrap();
+        let m = fs::symlink_metadata(&a).unwrap();
+        assert!(!s.holds(&m, &|| false));
+        assert!(s.holds(&m, &|| true));
+        fs::write(&a, "longer").unwrap();
+        set_mtime(&a, at(1_000_000_000, 0));
+        let m = fs::symlink_metadata(&a).unwrap();
+        assert!(!s.holds(&m, &|| true));
+    }
 }

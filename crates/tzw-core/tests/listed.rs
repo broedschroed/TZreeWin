@@ -520,3 +520,102 @@ fn the_date_of_a_file_replaced_since_the_listing_is_left_alone() {
     failed_with(&r, CHANGED);
     assert_eq!(fs::metadata(&a).unwrap().modified().unwrap(), before);
 }
+
+// --- File systems with synthetic inodes or whole-second times --------------
+
+fn synthetic(_: &Path) -> bool {
+    true
+}
+
+fn strict(_: &Path) -> bool {
+    false
+}
+
+/// `a.txt` logged, then replaced by another file of the same size and
+/// modification time (as a FUSE or vfat file system may renumber it).
+fn renumbered() -> (tempfile::TempDir, Tree) {
+    let t = tempfile::tempdir().unwrap();
+    let a = t.path().join("a.txt");
+    fs::write(&a, "aaa").unwrap();
+    let when = std::time::SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(1_000_000_000);
+    fs::File::options()
+        .write(true)
+        .open(&a)
+        .unwrap()
+        .set_modified(when)
+        .unwrap();
+    let tree = logged(t.path());
+    let b = t.path().join("b.tmp");
+    fs::write(&b, "bbb").unwrap();
+    fs::File::options()
+        .write(true)
+        .open(&b)
+        .unwrap()
+        .set_modified(when)
+        .unwrap();
+    fs::rename(&b, &a).unwrap();
+    (t, tree)
+}
+
+#[test]
+fn another_inode_is_accepted_only_on_file_systems_with_synthetic_inodes() {
+    for (policy, done) in [(strict as fn(&Path) -> bool, 0), (synthetic, 1)] {
+        let (_t, mut tree) = renumbered();
+        let items = vec![tag(&mut tree, "", "a.txt")];
+        let env = OpEnv {
+            synthetic_inodes: policy,
+            ..OpEnv::default()
+        };
+        let r = run_with(
+            &mut tree,
+            &plan(OpKind::Delete, items, Path::new("")),
+            &CancelToken::default(),
+            &mut |_| {},
+            &env,
+        );
+        assert_eq!(r.done, done, "{:?}", r.failed);
+    }
+}
+
+#[test]
+fn a_listing_with_whole_second_times_still_matches() {
+    let t = tempfile::tempdir().unwrap();
+    let a = t.path().join("a.txt");
+    fs::write(&a, "a").unwrap();
+    let mut tree = logged(t.path());
+    let r = tag(&mut tree, "", "a.txt");
+    let e = &mut tree.files_mut(r.dir)[r.idx];
+    let secs = e
+        .mtime
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs();
+    e.mtime = std::time::UNIX_EPOCH + std::time::Duration::from_secs(secs);
+    let rep = go(&mut tree, &plan(OpKind::Delete, vec![r], Path::new("")));
+    assert_eq!(rep.done, 1, "{:?}", rep.failed);
+}
+
+#[test]
+fn a_new_date_on_one_hard_link_updates_the_other_listed_name() {
+    let t = tempfile::tempdir().unwrap();
+    fs::write(t.path().join("a.txt"), "a").unwrap();
+    fs::hard_link(t.path().join("a.txt"), t.path().join("b.txt")).unwrap();
+    let mut tree = logged(t.path());
+    let root = tree.root();
+    let md = fs::symlink_metadata(t.path().join("a.txt")).unwrap();
+    let dp = DatePlan {
+        targets: vec![Target {
+            dir: root,
+            name: Some("a.txt".into()),
+            ident: Some((md.dev(), md.ino())),
+        }],
+        spec: parse_input("+1s", Mode::Adjust).unwrap(),
+        which: Which::Written,
+        untag: false,
+    };
+    let r = newdate::run(&mut tree, &dp, &CancelToken::default(), &mut |_| {});
+    assert_eq!(r.done, 1, "{:?}", r.failed);
+    let items = vec![tag(&mut tree, "", "b.txt")];
+    let r = go(&mut tree, &plan(OpKind::Delete, items, Path::new("")));
+    assert_eq!(r.done, 1, "{:?}", r.failed);
+}

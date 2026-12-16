@@ -15,6 +15,7 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::PathBuf;
 
 use crate::dirops::{sys, Ident};
+use crate::durable::{self, Stamp};
 use crate::ops::{untag_entry, OpProgress, OpReport, Phase};
 use crate::tree::{CancelToken, DirId, Tree};
 
@@ -204,6 +205,26 @@ pub(crate) fn ident_of(tree: &Tree, dir: DirId, name: Option<&OsString>) -> io::
     sys::ident(&open_target(tree, dir, name)?)
 }
 
+/// True if the opened `fd` (status `st`) is the target `t`: its identity,
+/// or for a file the one the tree lists by type, size and time where the
+/// file system makes inode numbers up (see `durable::Stamp::holds`).
+pub(crate) fn is_target(tree: &Tree, t: &Target, st: &libc::stat, fd: &OwnedFd) -> bool {
+    if Some(sys::ident_of(st)) == t.ident {
+        return true;
+    }
+    let (Some(name), Some(_)) = (&t.name, t.ident) else {
+        return false;
+    };
+    let Some(e) = tree.files(t.dir).iter().find(|f| f.name == *name) else {
+        return false;
+    };
+    let proc = PathBuf::from(format!("/proc/self/fd/{}", fd.as_raw_fd()));
+    let Ok(meta) = std::fs::metadata(&proc) else {
+        return false;
+    };
+    Stamp::listed(e).holds(&meta, &|| durable::real_synthetic_inodes(&proc))
+}
+
 /// Changes one target; the new `st_mode`, or `None` for a symbolic link.
 fn change(tree: &Tree, t: &Target, spec: &ModeSpec) -> io::Result<Option<u32>> {
     let fd = open_target(tree, t.dir, t.name.as_ref())?;
@@ -211,7 +232,7 @@ fn change(tree: &Tree, t: &Target, spec: &ModeSpec) -> io::Result<Option<u32>> {
     if st.st_mode & libc::S_IFMT == libc::S_IFLNK {
         return Ok(None);
     }
-    if Some(sys::ident_of(&st)) != t.ident {
+    if !is_target(tree, t, &st, &fd) {
         return Err(changed(t));
     }
     // The magic link of the descriptor leads to the file it was opened on,

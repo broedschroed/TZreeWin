@@ -581,7 +581,8 @@ fn attempt(job: &Job, at: &At, env: &OpEnv) -> Attempt {
         Ok(m) => m,
         Err(e) => return Attempt::Failed(e),
     };
-    if let Err(e) = job.stamp.check_listed(&meta) {
+    let synthetic = || (env.synthetic_inodes)(crate::ops::parent(&at.src));
+    if let Err(e) = job.stamp.check_listed(&meta, &synthetic) {
         return Attempt::Failed(e);
     }
     match fs::symlink_metadata(&at.target) {
@@ -628,23 +629,22 @@ fn attempt(job: &Job, at: &At, env: &OpEnv) -> Attempt {
                 // (one file system: flushed file by file) and only while
                 // it is the file that was copied; otherwise the copy goes
                 // and the file keeps its name.
-                Ok(copy) => {
-                    let dir = job.target.parent().unwrap_or(Path::new("."));
+                Ok(mut copy) => {
+                    let dir = crate::ops::parent(&at.target);
                     let flushed = durable::open_dir(dir).and_then(|d| {
                         let info = (env.fs_info)(&d)?;
                         durable::flush_one(env, copy.file.as_ref(), &d, info.fuse)
                     });
+                    // Closed before the new file is looked at: some file
+                    // systems show its final times only then.
+                    drop(copy.file.take());
                     if let Err(e) = flushed {
                         return Attempt::Failed(
                             durable::unflushed(&e, &at.target, copy.id, false).0,
                         );
                     }
-                    match durable::remove_if_unchanged(&at.src, &copy.stamp) {
-                        Ok(()) => Attempt::Done(
-                            fs::symlink_metadata(&at.target)
-                                .ok()
-                                .filter(|m| (m.dev(), m.ino()) == copy.id),
-                        ),
+                    match durable::remove_if_unchanged(&at.src, &copy.stamp, env.synthetic_inodes) {
+                        Ok(()) => Attempt::Done(fs::symlink_metadata(&at.target).ok()),
                         Err(e) => {
                             // If the old name is gone, the copy is the
                             // only one left: keep it.

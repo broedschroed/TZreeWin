@@ -292,6 +292,11 @@ pub struct OpEnv {
     /// At most this many files and bytes of a Move by copy wait for one
     /// batch flush ([`FLUSH_FILES`], [`FLUSH_BYTES`]).
     pub flush_after: (usize, u64),
+    /// True if the file system of a directory makes inode numbers up
+    /// (vfat, exFAT, CIFS, FUSE): there a file whose inode number changed
+    /// still counts as the listed (or copied) one if its type, size and
+    /// modification time are the same.
+    pub synthetic_inodes: fn(&Path) -> bool,
 }
 
 fn real_hard_link(from: &Path, to: &Path) -> io::Result<()> {
@@ -334,6 +339,7 @@ impl Default for OpEnv {
             syncfs: crate::durable::real_syncfs,
             fsync: crate::durable::real_fsync,
             flush_after: (FLUSH_FILES, FLUSH_BYTES),
+            synthetic_inodes: crate::durable::real_synthetic_inodes,
         }
     }
 }
@@ -483,7 +489,7 @@ pub fn run_with(
             Ok(dir) => {
                 let src = dir.join(&it.name);
                 match plan.kind {
-                    OpKind::Delete => match delete_one(&src, &it.stamp) {
+                    OpKind::Delete => match delete_one(&src, &it.stamp, env.synthetic_inodes) {
                         Ok(()) => Outcome::Done(None),
                         Err(e) => Outcome::Failed(e, None),
                     },
@@ -669,6 +675,7 @@ impl RunState {
             };
             let outcome = match self.srcs.get(tree, it.dir) {
                 Ok(d) => finish_move(
+                    env,
                     &d.join(&it.name),
                     &copy,
                     w.dest,
@@ -678,7 +685,16 @@ impl RunState {
                     res,
                 ),
                 Err(e) if res.is_ok() => Outcome::Failed(e, Some(w.dest)),
-                Err(_) => finish_move(Path::new(""), &copy, w.dest, w.replace, &w.stamp, w.id, res),
+                Err(_) => finish_move(
+                    env,
+                    Path::new(""),
+                    &copy,
+                    w.dest,
+                    w.replace,
+                    &w.stamp,
+                    w.id,
+                    res,
+                ),
             };
             let untag = self.settle(tree, i, outcome);
             self.event(progress, &self.items[i].src, done, Phase::End { untag });
@@ -740,6 +756,7 @@ impl RunState {
 /// copy, `shown` its path in the outcome.
 #[allow(clippy::too_many_arguments)]
 fn finish_move(
+    env: &OpEnv,
     src: &Path,
     dest: &Path,
     shown: PathBuf,
@@ -752,7 +769,7 @@ fn finish_move(
         let (e, kept) = durable::unflushed(&e, dest, id, replace);
         return Outcome::Failed(e, kept.then_some(shown));
     }
-    match durable::remove_if_unchanged(src, stamp) {
+    match durable::remove_if_unchanged(src, stamp, env.synthetic_inodes) {
         Ok(()) => Outcome::Done(Some(shown)),
         Err(e) => Outcome::Failed(e, Some(shown)),
     }
@@ -934,13 +951,18 @@ struct Dest<'a> {
 }
 
 /// Deletes `src` (in its opened directory) while it is the file `listed`.
-fn delete_one(src: &Path, listed: &Stamp) -> io::Result<()> {
+fn delete_one(src: &Path, listed: &Stamp, synthetic: fn(&Path) -> bool) -> io::Result<()> {
     let meta = fs::symlink_metadata(src)?;
-    listed.check_listed(&meta)?;
+    listed.check_listed(&meta, &|| synthetic(parent(src)))?;
     if meta.is_dir() {
         return Err(io::Error::other("source is a directory"));
     }
     fs::remove_file(src)
+}
+
+/// The directory of `path`.
+pub(crate) fn parent(path: &Path) -> &Path {
+    path.parent().unwrap_or(Path::new("."))
 }
 
 fn into_itself() -> io::Error {
@@ -969,7 +991,8 @@ fn transfer(
         Ok(m) => m,
         Err(e) => return Outcome::Failed(e, None),
     };
-    if let Some(Err(e)) = source.listed.map(|l| l.check_listed(&meta)) {
+    let synthetic = || (env.synthetic_inodes)(parent(src));
+    if let Some(Err(e)) = source.listed.map(|l| l.check_listed(&meta, &synthetic)) {
         return Outcome::Failed(e, None);
     }
     if meta.is_dir() {
@@ -1091,6 +1114,7 @@ fn transfer(
         let flushed = durable::open_dir(dest_dir)
             .and_then(|d| durable::flush_one(env, copy.file.as_ref(), &d, info.fuse));
         return finish_move(
+            env,
             src,
             &target,
             target.clone(),

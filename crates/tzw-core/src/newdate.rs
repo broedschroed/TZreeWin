@@ -25,6 +25,7 @@
 //! to be the file the command was given for, and changed through that
 //! descriptor.
 
+use std::collections::HashMap;
 use std::ffi::CString;
 use std::io;
 use std::os::fd::AsRawFd;
@@ -453,7 +454,7 @@ fn change(tree: &Tree, t: &Target, plan: &DatePlan, k: usize) -> io::Result<Opti
                 "could not be opened when the command was given, left alone",
             ))
         }
-        Some(id) if id != sys::ident_of(&st) => return Err(changed(t)),
+        Some(_) if !crate::chmod::is_target(tree, t, &st, &fd) => return Err(changed(t)),
         Some(_) => {}
     }
     let new = |secs: i64, nanos: i64| {
@@ -485,22 +486,53 @@ fn change(tree: &Tree, t: &Target, plan: &DatePlan, k: usize) -> io::Result<Opti
     if unsafe { libc::utimensat(libc::AT_FDCWD, proc.as_ptr(), times.as_ptr(), 0) } < 0 {
         return Err(io::Error::last_os_error());
     }
-    Ok(Some(sys::fstat(fd.as_raw_fd())?))
+    let after = sys::fstat(fd.as_raw_fd())?;
+    // The times the tree keeps are those of a fresh look after the file is
+    // closed: some file systems (GVfs) round them only then.
+    drop(fd);
+    let fresh = open_target(tree, t.dir, t.name.as_ref())
+        .and_then(|f| sys::fstat(f.as_raw_fd()))
+        .ok()
+        .filter(|n| n.st_mode & libc::S_IFMT == after.st_mode & libc::S_IFMT);
+    Ok(Some(fresh.unwrap_or(after)))
 }
 
-/// Puts the new write time of a changed file into the tree.
-fn record(tree: &mut Tree, t: &Target, st: &libc::stat, plan: &DatePlan) {
-    let Some(name) = &t.name else {
-        return;
-    };
-    if let Some(i) = tree.files(t.dir).iter().position(|f| f.name == *name) {
-        if plan.which.written() {
-            if let Some(m) = join(st.st_mtime, st.st_mtime_nsec as u32) {
-                tree.files_mut(t.dir)[i].mtime = m;
-            }
+/// Puts the new write time of a changed file into the tree. For a file
+/// with more than one link its listed identity and new time, for
+/// [`record_links`].
+fn record(
+    tree: &mut Tree,
+    t: &Target,
+    st: &libc::stat,
+    plan: &DatePlan,
+) -> Option<((u64, u64), SystemTime)> {
+    let name = t.name.as_ref()?;
+    let i = tree.files(t.dir).iter().position(|f| f.name == *name)?;
+    let mut linked = None;
+    if plan.which.written() {
+        if let Some(m) = join(st.st_mtime, st.st_mtime_nsec as u32) {
+            let e = &mut tree.files_mut(t.dir)[i];
+            e.mtime = m;
+            linked = (st.st_nlink > 1).then_some((e.id, m));
         }
-        if plan.untag {
-            untag_entry(tree, t.dir, name);
+    }
+    if plan.untag {
+        untag_entry(tree, t.dir, name);
+    }
+    linked
+}
+
+/// Gives the other listed names of files with several links their new
+/// write time.
+fn record_links(tree: &mut Tree, linked: &HashMap<(u64, u64), SystemTime>) {
+    if linked.is_empty() {
+        return;
+    }
+    for d in tree.attached_dirs() {
+        for f in tree.files_mut(d) {
+            if let Some(m) = linked.get(&f.id) {
+                f.mtime = *m;
+            }
         }
     }
 }
@@ -513,6 +545,7 @@ pub fn run(
     progress: &mut dyn FnMut(OpProgress),
 ) -> OpReport {
     let mut report = OpReport::default();
+    let mut linked = HashMap::new();
     for (i, t) in plan.targets.iter().enumerate() {
         if cancel.is_cancelled() {
             break;
@@ -533,7 +566,7 @@ pub fn run(
         let mut untag = false;
         match change(tree, t, plan, i) {
             Ok(Some(st)) => {
-                record(tree, t, &st, plan);
+                linked.extend(record(tree, t, &st, plan));
                 report.done += 1;
                 untag = plan.untag;
             }
@@ -545,6 +578,7 @@ pub fn run(
         }
         report_phase(i + 1, Phase::End { untag });
     }
+    record_links(tree, &linked);
     report
 }
 
