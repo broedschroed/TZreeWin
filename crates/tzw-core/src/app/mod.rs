@@ -55,8 +55,8 @@ use crate::view::{
 
 pub use browse::Browse;
 pub use comparefilter::{
-    parse_tolerance, run_content, CompareFilterState, ContentPlan, FilterChoice, FilterOption,
-    NameScope, NO_MATCH,
+    content_opens, parse_tolerance, run_content, CompareFilterState, ContentPlan, FilterChoice,
+    FilterOption, NameScope, NO_MATCH,
 };
 pub use drives::{LogEntry, LogEntryKind, LogList};
 pub use fileops::{

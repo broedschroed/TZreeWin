@@ -512,9 +512,12 @@ pub(super) struct JobState {
     other: Option<(DirId, OsString)>,
     /// [`OpRequest::total`] (for "N not done" after an abort).
     total: Option<usize>,
-    /// The Content job of the Compare filter: the structure generation of
-    /// the tree its plan was made from.
-    filter: Option<u64>,
+    /// The Content job of the Compare filter: the stamp of the tree its
+    /// plan was made from.
+    filter: Option<super::comparefilter::TreeStamp>,
+    /// A Delete from a list reduced by the Compare filter: the filter and
+    /// the listed files, which stay listed while they exist.
+    kept_filter: Option<(super::CompareFilterState, Vec<(DirId, OsString)>)>,
 }
 
 /// Events the front end may want to report besides the message line.
@@ -662,7 +665,20 @@ impl App {
         let in_files = |p: &Pane| matches!(p.window, Window::File(_));
         let shows_files = file_action && in_files(&self.pane);
         let filter = match req {
-            OpRequest::CompareFilter(_) => Some(self.tree.structure_generation()),
+            OpRequest::CompareFilter(_) => Some(self.tree_stamp()),
+            _ => None,
+        };
+        // The Compare filter survives a Delete (only that).
+        let kept_filter = match (req, self.pane.compare_filter) {
+            (OpRequest::Files(p), Some(st)) if p.kind == OpKind::Delete => {
+                let names = (self.pane.files.iter())
+                    .filter_map(|r| {
+                        let f = self.tree.files(r.dir).get(r.idx)?;
+                        Some((r.dir, f.name.clone()))
+                    })
+                    .collect();
+                Some((st, names))
+            }
             _ => None,
         };
         // The filter's job leaves the lists as they are.
@@ -697,6 +713,7 @@ impl App {
             row: self.pane.file_row,
             total: req.total(),
             filter,
+            kept_filter,
             status,
             other: self.inactive_current(),
         });
@@ -718,10 +735,12 @@ impl App {
         }
         // The Content job of the Compare filter changes nothing: the lists
         // stay as they are (a rebuild would end the filter).
+        // A lost tree (replaced by a fresh one) differs in its stamp or
+        // leaves references out of range.
         let unchanged = job
             .as_ref()
             .and_then(|j| j.filter)
-            .is_some_and(|g| g == self.tree.structure_generation());
+            .is_some_and(|stamp| stamp == self.tree_stamp() && self.refs_valid(&self.pane.files));
         if !unchanged {
             self.list_key = None;
             self.invalidate_inactive();
@@ -760,6 +779,9 @@ impl App {
         };
         if let Some((dir, name)) = &job.other {
             self.restore_inactive_current(*dir, name);
+        }
+        if let Some((st, names)) = &job.kept_filter {
+            self.restore_compare_filter(*st, names);
         }
         let found = job.highlight.iter().find_map(|(dir, name)| {
             self.pane.files.iter().position(|r| {

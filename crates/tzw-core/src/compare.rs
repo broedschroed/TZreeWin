@@ -268,7 +268,7 @@ fn partner_rule(f: &Item, p: &Item, c: &Criteria, tol: Tolerance) -> bool {
 
 /// Opens a regular file for reading without following a symbolic link
 /// (and without blocking on a FIFO or device, which are refused).
-fn open_regular(path: &Path) -> io::Result<File> {
+pub fn open_regular(path: &Path) -> io::Result<File> {
     let file = OpenOptions::new()
         .read(true)
         .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
@@ -286,6 +286,26 @@ fn open_regular(path: &Path) -> io::Result<File> {
 /// the first difference. A file that is a symbolic link, not a regular
 /// file, or cannot be opened or read gives `Ok(false)`.
 pub fn same_content(a: &Path, b: &Path, cancel: &CancelToken) -> Result<bool, Aborted> {
+    same_content_in(a, b, cancel, &mut Buffers::default())
+}
+
+/// Two read buffers of [`BLOCK`] bytes, to be used for many comparisons.
+#[derive(Debug)]
+pub struct Buffers(Vec<u8>, Vec<u8>);
+
+impl Default for Buffers {
+    fn default() -> Self {
+        Buffers(vec![0; BLOCK], vec![0; BLOCK])
+    }
+}
+
+/// [`same_content`] with the buffers of the caller.
+pub fn same_content_in(
+    a: &Path,
+    b: &Path,
+    cancel: &CancelToken,
+    bufs: &mut Buffers,
+) -> Result<bool, Aborted> {
     if cancel.is_cancelled() {
         return Err(Aborted);
     }
@@ -293,7 +313,9 @@ pub fn same_content(a: &Path, b: &Path, cancel: &CancelToken) -> Result<bool, Ab
         return Ok(false);
     };
     match (fa.metadata(), fb.metadata()) {
-        (Ok(ma), Ok(mb)) if ma.len() == mb.len() => same_stream(&mut fa, &mut fb, cancel),
+        (Ok(ma), Ok(mb)) if ma.len() == mb.len() => {
+            same_stream_in(&mut fa, &mut fb, cancel, &mut bufs.0, &mut bufs.1)
+        }
         _ => Ok(false),
     }
 }
@@ -306,13 +328,21 @@ pub fn same_stream(
     b: &mut dyn Read,
     cancel: &CancelToken,
 ) -> Result<bool, Aborted> {
-    let mut ba = vec![0u8; BLOCK];
-    let mut bb = vec![0u8; BLOCK];
+    same_stream_in(a, b, cancel, &mut vec![0u8; BLOCK], &mut vec![0u8; BLOCK])
+}
+
+fn same_stream_in(
+    a: &mut dyn Read,
+    b: &mut dyn Read,
+    cancel: &CancelToken,
+    ba: &mut [u8],
+    bb: &mut [u8],
+) -> Result<bool, Aborted> {
     loop {
         if cancel.is_cancelled() {
             return Err(Aborted);
         }
-        let (Ok(na), Ok(nb)) = (read_block(a, &mut ba), read_block(b, &mut bb)) else {
+        let (Ok(na), Ok(nb)) = (read_block(a, ba), read_block(b, bb)) else {
             return Ok(false);
         };
         if na != nb || ba[..na] != bb[..nb] {
@@ -326,7 +356,7 @@ pub fn same_stream(
 
 /// Fills `buf` as far as the stream goes; the count is short only at its
 /// end.
-fn read_block(r: &mut dyn Read, buf: &mut [u8]) -> io::Result<usize> {
+pub fn read_block(r: &mut dyn Read, buf: &mut [u8]) -> io::Result<usize> {
     let mut n = 0;
     while n < buf.len() {
         match r.read(&mut buf[n..]) {

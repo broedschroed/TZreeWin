@@ -13,11 +13,14 @@ use std::path::Path;
 use std::time::{Duration, SystemTime};
 
 use common::*;
-use tzw_core::app::{run_request, App, Effect, FilterChoice, FilterOption, OpRequest, PromptKind};
+use tzw_core::app::{
+    content_opens, run_content, run_request, App, ContentPlan, Effect, FilterChoice, FilterOption,
+    OpRequest, PromptKind,
+};
 use tzw_core::keys::Window;
 use tzw_core::ops::Phase;
-use tzw_core::tree::{log_dir, CancelToken, LogOptions, Tree};
-use tzw_core::view::{Sort, SortKey, WindowKind};
+use tzw_core::tree::{log_dir, CancelToken, DirId, LogOptions, Tree};
+use tzw_core::view::{FileRef, Sort, SortKey, WindowKind};
 
 fn at(secs: u64) -> SystemTime {
     SystemTime::UNIX_EPOCH + Duration::from_secs(secs)
@@ -625,4 +628,125 @@ fn normal_window_alt_d_asks_for_a_second_directory() {
     assert_eq!(tagged, ["x"]);
     assert!(!filtering(&app));
     assert_eq!(app.window(), &Window::File(WindowKind::Normal));
+}
+
+/// 400 files of one size that differ in their first bytes, three equal
+/// copies among them, and three larger files with the same head of which
+/// two are equal: each file is opened only a few times.
+#[test]
+fn many_files_of_one_size_are_read_a_few_times_each() {
+    let t = tempfile::tempdir().unwrap();
+    let mut files = Vec::new();
+    let mut add = |name: String, content: Vec<u8>| {
+        let p = t.path().join(&name);
+        fs::write(&p, content).unwrap();
+        files.push(p);
+    };
+    for i in 0..400 {
+        let mut c = format!("{i:06}").into_bytes();
+        c.resize(100, b'.');
+        add(format!("f{i}"), c);
+    }
+    for i in 0..3 {
+        let mut c = b"same".to_vec();
+        c.resize(100, b'.');
+        add(format!("dup{i}"), c);
+    }
+    for (i, last) in b"aab".iter().copied().enumerate() {
+        let mut c = vec![b'h'; 8000];
+        c[7999] = last;
+        add(format!("long{i}"), c);
+    }
+    let plan = ContentPlan {
+        files: (files.iter().enumerate())
+            .map(|(i, p)| {
+                let size = fs::metadata(p).unwrap().len();
+                (
+                    FileRef {
+                        dir: DirId(0),
+                        idx: i,
+                    },
+                    p.clone(),
+                    size,
+                )
+            })
+            .collect(),
+    };
+    let n = plan.files.len();
+    let before = content_opens();
+    let started = std::time::Instant::now();
+    let mut events = 0;
+    let report = run_content(&plan, &CancelToken::default(), &mut |_| events += 1);
+    let opens = content_opens() - before;
+    assert!(opens <= 3 * n, "{opens} opens for {n} files");
+    assert!(started.elapsed() < Duration::from_secs(10));
+    assert_eq!(events, n);
+    let mut kept: Vec<usize> = report.kept.unwrap().iter().map(|r| r.idx).collect();
+    kept.sort();
+    assert_eq!(kept, [400, 401, 402, 403, 404]);
+    // Esc while it runs: no result.
+    let token = CancelToken::default();
+    let report = run_content(&plan, &token, &mut |p| {
+        if p.done == 10 {
+            token.cancel();
+        }
+    });
+    assert!(report.kept.is_none());
+}
+
+#[test]
+fn a_delete_keeps_the_filter() {
+    let t = tempfile::tempdir().unwrap();
+    make(t.path(), &["a/x", "b/x", "c/x", "a/y"]);
+    let mut app = branch(t.path());
+    press(&mut app, "A-s e");
+    let by_ext = app.pane().sort;
+    choose(&mut app, "d");
+    assert_eq!(shown(&app), strs(&["a/x", "b/x", "c/x"]));
+    press(&mut app, "Home Down");
+    assert_eq!(current(&app).as_deref(), Some("b/x"));
+    act(&mut app, "d y");
+    assert!(!t.path().join("b/x").exists());
+    assert!(filtering(&app));
+    assert_eq!(shown(&app), strs(&["a/x", "c/x"]));
+    assert_eq!(current(&app).as_deref(), Some("c/x"));
+    assert_eq!(app.pane().sort.key, SortKey::Name);
+    // The sort from before comes back with All files.
+    choose(&mut app, "a");
+    assert!(!filtering(&app));
+    assert_eq!(app.pane().sort, by_ext);
+    assert_eq!(shown(&app).len(), 3);
+}
+
+#[test]
+fn deleting_the_last_listed_file_closes_the_window() {
+    let t = tempfile::tempdir().unwrap();
+    make(t.path(), &["a/x", "b/x", "a/y"]);
+    let mut app = branch(t.path());
+    choose(&mut app, "d");
+    act(&mut app, "d y");
+    assert!(filtering(&app));
+    assert_eq!(shown(&app), strs(&["b/x"]));
+    act(&mut app, "d y");
+    assert_eq!(app.window(), &Window::Dir);
+    assert!(!filtering(&app));
+    assert_eq!(app.pane().sort.key, SortKey::Name);
+}
+
+#[test]
+fn a_rename_ends_the_filter() {
+    let t = tempfile::tempdir().unwrap();
+    make(t.path(), &["a/x", "b/x", "a/y"]);
+    let mut app = branch(t.path());
+    press(&mut app, "A-s e");
+    let by_ext = app.pane().sort;
+    choose(&mut app, "d");
+    press(&mut app, "r");
+    set_line(&mut app, "q");
+    let fx = press(&mut app, "Enter");
+    run_effects(&mut app, fx);
+    assert!(t.path().join("a/q").exists() || t.path().join("b/q").exists());
+    assert!(!filtering(&app));
+    assert_eq!(app.pane().sort, by_ext);
+    assert_eq!(shown(&app).len(), 3);
 }

@@ -28,7 +28,9 @@ use std::time::SystemTime;
 use super::fileops::plural;
 use super::prompt::{is, menu_char};
 use super::{beep, redraw, App, Effect, OpRequest, PromptKind};
-use crate::compare::{ignore_time_difference, same_content, Aborted};
+use crate::compare::{
+    ignore_time_difference, open_regular, read_block, same_content_in, Aborted, Buffers, BLOCK,
+};
 use crate::keys::{Key, KeyCode, Window};
 use crate::ops::{OpProgress, OpReport, Phase};
 use crate::tree::{CancelToken, DirId};
@@ -96,6 +98,16 @@ pub struct ContentPlan {
     pub files: Vec<(FileRef, PathBuf, u64)>,
 }
 
+/// What tells the tree a Content plan was made from: its structure
+/// generation and number of directories (a fresh tree that replaced a lost
+/// one may have the same generation by chance, hardly also the same
+/// number of directories; the references are checked as well).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct TreeStamp {
+    generation: u64,
+    dirs: usize,
+}
+
 const BY_NAME: Sort = Sort {
     key: SortKey::Name,
     ascending: true,
@@ -124,11 +136,72 @@ pub fn parse_tolerance(text: &str) -> Option<u64> {
     num.parse::<u64>().ok()?.checked_mul(unit)
 }
 
+/// Bytes read from the start of each file to sort out files of the same
+/// size that differ early.
+const HEAD: usize = 4096;
+
+thread_local! {
+    /// Files opened by [`run_content`] on this thread (test hook).
+    static OPENS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// Number of files [`run_content`] has opened on this thread so far (test
+/// hook, not part of the stable API).
+#[doc(hidden)]
+pub fn content_opens() -> usize {
+    OPENS.with(|c| c.get())
+}
+
+fn opened(n: usize) {
+    OPENS.with(|c| c.set(c.get() + n));
+}
+
+/// The first [`HEAD`] bytes of a regular file.
+fn read_head(path: &std::path::Path, buf: &mut [u8]) -> std::io::Result<Vec<u8>> {
+    opened(1);
+    let mut f = open_regular(path)?;
+    let n = read_block(&mut f, &mut buf[..HEAD])?;
+    Ok(buf[..n].to_vec())
+}
+
+/// A hash of the whole content of a regular file, read in blocks with the
+/// cancel token checked before each; `Ok(None)` if it cannot be read.
+fn hash_content(
+    path: &std::path::Path,
+    buf: &mut [u8],
+    cancel: &CancelToken,
+) -> Result<Option<u64>, Aborted> {
+    use std::hash::{DefaultHasher, Hasher};
+    opened(1);
+    let Ok(mut f) = open_regular(path) else {
+        return Ok(None);
+    };
+    let mut h = DefaultHasher::new();
+    loop {
+        if cancel.is_cancelled() {
+            return Err(Aborted);
+        }
+        match read_block(&mut f, buf) {
+            Ok(0) => return Ok(Some(h.finish())),
+            Ok(n) => h.write(&buf[..n]),
+            Err(_) => return Ok(None),
+        }
+    }
+}
+
 /// Content: the files of the plan that have the content of at least one
 /// other file of the plan (files of different sizes never do). The run
 /// gives a result only when it is complete; cancelled, `kept` stays
 /// `None` and the list is left as it was. A [`Phase::End`] event follows
-/// each file compared.
+/// each file looked at.
+///
+/// Files of the same size: in a group of three or more, the first
+/// [`HEAD`] bytes of each file are read once and only files with equal
+/// heads go on; of those, in a bucket of three or more, the whole content
+/// is hashed once. Only files that are still together are compared byte
+/// by byte, each with the first file of each class of equal content found
+/// so far, so hash collisions do not count. A file that cannot be read
+/// has no equal. The read buffers are allocated once per run.
 pub fn run_content(
     plan: &ContentPlan,
     cancel: &CancelToken,
@@ -140,42 +213,86 @@ pub fn run_content(
     for (i, (_, _, size)) in plan.files.iter().enumerate() {
         groups.entry(*size).or_default().push(i);
     }
+    let path = |i: usize| plan.files[i].1.as_path();
+    let mut bufs = Buffers::default();
+    let mut block = vec![0u8; BLOCK];
     let mut keep = vec![false; total];
     let mut done = 0;
+    let mut step = |i: usize, done: &mut usize| {
+        *done += 1;
+        progress(OpProgress {
+            done: *done,
+            total,
+            path: path(i).to_owned(),
+            phase: Phase::End { untag: false },
+        });
+    };
     for members in groups.values() {
-        // Classes of equal content, each named by its first file.
-        let mut classes: Vec<Vec<usize>> = Vec::new();
-        for &i in members {
-            if cancel.is_cancelled() {
-                return report;
-            }
-            let path = &plan.files[i].1;
-            let mut found = None;
-            for (c, class) in classes.iter().enumerate() {
-                match same_content(&plan.files[class[0]].1, path, cancel) {
-                    Ok(true) => {
-                        found = Some(c);
-                        break;
-                    }
-                    Ok(false) => {}
-                    Err(Aborted) => return report,
+        let buckets: Vec<Vec<usize>> = if members.len() >= 3 {
+            let mut by_head: HashMap<Vec<u8>, Vec<usize>> = HashMap::new();
+            for &i in members {
+                if cancel.is_cancelled() {
+                    return report;
                 }
+                // A file that cannot be read drops out.
+                if let Ok(head) = read_head(path(i), &mut block) {
+                    by_head.entry(head).or_default().push(i);
+                }
+                step(i, &mut done);
             }
-            match found {
-                Some(c) => classes[c].push(i),
-                None => classes.push(vec![i]),
+            by_head.into_values().collect()
+        } else {
+            for &i in members {
+                if cancel.is_cancelled() {
+                    return report;
+                }
+                step(i, &mut done);
             }
-            done += 1;
-            progress(OpProgress {
-                done,
-                total,
-                path: path.clone(),
-                phase: Phase::End { untag: false },
-            });
-        }
-        for class in classes.iter().filter(|c| c.len() > 1) {
-            for &i in class {
-                keep[i] = true;
+            vec![members.clone()]
+        };
+        for bucket in buckets.into_iter().filter(|b| b.len() > 1) {
+            let parts: Vec<Vec<usize>> = if bucket.len() >= 3 {
+                let mut by_hash: HashMap<u64, Vec<usize>> = HashMap::new();
+                for i in bucket {
+                    match hash_content(path(i), &mut block, cancel) {
+                        Ok(Some(h)) => by_hash.entry(h).or_default().push(i),
+                        Ok(None) => {}
+                        Err(Aborted) => return report,
+                    }
+                }
+                by_hash.into_values().collect()
+            } else {
+                vec![bucket]
+            };
+            for part in parts.into_iter().filter(|p| p.len() > 1) {
+                // Classes of equal content, each named by its first file.
+                let mut classes: Vec<Vec<usize>> = Vec::new();
+                for i in part {
+                    if cancel.is_cancelled() {
+                        return report;
+                    }
+                    let mut found = None;
+                    for (c, class) in classes.iter().enumerate() {
+                        opened(2);
+                        match same_content_in(path(class[0]), path(i), cancel, &mut bufs) {
+                            Ok(true) => {
+                                found = Some(c);
+                                break;
+                            }
+                            Ok(false) => {}
+                            Err(Aborted) => return report,
+                        }
+                    }
+                    match found {
+                        Some(c) => classes[c].push(i),
+                        None => classes.push(vec![i]),
+                    }
+                }
+                for class in classes.iter().filter(|c| c.len() > 1) {
+                    for &i in class {
+                        keep[i] = true;
+                    }
+                }
             }
         }
     }
@@ -452,17 +569,62 @@ impl App {
     /// The result of a Content job (see `finish_job`): the list is reduced
     /// if the job is complete and the tree has the structure the plan was
     /// made from; the message line.
-    pub(super) fn finish_content(&mut self, report: &OpReport, generation: u64) -> String {
+    pub(super) fn finish_content(&mut self, report: &OpReport, stamp: TreeStamp) -> String {
         if let Some((p, e)) = report.failed.first() {
             return format!("List unchanged - {}: {e}", p.display());
         }
         match &report.kept {
-            Some(kept) if generation == self.tree.structure_generation() => {
+            Some(kept) if stamp == self.tree_stamp() && self.refs_valid(kept) => {
                 self.reduce(kept.clone(), Some(BY_SIZE));
                 self.message.take().unwrap_or_default()
             }
             Some(_) => "The tree changed meanwhile: list unchanged".into(),
             None => "Compare filter aborted: list unchanged".into(),
+        }
+    }
+
+    pub(super) fn tree_stamp(&self) -> TreeStamp {
+        TreeStamp {
+            generation: self.tree.structure_generation(),
+            dirs: self.tree.dir_count(),
+        }
+    }
+
+    /// All references point to an entry of an attached directory.
+    pub(super) fn refs_valid(&self, refs: &[FileRef]) -> bool {
+        refs.iter().all(|r| {
+            (r.dir.0 as usize) < self.tree.dir_count()
+                && self.tree.is_attached(r.dir)
+                && r.idx < self.tree.files(r.dir).len()
+        })
+    }
+
+    /// After a Delete from a filtered list (see `finish_job`, after the
+    /// refresh that ended the filter): the files of `names` that are still
+    /// listed stay, in the filter's sort, with the filter active again.
+    pub(super) fn restore_compare_filter(
+        &mut self,
+        st: CompareFilterState,
+        names: &[(DirId, OsString)],
+    ) {
+        if !matches!(self.pane.window, Window::File(k) if k != WindowKind::Normal) {
+            return;
+        }
+        let wanted: HashSet<(DirId, &OsString)> = names.iter().map(|(d, n)| (*d, n)).collect();
+        let tree = &self.tree;
+        let mut files: Vec<FileRef> = (self.pane.files.iter().copied())
+            .filter(|r| {
+                tree.files(r.dir)
+                    .get(r.idx)
+                    .is_some_and(|f| wanted.contains(&(r.dir, &f.name)))
+            })
+            .collect();
+        sort_files(&self.tree, &mut files, st.sort);
+        self.pane.files = files;
+        self.pane.sort = st.sort;
+        self.pane.compare_filter = Some(st);
+        if let Some(k) = self.list_key.as_mut() {
+            k.sort = st.sort;
         }
     }
 
