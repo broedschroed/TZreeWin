@@ -608,7 +608,12 @@ fn attempt(job: &Job, env: &OpEnv) -> Attempt {
                 false,
                 &crate::tree::CancelToken::default(),
             ) {
-                Ok(()) => match fs::remove_file(&job.src) {
+                // The old name goes only once the copy is on the disk;
+                // otherwise the copy goes and the file keeps its name.
+                Ok(()) => match (env.flush)(job.target.parent().unwrap_or(Path::new(".")))
+                    .map_err(|e| crate::ops::not_flushed(&e))
+                    .and_then(|()| fs::remove_file(&job.src))
+                {
                     Ok(()) => Attempt::Done,
                     Err(e) => {
                         if e.kind() != io::ErrorKind::NotFound {
@@ -666,7 +671,7 @@ pub fn rename_tagged(
 }
 
 /// [`rename_tagged`] with replaceable filesystem primitives (only
-/// `rename_noreplace`, `hard_link` and `copy_file` are used).
+/// `rename_noreplace`, `hard_link`, `copy_file` and `flush` are used).
 pub fn rename_tagged_with(
     tree: &mut Tree,
     items: &[FileRef],

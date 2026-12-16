@@ -419,6 +419,7 @@ fn move_across_filesystems_keeps_the_source_when_the_copy_fails() {
         hard_link: exdev_rename,
         rename_noreplace: exdev_rename,
         copy_file: failing_copy,
+        ..OpEnv::default()
     };
     let r = run_with(&mut tree, &p, &CancelToken::default(), &mut |_| {}, &env);
     assert_eq!((r.done, r.failed.len()), (0, 1));
@@ -440,12 +441,182 @@ fn move_across_filesystems_keeps_the_source_on_a_short_copy() {
         hard_link: exdev_rename,
         rename_noreplace: exdev_rename,
         copy_file: short_copy,
+        ..OpEnv::default()
     };
     let r = run_with(&mut tree, &p, &CancelToken::default(), &mut |_| {}, &env);
     assert_eq!((r.done, r.failed.len()), (0, 1));
     assert_eq!(fs::read(f.src.join("a.txt")).unwrap(), b"payload");
     assert!(listing(&f.dst).is_empty());
     assert!(is_tagged(&tree, "", "a.txt"));
+}
+
+// --- Flush before the source is removed ---------------------------------
+
+thread_local! {
+    /// Directory whose entries the recording flush counts, and per flush
+    /// call that count.
+    static FLUSH_WATCH: RefCell<(PathBuf, Vec<usize>)> = const {
+        RefCell::new((PathBuf::new(), Vec::new())) };
+}
+
+fn watch_flushes(dir: &Path) {
+    FLUSH_WATCH.with(|w| *w.borrow_mut() = (dir.to_path_buf(), Vec::new()));
+}
+
+fn flushes() -> Vec<usize> {
+    FLUSH_WATCH.with(|w| w.borrow().1.clone())
+}
+
+/// Records how many entries the watched directory has when it is called.
+fn recording_flush(_: &Path) -> io::Result<()> {
+    FLUSH_WATCH.with(|w| {
+        let mut w = w.borrow_mut();
+        let n = listing(&w.0).len();
+        w.1.push(n);
+    });
+    Ok(())
+}
+
+fn failing_flush(_: &Path) -> io::Result<()> {
+    Err(io::Error::from_raw_os_error(5)) // EIO
+}
+
+fn cross_device(flush: fn(&Path) -> io::Result<()>) -> OpEnv {
+    OpEnv {
+        rename: exdev_rename,
+        hard_link: exdev_rename,
+        rename_noreplace: exdev_rename,
+        flush,
+        ..OpEnv::default()
+    }
+}
+
+#[test]
+fn move_across_filesystems_keeps_the_source_when_the_flush_fails() {
+    for conflict in [Conflict::Ask, Conflict::Overwrite] {
+        let f = fixture();
+        write(&f.src.join("a.txt"), b"payload");
+        if conflict == Conflict::Overwrite {
+            write(&f.dst.join("a.txt"), b"old");
+        }
+        let mut tree = logged(&f.src);
+        let items = tag(&mut tree, &[("", "a.txt")]);
+        let p = plan(OpKind::Move, items, &f.dst, conflict);
+        let mut ends = Vec::new();
+        let env = cross_device(failing_flush);
+        let r = run_with(
+            &mut tree,
+            &p,
+            &CancelToken::default(),
+            &mut |pr| {
+                if pr.phase != Phase::Start {
+                    ends.push(pr.phase);
+                }
+            },
+            &env,
+        );
+        assert_eq!((r.done, r.failed.len()), (0, 1), "{conflict:?}");
+        assert_eq!(r.failed[0].0, f.src.join("a.txt"));
+        let why = r.failed[0].1.to_string();
+        assert!(why.contains("source kept"), "{why}");
+        assert!(why.contains("disk"), "{why}");
+        assert_eq!(fs::read(f.src.join("a.txt")).unwrap(), b"payload");
+        assert!(has_entry(&tree, "", "a.txt"));
+        assert!(is_tagged(&tree, "", "a.txt"));
+        assert_eq!(ends, [Phase::End { untag: false }]);
+    }
+}
+
+#[test]
+fn move_across_filesystems_flushes_once_before_removing_the_sources() {
+    let f = fixture();
+    for n in ["a.txt", "b.txt", "c.txt"] {
+        write(&f.src.join(n), n.as_bytes());
+    }
+    let mut tree = logged(&f.src);
+    let items = tag(&mut tree, &[("", "a.txt"), ("", "b.txt"), ("", "c.txt")]);
+    let p = plan(OpKind::Move, items, &f.dst, Conflict::Ask);
+    watch_flushes(&f.src);
+    let mut seen = Vec::new();
+    let env = cross_device(recording_flush);
+    let r = run_with(
+        &mut tree,
+        &p,
+        &CancelToken::default(),
+        &mut |pr| {
+            let name = pr.path.file_name().unwrap().to_owned();
+            seen.push((name, pr.phase));
+        },
+        &env,
+    );
+    assert_eq!((r.done, r.failed.len()), (3, 0));
+    // One flush for the destination file system, all sources still there.
+    assert_eq!(flushes(), [3]);
+    assert!(listing(&f.src).is_empty());
+    assert_eq!(listing(&f.dst), ["a.txt", "b.txt", "c.txt"]);
+    assert!(!has_entry(&tree, "", "b.txt"));
+    // Every file still gets one Start and, after the flush, one End.
+    let done = Phase::End { untag: true };
+    let want = [
+        ("a.txt", Phase::Start),
+        ("b.txt", Phase::Start),
+        ("c.txt", Phase::Start),
+        ("a.txt", done),
+        ("b.txt", done),
+        ("c.txt", done),
+    ]
+    .map(|(n, p)| (OsString::from(n), p));
+    assert_eq!(seen, want);
+}
+
+#[test]
+fn a_cancelled_cross_device_move_still_finishes_the_copied_files() {
+    let f = fixture();
+    for n in ["a.txt", "b.txt", "c.txt"] {
+        write(&f.src.join(n), n.as_bytes());
+    }
+    let mut tree = logged(&f.src);
+    let items = tag(&mut tree, &[("", "a.txt"), ("", "b.txt"), ("", "c.txt")]);
+    let p = plan(OpKind::Move, items, &f.dst, Conflict::Ask);
+    watch_flushes(&f.src);
+    let cancel = CancelToken::default();
+    let env = cross_device(recording_flush);
+    let r = run_with(
+        &mut tree,
+        &p,
+        &cancel,
+        &mut |pr| {
+            if pr.phase == Phase::Start && pr.done == 1 {
+                cancel.cancel();
+            }
+        },
+        &env,
+    );
+    assert_eq!(r.done, 1);
+    assert_eq!(flushes(), [3]);
+    assert_eq!(listing(&f.dst), ["a.txt"]);
+    assert_eq!(listing(&f.src), ["b.txt", "c.txt"]);
+    assert!(!has_entry(&tree, "", "a.txt"));
+    assert!(is_tagged(&tree, "", "b.txt"));
+}
+
+#[test]
+fn copy_and_same_filesystem_move_do_not_flush() {
+    for kind in [OpKind::Copy, OpKind::Move] {
+        let f = fixture();
+        write(&f.src.join("a.txt"), b"payload");
+        let mut tree = logged(&f.src);
+        let items = tag(&mut tree, &[("", "a.txt")]);
+        let p = plan(kind, items, &f.dst, Conflict::Ask);
+        watch_flushes(&f.src);
+        let env = OpEnv {
+            flush: recording_flush,
+            ..OpEnv::default()
+        };
+        let r = run_with(&mut tree, &p, &CancelToken::default(), &mut |_| {}, &env);
+        assert_eq!(r.done, 1, "{kind:?}");
+        assert!(flushes().is_empty(), "{kind:?}");
+    }
 }
 
 #[test]
@@ -1348,6 +1519,7 @@ fn a_copy_never_exists_under_its_final_name_before_it_is_complete() {
             hard_link: exdev_rename,
             rename_noreplace: exdev_rename,
             copy_file: observing_failing_copy,
+            ..OpEnv::default()
         };
         let r = run_with(&mut tree, &p, &CancelToken::default(), &mut |_| {}, &env);
         assert_eq!(

@@ -537,6 +537,64 @@ fn rename_without_noreplace_and_links_uses_the_exclusive_copy() {
     assert_eq!(names(&tree), ["A"]);
 }
 
+thread_local! {
+    /// The entries of the flushed directory at each flush call.
+    static FLUSHED: std::cell::RefCell<Vec<Vec<String>>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+fn recording_flush(dir: &Path) -> std::io::Result<()> {
+    let mut names: Vec<String> = fs::read_dir(dir)?
+        .map(|e| e.unwrap().file_name().into_string().unwrap())
+        .collect();
+    names.sort();
+    FLUSHED.with(|f| f.borrow_mut().push(names));
+    Ok(())
+}
+
+#[test]
+fn the_copy_fallback_flushes_before_the_old_name_is_removed() {
+    FLUSHED.with(|f| f.borrow_mut().clear());
+    let env = OpEnv {
+        rename_noreplace: einval,
+        hard_link: eperm,
+        flush: recording_flush,
+        ..OpEnv::default()
+    };
+    let (t, _, rep) = run_env(&[("a", "A")], env);
+    assert_eq!((rep.done, rep.failed.len()), (1, 0));
+    assert_eq!(FLUSHED.with(|f| f.borrow().clone()), [["A", "a"]]);
+    assert!(!t.path().join("a").exists());
+}
+
+#[test]
+fn a_failed_flush_keeps_the_old_name_and_removes_the_copy() {
+    let env = OpEnv {
+        rename_noreplace: einval,
+        hard_link: eperm,
+        flush: |_| Err(std::io::Error::from_raw_os_error(5)),
+        ..OpEnv::default()
+    };
+    let (t, tree, rep) = run_env(&[("a", "A")], env);
+    assert_eq!((rep.done, rep.failed.len()), (0, 1));
+    let why = rep.failed[0].1.to_string();
+    assert!(why.contains("disk"), "{why}");
+    assert_eq!(fs::read_to_string(t.path().join("a")).unwrap(), "A");
+    assert!(!t.path().join("A").exists());
+    assert_eq!(names(&tree), ["a"]);
+}
+
+#[test]
+fn renames_without_a_copy_do_not_flush() {
+    FLUSHED.with(|f| f.borrow_mut().clear());
+    let env = OpEnv {
+        flush: recording_flush,
+        ..OpEnv::default()
+    };
+    let (_, _, rep) = run_env(&[("a", "A")], env);
+    assert_eq!(rep.done, 1);
+    assert!(FLUSHED.with(|f| f.borrow().is_empty()));
+}
+
 #[test]
 fn exclusive_copy_fallback_never_replaces_an_intruder() {
     fn link_and_intrude(_: &Path, to: &Path) -> std::io::Result<()> {
