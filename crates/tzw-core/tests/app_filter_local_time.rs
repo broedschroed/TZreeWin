@@ -97,3 +97,79 @@ fn without_a_fixed_date_today_is_the_clock_in_the_zone() {
     let (_t, app) = sample();
     assert_eq!(app.today(), Zone::Fixed(3600).today());
 }
+
+fn tagged(app: &App) -> Vec<String> {
+    let t = app.tree();
+    let mut v: Vec<String> = (app.visible_files().iter())
+        .map(|r| &t.files(r.dir)[r.idx])
+        .filter(|e| t.is_tagged(e))
+        .map(|e| e.name.to_string_lossy().into_owned())
+        .collect();
+    v.sort();
+    v
+}
+
+/// `=TODAY` applied on the 15th, then midnight passes.
+fn after_midnight() -> (tempfile::TempDir, App) {
+    let (t, mut app) = sample();
+    app.set_today(day(15));
+    filter(&mut app, "=TODAY");
+    assert_eq!(names(&app), ["early.txt"]);
+    app.set_today(day(16));
+    (t, app)
+}
+
+#[test]
+fn a_tag_key_after_midnight_does_not_act_on_yesterdays_list() {
+    let (_t, mut app) = after_midnight();
+    press(&mut app, "t");
+    assert_eq!(names(&app), ["late.txt"], "the list follows the date");
+    let msg = app.message().expect("a message").to_owned();
+    assert!(msg.contains("2026-12-16"), "{msg}");
+    // Nothing tagged: neither yesterday's file nor today's.
+    let all = app.tree().root();
+    assert!(app
+        .tree()
+        .files(all)
+        .iter()
+        .all(|e| !app.tree().is_tagged(e)));
+    // The next key acts on the new list.
+    press(&mut app, "t");
+    assert_eq!(tagged(&app), ["late.txt"]);
+}
+
+#[test]
+fn ctrl_t_after_midnight_tags_nothing() {
+    let (_t, mut app) = after_midnight();
+    press(&mut app, "C-t");
+    assert_eq!(tagged(&app), Vec::<String>::new());
+    press(&mut app, "C-t");
+    assert_eq!(tagged(&app), ["late.txt"]);
+}
+
+#[test]
+fn cursor_movement_after_midnight_moves_on_the_new_list() {
+    let (_t, mut app) = after_midnight();
+    press(&mut app, "Down");
+    assert_eq!(names(&app), ["late.txt"]);
+    assert_eq!(app.pane().file_row, 0);
+}
+
+#[test]
+fn the_clock_tick_follows_midnight() {
+    let (_t, mut app) = after_midnight();
+    assert!(app.tick(), "the list changed: redraw");
+    assert_eq!(names(&app), ["late.txt"]);
+    assert!(app.message().is_some_and(|m| m.contains("2026-12-16")));
+    assert!(!app.tick(), "nothing new");
+}
+
+#[test]
+fn the_tick_waits_while_a_prompt_is_open() {
+    let (_t, mut app) = after_midnight();
+    press(&mut app, "f");
+    assert!(!app.tick());
+    press(&mut app, "Esc");
+    app.tick();
+    assert_eq!(names(&app), ["late.txt"]);
+}

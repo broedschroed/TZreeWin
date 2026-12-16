@@ -784,13 +784,54 @@ impl App {
         self.refresh_inactive_if_stale();
     }
 
+    /// Called by the GUI's clock (every second): follows midnight with a
+    /// `TODAY` filter (see [`App::follow_today`]); true if the screen must
+    /// be drawn again. Waits while an operation runs or a prompt is open.
+    pub fn tick(&mut self) -> bool {
+        if self.pane.prompt.is_some() {
+            return false;
+        }
+        self.follow_today()
+    }
+
+    /// If the active filter uses `TODAY` and the date has changed since it
+    /// was resolved: resolves it with the new date, rebuilds the list and
+    /// says so on the message line (also that a Compare filter ended).
+    /// True if the list changed or a Compare filter ended.
+    fn follow_today(&mut self) -> bool {
+        if self.is_busy() {
+            return false;
+        }
+        let Some(was) = self.pane.filter.today() else {
+            return false;
+        };
+        let today = self.today();
+        if today == was {
+            return false;
+        }
+        let before = self.pane.files.clone();
+        let had_compare = self.pane.compare_filter.is_some();
+        self.refresh();
+        let compare_ended = had_compare && self.pane.compare_filter.is_none();
+        if self.pane.files == before && !compare_ended {
+            return false;
+        }
+        let date = format!("{:04}-{:02}-{:02}", today.y, today.m, today.d);
+        self.set_message(if compare_ended {
+            format!("New day: TODAY in the filter is now {date}; the Compare filter has ended")
+        } else {
+            format!("New day: TODAY in the filter is now {date}; the list has changed")
+        });
+        true
+    }
+
     /// [`App::refresh`] for the active side only.
     fn refresh_active(&mut self) {
         if self.is_busy() {
             return; // the tree is a placeholder
         }
-        // A filter with `TODAY` follows the date: after midnight it means
-        // the new day from the next refresh on.
+        // A filter with `TODAY` follows the date (also between keys:
+        // [`App::tick`]).
         if let Some(was) = self.pane.filter.today() {
             let today = self.today();
             if today != was {
@@ -907,10 +948,15 @@ impl App {
         if self.pane.prompt.is_some() {
             return self.prompt_key(k);
         }
-        match self
+        let cmd = self
             .keymap
-            .lookup_split(&self.pane.window, k, self.split.is_some())
-        {
+            .lookup_split(&self.pane.window, k, self.split.is_some());
+        // After midnight a `TODAY` filter lists other files: a key that
+        // acts on files must not act on the list the user saw before.
+        if self.follow_today() && cmd.as_ref().is_some_and(|c| !only_moves(c)) {
+            return redraw();
+        }
+        match cmd {
             Some(cmd) => self.run(cmd),
             None => Vec::new(),
         }
@@ -1198,4 +1244,26 @@ fn redraw() -> Vec<Effect> {
 
 fn beep() -> Vec<Effect> {
     vec![Effect::Beep]
+}
+
+/// Commands that only move the highlight or scroll: after the list changed
+/// under them (midnight, `TODAY`) they may still run on the new list.
+fn only_moves(c: &Command) -> bool {
+    use Command::*;
+    matches!(
+        c,
+        Up | Down
+            | Home
+            | End
+            | PageUp
+            | PageDown
+            | ScrollPageUp
+            | ScrollPageDown
+            | JumpLogged { .. }
+            | ScrollLine(_)
+            | ScrollEdge(_)
+            | CenterRow
+            | JumpTenth(_)
+            | SpellJump(_)
+    )
 }

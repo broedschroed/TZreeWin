@@ -60,6 +60,9 @@ pub struct Filter {
     zone: Zone,
     /// The date `TODAY` was resolved with, if a date spec uses it.
     today: Option<Date>,
+    /// The date specs as parsed, in order: [`Filter::rebase_today`] groups
+    /// them again, since which of them form a range depends on the values.
+    date_specs: Vec<NumSpec>,
 }
 
 impl Filter {
@@ -120,12 +123,12 @@ impl Filter {
         }
         self.today = Some(today);
         let days = i128::from(today.days_since_epoch());
-        let set = &mut self.nums[Kind::Date as usize];
-        for s in set.groups.iter_mut().flatten().chain(&mut set.not_equal) {
+        for s in &mut self.date_specs {
             if let Some(back) = s.days_back {
                 s.value = days - i128::from(back);
             }
         }
+        self.nums[Kind::Date as usize] = NumSet::build(&self.date_specs);
     }
 
     pub fn case_sensitive(&self) -> bool {
@@ -181,7 +184,7 @@ impl Filter {
         let name = e.name.to_string_lossy();
         let ok = self.names.matches(&name)
             && num(Kind::Date, &|| {
-                i128::from(self.zone.date(e.mtime).days_since_epoch())
+                i128::from(self.zone.wall_secs(e.mtime).div_euclid(86_400))
             })
             && self.nums[Kind::Size as usize].matches(e.size as i128)
             && num(Kind::NameLen, &|| name.chars().count() as i128)
@@ -860,6 +863,7 @@ fn parse_filter(
         label,
         inverted: false,
         names,
+        date_specs: by_kind[Kind::Date as usize].clone(),
         nums: by_kind.map(|v| NumSet::build(&v)),
         zone: Zone::Local,
         today: uses_today.then_some(today),

@@ -733,6 +733,35 @@ fn today_can_be_resolved_again() {
 }
 
 #[test]
+fn rebasing_today_groups_the_specs_anew() {
+    // On the 16th `>=TODAY,<=2026-12-16` is one range (16th only); on the
+    // 17th the two specs no longer form a range and are OR-ed, as when
+    // typed on the 17th.
+    let spec = ">=TODAY,<=2026-12-16";
+    let on16 = |s: &str| {
+        Filter::parse(s, d(2026, 12, 16))
+            .unwrap()
+            .in_zone(Zone::UTC)
+    };
+    let mut fl = on16(spec);
+    assert!(fl.matches(&on(d(2026, 12, 16))));
+    assert!(!fl.matches(&on(d(2026, 12, 1))));
+    fl.rebase_today(d(2026, 12, 17));
+    let fresh = Filter::parse(spec, d(2026, 12, 17))
+        .unwrap()
+        .in_zone(Zone::UTC);
+    assert_eq!(fl, fresh);
+    for day in [1, 16, 17, 30] {
+        let e = on(d(2026, 12, day));
+        assert_eq!(fl.matches(&e), fresh.matches(&e), "{day}");
+        assert!(fl.matches(&e), "{day}");
+    }
+    // And back: a range again.
+    fl.rebase_today(d(2026, 12, 16));
+    assert_eq!(fl, on16(spec));
+}
+
+#[test]
 fn a_filter_without_today_does_not_change() {
     let mut fl = f("=2006-06-15 *.txt");
     assert_eq!(fl.today(), None);
