@@ -14,10 +14,10 @@ use std::rc::Rc;
 use tzw_core::app::App;
 use tzw_core::keys::{Key, KeyCode, Mods};
 use tzw_core::tree::{log_dir, CancelToken, LogOptions, Tree};
-use tzw_ui::launch::{split_command, Config, LaunchError, Launcher};
+use tzw_ui::launch::{jump_args, split_command, Config, LaunchError, Launcher};
 use tzw_ui::session::Session;
 
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 enum Call {
     Spawn(OsString, Vec<OsString>, PathBuf),
     Open(PathBuf),
@@ -28,6 +28,10 @@ struct Fake {
     calls: Rc<RefCell<Vec<Call>>>,
     /// Files with this extension have no application.
     unknown: &'static str,
+    /// The desktop's PDF viewer (desktop entry id).
+    viewer: Option<&'static str>,
+    /// Installed programs: name and where.
+    programs: Vec<(&'static str, PathBuf)>,
 }
 
 impl Launcher for Fake {
@@ -57,12 +61,26 @@ impl Launcher for Fake {
         config.terminal.clone()
     }
 
-    fn find_program(&self, _name: &str) -> Option<PathBuf> {
-        None
+    fn find_program(&self, name: &str) -> Option<PathBuf> {
+        let found = self.programs.iter().find(|(n, _)| *n == name);
+        found.map(|(_, p)| p.clone())
+    }
+
+    fn pdf_viewer(&mut self) -> Option<String> {
+        self.viewer.map(String::from)
     }
 }
 
 fn session(root: &Path, config: &str) -> (Session, Rc<RefCell<Vec<Call>>>) {
+    session_with(root, config, None, Vec::new())
+}
+
+fn session_with(
+    root: &Path,
+    config: &str,
+    viewer: Option<&'static str>,
+    programs: Vec<(&'static str, PathBuf)>,
+) -> (Session, Rc<RefCell<Vec<Call>>>) {
     let mut tree = Tree::new(root.to_path_buf());
     let r = tree.root();
     log_dir(
@@ -79,6 +97,8 @@ fn session(root: &Path, config: &str) -> (Session, Rc<RefCell<Vec<Call>>>) {
     s.set_launcher(Box::new(Fake {
         calls: calls.clone(),
         unknown: "zzz",
+        viewer,
+        programs,
     }));
     s.set_config(Config::parse(config));
     s.handle_key(Key::plain(KeyCode::Enter));
@@ -228,6 +248,88 @@ fn f1_says_so_when_there_is_nowhere_for_the_manual() {
     s.handle_key(Key::plain(KeyCode::F(1)));
     assert!(calls.borrow().is_empty());
     assert!(s.app().message().unwrap().contains("manual"));
+}
+
+#[test]
+fn jump_args_for_xreader_and_evince() {
+    let file = Path::new("/c/TZreeWin-Handbuch.pdf");
+    for (id, program) in [
+        ("xreader.desktop", "xreader"),
+        ("org.gnome.Evince.desktop", "evince"),
+        ("evince.desktop", "evince"),
+    ] {
+        let want = vec![os("--named-dest=ctx-copy"), file.as_os_str().to_owned()];
+        assert_eq!(
+            jump_args(id, "ctx-copy", file),
+            Some((program, want)),
+            "{id}"
+        );
+    }
+}
+
+#[test]
+fn unknown_viewer_has_no_jump() {
+    let file = Path::new("/c/m.pdf");
+    for id in ["okular.desktop", "firefox.desktop", "xreader", ""] {
+        assert_eq!(jump_args(id, "ctx-dir", file), None, "{id}");
+    }
+}
+
+fn f1_with(
+    viewer: Option<&'static str>,
+    programs: Vec<(&'static str, PathBuf)>,
+) -> (Session, Vec<Call>, PathBuf) {
+    let t = tempfile::tempdir().unwrap();
+    let cache = tempfile::tempdir().unwrap();
+    let manual = cache.path().join("tzreewin/TZreeWin-Handbuch.pdf");
+    file(t.path(), "a.txt", "x", 0o644);
+    let (mut s, calls) = session_with(t.path(), "", viewer, programs);
+    s.set_manual_file(manual.clone());
+    s.handle_key(Key::char('c'));
+    let prompt = s.app().prompt().cloned();
+    assert!(prompt.is_some());
+    s.handle_key(Key::plain(KeyCode::F(1)));
+    // F1 changes nothing that is open.
+    assert_eq!(s.app().prompt().cloned(), prompt);
+    let calls = calls.borrow().clone();
+    (s, calls, manual)
+}
+
+#[test]
+fn f1_spawns_the_viewer_with_the_destination() {
+    let xreader = PathBuf::from("/usr/bin/xreader");
+    let (s, calls, manual) = f1_with(Some("xreader.desktop"), vec![("xreader", xreader.clone())]);
+    let args = vec![os("--named-dest=ctx-copy"), manual.clone().into_os_string()];
+    let dir = manual.parent().unwrap().to_path_buf();
+    assert_eq!(calls, [Call::Spawn(xreader.into_os_string(), args, dir)]);
+    assert_eq!(s.app().message(), Some("Opening the manual ..."));
+}
+
+#[test]
+fn f1_falls_back_to_open_when_the_viewer_cannot_jump() {
+    // Another viewer, no viewer known, or a jumping one not installed.
+    for (viewer, programs) in [
+        (
+            Some("okular.desktop"),
+            vec![("okular", PathBuf::from("/usr/bin/okular"))],
+        ),
+        (None, vec![("xreader", PathBuf::from("/usr/bin/xreader"))]),
+        (Some("org.gnome.Evince.desktop"), vec![]),
+    ] {
+        let (s, calls, manual) = f1_with(viewer, programs);
+        assert_eq!(calls, [Call::Open(manual)], "{viewer:?}");
+        assert_eq!(s.app().message(), Some("Opening the manual ..."));
+    }
+}
+
+#[test]
+fn f1_falls_back_when_the_start_fails() {
+    let (s, calls, manual) = f1_with(
+        Some("xreader.desktop"),
+        vec![("xreader", PathBuf::from("missing"))],
+    );
+    assert_eq!(calls, [Call::Open(manual)]);
+    assert_eq!(s.app().message(), Some("Opening the manual ..."));
 }
 
 // -- eXecute and the terminal ------------------------------------------------------

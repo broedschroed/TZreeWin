@@ -38,6 +38,29 @@ pub trait Launcher {
     fn find_program(&self, name: &str) -> Option<PathBuf> {
         find_in_path(name)
     }
+    /// The desktop entry id of the default application for PDF files
+    /// (`xreader.desktop`); `None` if unknown.
+    fn pdf_viewer(&mut self) -> Option<String> {
+        None
+    }
+}
+
+/// The program and arguments that open `file` at the named destination
+/// `anchor`, for the PDF viewers known to take `--named-dest`; `None` for
+/// any other viewer.
+pub fn jump_args(
+    viewer_id: &str,
+    anchor: &str,
+    file: &Path,
+) -> Option<(&'static str, Vec<OsString>)> {
+    let program = match viewer_id {
+        "xreader.desktop" => "xreader",
+        "org.gnome.Evince.desktop" | "evince.desktop" => "evince",
+        _ => return None,
+    };
+    let mut dest = OsString::from("--named-dest=");
+    dest.push(anchor);
+    Some((program, vec![dest, file.as_os_str().to_owned()]))
 }
 
 /// A launcher without a desktop: it only runs commands.

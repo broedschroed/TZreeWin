@@ -52,6 +52,12 @@ impl Launcher for DesktopLauncher {
         )
     }
 
+    fn pdf_viewer(&mut self) -> Option<String> {
+        gio::AppInfo::default_for_type("application/pdf", false)
+            .and_then(|app| app.id())
+            .map(|id| id.to_string())
+    }
+
     fn edit(&mut self, files: &[PathBuf]) -> Result<(), LaunchError> {
         let app = gio::AppInfo::default_for_type("text/plain", false)
             .ok_or(LaunchError::NoApplication)?;
