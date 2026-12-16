@@ -200,6 +200,9 @@ pub struct OpReport {
     /// The request was refused as a whole, before any file was handled;
     /// the reason is the one entry of `failed`.
     pub refused: bool,
+    /// The Compare filter's Content: the files that stay listed, given
+    /// only by a complete run.
+    pub kept: Option<Vec<crate::view::FileRef>>,
 }
 
 impl OpReport {

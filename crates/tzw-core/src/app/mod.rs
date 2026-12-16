@@ -19,6 +19,8 @@ mod archive;
 mod ask_tests;
 mod attributes;
 mod browse;
+mod compare;
+mod comparefilter;
 mod dirops;
 mod drives;
 mod fileops;
@@ -52,6 +54,10 @@ use crate::view::{
 };
 
 pub use browse::Browse;
+pub use comparefilter::{
+    content_opens, parse_tolerance, run_content, CompareFilterState, ContentPlan, FilterChoice,
+    FilterOption, NameScope, NO_MATCH,
+};
 pub use drives::{LogEntry, LogEntryKind, LogList};
 pub use fileops::{
     op_summary, run_request, AskMark, AskThen, Notice, OpRequest, RenameSpec, ASK_EACH_LABEL,
@@ -148,6 +154,8 @@ pub struct Pane {
     pub scroll: usize,
     /// Open prompt or menu, if any.
     pub prompt: Option<Prompt>,
+    /// The active Compare filter (Alt-D): `files` is a reduced list.
+    pub compare_filter: Option<CompareFilterState>,
 }
 
 impl Pane {
@@ -187,6 +195,10 @@ pub struct Histories {
     pub newdate: History,
     /// Directories logged with L.
     pub log: History,
+    /// Second directories of C / Alt-C.
+    pub compare: History,
+    /// Second files of J / Alt-J.
+    pub compare_files: History,
 }
 
 /// Default number of visible rows until the GUI reports the real size.
@@ -251,6 +263,8 @@ pub struct App {
     home: Option<PathBuf>,
     /// Files waiting for the answer of an Open/Edit prompt.
     pending_launch: Vec<PathBuf>,
+    /// J / Alt-J between the key and the answer.
+    compare_files: Option<launch::CompareDraft>,
     /// Set while the tree is out on a job (busy state).
     job: Option<fileops::JobState>,
     /// Raw paths of accepted destinations by their displayed text, so a
@@ -290,6 +304,11 @@ pub struct App {
     /// The collapsed directories as the Treespec prompt found them (Esc
     /// collapses them again).
     treespec_collapsed: Vec<DirId>,
+    /// The criteria last used by C (`[0]`) and Alt-C (`[1]`), for this
+    /// session.
+    compare_criteria: [crate::compare::Criteria; 2],
+    /// The time tolerance of the comparisons (from the configuration).
+    compare_tol: crate::compare::Tolerance,
 }
 
 /// Everything [`Pane::files`] depends on. The tag generation only matters
@@ -335,6 +354,7 @@ impl App {
                 display: DisplayMode::default(),
                 scroll: 0,
                 prompt: None,
+                compare_filter: None,
             },
             today: Date::from_system_time(SystemTime::now()),
             page_rows: DEFAULT_PAGE_ROWS,
@@ -362,6 +382,7 @@ impl App {
             statistics_cache: RefCell::new(None),
             home: std::env::var_os("HOME").map(PathBuf::from),
             pending_launch: Vec::new(),
+            compare_files: None,
             job: None,
             raw_dests: HashMap::new(),
             notice: None,
@@ -378,6 +399,8 @@ impl App {
             release_unmount: None,
             queued_logs: Vec::new(),
             treespec_collapsed: Vec::new(),
+            compare_criteria: Default::default(),
+            compare_tol: Default::default(),
         };
         app.refresh();
         app
@@ -757,15 +780,19 @@ impl App {
         };
         let structure_generation = self.tree.structure_generation();
         let tag_generation = tags_only.then(|| self.tree.tag_generation());
-        let unchanged = self.list_key.as_ref().is_some_and(|k| {
-            k.structure_generation == structure_generation
-                && k.tag_generation == tag_generation
-                && k.kind == kind
-                && k.dir == self.pane.dir
-                && k.tags_only == tags_only
-                && k.sort == self.pane.sort
-                && k.filter == self.pane.filter
-        });
+        // The Compare filter belongs to the windows of several directories.
+        let filter_out_of_place = self.pane.compare_filter.is_some()
+            && !matches!(self.pane.window, Window::File(k) if k != WindowKind::Normal);
+        let unchanged = !filter_out_of_place
+            && self.list_key.as_ref().is_some_and(|k| {
+                k.structure_generation == structure_generation
+                    && k.tag_generation == tag_generation
+                    && k.kind == kind
+                    && k.dir == self.pane.dir
+                    && k.tags_only == tags_only
+                    && k.sort == self.pane.sort
+                    && k.filter == self.pane.filter
+            });
         if unchanged {
             let len = self.pane.files.len();
             self.pane.file_row = self.pane.file_row.min(len.saturating_sub(1));
@@ -793,8 +820,15 @@ impl App {
 
     /// Recomputes [`Pane::files`]; the highlight follows the previously
     /// highlighted file (a linear scan, only on this rare path).
+    /// A rebuild ends the Compare filter and brings back the sort from
+    /// before it, unless another sort was chosen meanwhile.
     fn rebuild_list(&mut self, kind: WindowKind, tags_only: bool) {
         self.list_rebuilds += 1;
+        if let Some(st) = self.pane.compare_filter.take() {
+            if self.pane.sort == st.sort {
+                self.pane.sort = st.saved_sort;
+            }
+        }
         let old_row = self.pane.file_row;
         let keep = self.pane.files.get(old_row).copied();
         self.pane.files = collect_files(
@@ -905,6 +939,7 @@ impl App {
             Command::Execute(terminal) => self.execute_cmd(terminal),
             Command::TerminalHere => self.terminal_here_cmd(),
             Command::OpenDir => self.open_dir_cmd(),
+            Command::CompareFiles(scope) => self.compare_files_cmd(scope),
             Command::LogBranch => {
                 self.mounts_now();
                 if self.tree.is_door(self.pane.dir) {
@@ -943,6 +978,8 @@ impl App {
             Command::Prune => self.prune_cmd(),
             Command::Graft => self.graft_cmd(),
             Command::Mirror => self.mirror_cmd(),
+            Command::Compare(branch) => self.compare_cmd(branch),
+            Command::CompareFilter => self.compare_filter_cmd(),
             Command::Refresh(next_level) => self.refresh_cmd(next_level),
             Command::ToggleHidden => self.toggle_hidden(),
             Command::DisplayFormat => {

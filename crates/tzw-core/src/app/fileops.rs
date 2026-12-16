@@ -35,6 +35,7 @@ use std::path::{Path, PathBuf};
 use super::prompt::{history_key, is, menu_char, PathMode};
 use super::{beep, redraw, App, Effect, Pane, PromptKind};
 use crate::chmod::ChmodPlan;
+use crate::compare::ComparePlan;
 use crate::dirops::{DirAction, DirOp};
 use crate::keys::{Key, KeyCode, OpScope, Window};
 use crate::newdate::DatePlan;
@@ -166,6 +167,12 @@ pub enum OpRequest {
         dest: PathBuf,
         conflict: Conflict,
     },
+    /// Tag the files that match a second directory (see
+    /// [`crate::compare::run`]).
+    Compare(ComparePlan),
+    /// The Content choice of the Compare filter: which files have an
+    /// equal (see [`super::run_content`]); changes nothing.
+    CompareFilter(super::ContentPlan),
 }
 
 impl OpRequest {
@@ -184,6 +191,8 @@ impl OpRequest {
             OpRequest::Chmod(_) => "changed",
             OpRequest::Date(_) => "dated",
             OpRequest::Search { .. } => "searched",
+            OpRequest::Compare(_) => "compared",
+            OpRequest::CompareFilter(_) => "filtered",
             OpRequest::Dir(op) => match op.action {
                 DirAction::Make(_) => "created",
                 DirAction::Rename(_) => "renamed",
@@ -209,6 +218,7 @@ impl OpRequest {
             OpRequest::Chmod(_) => "Changing",
             OpRequest::Date(_) => "Setting dates",
             OpRequest::Search { .. } => "Searching",
+            OpRequest::Compare(_) | OpRequest::CompareFilter(_) => "Comparing",
             OpRequest::Dir(op) => match op.action {
                 DirAction::Make(_) => "Creating",
                 DirAction::Rename(_) => "Renaming",
@@ -265,6 +275,13 @@ impl OpRequest {
                 }
             }
             OpRequest::Refresh(_) => {}
+            OpRequest::CompareFilter(plan) => {
+                out.extend(plan.files.iter().map(|(r, _, _)| r).filter_map(dir_of))
+            }
+            OpRequest::Compare(plan) => {
+                out.extend(plan.first.iter().map(|(r, _)| r).filter_map(dir_of));
+                out.push(plan.second_dir.clone());
+            }
             OpRequest::Chmod(ChmodPlan { targets, .. })
             | OpRequest::Date(DatePlan { targets, .. }) => out.extend(
                 targets
@@ -288,6 +305,8 @@ impl OpRequest {
             OpRequest::Dir(_) | OpRequest::Refresh(_) => 1,
             OpRequest::Chmod(plan) => plan.targets.len(),
             OpRequest::Date(plan) => plan.targets.len(),
+            OpRequest::Compare(plan) => plan.first.len(),
+            OpRequest::CompareFilter(plan) => plan.files.len(),
         }
     }
 
@@ -344,6 +363,8 @@ pub fn run_request(
         OpRequest::Refresh(plan) => crate::refresh::run(tree, plan, cancel, progress),
         OpRequest::Chmod(plan) => crate::chmod::run(tree, plan, cancel, progress),
         OpRequest::Date(plan) => crate::newdate::run(tree, plan, cancel, progress),
+        OpRequest::Compare(plan) => crate::compare::run(tree, plan, cancel, progress),
+        OpRequest::CompareFilter(plan) => super::run_content(plan, cancel, progress),
         OpRequest::Search { items, spec, scope } => {
             crate::search_tagged::run(tree, items, spec, *scope, cancel, progress)
         }
@@ -491,6 +512,12 @@ pub(super) struct JobState {
     other: Option<(DirId, OsString)>,
     /// [`OpRequest::total`] (for "N not done" after an abort).
     total: Option<usize>,
+    /// The Content job of the Compare filter: the stamp of the tree its
+    /// plan was made from.
+    filter: Option<super::comparefilter::TreeStamp>,
+    /// A Delete from a list reduced by the Compare filter: the filter and
+    /// the listed files, which stay listed while they exist.
+    kept_filter: Option<(super::CompareFilterState, Vec<(DirId, OsString)>)>,
 }
 
 /// Events the front end may want to report besides the message line.
@@ -637,7 +664,26 @@ impl App {
         let file_action = !matches!(req, OpRequest::Dir(_) | OpRequest::Refresh(_));
         let in_files = |p: &Pane| matches!(p.window, Window::File(_));
         let shows_files = file_action && in_files(&self.pane);
-        let had_files = |p: &Pane| file_action && in_files(p) && !p.files.is_empty();
+        let filter = match req {
+            OpRequest::CompareFilter(_) => Some(self.tree_stamp()),
+            _ => None,
+        };
+        // The Compare filter survives a Delete (only that).
+        let kept_filter = match (req, self.pane.compare_filter) {
+            (OpRequest::Files(p), Some(st)) if p.kind == OpKind::Delete => {
+                let names = (self.pane.files.iter())
+                    .filter_map(|r| {
+                        let f = self.tree.files(r.dir).get(r.idx)?;
+                        Some((r.dir, f.name.clone()))
+                    })
+                    .collect();
+                Some((st, names))
+            }
+            _ => None,
+        };
+        // The filter's job leaves the lists as they are.
+        let had_files =
+            |p: &Pane| file_action && filter.is_none() && in_files(p) && !p.files.is_empty();
         let kept = if shows_files {
             self.message = None;
             self.tree.clone()
@@ -666,6 +712,8 @@ impl App {
             highlight,
             row: self.pane.file_row,
             total: req.total(),
+            filter,
+            kept_filter,
             status,
             other: self.inactive_current(),
         });
@@ -685,8 +733,18 @@ impl App {
             self.tree.set_tag_side(j.tag_side);
             self.tree.set_show_hidden(j.show_hidden);
         }
-        self.list_key = None;
-        self.invalidate_inactive();
+        // The Content job of the Compare filter changes nothing: the lists
+        // stay as they are (a rebuild would end the filter).
+        // A lost tree (replaced by a fresh one) differs in its stamp or
+        // leaves references out of range.
+        let unchanged = job
+            .as_ref()
+            .and_then(|j| j.filter)
+            .is_some_and(|stamp| stamp == self.tree_stamp() && self.refs_valid(&self.pane.files));
+        if !unchanged {
+            self.list_key = None;
+            self.invalidate_inactive();
+        }
         *self.stats_cache.borrow_mut() = None;
         let mut d = self.pane.dir;
         // After a directory operation the highlight stays on the directory
@@ -722,6 +780,9 @@ impl App {
         if let Some((dir, name)) = &job.other {
             self.restore_inactive_current(*dir, name);
         }
+        if let Some((st, names)) = &job.kept_filter {
+            self.restore_compare_filter(*st, names);
+        }
         let found = job.highlight.iter().find_map(|(dir, name)| {
             self.pane.files.iter().position(|r| {
                 r.dir == *dir
@@ -738,8 +799,12 @@ impl App {
             self.pane.scroll = job.scroll;
         }
         self.ensure_visible();
-        let message = if job.verb == "refreshed" {
+        let message = if let Some(generation) = job.filter {
+            self.finish_content(report, generation)
+        } else if job.verb == "refreshed" {
             crate::refresh::summary(report, cancelled)
+        } else if job.verb == "compared" {
+            super::compare::summary(report, job.total.unwrap_or(0))
         } else if let Some(text) = &job.searched {
             let total = job.total.unwrap_or(0);
             crate::search_tagged::summary(text, report, total, cancelled)
@@ -1006,11 +1071,19 @@ impl App {
         &self,
         prefer_previous: bool,
     ) -> ((String, PathBuf), Vec<(String, PathBuf)>) {
+        self.dest_candidates_from(&self.histories.dest, prefer_previous)
+    }
+
+    /// [`App::dest_candidates`] with the previous destination from
+    /// `history`.
+    pub(super) fn dest_candidates_from(
+        &self,
+        history: &crate::input::History,
+        prefer_previous: bool,
+    ) -> ((String, PathBuf), Vec<(String, PathBuf)>) {
         let raw_entry = |p: PathBuf| (p.display().to_string(), p);
         let current = raw_entry(self.tree.path(self.pane.dir));
-        let previous = self
-            .histories
-            .dest
+        let previous = history
             .recent()
             .map(|t| (t.to_owned(), self.dest_for_text(t)));
         // Manual 1.8 / 2.1.2: in a Split Screen always the opposite side's

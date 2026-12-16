@@ -4,6 +4,7 @@
 //! (1.3.4), the Invert, Alt-Tag/Untag and Alt-Sort menus and the quit
 //! confirmation. Treespec key handling lives in `treespec.rs`.
 
+use super::comparefilter::{FilterChoice, FilterOption};
 use super::{beep, redraw, App, Effect};
 use crate::filter::{filter_suggestions, Filter};
 use crate::input::{History, InputLine};
@@ -92,11 +93,27 @@ pub enum PromptKind {
     /// Directory window Alt-M: "Mirror X to:" with the replace option
     /// (F4) and whether parts of the branch are not logged.
     MirrorDest { replace: Conflict, unlogged: bool },
+    /// C / Alt-C in the directory window: the second directory (the
+    /// label, with the name of the directory, is in [`Prompt::info`]).
+    CompareDest,
+    /// The criteria of C / Alt-C, as chosen so far.
+    CompareOptions { criteria: crate::compare::Criteria },
+    /// Alt-D in a Branch, Showall or Global File Window: the Compare
+    /// filter menu.
+    CompareFilterMenu,
+    /// The step after a choice of that menu: the 0-byte question, the size
+    /// tolerance line, the scope of the names.
+    CompareFilterOptions {
+        option: super::comparefilter::FilterOption,
+    },
     /// A / Ctrl-A / Alt-A: the new mode.
     Attributes,
     /// N / Ctrl-N: the new date (the label, with mode and times, is in
     /// [`Prompt::info`]).
     NewDate,
+    /// J / Alt-J: the second file to compare the highlighted one with
+    /// (`alt`: with the alternate compare program).
+    CompareFiles { alt: bool },
     /// Command for files no application is known for.
     OpenWith,
     /// Open or edit more than a few tagged files? Y / N.
@@ -219,10 +236,25 @@ impl Prompt {
                 format!("Mirror {} to [{option}{note}]:", self.info)
             }
             PromptKind::GraftDest => format!("Graft {} to:", self.info),
+            PromptKind::CompareDest => format!("Compare {} with:", self.info),
+            PromptKind::CompareOptions { criteria } => super::compare::options_label(&criteria),
+            PromptKind::CompareFilterMenu => "Compare filter: list only the files with".into(),
+            PromptKind::CompareFilterOptions { option } => match option {
+                FilterOption::ZeroBytes(_) => "List 0-byte files too? (Y/N)".into(),
+                FilterOption::Tolerance { .. } => "Size tolerance (bytes, K or M):".into(),
+                FilterOption::Scope(FilterChoice::Unique) => {
+                    "Unique names: All  across Drives  matching Paths".into()
+                }
+                FilterOption::Scope(_) => {
+                    "Duplicate names: All  across Drives  matching Paths".into()
+                }
+            },
             PromptKind::Execute { terminal: false } => "Execute:".into(),
             PromptKind::Execute { terminal: true } => "Execute in terminal:".into(),
             PromptKind::EditName { alt: false } => "Edit file:".into(),
             PromptKind::EditName { alt: true } => "Edit file (alternate editor):".into(),
+            PromptKind::CompareFiles { alt: false } => "Compare with:".into(),
+            PromptKind::CompareFiles { alt: true } => "Compare with (alternate program):".into(),
             PromptKind::MakePath => {
                 format!(
                     "Directory does not exist: {}  Make new path? (Y/N)",
@@ -263,6 +295,7 @@ impl Prompt {
                 | PromptKind::PackName
                 | PromptKind::EditName { .. }
                 | PromptKind::Execute { .. }
+                | PromptKind::CompareFiles { .. }
                 | PromptKind::OpenWith
                 | PromptKind::Attributes
                 | PromptKind::NewDate
@@ -271,6 +304,10 @@ impl Prompt {
                 | PromptKind::Prune { .. }
                 | PromptKind::GraftDest
                 | PromptKind::MirrorDest { .. }
+                | PromptKind::CompareDest
+                | PromptKind::CompareFilterOptions {
+                    option: FilterOption::Tolerance { .. }
+                }
                 | PromptKind::Log
                 | PromptKind::TaggedSearch { .. }
         )
@@ -464,6 +501,7 @@ impl App {
             PromptKind::ArchiveExists => self.archive_exists_key(k),
             PromptKind::EditName { alt } => self.edit_name_key(k, alt),
             PromptKind::Execute { terminal } => self.execute_key(k, terminal),
+            PromptKind::CompareFiles { alt } => self.compare_files_key(k, alt),
             PromptKind::OpenWith => self.open_with_key(k),
             PromptKind::Attributes => self.attributes_key(k),
             PromptKind::NewDate => self.new_date_key(k),
@@ -472,7 +510,14 @@ impl App {
             PromptKind::DirRename => self.dir_rename_key(k),
             PromptKind::DirDelete => self.dir_delete_key(k),
             PromptKind::Prune { .. } => self.prune_key(k),
-            PromptKind::GraftDest | PromptKind::MirrorDest { .. } => self.dir_dest_key(k),
+            PromptKind::GraftDest | PromptKind::MirrorDest { .. } | PromptKind::CompareDest => {
+                self.dir_dest_key(k)
+            }
+            PromptKind::CompareOptions { criteria } => self.compare_options_key(k, criteria),
+            PromptKind::CompareFilterMenu => self.compare_filter_menu_key(k),
+            PromptKind::CompareFilterOptions { option } => {
+                self.compare_filter_options_key(k, option)
+            }
             PromptKind::Log => self.log_key(k),
             PromptKind::ReleaseDrive { unmount } => self.release_drive_key(k, unmount),
         }
@@ -557,6 +602,10 @@ impl App {
         };
         self.close_prompt();
         self.pane.sort = Sort { key, ascending };
+        if let Some(st) = self.pane.compare_filter.as_mut() {
+            // The sort chosen is the one to come back after the filter.
+            st.saved_sort = self.pane.sort;
+        }
         self.share_sort();
         self.refresh();
         redraw()

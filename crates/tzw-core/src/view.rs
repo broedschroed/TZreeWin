@@ -225,6 +225,27 @@ pub fn collect_files(
             }
         }
     }
+    sort_ranked(tree, &mut items, sort);
+    items.into_iter().map(|(_, r)| r).collect()
+}
+
+/// Sorts `refs` (valid references) in the order [`collect_files`] would
+/// list them with `sort`.
+pub fn sort_files(tree: &Tree, refs: &mut Vec<FileRef>, sort: Sort) {
+    let mut dirs: Vec<DirId> = refs.iter().map(|r| r.dir).collect();
+    dirs.sort_unstable_by_key(|d| d.0);
+    dirs.dedup();
+    let ranks: std::collections::HashMap<DirId, u32> = dir_infos(tree, &dirs)
+        .into_iter()
+        .map(|i| (i.id, i.rank))
+        .collect();
+    let mut items: Vec<(u32, FileRef)> = refs.iter().map(|r| (ranks[&r.dir], *r)).collect();
+    sort_ranked(tree, &mut items, sort);
+    *refs = items.into_iter().map(|(_, r)| r).collect();
+}
+
+/// The sort of the file windows on `(rank of the directory path, file)`.
+fn sort_ranked(tree: &Tree, items: &mut [(u32, FileRef)], sort: Sort) {
     let entry = |r: &FileRef| &tree.files(r.dir)[r.idx];
     items.sort_by(|(ra, a), (rb, b)| {
         let (ea, eb) = (entry(a), entry(b));
@@ -243,7 +264,6 @@ pub fn collect_files(
             .then_with(|| ea.name.cmp(&eb.name))
             .then_with(|| a.idx.cmp(&b.idx))
     });
-    items.into_iter().map(|(_, r)| r).collect()
 }
 
 /// Totals for the listed files.

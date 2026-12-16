@@ -38,6 +38,8 @@ fn history_of(kind: PromptKind) -> Option<HistoryId> {
         PromptKind::OpenWith | PromptKind::Execute { .. } => HistoryId::OpenWith,
         PromptKind::Attributes => HistoryId::Attributes,
         PromptKind::NewDate => HistoryId::NewDate,
+        PromptKind::CompareDest => HistoryId::Compare,
+        PromptKind::CompareFiles { .. } => HistoryId::CompareFiles,
         PromptKind::TaggedSearch { .. } => HistoryId::ViewSearch,
         _ => return None,
     })
@@ -54,6 +56,8 @@ pub(super) enum HistoryId {
     OpenWith,
     Attributes,
     NewDate,
+    Compare,
+    CompareFiles,
     ViewSearch,
 }
 
@@ -78,6 +82,8 @@ impl App {
             HistoryId::OpenWith => &h.open_with,
             HistoryId::Attributes => &h.attributes,
             HistoryId::NewDate => &h.newdate,
+            HistoryId::Compare => &h.compare,
+            HistoryId::CompareFiles => &h.compare_files,
             HistoryId::ViewSearch => &h.view_search,
         }
     }
@@ -94,6 +100,8 @@ impl App {
             HistoryId::OpenWith => &mut h.open_with,
             HistoryId::Attributes => &mut h.attributes,
             HistoryId::NewDate => &mut h.newdate,
+            HistoryId::Compare => &mut h.compare,
+            HistoryId::CompareFiles => &mut h.compare_files,
             HistoryId::ViewSearch => &mut h.view_search,
         }
     }

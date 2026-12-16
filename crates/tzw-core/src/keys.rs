@@ -267,6 +267,12 @@ pub enum Command {
     Graft,
     /// Alt-M in the directory window: copy the branch.
     Mirror,
+    /// C / Alt-C in the directory window: compare the directory (`true`:
+    /// the branch) with a second one and tag the matching files.
+    Compare(bool),
+    /// Alt-D in a file window: the Compare filter (Branch, Showall,
+    /// Global); in a Normal File Window C of the directory window.
+    CompareFilter,
     /// F3 / Shift-F3: read again what is shown. `true` = only the next
     /// level (directory window).
     Refresh(bool),
@@ -306,6 +312,20 @@ pub enum Command {
     ReleaseDrive,
     /// `/` or `?`: the Extended Statistics window.
     Statistics,
+    /// J / Ctrl-J / Alt-J in a file window: compare two files in an
+    /// external program.
+    CompareFiles(CompareScope),
+}
+
+/// Which two files J and its forms compare.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CompareScope {
+    /// J: the highlighted file and one asked for.
+    Ask,
+    /// Alt-J: as J, with the alternate compare program.
+    AskAlt,
+    /// Ctrl-J: two tagged files, or the highlighted and the one tagged.
+    Tagged,
 }
 
 /// Which files a Copy or Move command works on.
@@ -495,6 +515,8 @@ pub static BINDINGS: &[Binding] = &[
     b(D, Char('p'), A, Cmd::Prune),
     b(D, Char('g'), A, Cmd::Graft),
     b(D, Char('m'), A, Cmd::Mirror),
+    b(D, Char('c'), NO, Cmd::Compare(false)),
+    b(D, Char('c'), A, Cmd::Compare(true)),
     b(D, Char('a'), NO, Cmd::DirAttributes),
     b(D, Char('a'), A, Cmd::DirAttributes),
     // File windows
@@ -533,6 +555,10 @@ pub static BINDINGS: &[Binding] = &[
     b(Fw, Char('m'), NO, Cmd::Move(OpScope::One)),
     b(Fw, Char('m'), C, Cmd::Move(OpScope::Tagged)),
     b(Fw, Char('m'), A, Cmd::Move(OpScope::TaggedPaths)),
+    b(Fw, Char('d'), A, Cmd::CompareFilter),
+    b(Fw, Char('j'), NO, Cmd::CompareFiles(CompareScope::Ask)),
+    b(Fw, Char('j'), C, Cmd::CompareFiles(CompareScope::Tagged)),
+    b(Fw, Char('j'), A, Cmd::CompareFiles(CompareScope::AskAlt)),
     b(Fw, Char('d'), NO, Cmd::Delete(false)),
     b(Fw, Delete, NO, Cmd::Delete(false)),
     b(Fw, Char('d'), C, Cmd::Delete(true)),

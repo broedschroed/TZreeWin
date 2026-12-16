@@ -1043,3 +1043,48 @@ fn the_extension_column_survives_a_restart() {
     s.use_settings_file(file);
     assert_eq!(s.app().ext_width(), 6);
 }
+
+/// Compares `a` (with `x` an hour older) with `b` by name and date in a
+/// session with `config`: is `a/x` tagged?
+fn compared_within_an_hour(config: &str) -> bool {
+    let t = tempfile::tempdir().unwrap();
+    let other = tempfile::tempdir().unwrap();
+    fs::create_dir(t.path().join("a")).unwrap();
+    for (p, secs) in [
+        (t.path().join("a/x"), 10_000),
+        (other.path().join("x"), 13_600),
+    ] {
+        fs::write(&p, "x").unwrap();
+        let f = fs::OpenOptions::new().write(true).open(&p).unwrap();
+        f.set_modified(std::time::UNIX_EPOCH + Duration::from_secs(secs))
+            .unwrap();
+    }
+    let mut s = Session::new(App::new(logged(t.path())));
+    s.set_config(tzw_ui::launch::Config::parse(config));
+    s.handle_key(Key::plain(KeyCode::Down));
+    s.handle_key(Key::char('c'));
+    for c in other.path().display().to_string().chars() {
+        s.handle_key(Key::char(c));
+    }
+    s.handle_key(Key::plain(KeyCode::Enter));
+    for c in "iii".chars() {
+        s.handle_key(Key::char(c));
+    }
+    s.handle_key(Key::plain(KeyCode::Enter));
+    wait_idle(&mut s);
+    let tree = s.app().tree();
+    let a = tree.children(tree.root())[0];
+    tree.is_tagged(&tree.files(a)[0])
+}
+
+#[test]
+fn the_ui_passes_the_tolerance_from_the_config() {
+    let config = tzw_ui::launch::Config::parse("compare_ignore_2s = yes\ncompare_ignore_1h = on");
+    assert!(config.compare_ignore_2s && config.compare_ignore_1h);
+    assert_eq!(
+        tzw_ui::launch::Config::parse("compare_ignore_2s = no"),
+        tzw_ui::launch::Config::default()
+    );
+    assert!(!compared_within_an_hour(""));
+    assert!(compared_within_an_hour("compare_ignore_1h = yes"));
+}

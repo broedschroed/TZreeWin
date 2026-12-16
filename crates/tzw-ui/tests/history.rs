@@ -172,3 +172,19 @@ fn new_date_lines_are_kept() {
     let s = session(t.path(), &store);
     assert_eq!(s.app().histories().newdate.entries(), ["+1d"]);
 }
+
+#[test]
+fn compare_destinations_are_kept() {
+    let t = tempfile::tempdir().unwrap();
+    let store = t.path().join("h");
+    let mut s = session(t.path(), &store);
+    s.app_mut().histories_mut().compare.push("/tmp/other");
+    press(&mut s, KeyCode::Down); // any key saves what changed
+    assert_eq!(
+        fs::read_to_string(store.join("compare")).unwrap(),
+        "/tmp/other\n"
+    );
+
+    let s = session(t.path(), &store);
+    assert_eq!(s.app().histories().compare.entries(), ["/tmp/other"]);
+}

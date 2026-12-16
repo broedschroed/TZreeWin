@@ -20,6 +20,11 @@ Filtervorschläge per Tab, Suche in getaggten Dateien (Strg-S), mitwandernde
 Markierung bei Dateiaktionen, keine leeren Dateifenster, Zeichensatz im
 Viewer (`C`).
 
+In Arbeit für die nächste Version: Verzeichnisse vergleichen (`C`, `Alt-C`:
+Treffer werden getaggt), Duplikate in Zweig-, Showall- und Global-Fenstern
+filtern (`Alt-D`) und zwei Dateien in einem externen Programm vergleichen
+(`J`, `Strg-J`, `Alt-J`; Konfiguration `compare`, `alt_compare`).
+
 ## Bauen und starten
 
 Voraussetzungen: Rust-Toolchain (rustup) und die Systempakete

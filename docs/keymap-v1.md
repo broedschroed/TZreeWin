@@ -171,11 +171,11 @@ drive is read one level deep.
 | Alt-P | Prune: delete the current directory with everything in it. Confirmed by typing `prune` (any case) and Enter; anything else cancels. The prompt shows the path and warns if the branch is not fully logged. Refused for the tree root, `/`, the home directory and its ancestors. Symbolic links are removed as links; other mounted file systems are not entered. Runs as a job, Esc aborts between files | 8b |
 | Alt-G | Graft: move the branch (logged or not). "Graft X to:" takes the new parent directory (history, Tab, `~`, relative paths as for Copy; "Make new path?"). Same file system: one rename that replaces nothing. Other file system: copy everything, check, flush, then delete only what was copied and is unchanged; the source is kept if anything could not be copied or on Esc (the partial copy stays). Refused: tree root, home directory and its ancestors, a destination inside the branch or equal to the current parent, an existing name there | 8b |
 | Alt-M | Mirror: copy the logged directories and files of the branch into the destination (empty logged directories included). "Mirror X to [Older]:", F4 cycles Older (replace only older files), Diff (size or time differ), Always, neVer. Then, unless the source is `/`, "Source: Paths are full/current/relative" (default Current, which makes a directory named like the source in the destination; Relative puts the contents directly into the destination). Files only in the destination are never deleted or changed; files and directories are never exchanged; nothing of the source is written to. Not planned: the F8 sync modes, F5/F6 attributes, the "Prompt" (per-file) replace option | 8b |
-| Alt-C | Compare | later |
+| C / Alt-C | Compare the files of the current directory (Alt-C: the logged files of the branch, by their path in it) with a second directory and tag those that match: "Compare X with:" (history, Tab, F2 browse, `~`, relative paths; default the other side's directory in a Split Screen, else the last one), then the options I(dentical name/+size/+date/+both), U(nique), N(ewer), O(lder), S(ize smaller/larger/differs), B(inary same/different), C(ase), F12 reset. Only regular files, links are not followed. The first side is the files the filter shows (hidden ones only while they are shown); the second side ignores the filter and includes hidden files, and Alt-C does not enter other file systems there. The second directory is read by the job; tags are only added; Esc while it runs changes no tag. Time tolerances: `compare_ignore_2s` / `compare_ignore_1h` in the config | D |
 | Ctrl-F7 / Ctrl-F8 / Ctrl-F9 | Tag / untag / invert the matching files of the current directory and everything below (collapsed directories included, unlogged and hidden ones not); the highlight stays | extras |
 | Alt-T / Alt-U | Tag / untag by attribute | later |
 | Alt-S | Sort menu as in the File Window (sorts the small file window) | 6 |
-| C (Compare), Alt-K, Alt-I, Alt-R | Other directory commands | later |
+| Alt-K, Alt-I, Alt-R | Other directory commands | later |
 
 ## File Window (Normal, Branch, Showall, Global)
 
@@ -204,12 +204,14 @@ drive is read one level deep.
 | Ctrl-E | Edit all tagged files listed; asks first for more than five | 2.6 |
 | Ctrl-C / Ctrl-M | Copy / Move the tagged files listed in the window (i.e. matching the filter) into one directory (3.1.2): `To:`, Make new path?, then "Automatically replace existing files?": Y yes, N or Enter no (existing targets are left alone, stay tagged and are counted as conflicts), D diff, O older, V never, R rename seq, Esc cancels | 11b |
 | Alt-C / Alt-M | Same keeping the directory structure (3.1.3): after `To:` "Source: Paths are full/current/relative" (F, C, R choose, P cycles, Enter accepts, default Full); always Full from Showall/Global or at `/` | 11b |
+| Alt-D | Compare filter (manual 1.7.2, Alt-F4 there): in a Branch, Showall or Global window a menu reduces the list to D(uplicate names), si(Z)e (0-byte files Y/N, then a tolerance in bytes, `4K`, `2M`), C(ontent: 0-byte files Y/N, a job that reads the first 4 KiB of files of one size, then a hash, then compares byte by byte; Esc leaves the list), U(nique names), I(dentical dates: same name and date), N(ewest) / O(ldest) copy of each repeated name (all copies of that date), A(ll files). In a Global window Duplicate and Unique ask the scope: A(ll), across D(rives), matching P(aths) (other drive, same path below its top). Names compare as bytes; dates with the compare time tolerances. Only narrows; Duplicate/Unique sort by name, siZe/Content by size for the time being. `#` in the filter indicator; any rebuild of the list (F3, a relog, leaving the window, another sort, Tags-Only) ends it and brings the sort back; so do file operations, except Delete: after a Delete the files still there stay listed with the filter on (the window closes when none is left). Tags are not changed. In a Normal File Window Alt-D is C of the Directory Window for the current directory | extras |
 | D, Del / Ctrl-D, Ctrl-Del | Delete the highlighted / the tagged files after a confirmation (Y deletes, N or Esc cancels, other keys beep). Permanent, no trash. For the tagged files the prompt ends with `F4 ask each: on/off` (on by default, kept for the session): F4 toggles it, and with it on Y starts one question per file, `Delete <path>?` with Y (this file), N (not this one), A (this and all the rest) and Esc (cancel everything; nothing is deleted before the last answer). While the questions run, the highlight follows the file asked about (and goes back at the end), files answered with yes are drawn in the alert color (bold), files answered with no like untagged ones; the tags stay | 11b |
+| J / Ctrl-J / Alt-J | Compare two files in an external program (File Window). `J`: prompt `Compare with:` for the second file (history, `~`; a relative name is read from the directory of the highlighted file; default: in a Split Screen the same-named file in the other side's directory, without Split Screen `<Name>.bak`; empty if that file does not exist); Tab / Shift-Tab cycle through the other files that exist (the default first), a hand-edited line counts as the default. `Ctrl-J`: the two tagged files, or one tagged file plus the highlighted one, without a prompt. `Alt-J`: like `J` with the alternate program (`Compare with (alternate program):`). Only files on this computer (GVfs / sshfs paths count); a directory, a special file or the same file twice gives a message and a beep. Program: config `compare` / `alt_compare` (a command line with options; the two files are appended, no shell); without the key the first of meld, kdiff3, kompare, diffuse found in PATH, else `diff -u` in the terminal, which waits for Enter. Unbalanced quotes in the key are ignored. `J compare` appears in the menu line only in wide windows (about 86 / 107 columns) | D |
 | R / Ctrl-R | Rename the highlighted file (line prefilled with its name) / the tagged files (empty line). Input: a rename mask (3.3.1, `*` `?` `/` `<>`; a plain name is a mask without wildcards) or `"old"new"codes` find-and-replace (3.3.2). Invalid input beeps and shows the error in the prompt. Prompt keys: Tab / Ctrl-Tab change the case of the name / of the extension in turn (ALL UPPER, lower, Word Caps, original; single file or directory only, nothing for tagged files); F4 turns the preview on or off (`Preview` in the label): Enter then asks `old -> new` per file whose name changes (Y, N, A, Esc as for Ctrl-D) | 11b |
 | `To:` prompt keys | Default on an unsplit screen: the previous destination, else the current directory. Default in a Split Screen: always the opposite side's current directory, or, if that side is in a Branch, Showall or Global File Window, the directory of its current file (1.8, 2.1.2). The text is used exactly as typed (not trimmed; an all-blank line beeps); relative paths are relative to the current directory, a leading `~/` (or `~` alone) is the home directory. An unchanged prefill, Tab or history entry keeps its exact (also non-UTF-8) path; histories are saved across runs (non-UTF-8 entries excepted). Up/Down/F3 history, Tab / Shift-Tab cycle current directory, previous destination, the opposite side's current directory (Split Screen), directory of the highlighted file | 11b / 13 |
 | Relog during a prompt | A log that finishes while a Copy/Move/Delete/Rename/New date prompt is open cancels the command with "Directory list changed - operation cancelled" (file references could be stale); every confirming step also re-checks the references | 11b |
 | After an operation | The result on the message line, e.g. `3 copied, 1 skipped, 2 failed, 1 conflict - <first error>`; `Aborted:` in front and `, N not done` if Esc stopped it. If the operation fails internally the whole tree is relogged at once. Failed, skipped, conflicting and unprocessed files stay tagged; the highlight is back on the file it was on before the operation (its new name after Rename) or on the same row. A File Window (either side of a Split Screen) whose list the operation left empty becomes the Directory Window | 11b |
-| F2 force RSH, JFC compare, Rename Src/Tgt, F8 opposite panel, F5 previous name, rename protection | Deferred | later / 9b |
+| F2 force RSH, JFC in the "file exists" prompt, TFC parameters, Rename Src/Tgt, F8 opposite panel, F5 previous name, rename protection | Deferred | later / 9b |
 | Copy/Move "As:" (rename while copying), F5/F6 attributes, per-file "File exists" prompt with All/Older/neVer | Copy/Move extras | Not planned |
 | Ctrl-V, Alt-V, F7 | View tagged files (Next/Prev/Untag), alternate viewer, Autoview | later |
 | F5 | Archive the highlighted file (2.5): one line `Archive <name> as:` with path and name of the new archive, prefilled with `<current directory>/<name without extension>.zip` (in a Split Screen the opposite side's directory). The type follows the extension: `.zip`, `.tar`, `.tar.gz`/`.tgz`, `.tar.xz`/`.txz`, `.tar.bz2`/`.tbz2`, `.7z`; Tab / Shift-Tab cycle it (ruling: replaces the original "A"/Shift-A archiver keys, which would type into the line). An unknown type or `.rar` beeps with an error in the label; a missing directory ends the command with a message; an existing archive asks "Archive exists: Replace? (Y/N)" (replaced atomically at the end, never appended to). Runs as a background job like Copy (progress, Esc aborts and removes the partial archive); afterwards the archive is listed and the archived files are untagged | 14 |
@@ -221,7 +223,7 @@ drive is read one level deep.
 | Tab | Switch split sides (Split Screen only; otherwise unbound in file windows) | 13 |
 | Alt-T/U Attributes, Branch, Current dir, Name, Extension, Filter | Other tag menu entries | later |
 | Shift-Home | Return the extension column to its default position (move it with Shift-Left / Shift-Right) | later |
-| Alt-F4, J, Ctrl-B, Alt-B, Ctrl-F6, Ctrl-F7, Ctrl-F8, Alt-G, Alt-`\` | Compare, JFC, Batch, Merge tags, Megaview, Partial untag, Goto, Ordinal | later |
+| Ctrl-B, Alt-B, Ctrl-F6, Ctrl-F7, Ctrl-F8, Alt-G, Alt-`\` | Batch, Merge tags, Megaview, Partial untag, Goto, Ordinal | later |
 
 ## Editors (`~/.config/tzreewin/config`)
 
@@ -234,6 +236,27 @@ alt_editor = x-terminal-emulator -e nano
 
 The file names are appended to the command; no shell is involved. Read at
 start. Back in the window, edited files show their new size and date.
+
+The same file sets the compare programs (J / Alt-J) and the time
+tolerance of the compare commands:
+
+```
+compare = meld
+alt_compare = kdiff3
+compare_ignore_2s = yes
+compare_ignore_1h = yes
+```
+
+- `compare`: the program J starts, a command line with options; the two
+  files are appended, no shell.
+- `alt_compare`: the program Alt-J starts; without it Alt-J uses
+  `compare`. Without either key the first of meld, kdiff3, kompare and
+  diffuse found in PATH is used, else `diff -u` in the terminal.
+- `compare_ignore_2s`: times up to 2 seconds apart count as equal.
+- `compare_ignore_1h`: times exactly one hour apart count as equal (with
+  `compare_ignore_2s` also on: one hour +/- 2 seconds).
+- The two switches are on with `yes`, `on`, `true` or `1` (any case);
+  anything else means off. Both are off by default.
 
 ## Internal Viewer (manual 3.8)
 
