@@ -781,3 +781,67 @@ fn programs_are_found_only_in_absolute_path_entries() {
     let path = std::env::join_paths([relative.as_str(), "", ".", bin.to_str().unwrap()]).unwrap();
     assert_eq!(find_in(&path, "tool"), Some(prog));
 }
+
+/// `name` in `dir`: a script that leaves `<name>.ran` next to itself.
+fn marker_program(dir: &Path, name: &str) -> PathBuf {
+    fs::create_dir_all(dir).unwrap();
+    file(dir, name, "#!/bin/sh\n: > \"$0.ran\"\n", 0o755)
+}
+
+#[test]
+fn programs_are_started_by_their_absolute_path() {
+    use tzw_ui::launch::resolve_program;
+    let t = tempfile::tempdir().unwrap();
+    let bin = t.path().join("bin");
+    let tool = marker_program(&bin, "tool");
+    // The same directory named relative to the working directory.
+    let cwd = std::env::current_dir().unwrap();
+    let up = "../".repeat(cwd.components().count());
+    let relative = format!("{up}{}", bin.strip_prefix("/").unwrap().display());
+    let unsafe_path = std::env::join_paths(["", ".", relative.as_str()]).unwrap();
+    let err = resolve_program(OsStr::new("tool"), Some(&unsafe_path)).unwrap_err();
+    assert_eq!(err.kind(), io::ErrorKind::NotFound);
+    let err = resolve_program(OsStr::new("tool"), None).unwrap_err();
+    assert_eq!(err.kind(), io::ErrorKind::NotFound);
+    let path = std::env::join_paths(["", ".", relative.as_str(), bin.to_str().unwrap()]).unwrap();
+    assert_eq!(
+        resolve_program(OsStr::new("tool"), Some(&path)).unwrap(),
+        tool
+    );
+    // An absolute path is kept; a relative one with a slash is refused.
+    let abs = OsStr::new("/opt/x/tool");
+    assert_eq!(resolve_program(abs, Some(&path)).unwrap(), Path::new(abs));
+    for rel in ["./tool", "bin/tool", "~/bin/tool"] {
+        let err = resolve_program(OsStr::new(rel), Some(&path)).unwrap_err();
+        assert_eq!(err.kind(), io::ErrorKind::InvalidInput, "{rel}");
+    }
+}
+
+#[test]
+fn a_program_in_the_browsed_folder_is_not_started_through_a_relative_path_entry() {
+    use tzw_ui::launch::start;
+    let t = tempfile::tempdir().unwrap();
+    let work = t.path().join("work");
+    let planted = marker_program(&work, "tool");
+    marker_program(&work.join("bin"), "tool");
+    let ran = |p: &Path| p.with_file_name("tool.ran").exists();
+    let unsafe_path = std::env::join_paths(["", ".", "bin"]).unwrap();
+    for program in ["tool", "./tool", "bin/tool"] {
+        let r = start(OsStr::new(program), &[], &work, Some(&unsafe_path));
+        assert!(r.is_err(), "{program}");
+    }
+    assert!(!ran(&planted) && !ran(&work.join("bin/tool")));
+    // Found in an absolute entry, it is started by that path.
+    let bin = t.path().join("abs");
+    let wanted = marker_program(&bin, "tool");
+    let path = std::env::join_paths([OsStr::new("."), bin.as_os_str()]).unwrap();
+    let mut child = start(OsStr::new("tool"), &[], &work, Some(&path)).unwrap();
+    assert!(child.wait().unwrap().success());
+    assert!(ran(&wanted) && !ran(&planted));
+    // A missing program gives the usual message.
+    let err = start(OsStr::new("no-such-tool"), &[], &work, Some(&path)).unwrap_err();
+    assert!(
+        err.to_string().contains("No such file or directory"),
+        "{err}"
+    );
+}

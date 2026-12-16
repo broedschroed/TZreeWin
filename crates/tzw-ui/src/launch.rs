@@ -6,9 +6,10 @@
 use std::ffi::{OsStr, OsString};
 use std::fs::File;
 use std::io::{self, Read};
+use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::{Child, Command, Stdio};
 
 use tzw_core::app::{LaunchKind, LaunchRequest};
 
@@ -83,18 +84,59 @@ impl Launcher for SystemLauncher {
     }
 }
 
+/// Starts `program` in `dir` (found in this process's `PATH`, see
+/// [`start`]) without waiting for it.
 pub fn spawn(program: &OsStr, args: &[OsString], dir: &Path) -> io::Result<()> {
-    let mut child = Command::new(program)
+    let path = std::env::var_os("PATH");
+    let mut child = start(program, args, dir, path.as_deref())?;
+    // Collect the exit status so no zombie stays behind.
+    std::thread::spawn(move || child.wait());
+    Ok(())
+}
+
+/// Starts `program` in `dir`, by the path [`resolve_program`] gives for it
+/// with the search path `path`; its output goes nowhere.
+pub fn start(
+    program: &OsStr,
+    args: &[OsString],
+    dir: &Path,
+    path: Option<&OsStr>,
+) -> io::Result<Child> {
+    Command::new(resolve_program(program, path)?)
         .args(args)
         .current_dir(dir)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
-        .spawn()?;
-    // Collect the exit status so no zombie stays behind.
-    std::thread::spawn(move || child.wait());
-    Ok(())
+        .spawn()
 }
+
+/// The absolute path to start `program` by. An absolute path is kept; a
+/// bare name is looked for in the absolute entries of the search path
+/// `path` only ([`find_in`]), so an empty, `.` or relative entry cannot
+/// start a program from the folder it is started in; not found is
+/// `NotFound`. A relative path with a `/` (`./x`, `bin/x`, `~/x`) is
+/// refused (`InvalidInput`): it would be taken in that folder.
+pub fn resolve_program(program: &OsStr, path: Option<&OsStr>) -> io::Result<PathBuf> {
+    let as_path = Path::new(program);
+    if as_path.is_absolute() {
+        return Ok(as_path.to_path_buf());
+    }
+    if program.as_bytes().contains(&b'/') {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "a relative path is not started; give the full path",
+        ));
+    }
+    let not_found = || io::Error::from_raw_os_error(ENOENT);
+    if program.is_empty() {
+        return Err(not_found());
+    }
+    path.and_then(|p| find_in(p, program)).ok_or_else(not_found)
+}
+
+/// "No such file or directory".
+const ENOENT: i32 = 2;
 
 /// The settings of `~/.config/tzreewin/config`.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -220,7 +262,8 @@ fn find_in_path(program: &str) -> Option<PathBuf> {
 /// The first executable `program` in the directories of the search path
 /// `path`. Entries that are not absolute (empty, `.`, relative) are
 /// skipped: they would find a program in the working directory.
-pub fn find_in(path: &OsStr, program: &str) -> Option<PathBuf> {
+pub fn find_in(path: &OsStr, program: impl AsRef<Path>) -> Option<PathBuf> {
+    let program = program.as_ref();
     std::env::split_paths(path)
         .filter(|d| d.is_absolute())
         .map(|d| d.join(program))
