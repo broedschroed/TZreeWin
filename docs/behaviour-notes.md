@@ -355,3 +355,30 @@ unit and headless tests only. Please try, in a real window:
   moment. A time outside what the file system holds may be clamped by the
   kernel without an error; this is not detected. N is not in the bottom menu
   lines.
+
+## Compare (C, Alt-C, Alt-D, J, Ctrl-J, Alt-J)
+
+- Existing tags stay: a compare only adds tags, it never untags. Esc while
+  the job runs changes no tag.
+- The options chosen in the compare menus (and the case setting) last for
+  the session. Case is sensitive by default.
+- Binary combines with the other options: with a name or size option it is
+  "and" (only matches of that option are read and compared); alone it is
+  "or" over all pairs of the same name.
+- Time tolerance: `compare_ignore_1h` means exactly 3600 s apart; only with
+  `compare_ignore_2s` also on is it 3600 s +/- 2 s.
+- A file that cannot be read counts as different and is not reported.
+- The manual's Alt-F4 (compare filter) is `Alt-D` here, as Cinnamon and
+  GNOME take Alt-F4. In a Normal File Window `Alt-D` is `C` for the current
+  directory.
+- In the Global window the scope options (across drives, matching paths)
+  only make a difference with several drives logged.
+- The compare filter survives a Delete (the files left stay listed) and ends
+  with every other file operation or rebuild of the list.
+- The Content filter reads each file a few times at most: size, the first
+  4 KiB, a hash, then a byte compare of what is still equal.
+- `J`: if neither `compare` nor a found program is available, `diff -u` runs
+  in the terminal. Unbalanced quotes in `compare =` make the key be ignored,
+  so the search is used. The `J compare` entry shows in the menu line only
+  where it fits (wide windows).
+- Not built: JFC in the "file exists" prompt, TFC parameters.
