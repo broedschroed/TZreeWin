@@ -109,10 +109,11 @@ entstanden ist.
 `tzw-core/src/ops.rs:907-925` –
 Test: `a_target_appearing_during_the_copy_is_never_replaced`.
 
-**B4. Verschieben ohne Ersetzen ist atomar.** Erst `renameat2` mit
-`RENAME_NOREPLACE` (Inode, Eigentümer und erweiterte Attribute bleiben),
-sonst harter Link und Entfernen, sonst Kopie wie in B2/B3. Keiner der Wege
-ersetzt ein inzwischen entstandenes Ziel.
+**B4. Verschieben ohne Ersetzen ersetzt nie ein Ziel.** Erst `renameat2`
+mit `RENAME_NOREPLACE` (atomar; Inode, Eigentümer und erweiterte Attribute
+bleiben), wo das nicht geht harter Link und Entfernen, sonst Kopie wie in
+B2/B3. Nur der erste Weg ist atomar, aber keiner ersetzt ein inzwischen
+entstandenes Ziel.
 `tzw-core/src/ops.rs:706-746`, `tzw-core/src/fsutil.rs:18-45` –
 Test: `a_target_appearing_during_a_move_is_never_replaced`, `a_target_appearing_before_the_atomic_rename_is_never_replaced`, `move_uses_atomic_noreplace_even_when_hard_links_are_refused`, `move_falls_back_to_hard_link_when_noreplace_is_unsupported`, `move_copies_when_neither_noreplace_nor_hard_link_work`, `noreplace_refuses_an_existing_target`.
 
@@ -143,13 +144,13 @@ Test: `a_file_written_in_this_run_is_never_overwritten_by_the_same_run`, `a_pend
 Sockets werden vor dem Öffnen abgelehnt. Die Quelle wird einmal geöffnet
 (`O_NOFOLLOW | O_NONBLOCK`) und muss noch dieselbe reguläre Datei sein
 (Gerät und Inode); gelesen wird aus genau diesem Deskriptor.
-Verhindert: Hängen an einer FIFO, endloses Lesen aus `/dev/zero`, Kopieren
-oder Löschen einer inzwischen ausgetauschten Datei.
+Verhindert: Hängen an einer FIFO, endloses Lesen aus `/dev/zero` und das
+Kopieren einer Datei, die vor Beginn der Kopie ausgetauscht wurde.
 `tzw-core/src/ops.rs:843-851`, `:884-903` –
 Test: `special_files_are_not_copied`, `special_files_are_not_moved_across_filesystems`, `a_source_swapped_for_a_fifo_is_refused_without_hanging`, `a_source_replaced_by_another_file_is_not_copied_or_deleted`.
 
 **B10. Kopien bekommen nie setuid- oder setgid-Bits.**
-`tzw-core/src/ops.rs:960` – Test: `copies_drop_setuid_and_setgid_bits`.
+`tzw-core/src/ops.rs:960` – Test: `copies_drop_setuid_and_setgid_bits` (prüft nur, wo setuid gesetzt werden kann).
 
 **B11. Symbolische Links werden als Links kopiert**, nicht als Inhalt.
 `tzw-core/src/ops.rs:853-858` – Test: `symlinks_are_copied_as_links`.
@@ -231,7 +232,9 @@ absoluten Pfade, kein `..`; ein vorhandener Name bleibt unverändert.
 Test: `make_refuses_absolute_parent_and_empty_names`, `make_of_an_existing_name_changes_nothing`.
 
 **E4. Umbenennen nimmt nur einen schlichten Namen und ersetzt nichts**
-(`RENAME_NOREPLACE`).
+(`RENAME_NOREPLACE`; wo das Dateisystem es nicht kann, wird vorher
+geprüft, dann könnte nur ein in diesem Augenblick entstandener leerer
+Ordner ersetzt werden).
 `tzw-core/src/dirops/mod.rs:102-109`, `:446-451`, `tzw-core/src/dirops/sys.rs:145-179` –
 Test: `rename_refuses_bad_names_and_never_replaces`, `rename_does_not_replace_a_directory_that_appeared_after_the_prompt`.
 
@@ -246,8 +249,8 @@ verschoben.**
 `tzw-core/src/app/dirops.rs:113-120` –
 Test: `rename_of_the_tree_root_is_refused`, `delete_is_cancelled_by_n_and_esc_and_refused_for_the_root`, `graft_refuses_itself_its_parent_an_existing_name_and_the_root`.
 
-**E7. Prune (Alt-P) verlangt das getippte Wort „prune“;** alles andere
-bricht ab. Die Frage zeigt den vollen Pfad und warnt, wenn Teile des Zweigs
+**E7. Prune (Alt-P) verlangt das getippte Wort „prune“** (Groß- und
+Kleinschreibung egal); alles andere bricht ab. Die Frage zeigt den vollen Pfad und warnt, wenn Teile des Zweigs
 nicht eingelesen und damit nicht sichtbar sind.
 `tzw-core/src/app/dirops.rs:187-216` –
 Test: `prune_deletes_the_branch_after_the_word`, `prune_is_cancelled_by_anything_else`, `prune_prompt_names_the_path_and_warns_about_unlogged_parts`.
@@ -262,13 +265,16 @@ Test: `prune_refuses_the_root_the_home_directory_and_its_ancestors`, `the_operat
 das es gerade geprüft hat, entfernt Links als Links und betritt nie ein
 anderes Dateisystem (`openat2` mit `RESOLVE_NO_XDEV`, auch keinen
 Bind-Mount; ein btrfs-Subvolume mit eigener Gerätenummer ebenso wenig).
+Auf Kernen ohne `openat2` (vor Linux 5.6) werden nur die Gerätenummern
+verglichen; ein Bind-Mount desselben Dateisystems wird dann nicht erkannt.
 Verhindert: Löschen jenseits des gezeigten Zweigs, auf eingehängten
 Datenträgern oder über Links.
 `tzw-core/src/dirops/prune.rs:45-84`, `tzw-core/src/dirops/sys.rs:181-239` –
 Test: `prune_removes_links_and_never_what_they_point_to`, `a_directory_swapped_for_a_symlink_during_the_walk_is_not_entered`, `a_directory_swapped_for_another_one_during_the_walk_is_left`, `a_mounted_file_system_is_not_entered`, `another_device_is_not_entered_even_without_a_mount`, `prune_does_not_enter_a_bind_mount` (ignoriert).
 
-**E10. Verschachtelungen tiefer als 256 Ebenen bleiben mit Meldung
-unberührt.**
+**E10. Was tiefer als 256 Ebenen liegt, bleibt mit Meldung unberührt;**
+der Rest des Zweigs wird bearbeitet (ein Graft auf ein anderes
+Dateisystem behält dann die ganze Quelle).
 `tzw-core/src/dirops/prune.rs:14-19` – Test: `a_very_deep_branch_is_reported_not_crashed_on`.
 
 **E11. Graft und Mirror erkennen ein Ziel innerhalb der Quelle nach Gerät
@@ -282,7 +288,8 @@ abgelehnt**, bevor etwas angelegt wird.
 `tzw-core/src/dirops/mod.rs:140-157` –
 Test: `dot_dot_after_a_missing_level_is_refused_and_nothing_is_made` (Graft und Mirror).
 
-**E13. Graft ersetzt nie ein vorhandenes Ziel** (`RENAME_NOREPLACE`).
+**E13. Graft ersetzt nie ein vorhandenes Ziel** (`RENAME_NOREPLACE`; ohne
+Unterstützung dafür gilt dieselbe Einschränkung wie bei E4).
 `tzw-core/src/dirops/transfer.rs:357-367` –
 Test: `graft_does_not_replace_what_appeared_after_the_prompt`.
 
@@ -481,17 +488,19 @@ Test: `names_with_spaces_and_dashes_stay_single_arguments`, `command_lines_are_s
 **I2. `diff` bekommt die Dateien nach `--`.**
 `tzw-ui/src/launch.rs:412-413` – Test: `diff_in_terminal_is_the_last_resort`.
 
-**I3. Programme werden nur in absoluten `PATH`-Einträgen gesucht.**
-Verhindert: Start eines gleichnamigen Programms aus dem aktuellen Ordner.
-`tzw-ui/src/launch.rs:214-224` – Test: `programs_are_found_only_in_absolute_path_entries`.
+**I3. Bei der Suche nach einem Vergleichsprogramm oder Terminal zählen nur
+absolute `PATH`-Einträge.** Das betrifft nur die Auswahl, welches Programm
+genommen wird; gestartet wird es danach mit seinem Namen (siehe „Grenzen“).
+`tzw-ui/src/launch.rs:209-224` – Test: `programs_are_found_only_in_absolute_path_entries`.
 
 **I4. Mehr als fünf markierte Dateien öffnen oder bearbeiten erst nach
 Rückfrage.**
 `tzw-core/src/app/launch.rs:19-20`, `:91-119` – Test: `ctrl_takes_the_tagged_files_and_asks_above_five`.
 
 **I5. X / Alt-X führen nur eine ausdrücklich eingegebene und mit Enter
-bestätigte Befehlszeile aus;** eine leere Zeile startet nichts, eine
-angebotene ausführbare Datei steht in Anführungszeichen.
+bestätigte Befehlszeile aus;** eine leere Zeile startet bei X nichts (bei
+Alt-X öffnet sie nur ein Terminal), eine angebotene ausführbare Datei steht
+in Anführungszeichen.
 `tzw-core/src/app/launch.rs:121-165` –
 Test: `x_without_a_command_beeps_and_starts_nothing`, `x_in_a_file_window_offers_an_executable_file`.
 
@@ -524,7 +533,7 @@ Test: `fifo_and_missing_files_are_unreadable_not_blocking`, `content_with_zero_b
 
 **J5. Vergleichen (C, Alt-C) setzt nur Markierungen, nimmt keine weg;** ein
 abgebrochener Vergleich markiert nichts.
-`tzw-core/src/compare.rs:397-471` – Test: `existing_tags_stay`.
+`tzw-core/src/compare.rs:397-471` – Test: `existing_tags_stay`; dass ein abgebrochener Vergleich nichts markiert: kein Test.
 
 ## K. Eigene Dateien des Programms
 
@@ -534,7 +543,9 @@ gespeichert.
 `tzw-core/src/input.rs:28-46`, `tzw-ui/src/settings.rs:50-77`, `tzw-ui/src/colors.rs:253-285` –
 Test: `files_are_private_and_lossy_texts_are_not_stored`, `an_unwritable_store_is_reported_not_fatal`.
 
-**K2. Das Absturzprotokoll ist privat (0600) und folgt keinem Link.**
+**K2. Das Absturzprotokoll folgt keinem Link und wird privat (0600)
+angelegt** (die Rechte gelten beim Anlegen; eine schon vorhandene Datei
+behält ihre).
 `tzw-ui/src/crash.rs:31-54` – Test: `the_crash_log_is_appended_with_mode_0600`.
 
 **K3. Archivlisten für den Betrachter liegen in einem privaten temporären
@@ -557,7 +568,7 @@ Was TZreeWin nicht schützt oder nicht erhält:
   innerhalb eines Dateisystems erhält dagegen alles.
 - **Kopieren und Verschieben zwingen die Daten nicht auf die Platte.**
   Graft (`syncfs`) und Packen (`sync_all`) tun es, Kopieren und Verschieben
-  von Dateien nicht. Nach dem Verschieben auf einen USB-Stick muss der
+  von Dateien und Mirror nicht. Nach dem Verschieben auf einen USB-Stick muss der
   Stick ordentlich ausgehängt werden, bevor er abgezogen wird; ein
   Stromausfall direkt danach kann die verschobenen Dateien kosten.
 - **Datei-Befehle arbeiten mit Pfaden.** Kopieren, Verschieben, Löschen und
@@ -573,12 +584,26 @@ Was TZreeWin nicht schützt oder nicht erhält:
   Datei mit gesetztem x-Bit, die mit `#!` oder als ELF-Programm beginnt.
 - **X / Alt-X übergeben die Zeile unverändert an `sh -c`.** Was dort steht,
   wird ausgeführt.
-- **Als root gibt es keine zusätzlichen Sperren.** Geschützt sind nur `/`,
-  das Home-Verzeichnis mit seinen übergeordneten Verzeichnissen und
-  Einhängepunkte; alles andere regeln die Dateirechte.
+- **Als root gibt es keine zusätzlichen Sperren.** `/`, das
+  Home-Verzeichnis und die Verzeichnisse darüber sind nur vor Prune und
+  Graft geschützt; umbenannt werden können sie (außer als Baumwurzel oder
+  Einhängepunkt). Alles andere regeln die Dateirechte.
+- **Prune löscht alles, was beim Ausführen im Zweig auf der Platte liegt** –
+  auch durch Filter oder Ctrl-H ausgeblendete Dateien und Dateien, die
+  nach dem Einlesen entstanden sind. Die Warnung der Frage nennt nur nicht
+  eingelesene Teile.
+- **Ein abgebrochener oder unvollständiger Graft auf ein anderes
+  Dateisystem** lässt die bis dahin kopierten Teile am Ziel liegen; die
+  Quelle bleibt vollständig.
+- **Gestartete Programme werden über `PATH` gesucht.** Editor,
+  Vergleichsprogramm, Terminal, `sh` für X/Alt-X und der PDF-Betrachter
+  werden mit ihrem Namen gestartet, im Ordner der Datei bzw. im aktuellen
+  Ordner. Enthält `PATH` einen leeren oder relativen Eintrag (z. B. `.`),
+  kann dabei ein gleichnamiges Programm aus diesem Ordner starten.
 - **Nach einem harten Abbruch** (Absturz des Systems, `kill -9`,
-  Stromausfall) können temporäre Dateien `.tzw-copy-<pid>-<n>` und
-  `.tzw-<pid>-<n>.part` liegen bleiben. Sie werden nicht automatisch
+  Stromausfall) können temporäre Dateien `.tzw-copy-<pid>-<n>`,
+  `.tzw-<pid>-<n>.part` (auch neben einem neuen Archiv) und
+  `<Einstellungsdatei>.tmp<pid>` liegen bleiben. Sie werden nicht automatisch
   aufgeräumt.
 - **Kopieren prüft den freien Platz nicht vorher.** Ein volles Ziel führt
   zu einem Fehler für die Datei, ihre Teilkopie wird entfernt. Die
