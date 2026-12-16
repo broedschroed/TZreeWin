@@ -633,6 +633,31 @@ fn move_across_filesystems_flushes_once_before_removing_the_sources() {
 }
 
 #[test]
+fn hard_links_moved_in_one_batch_are_all_removed_after_the_flush() {
+    // Two names of one inode wait together; removing the first changes
+    // the link count (and ctime) of the second, which must not count as
+    // "changed after it was copied".
+    let f = fixture();
+    write(&f.src.join("a.txt"), b"shared");
+    fs::hard_link(f.src.join("a.txt"), f.src.join("b.txt")).unwrap();
+    write(&f.src.join("c.txt"), b"c.txt");
+    fake(&f.src, |_| {});
+    let (tree, r, _seen) = move_files(
+        &f,
+        &["a.txt", "b.txt", "c.txt"],
+        &f.dst,
+        Conflict::Ask,
+        &fake_env(),
+    );
+    assert_eq!((r.done, r.failed.len()), (3, 0), "{:?}", r.failed);
+    assert_eq!(fake_log(), ["syncfs dst 3"]);
+    assert!(listing(&f.src).is_empty());
+    assert_eq!(listing(&f.dst), ["a.txt", "b.txt", "c.txt"]);
+    assert_eq!(fs::read(f.dst.join("b.txt")).unwrap(), b"shared");
+    assert!(!has_entry(&tree, "", "a.txt") && !has_entry(&tree, "", "b.txt"));
+}
+
+#[test]
 fn a_failed_flush_keeps_every_waiting_source_and_removes_new_copies() {
     let f = fixture();
     abc(&f);
