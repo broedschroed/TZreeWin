@@ -273,6 +273,7 @@ impl Walk<'_, '_, '_> {
             replace,
             self.job.cancel,
         )?;
+        // The graft flushes the whole destination with syncfs later.
         if let Some(st) = sys::lstat_at(dst.as_raw_fd(), name)? {
             self.written.insert(sys::ident_of(&st));
         }

@@ -101,7 +101,7 @@ use tzw_core::app::LaunchRequest;
 use tzw_core::app::{run_request, App, Effect, HelpTopic, Notice, OpRequest, STALE_MSG};
 use tzw_core::keys::{Key, KeyCode, Window};
 use tzw_core::mounts::Mounts;
-use tzw_core::ops::{OpProgress, OpReport};
+use tzw_core::ops::{OpProgress, OpReport, Phase};
 use tzw_core::tree::{log_dir, CancelToken, DirId, LogOptions, Tree};
 use tzw_core::volumes::{NoVolumes, VolumeEvent, VolumeService};
 
@@ -198,6 +198,11 @@ impl OpJob {
             self.activity.to_string()
         };
         match p {
+            // A Move writes its copies to the disk before it removes the
+            // sources; that cannot be aborted half-way.
+            Some(p) if p.phase == Phase::Flushing => {
+                format!("{what}: Writing to disk: {} ...", p.path.display())
+            }
             // Extraction does not know its total in advance.
             Some(p) if p.total == 0 => {
                 format!("{what} {}: {} (Esc aborts)", p.done, p.path.display())

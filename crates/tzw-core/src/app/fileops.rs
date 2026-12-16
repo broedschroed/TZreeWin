@@ -597,7 +597,7 @@ impl App {
                     self.tree.tag_files_mut(r.dir)[r.idx].set_tagged_on(side, false);
                 }
             }
-            Phase::End { untag: false } => {}
+            Phase::End { untag: false } | Phase::Flushing => {}
         }
     }
 

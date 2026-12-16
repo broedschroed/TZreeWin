@@ -500,6 +500,35 @@ fn progress_of_an_operation_appears_and_esc_cancels_it() {
     assert_eq!(root_names(&s), vec!["a.txt", "b.txt"]);
 }
 
+#[test]
+fn a_move_shows_when_it_writes_to_the_disk() {
+    let (_tmp, mut s) = op_fixture();
+    let started = Arc::new(AtomicBool::new(false));
+    let flag = started.clone();
+    let runner: OpRunner = Box::new(move |_tree, _req, cancel, progress| {
+        progress(OpProgress {
+            done: 2,
+            total: 2,
+            path: "/media/stick/dst".into(),
+            phase: Phase::Flushing,
+        });
+        flag.store(true, Ordering::SeqCst);
+        while !cancel.is_cancelled() {
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        OpReport::default()
+    });
+    start_blocking_delete(&mut s, &started, runner);
+    wait_for(&mut s, |s| {
+        s.app()
+            .busy_status()
+            .unwrap_or("")
+            .contains("Writing to disk: /media/stick/dst")
+    });
+    s.handle_key(Key::plain(KeyCode::Esc));
+    wait_idle(&mut s);
+}
+
 /// Reports both files of the fixture as done without touching them.
 fn reporting_runner(started: Arc<AtomicBool>, then_panic: bool) -> OpRunner {
     Box::new(move |tree, _req, cancel, progress| {

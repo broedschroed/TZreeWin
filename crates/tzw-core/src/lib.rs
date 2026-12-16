@@ -8,6 +8,7 @@ pub mod casing;
 pub mod chmod;
 pub mod compare;
 pub mod dirops;
+pub(crate) mod durable;
 pub mod filter;
 pub(crate) mod fsutil;
 pub mod hidden;

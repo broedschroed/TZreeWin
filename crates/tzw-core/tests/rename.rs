@@ -538,41 +538,78 @@ fn rename_without_noreplace_and_links_uses_the_exclusive_copy() {
 }
 
 thread_local! {
-    /// The entries of the flushed directory at each flush call.
-    static FLUSHED: std::cell::RefCell<Vec<Vec<String>>> = const { std::cell::RefCell::new(Vec::new()) };
+    /// The directory the flush hooks list, and per call `<what> <entries>`.
+    static FLUSHED: std::cell::RefCell<(std::path::PathBuf, Vec<String>)> =
+        std::cell::RefCell::new(Default::default());
 }
 
-fn recording_flush(dir: &Path) -> std::io::Result<()> {
-    let mut names: Vec<String> = fs::read_dir(dir)?
-        .map(|e| e.unwrap().file_name().into_string().unwrap())
-        .collect();
-    names.sort();
-    FLUSHED.with(|f| f.borrow_mut().push(names));
+fn watch_flushes(dir: &Path) {
+    FLUSHED.with(|f| *f.borrow_mut() = (dir.to_path_buf(), Vec::new()));
+}
+
+fn flushes() -> Vec<String> {
+    FLUSHED.with(|f| f.borrow().1.clone())
+}
+
+fn note_flush(what: &str) {
+    FLUSHED.with(|f| {
+        let mut f = f.borrow_mut();
+        let mut names: Vec<String> = fs::read_dir(&f.0)
+            .unwrap()
+            .map(|e| e.unwrap().file_name().into_string().unwrap())
+            .collect();
+        names.sort();
+        f.1.push(format!("{what} {}", names.join(",")));
+    });
+}
+
+fn recording_fsync(f: &fs::File) -> std::io::Result<()> {
+    note_flush(if f.metadata()?.is_dir() {
+        "fsync-dir"
+    } else {
+        "fsync"
+    });
     Ok(())
+}
+
+fn recording_syncfs(_: &fs::File) -> std::io::Result<()> {
+    note_flush("syncfs");
+    Ok(())
+}
+
+/// No renameat2 flags, no hard links: the copy fallback.
+fn copying_env() -> OpEnv {
+    OpEnv {
+        rename_noreplace: einval,
+        hard_link: eperm,
+        fsync: recording_fsync,
+        syncfs: recording_syncfs,
+        ..OpEnv::default()
+    }
 }
 
 #[test]
 fn the_copy_fallback_flushes_before_the_old_name_is_removed() {
-    FLUSHED.with(|f| f.borrow_mut().clear());
-    let env = OpEnv {
-        rename_noreplace: einval,
-        hard_link: eperm,
-        flush: recording_flush,
-        ..OpEnv::default()
-    };
-    let (t, _, rep) = run_env(&[("a", "A")], env);
+    let (t, mut tree) = setup(&[("a", "A")]);
+    watch_flushes(t.path());
+    let items = vec![fref(&tree, "a")];
+    let rep = rename_tagged_with(
+        &mut tree,
+        &items,
+        upper,
+        &CancelToken::default(),
+        &copying_env(),
+    );
     assert_eq!((rep.done, rep.failed.len()), (1, 0));
-    assert_eq!(FLUSHED.with(|f| f.borrow().clone()), [["A", "a"]]);
+    assert_eq!(flushes(), ["fsync A,a", "fsync-dir A,a"]);
     assert!(!t.path().join("a").exists());
 }
 
 #[test]
 fn a_failed_flush_keeps_the_old_name_and_removes_the_copy() {
     let env = OpEnv {
-        rename_noreplace: einval,
-        hard_link: eperm,
-        flush: |_| Err(std::io::Error::from_raw_os_error(5)),
-        ..OpEnv::default()
+        fsync: |_| Err(std::io::Error::from_raw_os_error(5)),
+        ..copying_env()
     };
     let (t, tree, rep) = run_env(&[("a", "A")], env);
     assert_eq!((rep.done, rep.failed.len()), (0, 1));
@@ -584,15 +621,47 @@ fn a_failed_flush_keeps_the_old_name_and_removes_the_copy() {
 }
 
 #[test]
-fn renames_without_a_copy_do_not_flush() {
-    FLUSHED.with(|f| f.borrow_mut().clear());
+fn a_file_changed_while_it_was_copied_keeps_its_old_name() {
+    thread_local! {
+        static SRC: std::cell::RefCell<std::path::PathBuf> = Default::default();
+    }
+    fn copy_and_append(from: &fs::File, to: &fs::File, _: &CancelToken) -> std::io::Result<u64> {
+        let (mut from, mut to) = (from, to);
+        let n = std::io::copy(&mut from, &mut to)?;
+        let src = SRC.with(|s| s.borrow().clone());
+        let mut h = fs::OpenOptions::new().append(true).open(src)?;
+        std::io::Write::write_all(&mut h, b"more")?;
+        Ok(n)
+    }
+    let (t, mut tree) = setup(&[("a", "A")]);
+    SRC.with(|s| *s.borrow_mut() = t.path().join("a"));
+    watch_flushes(t.path());
+    let items = vec![fref(&tree, "a")];
     let env = OpEnv {
-        flush: recording_flush,
+        copy_file: copy_and_append,
+        ..copying_env()
+    };
+    let rep = rename_tagged_with(&mut tree, &items, upper, &CancelToken::default(), &env);
+    assert_eq!((rep.done, rep.failed.len()), (0, 1));
+    let why = rep.failed[0].1.to_string();
+    assert!(why.contains("changed after it was copied"), "{why}");
+    assert_eq!(fs::read_to_string(t.path().join("a")).unwrap(), "Amore");
+    assert!(!t.path().join("A").exists());
+}
+
+#[test]
+fn renames_without_a_copy_do_not_flush() {
+    let (t, mut tree) = setup(&[("a", "A")]);
+    watch_flushes(t.path());
+    let items = vec![fref(&tree, "a")];
+    let env = OpEnv {
+        fsync: recording_fsync,
+        syncfs: recording_syncfs,
         ..OpEnv::default()
     };
-    let (_, _, rep) = run_env(&[("a", "A")], env);
+    let rep = rename_tagged_with(&mut tree, &items, upper, &CancelToken::default(), &env);
     assert_eq!(rep.done, 1);
-    assert!(FLUSHED.with(|f| f.borrow().is_empty()));
+    assert!(flushes().is_empty());
 }
 
 #[test]

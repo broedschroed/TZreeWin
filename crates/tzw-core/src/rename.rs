@@ -55,6 +55,7 @@ use std::io;
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use std::path::{Path, PathBuf};
 
+use crate::durable;
 use crate::fsutil::noreplace_unsupported;
 use crate::ops::{copy_one, link_unsupported, OpEnv, OpProgress, OpReport, Phase};
 use crate::tree::{CancelToken, DirId, Tree};
@@ -608,20 +609,33 @@ fn attempt(job: &Job, env: &OpEnv) -> Attempt {
                 false,
                 &crate::tree::CancelToken::default(),
             ) {
-                // The old name goes only once the copy is on the disk;
-                // otherwise the copy goes and the file keeps its name.
-                Ok(()) => match (env.flush)(job.target.parent().unwrap_or(Path::new(".")))
-                    .map_err(|e| crate::ops::not_flushed(&e))
-                    .and_then(|()| fs::remove_file(&job.src))
-                {
-                    Ok(()) => Attempt::Done,
-                    Err(e) => {
-                        if e.kind() != io::ErrorKind::NotFound {
-                            let _ = fs::remove_file(&job.target);
-                        }
-                        Attempt::Failed(e)
+                // The old name goes only once the copy is on the disk
+                // (one file system: flushed file by file) and only while
+                // it is the file that was copied; otherwise the copy goes
+                // and the file keeps its name.
+                Ok(copy) => {
+                    let dir = job.target.parent().unwrap_or(Path::new("."));
+                    let flushed = durable::open_dir(dir).and_then(|d| {
+                        let info = (env.fs_info)(&d)?;
+                        durable::flush_one(env, copy.file.as_ref(), &d, info.fuse)
+                    });
+                    if let Err(e) = flushed {
+                        return Attempt::Failed(
+                            durable::unflushed(&e, &job.target, copy.id, false).0,
+                        );
                     }
-                },
+                    match durable::remove_if_unchanged(&job.src, &copy.stamp) {
+                        Ok(()) => Attempt::Done,
+                        Err(e) => {
+                            // If the old name is gone, the copy is the
+                            // only one left: keep it.
+                            if e.kind() != io::ErrorKind::NotFound {
+                                let _ = durable::remove_copy(&job.target, copy.id);
+                            }
+                            Attempt::Failed(e)
+                        }
+                    }
+                }
                 Err(e) if e.kind() == io::ErrorKind::AlreadyExists => Attempt::Conflict,
                 Err(e) => Attempt::Failed(e),
             }
