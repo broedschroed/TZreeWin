@@ -9,7 +9,11 @@ use tzw_core::view::WindowKind;
 
 use super::filewin::{group_digits, size_text};
 use super::Renderer;
-use crate::grid::{display_name, keep_start, str_width, Style};
+use crate::grid::{char_width, display_name, keep_start, str_width, Style};
+
+/// Rows the statistics panel fills from its first row (heading, three
+/// groups of three, the current file or directory).
+const STATISTICS_ROWS: usize = 13;
 
 impl Renderer<'_> {
     pub(super) fn boxes(&mut self) {
@@ -135,6 +139,10 @@ impl Renderer<'_> {
             self.normal(),
         ));
 
+        debug_assert_eq!(rows.len(), STATISTICS_ROWS);
+        let message = self.panel_message();
+        // The message keeps the bottom rows and a separator above them.
+        let end = end - message.as_ref().map_or(0, |m| m.len() + 1);
         for (label, value, style) in rows {
             if r >= end {
                 break;
@@ -147,6 +155,32 @@ impl Renderer<'_> {
             }
             r += 1;
         }
+        if let Some(lines) = message {
+            self.right_separator(end);
+            for (i, line) in lines.iter().enumerate() {
+                self.g
+                    .put_str(end + 1 + i, x + 1, w - 2, line, self.pal.error);
+            }
+        }
+    }
+
+    /// The status message as lines for the bottom of the statistics panel,
+    /// or `None` when there is none or it does not fit there (no panel,
+    /// a Split Screen, too few spare rows): it then takes the first menu
+    /// line as before.
+    pub(super) fn panel_message(&self) -> Option<Vec<String>> {
+        let msg = self.app.message()?;
+        let w = self.lay.right_w;
+        if w < 10 || self.app.inactive_pane().is_some() {
+            return None;
+        }
+        let spare = self
+            .lay
+            .bottom
+            .saturating_sub(self.lay.top + 5 + STATISTICS_ROWS);
+        let lines = wrap(msg, w - 2);
+        // A separator row above the lines.
+        (!lines.is_empty() && lines.len() < spare).then_some(lines)
     }
 
     /// `label` on the left, `value` right-aligned (one blank column before
@@ -161,4 +195,44 @@ impl Renderer<'_> {
         }
         self.g.put_str(r, x + w - 1 - vw, vw, value, self.normal());
     }
+}
+
+/// `text` broken into lines of at most `width` columns: at blanks, and
+/// inside a word that is longer than a line.
+fn wrap(text: &str, width: usize) -> Vec<String> {
+    let mut lines = Vec::new();
+    let mut line = String::new();
+    let mut used = 0;
+    let push = |line: &mut String, used: &mut usize, lines: &mut Vec<String>| {
+        if !line.is_empty() {
+            lines.push(std::mem::take(line));
+        }
+        *used = 0;
+    };
+    for word in text.split_whitespace() {
+        let w = str_width(word);
+        if used > 0 && used + 1 + w > width {
+            push(&mut line, &mut used, &mut lines);
+        }
+        if w > width {
+            // Inside the word, at the column limit.
+            for c in word.chars() {
+                let cw = char_width(c);
+                if used + cw > width {
+                    push(&mut line, &mut used, &mut lines);
+                }
+                line.push(c);
+                used += cw;
+            }
+            continue;
+        }
+        if used > 0 {
+            line.push(' ');
+            used += 1;
+        }
+        line.push_str(word);
+        used += w;
+    }
+    push(&mut line, &mut used, &mut lines);
+    lines
 }
