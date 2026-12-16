@@ -1,16 +1,18 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! Open and Edit (manual 2.2, 2.5, 2.6, 2.7): which files to hand to which
-//! program. Starting it is the front end's job ([`Effect::Launch`]).
+//! Open and Edit (manual 2.2, 2.5, 2.6, 2.7) and comparing two files (J):
+//! which files to hand to which program. Starting it is the front end's job
+//! ([`Effect::Launch`]).
 
 use std::fs;
 use std::io::ErrorKind;
-use std::path::PathBuf;
+use std::os::unix::fs::MetadataExt;
+use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
 use super::prompt::{history_key, is, menu_char};
 use super::{beep, redraw, App, Effect, PromptKind};
-use crate::keys::{Key, KeyCode};
+use crate::keys::{CompareScope, Key, KeyCode, Window};
 use crate::tree::{DirId, FileEntry};
 
 /// More tagged files than this need a confirmation (2.6).
@@ -34,6 +36,34 @@ pub enum LaunchKind {
         dir: PathBuf,
         terminal: bool,
     },
+    /// The compare program (`alt`: the alternate one) with the two files.
+    Compare { alt: bool },
+}
+
+/// J / Alt-J while its line is open.
+#[derive(Debug, Clone)]
+pub(super) struct CompareDraft {
+    /// The highlighted file.
+    first: PathBuf,
+    /// What Tab and Shift-Tab put into the line: the default (`None`: an
+    /// empty line) first, then the other files that exist, each once.
+    ring: Vec<Option<PathBuf>>,
+    /// The entry of `ring` the line shows.
+    pos: usize,
+}
+
+/// `path` as the line shows it: the name alone in `dir`, else the whole
+/// path.
+fn line_text_of(path: &Path, dir: &Path) -> String {
+    match (path.parent(), path.file_name()) {
+        (Some(p), Some(n)) if p == dir => n.to_string_lossy().into_owned(),
+        _ => path.to_string_lossy().into_owned(),
+    }
+}
+
+/// True if `path` is a file that exists (following links).
+fn is_file(path: &Path) -> bool {
+    fs::metadata(path).is_ok_and(|m| m.is_file())
 }
 
 /// A program to start. The paths are absolute.
@@ -242,6 +272,213 @@ impl App {
             None => {}
         }
         redraw()
+    }
+
+    /// J / Ctrl-J / Alt-J in a file window.
+    pub(super) fn compare_files_cmd(&mut self, scope: CompareScope) -> Vec<Effect> {
+        let Some(current) = self.current_file() else {
+            return beep();
+        };
+        let first = self.file_path(current);
+        if scope == CompareScope::Tagged {
+            let tagged: Vec<PathBuf> = self
+                .pane
+                .files
+                .iter()
+                .filter(|r| {
+                    (self.tree.files(r.dir).get(r.idx)).is_some_and(|f| self.tree.is_tagged(f))
+                })
+                .map(|&r| self.file_path(r))
+                .collect();
+            let files = match tagged.as_slice() {
+                [a, b] => vec![a.clone(), b.clone()],
+                [one] if *one != first => vec![first, one.clone()],
+                _ => {
+                    self.set_message("Ctrl-J: tag two files, or one besides the highlighted");
+                    return beep();
+                }
+            };
+            return self.start_files_compare(files);
+        }
+        let alt = scope == CompareScope::AskAlt;
+        let draft = self.compare_draft(first);
+        let text = self.ring_text(&draft, 0);
+        self.compare_files = Some(draft);
+        self.histories.compare_files.end_browse();
+        self.open(PromptKind::CompareFiles { alt }, &text);
+        redraw()
+    }
+
+    /// The default and the other files Tab offers for `first`.
+    fn compare_draft(&self, first: PathBuf) -> CompareDraft {
+        let dir = first.parent().map(Path::to_path_buf).unwrap_or_default();
+        let name = first
+            .file_name()
+            .map(|n| n.to_os_string())
+            .unwrap_or_default();
+        let mut bak = name.clone();
+        bak.push(".bak");
+        let bak = dir.join(bak);
+        // The other side: its highlighted file and its directory.
+        let mut other_file = None;
+        let mut other_same = None;
+        if let Some(other) = self.inactive_pane().filter(|_| !self.tree_is_away()) {
+            if matches!(other.window, Window::File(_)) {
+                other_file = other
+                    .files
+                    .get(other.file_row)
+                    .filter(|r| (r.dir.0 as usize) < self.tree.dir_count())
+                    .filter(|r| r.idx < self.tree.files(r.dir).len())
+                    .map(|&r| self.file_path(r));
+            }
+            if (other.dir.0 as usize) < self.tree.dir_count() {
+                other_same = Some(self.tree.path(other.dir).join(&name));
+            }
+        }
+        let mut tagged = self.pane.files.iter().filter(|r| {
+            (self.tree.files(r.dir).get(r.idx)).is_some_and(|f| self.tree.is_tagged(f))
+        });
+        let other_tagged = match (tagged.next(), tagged.next()) {
+            (Some(&r), None) => Some(self.file_path(r)).filter(|p| *p != first),
+            (Some(&a), Some(&b)) if tagged.next().is_none() => {
+                let (a, b) = (self.file_path(a), self.file_path(b));
+                if a == first {
+                    Some(b)
+                } else if b == first {
+                    Some(a)
+                } else {
+                    None
+                }
+            }
+            _ => None,
+        };
+        let default = if self.is_split() {
+            other_same.clone()
+        } else {
+            Some(bak.clone())
+        }
+        .filter(|p| is_file(p));
+        let mut ring = vec![default];
+        for p in [other_file, Some(bak), other_same, other_tagged]
+            .into_iter()
+            .flatten()
+        {
+            if p != first && is_file(&p) && !ring.contains(&Some(p.clone())) {
+                ring.push(Some(p));
+            }
+        }
+        CompareDraft {
+            first,
+            ring,
+            pos: 0,
+        }
+    }
+
+    fn ring_text(&self, draft: &CompareDraft, pos: usize) -> String {
+        let dir = draft.first.parent().unwrap_or(Path::new("/"));
+        draft.ring[pos]
+            .as_ref()
+            .map(|p| line_text_of(p, dir))
+            .unwrap_or_default()
+    }
+
+    pub(super) fn compare_files_key(&mut self, k: Key, alt: bool) -> Vec<Effect> {
+        if is(k, KeyCode::Esc) {
+            self.close_prompt();
+            self.compare_files = None;
+            return redraw();
+        }
+        let Some(draft) = self.compare_files.clone() else {
+            self.close_prompt();
+            return redraw();
+        };
+        if k.code == KeyCode::Tab && !k.mods.ctrl && !k.mods.alt {
+            let n = draft.ring.len();
+            if n < 2 {
+                return beep();
+            }
+            // A line changed by hand counts as the default.
+            let pos = if self.line_text() == self.ring_text(&draft, draft.pos) {
+                draft.pos
+            } else {
+                0
+            };
+            let pos = if k.mods.shift {
+                (pos + n - 1) % n
+            } else {
+                (pos + 1) % n
+            };
+            let text = self.ring_text(&draft, pos);
+            self.set_line(&text);
+            if let Some(d) = self.compare_files.as_mut() {
+                d.pos = pos;
+            }
+            return redraw();
+        }
+        if is(k, KeyCode::Enter) {
+            let text = self.line_text();
+            if text.is_empty() {
+                return beep();
+            }
+            // The offered file itself, even if its name is not UTF-8.
+            let second = match &draft.ring[draft.pos] {
+                Some(p) if text == self.ring_text(&draft, draft.pos) => p.clone(),
+                _ => self.resolve_compare_name(&draft.first, &text),
+            };
+            let files = vec![draft.first.clone(), second];
+            if let Some(msg) = self.compare_problem(&files) {
+                self.set_message(msg);
+                return beep();
+            }
+            self.histories.compare_files.push(&text);
+            self.close_prompt();
+            self.compare_files = None;
+            return launch(LaunchKind::Compare { alt }, files);
+        }
+        match history_key(&mut self.histories.compare_files, k) {
+            Some(Some(entry)) => self.set_line(&entry),
+            Some(None) => return Vec::new(),
+            None if !self.edit(k) => return Vec::new(),
+            None => {}
+        }
+        redraw()
+    }
+
+    /// A typed name: `~` is the home directory, a relative name is in the
+    /// directory of the first file.
+    fn resolve_compare_name(&self, first: &Path, text: &str) -> PathBuf {
+        let home = text == "~" || text.starts_with("~/");
+        if Path::new(text).is_relative() && !home {
+            return first.parent().unwrap_or(Path::new("/")).join(text);
+        }
+        self.resolve_dest(text)
+    }
+
+    /// Ctrl-J: the two files are known.
+    fn start_files_compare(&mut self, files: Vec<PathBuf>) -> Vec<Effect> {
+        if let Some(msg) = self.compare_problem(&files) {
+            self.set_message(msg);
+            return beep();
+        }
+        launch(LaunchKind::Compare { alt: false }, files)
+    }
+
+    /// Why `files` cannot be compared: not both regular files on this
+    /// computer, or one file twice (also under two names).
+    fn compare_problem(&self, files: &[PathBuf]) -> Option<String> {
+        let mut ids = Vec::new();
+        for f in files {
+            let shown = self.shown_path(f);
+            match fs::metadata(f) {
+                Err(_) => return Some(format!("Not a file on this computer: {shown}")),
+                Ok(m) if m.is_dir() => {
+                    return Some(format!("A directory (C compares directories): {shown}"))
+                }
+                Ok(m) if !m.is_file() => return Some(format!("Not a regular file: {shown}")),
+                Ok(m) => ids.push((m.dev(), m.ino())),
+            }
+        }
+        (ids.len() == 2 && ids[0] == ids[1]).then(|| "Same file".to_string())
     }
 
     /// Reads these files again, e.g. after an editor changed them: entries

@@ -56,6 +56,10 @@ impl Launcher for Fake {
     fn terminal(&mut self, config: &Config) -> Option<Vec<String>> {
         config.terminal.clone()
     }
+
+    fn find_program(&self, _name: &str) -> Option<PathBuf> {
+        None
+    }
 }
 
 fn session(root: &Path, config: &str) -> (Session, Rc<RefCell<Vec<Call>>>) {
@@ -390,4 +394,145 @@ fn the_terminal_is_taken_from_the_config_the_environment_or_the_desktop() {
         resolve_terminal(&none, None, Some("desk")),
         Some(vec!["desk".to_string()])
     );
+}
+
+// -- J: compare two files ------------------------------------------------------------
+
+#[test]
+fn resolve_compare_prefers_the_config_then_meld() {
+    use tzw_ui::launch::{resolve_compare, Compare};
+    let installed = |n: &str| {
+        ["kdiff3", "meld", "diffuse"]
+            .contains(&n)
+            .then(|| PathBuf::from(format!("/usr/bin/{n}")))
+    };
+    let config = Config::parse("compare = mydiff --two");
+    assert_eq!(
+        resolve_compare(&config, false, &installed),
+        Compare::Program(vec!["mydiff".into(), "--two".into()])
+    );
+    assert_eq!(
+        resolve_compare(&Config::default(), false, &installed),
+        Compare::Program(vec!["/usr/bin/meld".into()])
+    );
+    let no_meld = |n: &str| (n == "kompare").then(|| PathBuf::from("/opt/kompare"));
+    assert_eq!(
+        resolve_compare(&Config::default(), true, &no_meld),
+        Compare::Program(vec!["/opt/kompare".into()])
+    );
+}
+
+#[test]
+fn alt_falls_back_to_compare() {
+    use tzw_ui::launch::{resolve_compare, Compare};
+    let none = |_: &str| None;
+    let config = Config::parse("compare = one\nalt_compare = two -x");
+    assert_eq!(
+        resolve_compare(&config, true, &none),
+        Compare::Program(vec!["two".into(), "-x".into()])
+    );
+    assert_eq!(
+        resolve_compare(&config, false, &none),
+        Compare::Program(vec!["one".into()])
+    );
+    let config = Config::parse("compare = one");
+    assert_eq!(
+        resolve_compare(&config, true, &none),
+        Compare::Program(vec!["one".into()])
+    );
+    // alt_compare alone is only for Alt-J.
+    let config = Config::parse("alt_compare = two");
+    assert_eq!(
+        resolve_compare(&config, false, &none),
+        Compare::DiffInTerminal
+    );
+}
+
+#[test]
+fn diff_in_terminal_is_the_last_resort() {
+    use tzw_ui::launch::{resolve_compare, Compare};
+    assert_eq!(
+        resolve_compare(&Config::default(), false, &|_| None),
+        Compare::DiffInTerminal
+    );
+    // Through the session (the fake finds no program): diff -u in the
+    // terminal, which waits for Enter.
+    let t = tempfile::tempdir().unwrap();
+    let a = file(t.path(), "a.txt", "a", 0o644);
+    let b = file(t.path(), "a.txt.bak", "b", 0o644);
+    let (mut s, calls) = session(t.path(), "terminal = myterm");
+    ch(&mut s, 'j');
+    s.handle_key(Key::plain(KeyCode::Enter));
+    let calls = calls.borrow();
+    let [Call::Spawn(program, args, dir)] = calls.as_slice() else {
+        panic!("{calls:?}");
+    };
+    assert_eq!(program, &os("myterm"));
+    assert_eq!(dir, t.path());
+    assert_eq!(&args[..3], [os("-e"), os("sh"), os("-c")]);
+    assert!(args[3].to_str().unwrap().contains("read"));
+    let tail = [
+        os("tzw"),
+        os("diff"),
+        os("-u"),
+        os("--"),
+        a.into_os_string(),
+        b.into_os_string(),
+    ];
+    assert_eq!(&args[4..], tail);
+}
+
+#[test]
+fn names_with_spaces_and_dashes_stay_single_arguments() {
+    let t = tempfile::tempdir().unwrap();
+    let a = file(t.path(), "-a b.txt", "a", 0o644);
+    let name = OsStr::from_bytes(b"-n $(x) '\xff\".txt");
+    let b = t.path().join(name);
+    fs::write(&b, "b").unwrap();
+    let (mut s, calls) = session(t.path(), "compare = \"my diff\" --side");
+    // Tag both, Ctrl-J.
+    ch(&mut s, 't');
+    ch(&mut s, 't');
+    let mods = Mods {
+        ctrl: true,
+        ..Mods::default()
+    };
+    s.handle_key(Key::new(KeyCode::Char('j'), mods));
+    let want = Call::Spawn(
+        os("my diff"),
+        vec![os("--side"), a.into_os_string(), b.into_os_string()],
+        t.path().to_path_buf(),
+    );
+    assert_eq!(*calls.borrow(), [want]);
+}
+
+#[test]
+fn a_failed_start_gives_a_message() {
+    let t = tempfile::tempdir().unwrap();
+    file(t.path(), "a.txt", "a", 0o644);
+    file(t.path(), "a.txt.bak", "b", 0o644);
+    let (mut s, calls) = session(t.path(), "compare = missing");
+    ch(&mut s, 'j');
+    s.handle_key(Key::plain(KeyCode::Enter));
+    assert!(calls.borrow().is_empty());
+    let msg = s.app().message().unwrap_or("").to_string();
+    assert!(msg.starts_with("Cannot start missing"), "{msg}");
+    // No program and no terminal: the message says how to set one.
+    let (mut s, _) = session(t.path(), "");
+    ch(&mut s, 'j');
+    s.handle_key(Key::plain(KeyCode::Enter));
+    let msg = s.app().message().unwrap_or("").to_string();
+    assert!(msg.contains("compare = "), "{msg}");
+}
+
+#[test]
+fn config_keys_compare_and_alt_compare_are_read() {
+    let config =
+        Config::parse("compare = meld --newtab\n# alt_compare = no\nalt_compare='k diff'\n");
+    assert_eq!(
+        config.compare,
+        Some(vec!["meld".to_string(), "--newtab".into()])
+    );
+    assert_eq!(config.alt_compare, Some(vec!["k diff".to_string()]));
+    assert_eq!(Config::default().compare, None);
 }

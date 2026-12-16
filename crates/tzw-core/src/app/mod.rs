@@ -197,6 +197,8 @@ pub struct Histories {
     pub log: History,
     /// Second directories of C / Alt-C.
     pub compare: History,
+    /// Second files of J / Alt-J.
+    pub compare_files: History,
 }
 
 /// Default number of visible rows until the GUI reports the real size.
@@ -261,6 +263,8 @@ pub struct App {
     home: Option<PathBuf>,
     /// Files waiting for the answer of an Open/Edit prompt.
     pending_launch: Vec<PathBuf>,
+    /// J / Alt-J between the key and the answer.
+    compare_files: Option<launch::CompareDraft>,
     /// Set while the tree is out on a job (busy state).
     job: Option<fileops::JobState>,
     /// Raw paths of accepted destinations by their displayed text, so a
@@ -378,6 +382,7 @@ impl App {
             statistics_cache: RefCell::new(None),
             home: std::env::var_os("HOME").map(PathBuf::from),
             pending_launch: Vec::new(),
+            compare_files: None,
             job: None,
             raw_dests: HashMap::new(),
             notice: None,
@@ -934,6 +939,7 @@ impl App {
             Command::Execute(terminal) => self.execute_cmd(terminal),
             Command::TerminalHere => self.terminal_here_cmd(),
             Command::OpenDir => self.open_dir_cmd(),
+            Command::CompareFiles(scope) => self.compare_files_cmd(scope),
             Command::LogBranch => {
                 self.mounts_now();
                 if self.tree.is_door(self.pane.dir) {

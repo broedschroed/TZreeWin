@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! Starting programs for Open and Edit. No shell is involved anywhere: file
+//! Starting programs for Open, Edit and Compare. No shell is involved anywhere: file
 //! names are passed on as they are, whatever characters they contain.
 
 use std::ffi::{OsStr, OsString};
@@ -33,6 +33,10 @@ pub trait Launcher {
     /// this launcher knows of the desktop.
     fn terminal(&mut self, config: &Config) -> Option<Vec<String>> {
         resolve_terminal(config, std::env::var("TERMINAL").ok().as_deref(), None)
+    }
+    /// Where `name` is installed (searched in `PATH`).
+    fn find_program(&self, name: &str) -> Option<PathBuf> {
+        find_in_path(name)
     }
 }
 
@@ -78,6 +82,11 @@ pub struct Config {
     /// Compare: a time difference of exactly one hour counts as none
     /// (`compare_ignore_1h = yes`).
     pub compare_ignore_1h: bool,
+    /// The program for J and Ctrl-J; the two files are appended. `None` =
+    /// look for one ([`resolve_compare`]).
+    pub compare: Option<Vec<String>>,
+    /// The program for Alt-J; `None` = `compare`.
+    pub alt_compare: Option<Vec<String>>,
 }
 
 impl Config {
@@ -98,6 +107,8 @@ impl Config {
                 "terminal" => config.terminal = split_command(value),
                 "compare_ignore_2s" => config.compare_ignore_2s = is_yes(value),
                 "compare_ignore_1h" => config.compare_ignore_1h = is_yes(value),
+                "compare" => config.compare = split_command(value),
+                "alt_compare" => config.alt_compare = split_command(value),
                 _ => {}
             }
         }
@@ -169,12 +180,52 @@ const TERMINALS: [&str; 8] = [
 ];
 
 fn in_path(program: &str) -> bool {
-    std::env::var_os("PATH").is_some_and(|path| {
-        std::env::split_paths(&path).any(|d| {
-            std::fs::metadata(d.join(program))
-                .is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
+    find_in_path(program).is_some()
+}
+
+/// The first executable `program` in the directories of `PATH`.
+fn find_in_path(program: &str) -> Option<PathBuf> {
+    let path = std::env::var_os("PATH")?;
+    std::env::split_paths(&path)
+        .map(|d| d.join(program))
+        .find(|p| {
+            std::fs::metadata(p).is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
         })
-    })
+}
+
+/// Compare programs looked for when the config names none.
+const COMPARE_PROGRAMS: [&str; 4] = ["meld", "kdiff3", "kompare", "diffuse"];
+
+/// What J starts.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Compare {
+    /// This program and its options; the two files are appended.
+    Program(Vec<String>),
+    /// `diff -u` in a terminal that waits for Enter.
+    DiffInTerminal,
+}
+
+/// The compare program: `alt_compare` (for Alt-J), `compare`, else the
+/// first of [`COMPARE_PROGRAMS`] that `find` locates, else `diff` in the
+/// terminal.
+pub fn resolve_compare(
+    config: &Config,
+    alt: bool,
+    find: &dyn Fn(&str) -> Option<PathBuf>,
+) -> Compare {
+    let configured = if alt {
+        config.alt_compare.as_ref().or(config.compare.as_ref())
+    } else {
+        config.compare.as_ref()
+    };
+    if let Some(command) = configured {
+        return Compare::Program(command.clone());
+    }
+    COMPARE_PROGRAMS
+        .iter()
+        .find_map(|name| find(name))
+        .map(|p| Compare::Program(vec![p.to_string_lossy().into_owned()]))
+        .unwrap_or(Compare::DiffInTerminal)
 }
 
 /// The terminal to use: the config, `$TERMINAL`, the desktop's setting,
@@ -202,6 +253,17 @@ pub fn resolve_terminal(
 /// take the directory and the command; the common ones are known, any other
 /// is given `-e`.
 pub fn terminal_args(terminal: &[String], dir: &Path, command: Option<&str>) -> Vec<OsString> {
+    // The command line is its own `sh -c`.
+    let run = command.map(|c| ("sh -c \"$1\"", vec![OsString::from(c)]));
+    terminal_run_args(terminal, dir, run)
+}
+
+/// The terminal's arguments; `run`: a script for `sh -c` and its words.
+fn terminal_run_args(
+    terminal: &[String],
+    dir: &Path,
+    run: Option<(&str, Vec<OsString>)>,
+) -> Vec<OsString> {
     let name = terminal
         .first()
         .and_then(|p| Path::new(p).file_name())
@@ -229,14 +291,22 @@ pub fn terminal_args(terminal: &[String], dir: &Path, command: Option<&str>) -> 
     };
     let mut args: Vec<OsString> = terminal.iter().skip(1).map(OsString::from).collect();
     args.extend(dir_args);
-    if let Some(command) = command {
+    if let Some((script, words)) = run {
         args.extend(exec.iter().map(OsString::from));
-        // The command is its own `sh -c`, so that whatever it is the
-        // terminal waits afterwards.
-        let wait = "sh -c \"$1\"; s=$?; printf '\\n[exit status %s - press Enter to close] ' \"$s\"; read dummy";
-        args.extend(["sh", "-c", wait, "tzw", command].map(OsString::from));
+        // A `sh` of its own waits after the command, whatever it is.
+        let wait = format!(
+            "{script}; s=$?; printf '\\n[exit status %s - press Enter to close] ' \"$s\"; read dummy"
+        );
+        args.extend(["sh".into(), "-c".into(), wait.into(), "tzw".into()]);
+        args.extend(words);
     }
     args
+}
+
+/// [`terminal_args`] for a program and its arguments, each passed on as
+/// it is (no shell reads them).
+pub fn terminal_argv_args(terminal: &[String], dir: &Path, argv: Vec<OsString>) -> Vec<OsString> {
+    terminal_run_args(terminal, dir, Some(("\"$@\"", argv)))
 }
 
 /// What is left to do after [`run`].
@@ -290,6 +360,39 @@ fn run_line(
         .map(|e| format!("Cannot start {program}: {e}"))
 }
 
+/// J, Ctrl-J, Alt-J: the compare program with the two files, else `diff -u`
+/// in the terminal.
+fn compare(
+    launcher: &mut dyn Launcher,
+    config: &Config,
+    alt: bool,
+    files: &[PathBuf],
+) -> Option<String> {
+    let chosen = resolve_compare(config, alt, &|name| launcher.find_program(name));
+    match chosen {
+        Compare::Program(command) => with_command(launcher, &command, files),
+        Compare::DiffInTerminal => {
+            let dir = dir_of(files.first()?);
+            let Some(term) = launcher.terminal(config) else {
+                return Some(
+                    "No compare program or terminal; set \"compare = ...\" in ~/.config/tzreewin/config"
+                        .into(),
+                );
+            };
+            let mut argv: Vec<OsString> = ["diff", "-u", "--"].map(OsString::from).to_vec();
+            argv.extend(files.iter().map(|f| f.clone().into_os_string()));
+            launcher
+                .spawn(
+                    OsStr::new(&term[0]),
+                    &terminal_argv_args(&term, dir, argv),
+                    dir,
+                )
+                .err()
+                .map(|e| format!("Cannot start {}: {e}", term[0]))
+        }
+    }
+}
+
 pub fn run(launcher: &mut dyn Launcher, config: &Config, req: &LaunchRequest) -> Outcome {
     let mut outcome = Outcome::default();
     let files = &req.files;
@@ -319,6 +422,10 @@ pub fn run(launcher: &mut dyn Launcher, config: &Config, req: &LaunchRequest) ->
             terminal,
         } => {
             outcome.message = run_line(launcher, config, command, dir, terminal);
+            return outcome;
+        }
+        LaunchKind::Compare { alt } => {
+            outcome.message = compare(launcher, config, alt, files);
             return outcome;
         }
         LaunchKind::With(ref line) => {

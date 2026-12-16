@@ -76,6 +76,8 @@ const FILE_MENU: [&[Item]; 2] = [
         ("F8", " split"),
         ("L", "og"),
         ("<>", " drive"),
+        // Last: shown only in a wide window.
+        ("J", " compare"),
     ],
 ];
 
@@ -131,6 +133,8 @@ const FILE_CTRL: [&[Item]; 2] = [
         ("Enter", " tags-only"),
         ("F5", " pack"),
         ("\\", " spec"),
+        // Last: shown only in a wide window.
+        ("J", " compare"),
     ],
 ];
 
@@ -150,6 +154,7 @@ const FILE_ALT: [&[Item]; 2] = [
         ("F5", " extract"),
         ("F", "ile display"),
         ("D", "uplicates (compare filter)"),
+        ("J", " compare (alt)"),
     ],
 ];
 
@@ -201,6 +206,9 @@ impl Renderer<'_> {
                 }
                 Some(PromptKind::CompareFilterOptions { .. }) => {
                     "Enter accept   Esc cancel   sizes this far apart count as equal: 0, 512, 4K, 2M"
+                }
+                Some(PromptKind::CompareFiles { .. }) => {
+                    "Enter accept  Esc cancel  F2 browse  Up/Down/F3 history  Tab/Shift-Tab files"
                 }
                 Some(PromptKind::MakeDir) => {
                     "Enter accept   Esc cancel   / or \\ separate levels"

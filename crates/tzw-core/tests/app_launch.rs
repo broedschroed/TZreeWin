@@ -171,3 +171,254 @@ fn o_in_the_directory_window_opens_the_directory_in_the_file_manager() {
     assert_eq!(want.files, vec![t.path().to_path_buf()]);
     assert_eq!(launch(&with(&mut app, 'o', false, true)), Some(want));
 }
+
+// -- J, Ctrl-J, Alt-J: compare two files ---------------------------------------------
+
+/// root: a.txt, a.txt.bak, c.txt and sub/ with a.txt, b.txt.
+fn compare_sample() -> (tempfile::TempDir, App) {
+    let t = tempfile::tempdir().unwrap();
+    for n in ["a.txt", "a.txt.bak", "c.txt"] {
+        fs::write(t.path().join(n), n).unwrap();
+    }
+    fs::create_dir(t.path().join("sub")).unwrap();
+    for n in ["a.txt", "b.txt"] {
+        fs::write(t.path().join("sub").join(n), n).unwrap();
+    }
+    let mut tree = Tree::new(t.path().to_path_buf());
+    let root = tree.root();
+    log_dir(
+        &mut tree,
+        root,
+        true,
+        &LogOptions::default(),
+        &CancelToken::default(),
+        &mut |_| {},
+    )
+    .unwrap();
+    (t, App::new(tree))
+}
+
+/// Split Screen: the other side lists sub with b.txt highlighted, this side
+/// the root with a.txt highlighted.
+fn split_on_sub(app: &mut App) {
+    key(app, KeyCode::F(8));
+    key(app, KeyCode::Tab);
+    key(app, KeyCode::Down);
+    key(app, KeyCode::Enter);
+    key(app, KeyCode::Down);
+    key(app, KeyCode::Tab);
+    key(app, KeyCode::Enter);
+    assert!(app.is_split());
+}
+
+fn line(app: &App) -> String {
+    app.prompt().unwrap().line.text.clone()
+}
+
+fn shift_tab(app: &mut App) -> Vec<Effect> {
+    let mods = Mods {
+        shift: true,
+        ..Mods::default()
+    };
+    app.handle_key(Key::new(KeyCode::Tab, mods))
+}
+
+fn type_text(app: &mut App, text: &str) {
+    let mods = Mods {
+        ctrl: true,
+        ..Mods::default()
+    };
+    app.handle_key(Key::new(KeyCode::Backspace, mods));
+    for c in text.chars() {
+        ch(app, c);
+    }
+}
+
+fn compare(alt: bool, files: Vec<PathBuf>) -> LaunchRequest {
+    LaunchRequest {
+        kind: LaunchKind::Compare { alt },
+        files,
+    }
+}
+
+#[test]
+fn j_asks_with_the_default_from_the_other_side() {
+    let (t, mut app) = compare_sample();
+    let p = t.path();
+    split_on_sub(&mut app);
+    assert_eq!(launch(&ch(&mut app, 'j')), None);
+    assert_eq!(prompt(&app), Some(PromptKind::CompareFiles { alt: false }));
+    assert_eq!(app.prompt().unwrap().label(), "Compare with:");
+    let other = p.join("sub/a.txt");
+    assert_eq!(line(&app), other.to_str().unwrap());
+    let r = launch(&key(&mut app, KeyCode::Enter)).unwrap();
+    assert_eq!(r, compare(false, vec![p.join("a.txt"), other.clone()]));
+    assert_eq!(
+        app.histories().compare_files.entries(),
+        [other.to_str().unwrap()]
+    );
+
+    // Without Split Screen: <Name>.bak; a relative name means the current
+    // directory.
+    let (t, mut app) = compare_sample();
+    let p = t.path();
+    key(&mut app, KeyCode::Enter);
+    ch(&mut app, 'j');
+    assert_eq!(line(&app), "a.txt.bak");
+    type_text(&mut app, "c.txt");
+    let r = launch(&key(&mut app, KeyCode::Enter)).unwrap();
+    assert_eq!(r, compare(false, vec![p.join("a.txt"), p.join("c.txt")]));
+    // No .bak: an empty line.
+    key(&mut app, KeyCode::Down);
+    ch(&mut app, 'j');
+    assert_eq!(line(&app), "");
+    key(&mut app, KeyCode::Esc);
+    assert_eq!(prompt(&app), None);
+}
+
+#[test]
+fn tab_cycles_the_candidates_and_shift_tab_reverses() {
+    let (t, mut app) = compare_sample();
+    let p = t.path();
+    split_on_sub(&mut app);
+    // Tag c.txt (the third file), back to a.txt.
+    key(&mut app, KeyCode::Down);
+    key(&mut app, KeyCode::Down);
+    ch(&mut app, 't');
+    key(&mut app, KeyCode::Home);
+    ch(&mut app, 'j');
+    let path = |n: &str| p.join(n).to_str().unwrap().to_string();
+    let default = path("sub/a.txt");
+    assert_eq!(line(&app), default);
+    // The other side's highlighted file, <Name>.bak, (the same name in the
+    // other side's directory is the default), the one tagged file.
+    let ring = [
+        path("sub/b.txt"),
+        "a.txt.bak".into(),
+        "c.txt".into(),
+        default,
+    ];
+    for want in &ring {
+        key(&mut app, KeyCode::Tab);
+        assert_eq!(&line(&app), want);
+    }
+    shift_tab(&mut app);
+    assert_eq!(line(&app), "c.txt");
+    shift_tab(&mut app);
+    shift_tab(&mut app);
+    shift_tab(&mut app);
+    assert_eq!(line(&app), path("sub/a.txt"));
+    // A typed line: Tab starts from the default again.
+    type_text(&mut app, "x");
+    key(&mut app, KeyCode::Tab);
+    assert_eq!(line(&app), path("sub/b.txt"));
+}
+
+#[test]
+fn candidates_that_do_not_exist_are_skipped() {
+    let (t, mut app) = compare_sample();
+    let p = t.path();
+    fs::remove_file(p.join("a.txt.bak")).unwrap();
+    fs::remove_file(p.join("sub/a.txt")).unwrap();
+    split_on_sub(&mut app);
+    ch(&mut app, 'j');
+    // Neither the same name on the other side nor a .bak: empty.
+    assert_eq!(line(&app), "");
+    key(&mut app, KeyCode::Tab);
+    assert_eq!(line(&app), p.join("sub/b.txt").to_str().unwrap());
+    key(&mut app, KeyCode::Tab);
+    assert_eq!(line(&app), "");
+
+    // Nothing to offer at all: Tab beeps.
+    let (_t, mut app) = compare_sample();
+    key(&mut app, KeyCode::Enter);
+    key(&mut app, KeyCode::Down);
+    key(&mut app, KeyCode::Down);
+    ch(&mut app, 'j');
+    assert_eq!(key(&mut app, KeyCode::Tab), [Effect::Beep]);
+    assert_eq!(line(&app), "");
+}
+
+#[test]
+fn ctrl_j_takes_two_tagged_files_or_one_tagged_plus_the_highlighted() {
+    let (t, mut app) = compare_sample();
+    let p = t.path();
+    key(&mut app, KeyCode::Enter);
+    ch(&mut app, 't'); // a.txt, the highlight moves on to a.txt.bak
+    let r = launch(&with(&mut app, 'j', true, false)).unwrap();
+    assert_eq!(
+        r,
+        compare(false, vec![p.join("a.txt.bak"), p.join("a.txt")])
+    );
+    ch(&mut app, 't'); // a.txt.bak
+    let r = launch(&with(&mut app, 'j', true, false)).unwrap();
+    assert_eq!(
+        r,
+        compare(false, vec![p.join("a.txt"), p.join("a.txt.bak")])
+    );
+    assert_eq!(prompt(&app), None);
+}
+
+#[test]
+fn ctrl_j_with_no_second_file_beeps() {
+    let (_t, mut app) = compare_sample();
+    key(&mut app, KeyCode::Enter);
+    assert_eq!(with(&mut app, 'j', true, false), [Effect::Beep]);
+    assert!(app.message().is_some());
+    // The one tagged file is the highlighted one.
+    ch(&mut app, 't');
+    key(&mut app, KeyCode::Up);
+    assert_eq!(with(&mut app, 'j', true, false), [Effect::Beep]);
+    // Three tagged files.
+    ch(&mut app, 't');
+    ch(&mut app, 't');
+    ch(&mut app, 't');
+    assert_eq!(with(&mut app, 'j', true, false), [Effect::Beep]);
+}
+
+#[test]
+fn the_same_file_twice_is_refused() {
+    let (t, mut app) = compare_sample();
+    let p = t.path();
+    // A second name of a.txt.
+    fs::hard_link(p.join("a.txt"), p.join("link.txt")).unwrap();
+    key(&mut app, KeyCode::Enter);
+    for name in ["a.txt", "./a.txt", "link.txt"] {
+        ch(&mut app, 'j');
+        type_text(&mut app, name);
+        assert_eq!(key(&mut app, KeyCode::Enter), [Effect::Beep], "{name}");
+        assert_eq!(app.message(), Some("Same file"));
+        assert_eq!(prompt(&app), Some(PromptKind::CompareFiles { alt: false }));
+        key(&mut app, KeyCode::Esc);
+    }
+}
+
+#[test]
+fn a_directory_is_refused() {
+    let (_t, mut app) = compare_sample();
+    key(&mut app, KeyCode::Enter);
+    ch(&mut app, 'j');
+    type_text(&mut app, "sub");
+    assert_eq!(key(&mut app, KeyCode::Enter), [Effect::Beep]);
+    assert!(app.message().unwrap().contains("directory"));
+    // A name that is not there.
+    type_text(&mut app, "missing.txt");
+    assert_eq!(key(&mut app, KeyCode::Enter), [Effect::Beep]);
+    assert!(app.message().unwrap().contains("missing.txt"));
+    // Nor is the empty line taken.
+    type_text(&mut app, "");
+    assert_eq!(key(&mut app, KeyCode::Enter), [Effect::Beep]);
+    assert!(app.histories().compare_files.entries().is_empty());
+}
+
+#[test]
+fn alt_j_uses_the_alt_request() {
+    let (t, mut app) = compare_sample();
+    let p = t.path();
+    key(&mut app, KeyCode::Enter);
+    with(&mut app, 'j', false, true);
+    assert_eq!(prompt(&app), Some(PromptKind::CompareFiles { alt: true }));
+    assert!(app.prompt().unwrap().label().starts_with("Compare with"));
+    let r = launch(&key(&mut app, KeyCode::Enter)).unwrap();
+    assert_eq!(r, compare(true, vec![p.join("a.txt"), p.join("a.txt.bak")]));
+}

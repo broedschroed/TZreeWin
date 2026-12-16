@@ -312,6 +312,20 @@ pub enum Command {
     ReleaseDrive,
     /// `/` or `?`: the Extended Statistics window.
     Statistics,
+    /// J / Ctrl-J / Alt-J in a file window: compare two files in an
+    /// external program.
+    CompareFiles(CompareScope),
+}
+
+/// Which two files J and its forms compare.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CompareScope {
+    /// J: the highlighted file and one asked for.
+    Ask,
+    /// Alt-J: as J, with the alternate compare program.
+    AskAlt,
+    /// Ctrl-J: two tagged files, or the highlighted and the one tagged.
+    Tagged,
 }
 
 /// Which files a Copy or Move command works on.
@@ -542,6 +556,9 @@ pub static BINDINGS: &[Binding] = &[
     b(Fw, Char('m'), C, Cmd::Move(OpScope::Tagged)),
     b(Fw, Char('m'), A, Cmd::Move(OpScope::TaggedPaths)),
     b(Fw, Char('d'), A, Cmd::CompareFilter),
+    b(Fw, Char('j'), NO, Cmd::CompareFiles(CompareScope::Ask)),
+    b(Fw, Char('j'), C, Cmd::CompareFiles(CompareScope::Tagged)),
+    b(Fw, Char('j'), A, Cmd::CompareFiles(CompareScope::AskAlt)),
     b(Fw, Char('d'), NO, Cmd::Delete(false)),
     b(Fw, Delete, NO, Cmd::Delete(false)),
     b(Fw, Char('d'), C, Cmd::Delete(true)),

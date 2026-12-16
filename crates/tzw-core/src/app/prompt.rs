@@ -111,6 +111,9 @@ pub enum PromptKind {
     /// N / Ctrl-N: the new date (the label, with mode and times, is in
     /// [`Prompt::info`]).
     NewDate,
+    /// J / Alt-J: the second file to compare the highlighted one with
+    /// (`alt`: with the alternate compare program).
+    CompareFiles { alt: bool },
     /// Command for files no application is known for.
     OpenWith,
     /// Open or edit more than a few tagged files? Y / N.
@@ -250,6 +253,8 @@ impl Prompt {
             PromptKind::Execute { terminal: true } => "Execute in terminal:".into(),
             PromptKind::EditName { alt: false } => "Edit file:".into(),
             PromptKind::EditName { alt: true } => "Edit file (alternate editor):".into(),
+            PromptKind::CompareFiles { alt: false } => "Compare with:".into(),
+            PromptKind::CompareFiles { alt: true } => "Compare with (alternate program):".into(),
             PromptKind::MakePath => {
                 format!(
                     "Directory does not exist: {}  Make new path? (Y/N)",
@@ -290,6 +295,7 @@ impl Prompt {
                 | PromptKind::PackName
                 | PromptKind::EditName { .. }
                 | PromptKind::Execute { .. }
+                | PromptKind::CompareFiles { .. }
                 | PromptKind::OpenWith
                 | PromptKind::Attributes
                 | PromptKind::NewDate
@@ -495,6 +501,7 @@ impl App {
             PromptKind::ArchiveExists => self.archive_exists_key(k),
             PromptKind::EditName { alt } => self.edit_name_key(k, alt),
             PromptKind::Execute { terminal } => self.execute_key(k, terminal),
+            PromptKind::CompareFiles { alt } => self.compare_files_key(k, alt),
             PromptKind::OpenWith => self.open_with_key(k),
             PromptKind::Attributes => self.attributes_key(k),
             PromptKind::NewDate => self.new_date_key(k),
