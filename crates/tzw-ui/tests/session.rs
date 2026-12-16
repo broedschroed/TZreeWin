@@ -71,6 +71,7 @@ fn blocking_logger(progress: u64, started: Arc<AtomicBool>) -> Logger {
             size: 0,
             mtime: std::time::SystemTime::UNIX_EPOCH,
             mode: 0o100644,
+            id: (0, 0),
             tags: 0,
         });
         t

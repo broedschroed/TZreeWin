@@ -791,6 +791,7 @@ fn names_with_control_characters_combining_marks_and_great_length() {
             size: i as u64 + 1,
             mtime: SystemTime::UNIX_EPOCH + Duration::from_secs(MTIME),
             mode: 0o100644,
+            id: (0, 0),
             tags: 0,
         });
     }

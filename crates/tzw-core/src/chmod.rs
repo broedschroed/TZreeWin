@@ -150,8 +150,9 @@ fn parse_clause(clause: &str, actions: &mut Vec<Action>) -> Option<()> {
 pub struct Target {
     pub dir: DirId,
     pub name: Option<OsString>,
-    /// What it was when the command was given; `None` if that could not be
-    /// read.
+    /// Device and inode it must have: for a file as the tree lists it, for
+    /// a directory as it was when the command was given; `None` if that
+    /// could not be read.
     pub ident: Option<Ident>,
 }
 
@@ -211,7 +212,7 @@ fn change(tree: &Tree, t: &Target, spec: &ModeSpec) -> io::Result<Option<u32>> {
         return Ok(None);
     }
     if Some(sys::ident_of(&st)) != t.ident {
-        return Err(io::Error::other("changed meanwhile, left alone"));
+        return Err(changed(t));
     }
     // The magic link of the descriptor leads to the file it was opened on,
     // whatever happened to its name since. (`fchmod` refuses a descriptor
@@ -280,4 +281,15 @@ pub fn run(
         report_phase(i + 1, Phase::End { untag });
     }
     report
+}
+
+/// The reason a target is left alone that is not what it was: for a file
+/// what the tree lists, for a directory what it was when the command was
+/// given.
+fn changed(t: &Target) -> io::Error {
+    if t.name.is_some() {
+        crate::durable::changed_since_listed()
+    } else {
+        io::Error::other("changed meanwhile, left alone")
+    }
 }

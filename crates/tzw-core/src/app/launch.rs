@@ -537,6 +537,7 @@ impl App {
             size: m.len(),
             mtime: m.modified().unwrap_or(SystemTime::UNIX_EPOCH),
             mode: m.mode(),
+            id: (m.dev(), m.ino()),
             tags: pos.map_or(0, |i| self.tree.files(dir)[i].tags),
         });
         match (pos, entry) {

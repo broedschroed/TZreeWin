@@ -50,13 +50,15 @@
 
 use std::collections::HashSet;
 use std::ffi::{OsStr, OsString};
-use std::fs;
+use std::fs::{self, Metadata};
 use std::io;
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
+use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 
-use crate::durable;
+use crate::durable::{self, Stamp};
 use crate::fsutil::noreplace_unsupported;
+use crate::listed::Dirs;
 use crate::ops::{copy_one, link_unsupported, OpEnv, OpProgress, OpReport, Phase};
 use crate::tree::{CancelToken, DirId, Tree};
 use crate::view::FileRef;
@@ -548,46 +550,63 @@ struct Job {
     dir: DirId,
     name: OsString,
     new: OsString,
+    /// The old and the new name as shown.
     src: PathBuf,
     target: PathBuf,
+    /// The file as listed.
+    stamp: Stamp,
     action: Action,
 }
 
+/// The old and new name of a job in its opened directory.
+struct At {
+    src: PathBuf,
+    target: PathBuf,
+}
+
 enum Attempt {
-    Done,
+    /// Renamed; the new file where it is another one (copied).
+    Done(Option<Metadata>),
     Conflict,
     Failed(io::Error),
 }
 
 /// True if the target is the old name of a file still to be renamed.
-fn waits(job: &Job, pending: &HashSet<PathBuf>) -> bool {
-    pending.contains(&job.target) && fs::symlink_metadata(&job.target).is_ok()
+fn waits(job: &Job, at: &At, pending: &HashSet<PathBuf>) -> bool {
+    pending.contains(&job.target) && fs::symlink_metadata(&at.target).is_ok()
 }
 
-fn attempt(job: &Job, env: &OpEnv) -> Attempt {
-    match fs::symlink_metadata(&job.target) {
+fn attempt(job: &Job, at: &At, env: &OpEnv) -> Attempt {
+    let meta = match fs::symlink_metadata(&at.src) {
+        Ok(m) => m,
+        Err(e) => return Attempt::Failed(e),
+    };
+    if let Err(e) = job.stamp.check_listed(&meta) {
+        return Attempt::Failed(e);
+    }
+    match fs::symlink_metadata(&at.target) {
         Ok(_) => return Attempt::Conflict,
         Err(e) if e.kind() == io::ErrorKind::NotFound => {}
         Err(e) => return Attempt::Failed(e),
     }
     // renameat2(RENAME_NOREPLACE): atomic, never replaces a target that
     // appeared after the check above, keeps inode and owner.
-    match (env.rename_noreplace)(&job.src, &job.target) {
-        Ok(()) => return Attempt::Done,
+    match (env.rename_noreplace)(&at.src, &at.target) {
+        Ok(()) => return Attempt::Done(None),
         Err(e) if e.kind() == io::ErrorKind::AlreadyExists => return Attempt::Conflict,
         Err(e) if noreplace_unsupported(&e) => {}
         Err(e) => return Attempt::Failed(e),
     }
     // Filesystem or kernel without RENAME_NOREPLACE: link + unlink is
     // just as safe (link never replaces).
-    match (env.hard_link)(&job.src, &job.target) {
-        Ok(()) => match fs::remove_file(&job.src) {
-            Ok(()) => Attempt::Done,
+    match (env.hard_link)(&at.src, &at.target) {
+        Ok(()) => match durable::remove_if_is(&at.src, (meta.dev(), meta.ino())) {
+            Ok(()) => Attempt::Done(None),
             Err(e) => {
                 // If the source is gone, the new name is the only link:
                 // keep it.
                 if e.kind() != io::ErrorKind::NotFound {
-                    let _ = fs::remove_file(&job.target);
+                    let _ = fs::remove_file(&at.target);
                 }
                 Attempt::Failed(e)
             }
@@ -597,15 +616,11 @@ fn attempt(job: &Job, env: &OpEnv) -> Attempt {
         // race-free no-replace copy of ops (temporary file,
         // then RENAME_NOREPLACE), then delete the source.
         Err(e) if link_unsupported(&e) => {
-            let meta = match fs::symlink_metadata(&job.src) {
-                Ok(m) => m,
-                Err(e) => return Attempt::Failed(e),
-            };
             match copy_one(
                 env,
-                &job.src,
+                &at.src,
                 &meta,
-                &job.target,
+                &at.target,
                 false,
                 &crate::tree::CancelToken::default(),
             ) {
@@ -621,16 +636,20 @@ fn attempt(job: &Job, env: &OpEnv) -> Attempt {
                     });
                     if let Err(e) = flushed {
                         return Attempt::Failed(
-                            durable::unflushed(&e, &job.target, copy.id, false).0,
+                            durable::unflushed(&e, &at.target, copy.id, false).0,
                         );
                     }
-                    match durable::remove_if_unchanged(&job.src, &copy.stamp) {
-                        Ok(()) => Attempt::Done,
+                    match durable::remove_if_unchanged(&at.src, &copy.stamp) {
+                        Ok(()) => Attempt::Done(
+                            fs::symlink_metadata(&at.target)
+                                .ok()
+                                .filter(|m| (m.dev(), m.ino()) == copy.id),
+                        ),
                         Err(e) => {
                             // If the old name is gone, the copy is the
                             // only one left: keep it.
                             if e.kind() != io::ErrorKind::NotFound {
-                                let _ = durable::remove_copy(&job.target, copy.id);
+                                let _ = durable::remove_if_is(&at.target, copy.id);
                             }
                             Attempt::Failed(e)
                         }
@@ -644,12 +663,19 @@ fn attempt(job: &Job, env: &OpEnv) -> Attempt {
     }
 }
 
-fn update_entry(tree: &mut Tree, job: &Job) {
+/// Renames the entry; `copied` is the new file where it is another one.
+fn update_entry(tree: &mut Tree, job: &Job, copied: Option<Metadata>) {
     let files = tree.files_mut(job.dir);
     if let Some(i) = files.iter().position(|f| f.name == job.name) {
         // The entry keeps its tag; it moves to its sorted position.
         let mut e = files.remove(i);
         e.name = job.new.clone();
+        if let Some(m) = copied {
+            e.size = m.len();
+            e.mtime = m.modified().unwrap_or(std::time::SystemTime::UNIX_EPOCH);
+            e.mode = m.mode();
+            e.id = (m.dev(), m.ino());
+        }
         match files.binary_search_by(|f| f.name.as_os_str().cmp(&job.new)) {
             Ok(j) => files[j] = e,
             Err(j) => files.insert(j, e),
@@ -666,6 +692,10 @@ fn update_entry(tree: &mut Tree, job: &Job) {
 /// - A target that is the old name of another file of the same run waits
 ///   until that file has been renamed (`a`->`b`, `b`->`c` works). Cycles
 ///   (`a`<->`b`) and targets whose owner failed end as conflicts.
+/// - A file is reached without following a link below the top of its
+///   drive and must still be the listed one (see `crate::listed`), else it
+///   fails as "changed since it was logged". A file renamed by copy gets
+///   the new file's identity in the tree.
 /// - Unchanged names count as `skipped`. Empty names, names with `/` or
 ///   NUL and `.`/`..` fail for that file only.
 /// - Items are snapshotted before anything changes; duplicate items are
@@ -734,6 +764,7 @@ pub fn rename_numbered(
         jobs.push(Job {
             src: dir_path.join(&name),
             target: dir_path.join(&new),
+            stamp: Stamp::listed(entry),
             dir: r.dir,
             name,
             new,
@@ -756,6 +787,7 @@ pub fn rename_numbered(
         })
     };
     let end = Phase::End { untag: false };
+    let mut dirs = Dirs::default();
     let mut round = jobs;
     'rounds: loop {
         let mut waiting = Vec::new();
@@ -764,9 +796,18 @@ pub fn rename_numbered(
             if cancel.is_cancelled() {
                 break 'rounds;
             }
-            if matches!(job.action, Action::Rename) && waits(&job, &pending) {
-                waiting.push(job);
-                continue;
+            // The directory opened without following links.
+            let at = matches!(job.action, Action::Rename).then(|| {
+                dirs.get(tree, job.dir).map(|d| At {
+                    src: d.join(&job.name),
+                    target: d.join(&job.new),
+                })
+            });
+            if let Some(Ok(at)) = &at {
+                if waits(&job, at, &pending) {
+                    waiting.push(job);
+                    continue;
+                }
             }
             report_phase(handled, &job.src, Phase::Start);
             match &job.action {
@@ -780,24 +821,25 @@ pub fn rename_numbered(
                         .push((job.src.clone(), io::Error::new(e.kind(), e.to_string())));
                     changed = true;
                 }
-                Action::Rename => match attempt(&job, env) {
-                    Attempt::Done => {
-                        report.done += 1;
-                        pending.remove(&job.src);
-                        update_entry(tree, &job);
-                        changed = true;
+                Action::Rename => {
+                    let outcome = match at {
+                        Some(Ok(at)) => attempt(&job, &at, env),
+                        Some(Err(e)) => Attempt::Failed(e),
+                        None => Attempt::Failed(io::Error::other("not renamed")),
+                    };
+                    match outcome {
+                        Attempt::Done(copied) => {
+                            report.done += 1;
+                            update_entry(tree, &job, copied);
+                        }
+                        Attempt::Conflict => {
+                            report.conflicts.push((job.src.clone(), job.target.clone()));
+                        }
+                        Attempt::Failed(e) => report.failed.push((job.src.clone(), e)),
                     }
-                    Attempt::Conflict => {
-                        report.conflicts.push((job.src.clone(), job.target.clone()));
-                        pending.remove(&job.src);
-                        changed = true;
-                    }
-                    Attempt::Failed(e) => {
-                        report.failed.push((job.src.clone(), e));
-                        pending.remove(&job.src);
-                        changed = true;
-                    }
-                },
+                    pending.remove(&job.src);
+                    changed = true;
+                }
             }
             handled += 1;
             report_phase(handled, &job.src, end);

@@ -14,6 +14,7 @@ pub(crate) mod fsutil;
 pub mod hidden;
 pub mod input;
 pub mod keys;
+pub(crate) mod listed;
 pub mod mounts;
 pub mod newdate;
 pub mod ops;

@@ -1577,8 +1577,11 @@ fn special_files_can_be_moved_on_the_same_filesystem() {
 fn a_file_written_in_this_run_is_never_overwritten_by_the_same_run() {
     for kind in [OpKind::Copy, OpKind::Move] {
         for conflict in [Conflict::Overwrite, Conflict::Diff, Conflict::Newer] {
-            let (f, mut tree, items) = same_name_fixture();
+            let (f, _, _) = same_name_fixture();
             set_mtime(&f.src.join("x/a.txt"), old_time());
+            // Logged again: Move refuses a file changed since it was logged.
+            let mut tree = logged(&f.src);
+            let items = tag(&mut tree, &[("x", "a.txt"), ("y", "a.txt")]);
             let p = plan(kind, items, &f.dst, conflict);
             let r = go(&mut tree, &p);
             let case = format!("{kind:?} {conflict:?}");
@@ -1923,7 +1926,10 @@ fn cancel_during_a_copy_removes_the_partial_file() {
 /// then reports another filesystem so Move copies.
 fn fifo_swapping_rename(from: &Path, _: &Path) -> io::Result<()> {
     fs::remove_file(from)?;
-    assert!(mkfifo(from));
+    // In this process: `from` may be a path below /proc/self.
+    let c = std::ffi::CString::new(from.as_os_str().as_bytes()).unwrap();
+    // SAFETY: `c` is a live NUL-terminated string.
+    assert_eq!(unsafe { libc::mkfifo(c.as_ptr(), 0o644) }, 0);
     Err(io::Error::from_raw_os_error(18))
 }
 

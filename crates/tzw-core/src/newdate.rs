@@ -453,9 +453,7 @@ fn change(tree: &Tree, t: &Target, plan: &DatePlan, k: usize) -> io::Result<Opti
                 "could not be opened when the command was given, left alone",
             ))
         }
-        Some(id) if id != sys::ident_of(&st) => {
-            return Err(io::Error::other("changed meanwhile, left alone"))
-        }
+        Some(id) if id != sys::ident_of(&st) => return Err(changed(t)),
         Some(_) => {}
     }
     let new = |secs: i64, nanos: i64| {
@@ -548,4 +546,15 @@ pub fn run(
         report_phase(i + 1, Phase::End { untag });
     }
     report
+}
+
+/// The reason a target is left alone that is not what it was: for a file
+/// what the tree lists, for a directory what it was when the command was
+/// given.
+fn changed(t: &Target) -> io::Error {
+    if t.name.is_some() {
+        crate::durable::changed_since_listed()
+    } else {
+        io::Error::other("changed meanwhile, left alone")
+    }
 }

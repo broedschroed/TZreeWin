@@ -12,7 +12,8 @@
 //!   only `fsync` on the file is passed on. There a directory that refuses
 //!   `fsync` is accepted; elsewhere the file system is synced instead.
 //! - The source is removed only while it is still the file that was
-//!   copied ([`Stamp`]).
+//!   copied ([`Stamp`]). The same stamp, taken from the tree, tells whether
+//!   a name still holds the file that was listed ([`Stamp::listed`]).
 //! - A failed flush keeps the source. A copy that replaced nothing is
 //!   removed again; one that replaced a file stays and is reported as
 //!   possibly incomplete.
@@ -22,8 +23,10 @@ use std::io;
 use std::os::fd::AsRawFd;
 use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
 use std::path::Path;
+use std::time::SystemTime;
 
 use crate::ops::OpEnv;
+use crate::tree::FileEntry;
 
 /// What a flush needs to know about a destination file system.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -73,26 +76,45 @@ pub(crate) fn open_dir(dir: &Path) -> io::Result<File> {
 /// Device and inode number of a file.
 pub(crate) type FileId = (u64, u64);
 
-/// What the source was when it was copied: device, inode, mode, size,
-/// modification time and, for a file with one link, the status time
-/// (removing another hard link changes it).
+/// What a file was: when it was copied (device, inode, mode, size,
+/// modification time and, for a file with one link, the status time, which
+/// removing another hard link changes), or when it was listed (device,
+/// inode, file type, size and modification time: the tree keeps no more,
+/// and renaming a file or changing its permissions does not change what it
+/// holds).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Stamp {
     id: FileId,
     mode: u32,
+    /// The bits of `mode` compared.
+    mode_mask: u32,
     size: u64,
-    mtime: (i64, i64),
+    mtime: SystemTime,
     ctime: Option<(i64, i64)>,
 }
 
 impl Stamp {
+    /// The file as it is now (`m`), for a copy.
     pub(crate) fn of(m: &Metadata) -> Stamp {
         Stamp {
             id: (m.dev(), m.ino()),
             mode: m.mode(),
+            mode_mask: u32::MAX,
             size: m.len(),
-            mtime: (m.mtime(), m.mtime_nsec()),
+            mtime: m.modified().unwrap_or(SystemTime::UNIX_EPOCH),
             ctime: (m.nlink() == 1).then(|| (m.ctime(), m.ctime_nsec())),
+        }
+    }
+
+    /// The file as the tree lists it.
+    pub(crate) fn listed(e: &FileEntry) -> Stamp {
+        Stamp {
+            id: e.id,
+            mode: e.mode,
+            mode_mask: libc::S_IFMT,
+            size: e.size,
+            mtime: e.mtime,
+            ctime: None,
         }
     }
 
@@ -100,14 +122,37 @@ impl Stamp {
         self.size
     }
 
-    fn holds(&self, now: &Metadata) -> bool {
+    /// True if `now` is still the file of the stamp.
+    pub(crate) fn holds(&self, now: &Metadata) -> bool {
         let n = Stamp::of(now);
-        (self.id, self.mode, self.size, self.mtime) == (n.id, n.mode, n.size, n.mtime)
+        (self.id, self.size, self.mtime) == (n.id, n.size, n.mtime)
+            && (self.mode ^ n.mode) & self.mode_mask == 0
             && self
                 .ctime
                 .is_none_or(|c| c == (now.ctime(), now.ctime_nsec()))
     }
+
+    /// `Ok` if `now` is still the file the tree lists, else the error that
+    /// says so (for a stamp of [`Stamp::listed`]).
+    pub(crate) fn check_listed(&self, now: &Metadata) -> io::Result<()> {
+        if self.holds(now) {
+            Ok(())
+        } else {
+            Err(changed_since_listed())
+        }
+    }
 }
+
+/// The reason a file is refused because it is not what the tree lists:
+/// replaced, rewritten, or reached through a directory that is not the
+/// listed one any more.
+pub(crate) fn changed_since_listed() -> io::Error {
+    io::Error::other(CHANGED_SINCE_LISTED)
+}
+
+/// The text of [`changed_since_listed`].
+pub const CHANGED_SINCE_LISTED: &str =
+    "changed since it was logged, left alone (F3 reads it again)";
 
 /// A complete copy (see `ops::copy_one`).
 pub(crate) struct Copy {
@@ -128,11 +173,12 @@ pub(crate) fn remove_if_unchanged(src: &Path, stamp: &Stamp) -> io::Result<()> {
     fs::remove_file(src)
 }
 
-/// Removes the copy at `path` only while it is the file `id`.
-pub(crate) fn remove_copy(path: &Path, id: FileId) -> io::Result<()> {
+/// Removes `path` only while it is the file `id` (a copy, or a source
+/// that has another name now).
+pub(crate) fn remove_if_is(path: &Path, id: FileId) -> io::Result<()> {
     let m = fs::symlink_metadata(path)?;
     if (m.dev(), m.ino()) != id {
-        return Err(io::Error::other("the copy was replaced"));
+        return Err(io::Error::other("replaced meanwhile, left alone"));
     }
     fs::remove_file(path)
 }
@@ -178,7 +224,7 @@ pub(crate) fn unflushed(
     id: FileId,
     replace: bool,
 ) -> (io::Error, bool) {
-    let removed = !replace && remove_copy(path, id).is_ok();
+    let removed = !replace && remove_if_is(path, id).is_ok();
     let what = if removed {
         "was removed"
     } else {

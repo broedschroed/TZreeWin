@@ -25,6 +25,11 @@ pub struct FileEntry {
     pub size: u64,
     pub mtime: SystemTime,
     pub mode: u32,
+    /// Device and inode number as listed. With the type, size and
+    /// modification time they tell whether the name still holds the file
+    /// that was listed (Delete, Move and Rename refuse it otherwise, see
+    /// `crate::listed`).
+    pub id: (u64, u64),
     /// Tag bits, one per side of a Split Screen (bit 0 and bit 1, manual
     /// 1.8: each side keeps its own tags). Which bit counts is the tree's
     /// [`Tree::tag_side`]; read and change tags through [`Tree::is_tagged`]
@@ -1504,6 +1509,7 @@ fn read_listing(
                         size: meta.len(),
                         mtime: meta.modified().unwrap_or(SystemTime::UNIX_EPOCH),
                         mode: meta.mode(),
+                        id: (meta.dev(), meta.ino()),
                         tags: 0,
                     });
                     *count += 1;
