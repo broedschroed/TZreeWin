@@ -221,7 +221,7 @@ fn anchors_are_unique_and_prefixed() {
         assert!(a.starts_with("ctx-"), "{a}");
         assert!(seen.insert(a), "{a} twice");
     }
-    assert_eq!(seen.len(), 43);
+    assert_eq!(seen.len(), 44);
 }
 
 #[test]
@@ -232,4 +232,91 @@ fn selected_log_list_is_loglist() {
     press(&mut app, "Up");
     assert!(app.log_list().is_some_and(|l| l.selected.is_some()));
     assert_eq!(f1(&mut app), manual(HelpTopic::LogList));
+}
+
+fn kind(app: &App) -> Option<PromptKind> {
+    app.prompt().map(|p| p.kind)
+}
+
+fn is_source_paths(app: &App) -> bool {
+    matches!(kind(app), Some(PromptKind::SourcePaths { .. }))
+}
+
+#[test]
+fn graft_make_path_is_graft() {
+    let (t, mut app) = sample();
+    press(&mut app, "Down A-g");
+    set_line(&mut app, &t.path().join("new/er").display().to_string());
+    press(&mut app, "Enter");
+    assert_eq!(kind(&app), Some(PromptKind::MakePath));
+    assert_eq!(f1(&mut app), manual(HelpTopic::Graft));
+}
+
+#[test]
+fn mirror_make_path_and_source_paths_are_mirror() {
+    let (t, mut app) = sample();
+    press(&mut app, "Down A-m");
+    set_line(&mut app, &t.path().join("new").display().to_string());
+    press(&mut app, "Enter");
+    assert_eq!(kind(&app), Some(PromptKind::MakePath));
+    assert_eq!(f1(&mut app), manual(HelpTopic::Mirror));
+    press(&mut app, "y");
+    assert!(is_source_paths(&app), "{:?}", kind(&app));
+    assert_eq!(f1(&mut app), manual(HelpTopic::Mirror));
+}
+
+#[test]
+fn extract_dest_and_replace_menu_are_extract() {
+    let t = tempfile::tempdir().unwrap();
+    make(t.path(), &["a.txt", "b.txt", "dst/"]);
+    tzw_archive::create(
+        tzw_archive::Format::Zip,
+        &t.path().join("pack.zip"),
+        &[(t.path().join("a.txt"), "a.txt".into())],
+        &tzw_archive::NoCancel,
+    )
+    .unwrap();
+    let mut app = app_on(t.path());
+    press(&mut app, "Enter Down Down A-F5"); // a.txt b.txt pack.zip
+    assert_eq!(kind(&app), Some(PromptKind::OpDest));
+    assert_eq!(f1(&mut app), manual(HelpTopic::Extract));
+    set_line(&mut app, "dst");
+    press(&mut app, "Enter");
+    assert_eq!(kind(&app), Some(PromptKind::ReplaceMenu));
+    assert_eq!(f1(&mut app), manual(HelpTopic::Extract));
+}
+
+#[test]
+fn ask_each_of_a_rename_preview_is_rename() {
+    let (_t, mut app) = sample();
+    press(&mut app, "Enter C-t C-r");
+    set_line(&mut app, "*.dat");
+    press(&mut app, "F4 Enter");
+    assert_eq!(kind(&app), Some(PromptKind::AskEach));
+    assert_eq!(f1(&mut app), manual(HelpTopic::Rename));
+}
+
+#[test]
+fn source_paths_and_replace_menu_of_copy_and_move() {
+    for (k, topic) in [("A-c", HelpTopic::Copy), ("A-m", HelpTopic::Move)] {
+        let (_t, mut app) = sample();
+        let out = tempfile::tempdir().unwrap();
+        press(&mut app, "Enter t");
+        press(&mut app, k);
+        set_line(&mut app, &out.path().display().to_string());
+        press(&mut app, "Enter");
+        assert!(is_source_paths(&app), "{k}: {:?}", kind(&app));
+        assert_eq!(f1(&mut app), manual(topic), "{k}");
+        press(&mut app, "Enter");
+        assert_eq!(kind(&app), Some(PromptKind::ReplaceMenu), "{k}");
+        assert_eq!(f1(&mut app), manual(topic), "{k}");
+    }
+}
+
+#[test]
+fn into_itself_of_copy_is_copy() {
+    let (_t, mut app) = sample();
+    press(&mut app, "Enter c Enter");
+    assert_eq!(kind(&app), Some(PromptKind::IntoItself));
+    assert_eq!(f1(&mut app), manual(HelpTopic::Copy));
 }

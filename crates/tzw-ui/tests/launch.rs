@@ -11,10 +11,11 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
-use tzw_core::app::App;
+use tzw_core::app::{App, Effect};
 use tzw_core::keys::{Key, KeyCode, Mods};
 use tzw_core::tree::{log_dir, CancelToken, LogOptions, Tree};
 use tzw_ui::launch::{jump_args, split_command, Config, LaunchError, Launcher};
+use tzw_ui::render::RenderCtx;
 use tzw_ui::session::Session;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -330,6 +331,36 @@ fn f1_falls_back_when_the_start_fails() {
     );
     assert_eq!(calls, [Call::Open(manual)]);
     assert_eq!(s.app().message(), Some("Opening the manual ..."));
+}
+
+#[test]
+fn f1_on_the_color_screen_opens_the_colors_and_keeps_the_screen() {
+    let t = tempfile::tempdir().unwrap();
+    let cache = tempfile::tempdir().unwrap();
+    let manual = cache.path().join("tzreewin/TZreeWin-Handbuch.pdf");
+    let evince = PathBuf::from("/usr/bin/evince");
+    let viewer = Some("org.gnome.Evince.desktop");
+    let (mut s, calls) = session_with(t.path(), "", viewer, vec![("evince", evince.clone())]);
+    s.set_manual_file(manual.clone());
+    let ctrl = Mods {
+        ctrl: true,
+        ..Mods::default()
+    };
+    s.handle_key(Key::new(KeyCode::F(10), ctrl));
+    let fx = s.handle_key(Key::plain(KeyCode::F(1)));
+    assert!(!fx.contains(&Effect::Beep));
+    let args = vec![
+        os("--named-dest=ctx-colors"),
+        manual.clone().into_os_string(),
+    ];
+    let dir = manual.parent().unwrap().to_path_buf();
+    assert_eq!(
+        *calls.borrow(),
+        [Call::Spawn(evince.into_os_string(), args, dir)]
+    );
+    let grid = s.render_guarded(100, 30, &RenderCtx::default());
+    let screen: String = (0..grid.rows).map(|r| grid.text_of_row(r)).collect();
+    assert!(screen.contains("Color configuration"), "{screen}");
 }
 
 // -- eXecute and the terminal ------------------------------------------------------

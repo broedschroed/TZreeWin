@@ -447,6 +447,11 @@ impl Session {
             self.color_screen = Some(Editor::new(self.scheme.clone()));
             return Some(vec![Effect::Redraw]);
         };
+        if k == Key::plain(KeyCode::F(1)) {
+            // The manual on the colors; the screen stays as it is.
+            self.open_manual(HelpTopic::Colors);
+            return Some(vec![Effect::Redraw]);
+        }
         match screen.key(k) {
             Outcome::Changed => {}
             Outcome::Beep => return Some(vec![Effect::Beep]),

@@ -11,155 +11,80 @@ use crate::keys::Window;
 use crate::ops::OpKind;
 use crate::view::WindowKind;
 
-/// A place in the manual F1 can open.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum HelpTopic {
-    // Views.
-    Dir,
-    File,
-    Branch,
-    Showall,
-    Global,
-    Split,
-    Viewer,
-    Statistics,
-    Browse,
-    History,
-    LogList,
-    Job,
-    // Marking and finding.
-    Filter,
-    Treespec,
-    SpellSearch,
-    TaggedSearch,
-    TagMenu,
-    Invert,
-    Sort,
-    // File commands.
-    Copy,
-    Move,
-    Delete,
-    FileExists,
-    Rename,
-    NewDate,
-    Attributes,
-    Open,
-    Edit,
-    Execute,
-    Pack,
-    Extract,
-    // Directory commands.
-    MakeDir,
-    DirRename,
-    DirDelete,
-    Prune,
-    Graft,
-    Mirror,
-    // Compare and drives.
-    CompareDirs,
-    CompareFilter,
-    CompareFiles,
-    Log,
-    Release,
-    Quit,
+/// Declares [`HelpTopic`], its [`HelpTopic::ALL`] and [`HelpTopic::anchor`]
+/// from one list, so none of them can miss a topic.
+macro_rules! help_topics {
+    ($($(#[$doc:meta])* $topic:ident => $anchor:literal,)*) => {
+        /// A place in the manual F1 can open.
+        #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+        pub enum HelpTopic {
+            $($(#[$doc])* $topic,)*
+        }
+
+        impl HelpTopic {
+            /// Every topic, in the order of the manual.
+            pub const ALL: &'static [HelpTopic] = &[$(HelpTopic::$topic,)*];
+
+            /// The named destination in the PDF manual.
+            pub fn anchor(self) -> &'static str {
+                match self {
+                    $(HelpTopic::$topic => $anchor,)*
+                }
+            }
+        }
+    };
 }
 
-impl HelpTopic {
-    /// Every topic, in the order of the manual.
-    pub const ALL: &'static [HelpTopic] = &[
-        HelpTopic::Dir,
-        HelpTopic::File,
-        HelpTopic::Branch,
-        HelpTopic::Showall,
-        HelpTopic::Global,
-        HelpTopic::Split,
-        HelpTopic::Viewer,
-        HelpTopic::Statistics,
-        HelpTopic::Browse,
-        HelpTopic::History,
-        HelpTopic::LogList,
-        HelpTopic::Job,
-        HelpTopic::Filter,
-        HelpTopic::Treespec,
-        HelpTopic::SpellSearch,
-        HelpTopic::TaggedSearch,
-        HelpTopic::TagMenu,
-        HelpTopic::Invert,
-        HelpTopic::Sort,
-        HelpTopic::Copy,
-        HelpTopic::Move,
-        HelpTopic::Delete,
-        HelpTopic::FileExists,
-        HelpTopic::Rename,
-        HelpTopic::NewDate,
-        HelpTopic::Attributes,
-        HelpTopic::Open,
-        HelpTopic::Edit,
-        HelpTopic::Execute,
-        HelpTopic::Pack,
-        HelpTopic::Extract,
-        HelpTopic::MakeDir,
-        HelpTopic::DirRename,
-        HelpTopic::DirDelete,
-        HelpTopic::Prune,
-        HelpTopic::Graft,
-        HelpTopic::Mirror,
-        HelpTopic::CompareDirs,
-        HelpTopic::CompareFilter,
-        HelpTopic::CompareFiles,
-        HelpTopic::Log,
-        HelpTopic::Release,
-        HelpTopic::Quit,
-    ];
-
-    /// The named destination in the PDF manual.
-    pub fn anchor(self) -> &'static str {
-        match self {
-            HelpTopic::Dir => "ctx-dir",
-            HelpTopic::File => "ctx-file",
-            HelpTopic::Branch => "ctx-branch",
-            HelpTopic::Showall => "ctx-showall",
-            HelpTopic::Global => "ctx-global",
-            HelpTopic::Split => "ctx-split",
-            HelpTopic::Viewer => "ctx-viewer",
-            HelpTopic::Statistics => "ctx-statistics",
-            HelpTopic::Browse => "ctx-browse",
-            HelpTopic::History => "ctx-history",
-            HelpTopic::LogList => "ctx-loglist",
-            HelpTopic::Job => "ctx-job",
-            HelpTopic::Filter => "ctx-filter",
-            HelpTopic::Treespec => "ctx-treespec",
-            HelpTopic::SpellSearch => "ctx-spell-search",
-            HelpTopic::TaggedSearch => "ctx-tagged-search",
-            HelpTopic::TagMenu => "ctx-tag-menu",
-            HelpTopic::Invert => "ctx-invert",
-            HelpTopic::Sort => "ctx-sort",
-            HelpTopic::Copy => "ctx-copy",
-            HelpTopic::Move => "ctx-move",
-            HelpTopic::Delete => "ctx-delete",
-            HelpTopic::FileExists => "ctx-file-exists",
-            HelpTopic::Rename => "ctx-rename",
-            HelpTopic::NewDate => "ctx-new-date",
-            HelpTopic::Attributes => "ctx-attributes",
-            HelpTopic::Open => "ctx-open",
-            HelpTopic::Edit => "ctx-edit",
-            HelpTopic::Execute => "ctx-execute",
-            HelpTopic::Pack => "ctx-pack",
-            HelpTopic::Extract => "ctx-extract",
-            HelpTopic::MakeDir => "ctx-make-dir",
-            HelpTopic::DirRename => "ctx-dir-rename",
-            HelpTopic::DirDelete => "ctx-dir-delete",
-            HelpTopic::Prune => "ctx-prune",
-            HelpTopic::Graft => "ctx-graft",
-            HelpTopic::Mirror => "ctx-mirror",
-            HelpTopic::CompareDirs => "ctx-compare-dirs",
-            HelpTopic::CompareFilter => "ctx-compare-filter",
-            HelpTopic::CompareFiles => "ctx-compare-files",
-            HelpTopic::Log => "ctx-log",
-            HelpTopic::Release => "ctx-release",
-            HelpTopic::Quit => "ctx-quit",
-        }
-    }
+help_topics! {
+    // Views.
+    Dir => "ctx-dir",
+    File => "ctx-file",
+    Branch => "ctx-branch",
+    Showall => "ctx-showall",
+    Global => "ctx-global",
+    Split => "ctx-split",
+    Viewer => "ctx-viewer",
+    Statistics => "ctx-statistics",
+    Browse => "ctx-browse",
+    History => "ctx-history",
+    LogList => "ctx-loglist",
+    Job => "ctx-job",
+    Colors => "ctx-colors",
+    // Marking and finding.
+    Filter => "ctx-filter",
+    Treespec => "ctx-treespec",
+    SpellSearch => "ctx-spell-search",
+    TaggedSearch => "ctx-tagged-search",
+    TagMenu => "ctx-tag-menu",
+    Invert => "ctx-invert",
+    Sort => "ctx-sort",
+    // File commands.
+    Copy => "ctx-copy",
+    Move => "ctx-move",
+    Delete => "ctx-delete",
+    FileExists => "ctx-file-exists",
+    Rename => "ctx-rename",
+    NewDate => "ctx-new-date",
+    Attributes => "ctx-attributes",
+    Open => "ctx-open",
+    Edit => "ctx-edit",
+    Execute => "ctx-execute",
+    Pack => "ctx-pack",
+    Extract => "ctx-extract",
+    // Directory commands.
+    MakeDir => "ctx-make-dir",
+    DirRename => "ctx-dir-rename",
+    DirDelete => "ctx-dir-delete",
+    Prune => "ctx-prune",
+    Graft => "ctx-graft",
+    Mirror => "ctx-mirror",
+    // Compare and drives.
+    CompareDirs => "ctx-compare-dirs",
+    CompareFilter => "ctx-compare-filter",
+    CompareFiles => "ctx-compare-files",
+    Log => "ctx-log",
+    Release => "ctx-release",
+    Quit => "ctx-quit",
 }
 
 impl App {
@@ -253,8 +178,8 @@ impl App {
     }
 
     /// The command behind a prompt that several commands share: the
-    /// per-file questions, then the file operation, then the directory
-    /// command, then New date. Without any of them, the window.
+    /// per-file questions, then the directory command, then the file
+    /// operation (in the order the key handlers ask), then New date. Without any of them, the window.
     fn draft_topic(&self, kind: PromptKind) -> HelpTopic {
         if kind == PromptKind::AskEach {
             if let Some(a) = self.ask.as_ref() {
@@ -264,6 +189,13 @@ impl App {
                 };
             }
         }
+        if let Some(mirror) = self.dir_draft_is_mirror() {
+            return if mirror {
+                HelpTopic::Mirror
+            } else {
+                HelpTopic::Graft
+            };
+        }
         if let Some(d) = self.op_draft.as_ref() {
             return match (&d.archive, d.kind) {
                 (Some(ArchiveDraft::Pack { .. }), _) => HelpTopic::Pack,
@@ -272,13 +204,6 @@ impl App {
                 (None, Some(OpKind::Move)) => HelpTopic::Move,
                 (None, Some(OpKind::Delete)) => HelpTopic::Delete,
                 (None, None) => HelpTopic::Rename,
-            };
-        }
-        if let Some(mirror) = self.dir_draft_is_mirror() {
-            return if mirror {
-                HelpTopic::Mirror
-            } else {
-                HelpTopic::Graft
             };
         }
         if self.date_draft.is_some() {
