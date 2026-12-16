@@ -43,6 +43,12 @@ pub trait Launcher {
     fn pdf_viewer(&mut self) -> Option<String> {
         None
     }
+    /// True if [`Launcher::open`] would run `file` as a program (the
+    /// desktop's application for it starts it, as with a `.desktop` file
+    /// associated with a launcher).
+    fn runs_when_opened(&mut self, _file: &Path) -> bool {
+        false
+    }
 }
 
 /// The program and arguments that open `file` at the named destination
@@ -344,7 +350,22 @@ pub fn terminal_argv_args(terminal: &[String], dir: &Path, argv: Vec<OsString>) 
 pub struct Outcome {
     /// Files to ask an "Open with" command for.
     pub no_application: Vec<PathBuf>,
+    /// Programs Open runs only after the Run question.
+    pub to_run: Vec<PathBuf>,
     pub message: Option<String>,
+}
+
+impl Outcome {
+    /// What opening `file` came to.
+    fn note(&mut self, file: &Path, result: Result<(), LaunchError>) {
+        match result {
+            Ok(()) => {}
+            Err(LaunchError::NoApplication) => self.no_application.push(file.to_path_buf()),
+            Err(LaunchError::Failed(e)) => {
+                self.message = Some(format!("Cannot open {}: {e}", file.display()));
+            }
+        }
+    }
 }
 
 fn dir_of(file: &Path) -> &Path {
@@ -429,6 +450,17 @@ pub fn run(launcher: &mut dyn Launcher, config: &Config, req: &LaunchRequest) ->
     let editor = match req.kind {
         LaunchKind::Open => {
             for file in files {
+                if is_program(file) || launcher.runs_when_opened(file) {
+                    outcome.to_run.push(file.clone());
+                    continue;
+                }
+                let result = launcher.open(file);
+                outcome.note(file, result);
+            }
+            return outcome;
+        }
+        LaunchKind::RunPrograms => {
+            for file in files {
                 let result = if is_program(file) {
                     launcher
                         .spawn(file.as_os_str(), &[], dir_of(file))
@@ -436,13 +468,7 @@ pub fn run(launcher: &mut dyn Launcher, config: &Config, req: &LaunchRequest) ->
                 } else {
                     launcher.open(file)
                 };
-                match result {
-                    Ok(()) => {}
-                    Err(LaunchError::NoApplication) => outcome.no_application.push(file.clone()),
-                    Err(LaunchError::Failed(e)) => {
-                        outcome.message = Some(format!("Cannot open {}: {e}", file.display()));
-                    }
-                }
+                outcome.note(file, result);
             }
             return outcome;
         }

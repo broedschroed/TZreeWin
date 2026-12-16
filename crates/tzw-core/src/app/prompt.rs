@@ -118,6 +118,8 @@ pub enum PromptKind {
     OpenWith,
     /// Open or edit more than a few tagged files? Y / N.
     ConfirmMany { edit: bool },
+    /// Open on programs: "Run X?  Yes  No"; only Y runs them.
+    RunConfirm,
     /// L: the directory to log as a drive.
     Log,
     /// Alt-R on a drive with tagged files: Y / N; on a drive that can be
@@ -146,6 +148,9 @@ impl PathMode {
 
 /// The keys of an [`PromptKind::AskEach`] question after its text.
 pub const ASK_EACH_MENU: &str = "  Yes  No  All  Esc";
+
+/// The keys of a [`PromptKind::RunConfirm`] question after its text.
+pub const RUN_MENU: &str = "  Yes  No";
 
 /// An open prompt or menu. Menus have an unused, empty `line`.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -205,6 +210,7 @@ impl Prompt {
             PromptKind::Log => "Log drive (directory):".into(),
             PromptKind::ReleaseDrive { .. } => self.info.clone(),
             PromptKind::AskEach => format!("{}{ASK_EACH_MENU}", self.info),
+            PromptKind::RunConfirm => format!("Run {}?{RUN_MENU}", self.info),
             PromptKind::OpDest
             | PromptKind::Rename
             | PromptKind::DeleteConfirm
@@ -506,6 +512,7 @@ impl App {
             PromptKind::Attributes => self.attributes_key(k),
             PromptKind::NewDate => self.new_date_key(k),
             PromptKind::ConfirmMany { edit } => self.confirm_many_key(k, edit),
+            PromptKind::RunConfirm => self.run_confirm_key(k),
             PromptKind::MakeDir => self.make_dir_key(k),
             PromptKind::DirRename => self.dir_rename_key(k),
             PromptKind::DirDelete => self.dir_delete_key(k),

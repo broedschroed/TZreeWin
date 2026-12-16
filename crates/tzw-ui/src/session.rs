@@ -524,8 +524,8 @@ impl Session {
             }
         }
         let outcome = launch::run(self.launcher.as_mut(), &self.config, &req);
-        if !outcome.no_application.is_empty() {
-            self.app.ask_open_with(outcome.no_application);
+        if !outcome.to_run.is_empty() || !outcome.no_application.is_empty() {
+            self.app.ask_run(outcome.to_run, outcome.no_application);
         }
         if let Some(message) = outcome.message {
             self.app.set_message(message);

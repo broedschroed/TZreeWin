@@ -39,6 +39,9 @@ pub enum LaunchKind {
     },
     /// The compare program (`alt`: the alternate one) with the two files.
     Compare { alt: bool },
+    /// Open on programs, after Y to the Run question: a program is started
+    /// itself, any other file by the desktop's application (which runs it).
+    RunPrograms,
 }
 
 /// J / Alt-J while its line is open.
@@ -248,6 +251,49 @@ impl App {
         self.pending_launch = files;
         self.histories.open_with.end_browse();
         self.open_info(PromptKind::OpenWith, "", format!("Open {name} with:"));
+    }
+
+    /// Asks before Open runs `programs` (one question for all of them);
+    /// `no_application`: files of the same Open to ask a command for
+    /// afterwards.
+    pub fn ask_run(&mut self, programs: Vec<PathBuf>, no_application: Vec<PathBuf>) {
+        if programs.is_empty() {
+            if !no_application.is_empty() {
+                self.ask_open_with(no_application);
+            }
+            return;
+        }
+        let what = match programs.as_slice() {
+            [one] => one
+                .file_name()
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_default(),
+            many => format!("{} programs", many.len()),
+        };
+        self.pending_run = programs;
+        self.pending_launch = no_application;
+        self.open_info(PromptKind::RunConfirm, "", what);
+    }
+
+    /// Y runs the programs, N or Esc does not; any other key beeps.
+    pub(super) fn run_confirm_key(&mut self, k: Key) -> Vec<Effect> {
+        let yes = match menu_char(k) {
+            Some('y') => true,
+            Some('n') => false,
+            _ if is(k, KeyCode::Esc) => false,
+            _ => return beep(),
+        };
+        self.close_prompt();
+        let programs = std::mem::take(&mut self.pending_run);
+        let rest = std::mem::take(&mut self.pending_launch);
+        if !rest.is_empty() {
+            self.ask_open_with(rest);
+        }
+        if yes {
+            launch(LaunchKind::RunPrograms, programs)
+        } else {
+            redraw()
+        }
     }
 
     pub(super) fn open_with_key(&mut self, k: Key) -> Vec<Effect> {

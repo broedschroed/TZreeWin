@@ -10,6 +10,7 @@
 
 use tzw_core::app::{
     FilterOption, HistoryRow, LogEntryKind, LogList, PromptKind, ASK_EACH_LABEL, ASK_EACH_MENU,
+    RUN_MENU,
 };
 use tzw_core::input::InputLine;
 use tzw_core::keys::Window;
@@ -273,6 +274,7 @@ impl Renderer<'_> {
                 PromptKind::CompareFilterOptions {
                     option: FilterOption::ZeroBytes(_),
                 } => "Y list them too   N leave them out   Esc cancel",
+                PromptKind::RunConfirm => "Y run   N or Esc cancel",
                 PromptKind::AskEach => "Y yes   N skip this file   A yes to all that are left   Esc cancel all",
                 _ => "Press the highlighted letter   Esc cancel",
             };
@@ -622,6 +624,18 @@ pub(super) fn draw_input_line(
 /// keys stay visible. The end of a path is worth more than its start.
 fn fit_prompt_label(kind: PromptKind, label: &str, cols: usize) -> String {
     if str_width(label) <= cols {
+        return label.to_owned();
+    }
+    if kind == PromptKind::RunConfirm {
+        // "Run " stays in front; the name gives way from its start.
+        let tail = format!("?{RUN_MENU}");
+        if let Some(name) = label
+            .strip_prefix("Run ")
+            .and_then(|l| l.strip_suffix(tail.as_str()))
+        {
+            let room = cols.saturating_sub(str_width("Run ") + str_width(&tail));
+            return format!("Run {}{tail}", keep_end(name, room));
+        }
         return label.to_owned();
     }
     let (front, tail, from_end) = match kind {

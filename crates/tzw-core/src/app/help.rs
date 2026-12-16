@@ -171,7 +171,7 @@ impl App {
             PromptKind::CompareFiles { .. } => HelpTopic::CompareFiles,
             PromptKind::OpenWith => HelpTopic::Open,
             PromptKind::ConfirmMany { edit: true } => HelpTopic::Edit,
-            PromptKind::ConfirmMany { edit: false } => HelpTopic::Open,
+            PromptKind::ConfirmMany { edit: false } | PromptKind::RunConfirm => HelpTopic::Open,
             PromptKind::Log => HelpTopic::Log,
             PromptKind::ReleaseDrive { .. } => HelpTopic::Release,
         }

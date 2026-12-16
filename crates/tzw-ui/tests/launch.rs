@@ -35,6 +35,9 @@ struct Fake {
     programs: Vec<(&'static str, PathBuf)>,
 }
 
+/// Files with this extension are run by the desktop's application.
+const DESKTOP_RUNS: &str = "desktop";
+
 impl Launcher for Fake {
     fn spawn(&mut self, program: &OsStr, args: &[OsString], dir: &Path) -> io::Result<()> {
         if program == "missing" {
@@ -69,6 +72,10 @@ impl Launcher for Fake {
 
     fn pdf_viewer(&mut self) -> Option<String> {
         self.viewer.map(String::from)
+    }
+
+    fn runs_when_opened(&mut self, file: &Path) -> bool {
+        file.extension() == Some(OsStr::new(DESKTOP_RUNS))
     }
 }
 
@@ -140,13 +147,99 @@ fn documents_go_to_the_default_application() {
 }
 
 #[test]
-fn programs_are_run_in_their_directory() {
+fn programs_are_run_in_their_directory_after_y() {
     let t = tempfile::tempdir().unwrap();
     let p = file(t.path(), "run.sh", "#!/bin/sh\n", 0o755);
     let (mut s, calls) = session(t.path(), "");
     ch(&mut s, 'o');
+    assert!(calls.borrow().is_empty());
+    let label = s.app().prompt().unwrap().label();
+    assert_eq!(label, "Run run.sh?  Yes  No");
+    ch(&mut s, 'y');
     let want = Call::Spawn(p.into_os_string(), vec![], t.path().to_path_buf());
     assert_eq!(*calls.borrow(), [want]);
+}
+
+#[test]
+fn n_or_esc_runs_nothing() {
+    let t = tempfile::tempdir().unwrap();
+    // A binary as well as a script.
+    file(t.path(), "a.out", "\x7fELF\x02\x01", 0o755);
+    let (mut s, calls) = session(t.path(), "");
+    for answer in [Key::char('n'), Key::plain(KeyCode::Esc)] {
+        ch(&mut s, 'o');
+        assert!(s.app().prompt().unwrap().label().starts_with("Run a.out?"));
+        s.handle_key(answer);
+        assert!(s.app().prompt().is_none());
+    }
+    assert!(calls.borrow().is_empty());
+}
+
+#[test]
+fn tagged_files_open_and_the_programs_wait_for_one_question() {
+    let t = tempfile::tempdir().unwrap();
+    let doc = file(t.path(), "a.txt", "x", 0o644);
+    let b = file(t.path(), "b.sh", "#!/bin/sh\n", 0o755);
+    let c = file(t.path(), "c.sh", "#!/bin/sh\n", 0o700);
+    let (mut s, calls) = session(t.path(), "");
+    for _ in 0..3 {
+        ch(&mut s, 't');
+    }
+    let ctrl = Mods {
+        ctrl: true,
+        ..Mods::default()
+    };
+    s.handle_key(Key::new(KeyCode::Char('o'), ctrl));
+    assert_eq!(*calls.borrow(), [Call::Open(doc.clone())]);
+    let label = s.app().prompt().unwrap().label();
+    assert_eq!(label, "Run 2 programs?  Yes  No");
+    ch(&mut s, 'y');
+    let dir = t.path().to_path_buf();
+    assert_eq!(
+        *calls.borrow(),
+        [
+            Call::Open(doc),
+            Call::Spawn(b.into_os_string(), vec![], dir.clone()),
+            Call::Spawn(c.into_os_string(), vec![], dir),
+        ]
+    );
+}
+
+#[test]
+fn a_file_the_desktop_would_run_is_asked_for_too() {
+    let t = tempfile::tempdir().unwrap();
+    let p = file(t.path(), "start.desktop", "[Desktop Entry]\n", 0o644);
+    let (mut s, calls) = session(t.path(), "");
+    ch(&mut s, 'o');
+    assert!(calls.borrow().is_empty());
+    assert_eq!(
+        s.app().prompt().unwrap().label(),
+        "Run start.desktop?  Yes  No"
+    );
+    ch(&mut s, 'n');
+    assert!(calls.borrow().is_empty());
+    ch(&mut s, 'o');
+    ch(&mut s, 'y');
+    // The desktop's application starts it.
+    assert_eq!(*calls.borrow(), [Call::Open(p)]);
+}
+
+#[test]
+fn the_run_question_keeps_its_answers_visible_in_80_columns() {
+    let t = tempfile::tempdir().unwrap();
+    let long = format!("{}-end.sh", "x".repeat(120));
+    file(t.path(), &long, "#!/bin/sh\n", 0o755);
+    let (mut s, calls) = session(t.path(), "");
+    ch(&mut s, 'o');
+    let grid = s.render_guarded(80, 25, &RenderCtx::default());
+    let row = (0..grid.rows)
+        .map(|r| grid.text_of_row(r))
+        .find(|r| r.starts_with("Run "))
+        .expect("the question is shown");
+    let row = row.trim_end();
+    assert!(row.ends_with("-end.sh?  Yes  No"), "{row}");
+    assert!(row.chars().count() <= 80, "{row}");
+    assert!(calls.borrow().is_empty());
 }
 
 #[test]

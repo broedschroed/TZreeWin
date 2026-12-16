@@ -138,6 +138,57 @@ fn open_with_takes_a_command_and_remembers_it() {
 }
 
 #[test]
+fn a_program_runs_only_after_y() {
+    let (t, mut app) = sample();
+    let file = t.path().join("f1.txt");
+    for answer in [KeyCode::Char('n'), KeyCode::Char('N'), KeyCode::Esc] {
+        app.ask_run(vec![file.clone()], Vec::new());
+        assert_eq!(prompt(&app), Some(PromptKind::RunConfirm));
+        assert_eq!(app.prompt().unwrap().label(), "Run f1.txt?  Yes  No");
+        assert_eq!(launch(&key(&mut app, answer)), None, "{answer:?}");
+        assert_eq!(prompt(&app), None);
+    }
+    app.ask_run(vec![file.clone()], Vec::new());
+    // Any other key leaves the question open.
+    for other in [KeyCode::Char('x'), KeyCode::Enter, KeyCode::Char(' ')] {
+        assert_eq!(key(&mut app, other), [Effect::Beep]);
+        assert_eq!(prompt(&app), Some(PromptKind::RunConfirm));
+    }
+    assert_eq!(app.help_topic(), tzw_core::app::HelpTopic::Open);
+    let r = launch(&ch(&mut app, 'Y')).unwrap();
+    assert_eq!(r.kind, LaunchKind::RunPrograms);
+    assert_eq!(r.files, [file]);
+    assert_eq!(prompt(&app), None);
+}
+
+#[test]
+fn several_programs_are_one_question_with_their_count() {
+    let (t, mut app) = sample();
+    let files: Vec<PathBuf> = ["f1.txt", "f2.txt"].map(|n| t.path().join(n)).to_vec();
+    app.ask_run(files.clone(), Vec::new());
+    assert_eq!(app.prompt().unwrap().label(), "Run 2 programs?  Yes  No");
+    let r = launch(&ch(&mut app, 'y')).unwrap();
+    assert_eq!(
+        r,
+        req(LaunchKind::RunPrograms, t.path(), &["f1.txt", "f2.txt"])
+    );
+}
+
+#[test]
+fn files_without_an_application_are_asked_for_after_the_run_question() {
+    let (t, mut app) = sample();
+    let program = t.path().join("f1.txt");
+    let unknown = t.path().join("f2.txt");
+    for answer in ['n', 'y'] {
+        app.ask_run(vec![program.clone()], vec![unknown.clone()]);
+        ch(&mut app, answer);
+        assert_eq!(prompt(&app), Some(PromptKind::OpenWith), "{answer}");
+        assert!(app.prompt().unwrap().label().contains("f2.txt"));
+        key(&mut app, KeyCode::Esc);
+    }
+}
+
+#[test]
 fn launched_files_are_reread_keeping_their_tags() {
     let (t, mut app) = sample();
     key(&mut app, KeyCode::Enter);

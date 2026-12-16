@@ -67,7 +67,7 @@ pub use fileops::{
 pub use help::HelpTopic;
 pub use histwin::HistoryRow;
 pub use launch::{LaunchKind, LaunchRequest};
-pub use prompt::{PathMode, Prompt, PromptKind, ASK_EACH_MENU};
+pub use prompt::{PathMode, Prompt, PromptKind, ASK_EACH_MENU, RUN_MENU};
 pub use split::Side;
 pub use statistics::DriveStats;
 
@@ -268,6 +268,8 @@ pub struct App {
     home: Option<PathBuf>,
     /// Files waiting for the answer of an Open/Edit prompt.
     pending_launch: Vec<PathBuf>,
+    /// Programs waiting for the answer of the Run question.
+    pending_run: Vec<PathBuf>,
     /// J / Alt-J between the key and the answer.
     compare_files: Option<launch::CompareDraft>,
     /// Set while the tree is out on a job (busy state).
@@ -388,6 +390,7 @@ impl App {
             statistics_cache: RefCell::new(None),
             home: std::env::var_os("HOME").map(PathBuf::from),
             pending_launch: Vec::new(),
+            pending_run: Vec::new(),
             compare_files: None,
             job: None,
             raw_dests: HashMap::new(),
