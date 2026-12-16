@@ -677,7 +677,7 @@ impl App {
             return Vec::new();
         };
         let e = &self.tree.files(r.dir)[r.idx];
-        let all = filter_suggestions(&e.name, e.size, e.mtime);
+        let all = filter_suggestions(&e.name, e.size, e.mtime, self.zone);
         let Some(p) = self.pane.prompt.as_mut() else {
             return Vec::new();
         };
@@ -700,8 +700,8 @@ impl App {
         let (filter, text) = if text.is_empty() {
             (Filter::all(), "*.*")
         } else {
-            match Filter::parse_cased(text, self.today, case) {
-                Ok(f) => (f, text),
+            match Filter::parse_cased(text, self.today(), case) {
+                Ok(f) => (f.in_zone(self.zone), text),
                 Err(_) => return false,
             }
         };

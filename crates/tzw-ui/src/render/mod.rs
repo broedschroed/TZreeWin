@@ -69,6 +69,7 @@ pub use viewer::{viewer_text_size, VIEW_MIN_COLS, VIEW_MIN_ROWS};
 
 use tzw_core::app::{App, Pane, Side};
 use tzw_core::keys::Window;
+use tzw_core::localtime::Zone;
 use tzw_core::tree::DirId;
 use tzw_core::view::{FileRef, Stats, WindowKind};
 
@@ -88,8 +89,9 @@ const RIGHT_W: usize = 22;
 pub struct RenderCtx {
     /// Current date and time, shown at the right of the path line.
     pub datetime: String,
-    /// Local time offset from UTC for file times, in seconds.
-    pub utc_offset_secs: i64,
+    /// Time zone of file dates and times (default UTC; the program uses
+    /// the local zone, with the summer time offset of each file).
+    pub zone: Zone,
     /// Available bytes on the disk of the tree root (DISK box), if known.
     /// While the Extended Statistics window is open, the three disk figures
     /// are those of the drive it looks at.

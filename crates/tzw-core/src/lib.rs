@@ -15,6 +15,7 @@ pub mod hidden;
 pub mod input;
 pub mod keys;
 pub(crate) mod listed;
+pub mod localtime;
 pub mod mounts;
 pub mod newdate;
 pub mod ops;

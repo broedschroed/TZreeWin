@@ -43,6 +43,7 @@ use std::time::{Duration, Instant};
 use gtk4::prelude::*;
 use gtk4::{gio, glib};
 use tzw_core::app::{App, Effect};
+use tzw_core::localtime::Zone;
 
 pub use keymap::{held_after, translate, translate_key};
 pub use term::TermView;
@@ -410,13 +411,13 @@ fn beep(view: &TermView, last: &Cell<Option<Instant>>) {
     view.display().beep();
 }
 
-/// Local date, time and UTC offset.
+/// Local date and time; file times in the local zone.
 fn update_clock(ctx: &mut RenderCtx) {
+    ctx.zone = Zone::Local;
     if let Ok(now) = glib::DateTime::now_local() {
         if let Ok(s) = now.format("%Y-%m-%d %H:%M") {
             ctx.datetime = s.to_string();
         }
-        ctx.utc_offset_secs = now.utc_offset().as_seconds();
     }
 }
 

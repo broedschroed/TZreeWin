@@ -9,6 +9,7 @@ use std::time::SystemTime;
 use tzw_core::app::AskMark;
 use tzw_core::attrs::mode_string;
 use tzw_core::filter::Date;
+use tzw_core::localtime::Zone;
 use tzw_core::tree::DirId;
 use tzw_core::view::{split_extension, DisplayMode, FileRef, SortKey, WindowKind};
 
@@ -245,7 +246,7 @@ impl Renderer<'_> {
             cx += 1 + cols.size_w;
         }
         if cols.date_w > 0 {
-            let date = format_time(e.mtime, self.ctx.utc_offset_secs);
+            let date = format_time(e.mtime, self.ctx.zone);
             let date: String = date.chars().take(cols.date_w).collect();
             self.g.put_str(r, cx + 1, cols.date_w, &date, style);
         }
@@ -359,13 +360,9 @@ pub(super) fn size_text(n: u64, w: usize) -> String {
     s
 }
 
-/// `YYYY-MM-DD HH:MM` of `t` shifted by `offset` seconds.
-fn format_time(t: SystemTime, offset: i64) -> String {
-    let secs = match t.duration_since(SystemTime::UNIX_EPOCH) {
-        Ok(d) => i64::try_from(d.as_secs()).unwrap_or(i64::MAX / 2),
-        Err(e) => -i64::try_from(e.duration().as_secs()).unwrap_or(i64::MAX / 2),
-    };
-    let secs = secs.saturating_add(offset);
+/// `YYYY-MM-DD HH:MM` of `t` in `zone` (the same date the filter uses).
+fn format_time(t: SystemTime, zone: Zone) -> String {
+    let secs = zone.wall_secs(t);
     let day = Date::from_days(secs.div_euclid(86_400));
     let sod = secs.rem_euclid(86_400);
     format!(
@@ -397,9 +394,9 @@ mod tests {
     #[test]
     fn times_are_formatted() {
         let t = SystemTime::UNIX_EPOCH + Duration::from_secs(1_767_323_045);
-        assert_eq!(format_time(t, 0), "2026-01-02 03:04");
-        assert_eq!(format_time(t, -4 * 3600), "2026-01-01 23:04");
+        assert_eq!(format_time(t, Zone::UTC), "2026-01-02 03:04");
+        assert_eq!(format_time(t, Zone::Fixed(-4 * 3600)), "2026-01-01 23:04");
         let before = SystemTime::UNIX_EPOCH - Duration::from_secs(60);
-        assert_eq!(format_time(before, 0), "1969-12-31 23:59");
+        assert_eq!(format_time(before, Zone::UTC), "1969-12-31 23:59");
     }
 }

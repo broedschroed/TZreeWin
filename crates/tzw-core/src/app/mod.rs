@@ -41,11 +41,11 @@ mod viewer;
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::path::PathBuf;
-use std::time::SystemTime;
 
 use crate::filter::{Date, Filter};
 use crate::input::{History, InputLine};
 use crate::keys::{Command, Key, KeyMap, Window};
+use crate::localtime::Zone;
 use crate::ops::OpKind;
 use crate::tree::{log_dir, CancelToken, LogOptions};
 use crate::tree::{DirId, Tree};
@@ -212,7 +212,10 @@ pub struct App {
     tree: Tree,
     keymap: KeyMap,
     pane: Pane,
-    today: Date,
+    /// Fixed date for `TODAY` (tests); `None`: the clock in [`App::zone`].
+    today: Option<Date>,
+    /// Where calendar dates of files and of `TODAY` come from.
+    zone: Zone,
     page_rows: usize,
     histories: Histories,
     /// The two most recently used filters other than `*.*`, newest first
@@ -358,7 +361,8 @@ impl App {
                 prompt: None,
                 compare_filter: None,
             },
-            today: Date::from_system_time(SystemTime::now()),
+            today: None,
+            zone: Zone::Local,
             page_rows: DEFAULT_PAGE_ROWS,
             histories: Histories::default(),
             recent_filters: Vec::new(),
@@ -720,14 +724,26 @@ impl App {
         self.home = home;
     }
 
+    /// The date `TODAY` in a filter means: the current date in
+    /// [`App::zone`], unless fixed with [`App::set_today`].
     pub fn today(&self) -> Date {
-        self.today
+        self.today.unwrap_or_else(|| self.zone.today())
     }
 
-    /// Date used for `TODAY` in filters (default: the system clock at
-    /// [`App::new`]).
+    /// Fixes the date used for `TODAY` in filters (default: the clock,
+    /// read whenever a filter is applied or the list is refreshed).
     pub fn set_today(&mut self, today: Date) {
-        self.today = today;
+        self.today = Some(today);
+    }
+
+    /// Where calendar dates of files come from (filter, suggestions,
+    /// `TODAY`). Default: [`Zone::Local`].
+    pub fn zone(&self) -> Zone {
+        self.zone
+    }
+
+    pub fn set_zone(&mut self, zone: Zone) {
+        self.zone = zone;
     }
 
     pub fn page_rows(&self) -> usize {
@@ -769,6 +785,14 @@ impl App {
     fn refresh_active(&mut self) {
         if self.is_busy() {
             return; // the tree is a placeholder
+        }
+        // A filter with `TODAY` follows the date: after midnight it means
+        // the new day from the next refresh on.
+        if let Some(was) = self.pane.filter.today() {
+            let today = self.today();
+            if today != was {
+                self.pane.filter.rebase_today(today);
+            }
         }
         self.sync_drive();
         // Whatever led here (Treespec, a drive switch, the start): the

@@ -4,6 +4,7 @@ use std::ffi::{OsStr, OsString};
 use std::os::unix::ffi::OsStringExt;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use tzw_core::filter::{filter_suggestions, Date, Filter, FilterError};
+use tzw_core::localtime::Zone;
 use tzw_core::tree::FileEntry;
 
 const TODAY: Date = Date {
@@ -38,7 +39,10 @@ fn entry(name: &str) -> FileEntry {
 }
 
 fn f(s: &str) -> Filter {
-    Filter::parse(s, TODAY).unwrap_or_else(|e| panic!("parse {s:?}: {e:?}"))
+    // File dates in UTC: the tests do not depend on the machine's zone.
+    Filter::parse(s, TODAY)
+        .unwrap_or_else(|e| panic!("parse {s:?}: {e:?}"))
+        .in_zone(Zone::UTC)
 }
 
 fn check(filter: &str, yes: &[&str], no: &[&str]) {
@@ -359,7 +363,9 @@ fn today_specs() {
     assert!(!eq1.matches(&on(d(2006, 6, 15))));
     assert!(f("=today").matches(&on(d(2006, 6, 15))));
     // Crossing a month and a leap-year boundary.
-    let fl = Filter::parse("=TODAY-1", d(2008, 3, 1)).unwrap();
+    let fl = Filter::parse("=TODAY-1", d(2008, 3, 1))
+        .unwrap()
+        .in_zone(Zone::UTC);
     assert!(fl.matches(&on(d(2008, 2, 29))));
 }
 
@@ -582,7 +588,12 @@ fn dates_are_read_year_first_too() {
 
 #[test]
 fn suggestions_of_a_plain_name() {
-    let s = filter_suggestions(OsStr::new("note.txt"), 1234, time_of(d(2026, 12, 14)));
+    let s = filter_suggestions(
+        OsStr::new("note.txt"),
+        1234,
+        time_of(d(2026, 12, 14)),
+        Zone::UTC,
+    );
     assert_eq!(s, ["note.txt", "note.*", "*.txt", "=s1234", "=2026-12-14"]);
 }
 
@@ -636,11 +647,12 @@ fn every_suggestion_matches_its_file() {
     let date = d(2026, 12, 14);
     for name in names {
         let file = entry_full(name.clone(), 77, date);
-        for s in filter_suggestions(&file.name, file.size, file.mtime) {
+        for s in filter_suggestions(&file.name, file.size, file.mtime, Zone::UTC) {
             for case in [false, true] {
                 // As the filter line reads it.
                 let fl = Filter::parse_cased(s.trim(), TODAY, case)
-                    .unwrap_or_else(|e| panic!("{name:?}: {s:?}: {e:?}"));
+                    .unwrap_or_else(|e| panic!("{name:?}: {s:?}: {e:?}"))
+                    .in_zone(Zone::UTC);
                 assert!(fl.matches(&file), "{name:?}: {s:?} does not match");
                 assert_eq!(fl.label(), None, "{name:?}: {s:?} has a label");
                 assert!(!fl.is_default(), "{name:?}: {s:?}");
@@ -660,8 +672,71 @@ fn suggested_names_are_literal() {
         ("a:b", "b"),
         ("a..", "a"),
     ] {
-        let s = filter_suggestions(OsStr::new(name), 0, time_of(TODAY));
+        let s = filter_suggestions(OsStr::new(name), 0, time_of(TODAY), Zone::UTC);
         assert!(f(&s[0]).matches(&entry(name)), "{name}: {}", s[0]);
         assert!(!f(&s[0]).matches(&entry(near)), "{name}: {}", s[0]);
     }
+}
+
+// ---- local time (the file windows show local time) ----
+
+/// 2026-12-15 23:30 UTC: 16.12. 00:30 at UTC+1, 15.12. 18:30 at UTC-5.
+fn late_evening_utc() -> FileEntry {
+    FileEntry {
+        mtime: UNIX_EPOCH + Duration::from_secs(1_797_377_400),
+        ..entry("x.txt")
+    }
+}
+
+#[test]
+fn date_specs_use_the_local_date_of_the_file() {
+    let e = late_evening_utc();
+    let at = |s: &str, zone| f(s).in_zone(zone).matches(&e);
+    let cet = Zone::Fixed(3600);
+    assert!(at("=2026-12-16", cet));
+    assert!(!at("=2026-12-15", cet));
+    assert!(at(">2026-12-15", cet));
+    assert!(at("=2026-12-15", Zone::UTC));
+    assert!(at("=2026-12-15", Zone::Fixed(-5 * 3600)));
+    assert!(!at("=2026-12-16", Zone::Fixed(-5 * 3600)));
+}
+
+#[test]
+fn the_suggested_date_is_the_local_date() {
+    let e = late_evening_utc();
+    let s = filter_suggestions(&e.name, 0, e.mtime, Zone::Fixed(3600));
+    assert_eq!(s[4], "=2026-12-16");
+    let s = filter_suggestions(&e.name, 0, e.mtime, Zone::UTC);
+    assert_eq!(s[4], "=2026-12-15");
+}
+
+#[test]
+fn today_can_be_resolved_again() {
+    let mut fl = Filter::parse("=TODAY,<TODAY-9,-=TODAY-1,=2006-01-01", TODAY)
+        .unwrap()
+        .in_zone(Zone::UTC);
+    assert_eq!(fl.today(), Some(TODAY));
+    assert!(fl.matches(&on(d(2006, 6, 15))));
+    assert!(!fl.matches(&on(d(2006, 6, 16))));
+    fl.rebase_today(d(2006, 6, 16));
+    assert_eq!(fl.today(), Some(d(2006, 6, 16)));
+    assert!(fl.matches(&on(d(2006, 6, 16))));
+    assert!(!fl.matches(&on(d(2006, 6, 15))));
+    assert!(fl.matches(&on(d(2006, 6, 6))));
+    assert!(!fl.matches(&on(d(2006, 6, 7))));
+    assert!(fl.matches(&on(d(2006, 1, 1))), "fixed dates stay");
+    // Equal to the filter parsed on the new day.
+    let fresh = Filter::parse("=TODAY,<TODAY-9,-=TODAY-1,=2006-01-01", d(2006, 6, 16))
+        .unwrap()
+        .in_zone(Zone::UTC);
+    assert_eq!(fl, fresh);
+}
+
+#[test]
+fn a_filter_without_today_does_not_change() {
+    let mut fl = f("=2006-06-15 *.txt");
+    assert_eq!(fl.today(), None);
+    let before = fl.clone();
+    fl.rebase_today(d(2007, 1, 1));
+    assert_eq!(fl, before);
 }
