@@ -206,7 +206,7 @@ drive is read one level deep.
 | Alt-C / Alt-M | Same keeping the directory structure (3.1.3): after `To:` "Source: Paths are full/current/relative" (F, C, R choose, P cycles, Enter accepts, default Full); always Full from Showall/Global or at `/` | 11b |
 | Alt-D | Compare filter (manual 1.7.2, Alt-F4 there): in a Branch, Showall or Global window a menu reduces the list to D(uplicate names), si(Z)e (0-byte files Y/N, then a tolerance in bytes, `4K`, `2M`), C(ontent: 0-byte files Y/N, a job that reads the first 4 KiB of files of one size, then a hash, then compares byte by byte; Esc leaves the list), U(nique names), I(dentical dates: same name and date), N(ewest) / O(ldest) copy of each repeated name (all copies of that date), A(ll files). In a Global window Duplicate and Unique ask the scope: A(ll), across D(rives), matching P(aths) (other drive, same path below its top). Names compare as bytes; dates with the compare time tolerances. Only narrows; Duplicate/Unique sort by name, siZe/Content by size for the time being. `#` in the filter indicator; any rebuild of the list (F3, a relog, leaving the window, another sort, Tags-Only) ends it and brings the sort back; so do file operations, except Delete: after a Delete the files still there stay listed with the filter on (the window closes when none is left). Tags are not changed. In a Normal File Window Alt-D is C of the Directory Window for the current directory | extras |
 | D, Del / Ctrl-D, Ctrl-Del | Delete the highlighted / the tagged files after a confirmation (Y deletes, N or Esc cancels, other keys beep). Permanent, no trash. For the tagged files the prompt ends with `F4 ask each: on/off` (on by default, kept for the session): F4 toggles it, and with it on Y starts one question per file, `Delete <path>?` with Y (this file), N (not this one), A (this and all the rest) and Esc (cancel everything; nothing is deleted before the last answer). While the questions run, the highlight follows the file asked about (and goes back at the end), files answered with yes are drawn in the alert color (bold), files answered with no like untagged ones; the tags stay | 11b |
-| J / Ctrl-J / Alt-J | Compare two files in an external program (File Window). `J`: prompt `Compare with:` for the second file (history, `~`; a relative name is read from the directory of the highlighted file; default the same name in the other side's directory in a Split Screen, else the last one); Tab / Shift-Tab cycle through the other files that exist (the default first), a hand-edited line counts as the default. `Ctrl-J`: the two tagged files, or one tagged file plus the highlighted one, without a prompt. `Alt-J`: like `J` with the alternate program (`Compare with (alternate program):`). Only files on this computer (GVfs / sshfs paths count); a directory, a special file or the same file twice gives a message and a beep. Program: config `compare` / `alt_compare` (a command line with options; the two files are appended, no shell); without the key the first of meld, kdiff3, kompare, diffuse found in PATH, else `diff -u` in the terminal, which waits for Enter. Unbalanced quotes in the key are ignored. `J compare` appears in the menu line only in wide windows (about 86 / 107 columns) | D |
+| J / Ctrl-J / Alt-J | Compare two files in an external program (File Window). `J`: prompt `Compare with:` for the second file (history, `~`; a relative name is read from the directory of the highlighted file; default: in a Split Screen the same-named file in the other side's directory, without Split Screen `<Name>.bak`; empty if that file does not exist); Tab / Shift-Tab cycle through the other files that exist (the default first), a hand-edited line counts as the default. `Ctrl-J`: the two tagged files, or one tagged file plus the highlighted one, without a prompt. `Alt-J`: like `J` with the alternate program (`Compare with (alternate program):`). Only files on this computer (GVfs / sshfs paths count); a directory, a special file or the same file twice gives a message and a beep. Program: config `compare` / `alt_compare` (a command line with options; the two files are appended, no shell); without the key the first of meld, kdiff3, kompare, diffuse found in PATH, else `diff -u` in the terminal, which waits for Enter. Unbalanced quotes in the key are ignored. `J compare` appears in the menu line only in wide windows (about 86 / 107 columns) | D |
 | R / Ctrl-R | Rename the highlighted file (line prefilled with its name) / the tagged files (empty line). Input: a rename mask (3.3.1, `*` `?` `/` `<>`; a plain name is a mask without wildcards) or `"old"new"codes` find-and-replace (3.3.2). Invalid input beeps and shows the error in the prompt. Prompt keys: Tab / Ctrl-Tab change the case of the name / of the extension in turn (ALL UPPER, lower, Word Caps, original; single file or directory only, nothing for tagged files); F4 turns the preview on or off (`Preview` in the label): Enter then asks `old -> new` per file whose name changes (Y, N, A, Esc as for Ctrl-D) | 11b |
 | `To:` prompt keys | Default on an unsplit screen: the previous destination, else the current directory. Default in a Split Screen: always the opposite side's current directory, or, if that side is in a Branch, Showall or Global File Window, the directory of its current file (1.8, 2.1.2). The text is used exactly as typed (not trimmed; an all-blank line beeps); relative paths are relative to the current directory, a leading `~/` (or `~` alone) is the home directory. An unchanged prefill, Tab or history entry keeps its exact (also non-UTF-8) path; histories are saved across runs (non-UTF-8 entries excepted). Up/Down/F3 history, Tab / Shift-Tab cycle current directory, previous destination, the opposite side's current directory (Split Screen), directory of the highlighted file | 11b / 13 |
 | Relog during a prompt | A log that finishes while a Copy/Move/Delete/Rename/New date prompt is open cancels the command with "Directory list changed - operation cancelled" (file references could be stale); every confirming step also re-checks the references | 11b |
@@ -236,6 +236,27 @@ alt_editor = x-terminal-emulator -e nano
 
 The file names are appended to the command; no shell is involved. Read at
 start. Back in the window, edited files show their new size and date.
+
+The same file sets the compare programs (J / Alt-J) and the time
+tolerance of the compare commands:
+
+```
+compare = meld
+alt_compare = kdiff3
+compare_ignore_2s = yes
+compare_ignore_1h = yes
+```
+
+- `compare`: the program J starts, a command line with options; the two
+  files are appended, no shell.
+- `alt_compare`: the program Alt-J starts; without it Alt-J uses
+  `compare`. Without either key the first of meld, kdiff3, kompare and
+  diffuse found in PATH is used, else `diff -u` in the terminal.
+- `compare_ignore_2s`: times up to 2 seconds apart count as equal.
+- `compare_ignore_1h`: times exactly one hour apart count as equal (with
+  `compare_ignore_2s` also on: one hour +/- 2 seconds).
+- The two switches are on with `yes`, `on`, `true` or `1` (any case);
+  anything else means off. Both are off by default.
 
 ## Internal Viewer (manual 3.8)
 

@@ -6,6 +6,7 @@
 
 use std::fs;
 use std::io::ErrorKind;
+use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
@@ -470,7 +471,11 @@ impl App {
         for f in files {
             let shown = self.shown_path(f);
             match fs::metadata(f) {
-                Err(_) => return Some(format!("Not a file on this computer: {shown}")),
+                // A typed address (smb://, sftp://, ...) is no path here.
+                Err(_) if f.as_os_str().as_bytes().windows(3).any(|w| w == b"://") => {
+                    return Some(format!("Not a file on this computer: {shown}"))
+                }
+                Err(e) => return Some(format!("Cannot read {shown}: {e}")),
                 Ok(m) if m.is_dir() => {
                     return Some(format!("A directory (C compares directories): {shown}"))
                 }

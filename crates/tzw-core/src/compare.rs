@@ -22,7 +22,7 @@
 //! symbolic link, a file that is not a regular file and a file that cannot
 //! be opened or read all count as "different".
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::ffi::{OsStr, OsString};
 use std::fmt;
 use std::fs::{File, OpenOptions};
@@ -267,11 +267,12 @@ fn partner_rule(f: &Item, p: &Item, c: &Criteria, tol: Tolerance) -> bool {
 }
 
 /// Opens a regular file for reading without following a symbolic link
-/// (and without blocking on a FIFO or device, which are refused).
+/// (and without blocking on a FIFO or device, which are refused, nor
+/// making a terminal the controlling one).
 pub fn open_regular(path: &Path) -> io::Result<File> {
     let file = OpenOptions::new()
         .read(true)
-        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK | libc::O_NOCTTY)
         .open(path)?;
     if !file.metadata()?.is_file() {
         return Err(io::Error::other("not a regular file"));
@@ -435,7 +436,14 @@ pub fn run(
             phase: Phase::Start,
         })
     };
-    let second = match read_side(&plan.second_dir, plan.branch, cancel, &mut on_dir) {
+    // Only a name of the first side can be a partner: the other files of
+    // the second side are not kept (no result changes, see `matches`).
+    let keys: HashSet<Vec<u8>> = (items.iter())
+        .map(|i| name_key(&i.name, plan.criteria.case_sensitive))
+        .collect();
+    let wanted = |n: &OsStr| keys.contains(&name_key(n, plan.criteria.case_sensitive));
+    let second = match read_side_where(&plan.second_dir, plan.branch, cancel, &mut on_dir, &wanted)
+    {
         Ok(s) => s,
         Err(SideError::Aborted) => return report,
         Err(SideError::Io(e)) => {
@@ -480,6 +488,18 @@ pub fn read_side(
     cancel: &CancelToken,
     on_dir: &mut dyn FnMut(&Path),
 ) -> Result<Vec<Item>, SideError> {
+    read_side_where(dir, branch, cancel, on_dir, &|_| true)
+}
+
+/// [`read_side`], keeping only the files whose name (the path below
+/// `dir`) `keep` accepts; the others are not stored at all.
+pub fn read_side_where(
+    dir: &Path,
+    branch: bool,
+    cancel: &CancelToken,
+    on_dir: &mut dyn FnMut(&Path),
+    keep: &dyn Fn(&OsStr) -> bool,
+) -> Result<Vec<Item>, SideError> {
     use std::os::unix::fs::MetadataExt;
     let dev = std::fs::metadata(dir).map_err(SideError::Io)?.dev();
     let mut out = Vec::new();
@@ -508,6 +528,9 @@ pub fn read_side(
             };
             let name = rel.join(entry.file_name());
             if meta.is_file() {
+                if !keep(name.as_os_str()) {
+                    continue;
+                }
                 out.push(Item {
                     name: name.into_os_string(),
                     size: meta.len(),

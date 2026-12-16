@@ -1887,3 +1887,14 @@ fn the_alt_file_menu_names_the_compare_filter() {
     let text = format!("{}\n{}", g.text_of_row(28), g.text_of_row(29));
     assert!(text.contains("Duplicates"), "{text}");
 }
+
+#[test]
+fn the_compare_files_prompt_offers_no_browse() {
+    let (_t, mut app) = sample();
+    // The File Window of the root, J on a.txt.
+    press(&mut app, &[key(KeyCode::Enter), key(KeyCode::Char('j'))]);
+    let rows = rows_text(&render(&app, 80, 25));
+    assert!(rows[23].starts_with("Compare"), "{}", rows[23]);
+    assert!(rows[24].contains("Tab/Shift-Tab files"), "{}", rows[24]);
+    assert!(!rows[24].contains("F2"), "{}", rows[24]);
+}

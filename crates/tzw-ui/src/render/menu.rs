@@ -208,7 +208,7 @@ impl Renderer<'_> {
                     "Enter accept   Esc cancel   sizes this far apart count as equal: 0, 512, 4K, 2M"
                 }
                 Some(PromptKind::CompareFiles { .. }) => {
-                    "Enter accept  Esc cancel  F2 browse  Up/Down/F3 history  Tab/Shift-Tab files"
+                    "Enter accept   Esc cancel   Up/Down/F3 history   Tab/Shift-Tab files"
                 }
                 Some(PromptKind::MakeDir) => {
                     "Enter accept   Esc cancel   / or \\ separate levels"

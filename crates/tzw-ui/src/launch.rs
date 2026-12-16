@@ -185,8 +185,15 @@ fn in_path(program: &str) -> bool {
 
 /// The first executable `program` in the directories of `PATH`.
 fn find_in_path(program: &str) -> Option<PathBuf> {
-    let path = std::env::var_os("PATH")?;
-    std::env::split_paths(&path)
+    find_in(&std::env::var_os("PATH")?, program)
+}
+
+/// The first executable `program` in the directories of the search path
+/// `path`. Entries that are not absolute (empty, `.`, relative) are
+/// skipped: they would find a program in the working directory.
+pub fn find_in(path: &OsStr, program: &str) -> Option<PathBuf> {
+    std::env::split_paths(path)
+        .filter(|d| d.is_absolute())
         .map(|d| d.join(program))
         .find(|p| {
             std::fs::metadata(p).is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)

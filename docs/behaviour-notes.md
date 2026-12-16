@@ -374,7 +374,14 @@ unit and headless tests only. Please try, in a real window:
 - In the Global window the scope options (across drives, matching paths)
   only make a difference with several drives logged.
 - The compare filter survives a Delete (the files left stay listed) and ends
-  with every other file operation or rebuild of the list.
+  with every other file operation or rebuild of the list. In a Split Screen
+  a filter on one side also ends when the other side runs a job that
+  invalidates the inactive side's list.
+- The siZe tolerance chains neighbours: a file is kept if another listed
+  file is within the tolerance of it, so with tolerance 50 the sizes 100,
+  150 and 200 are all kept, although 100 and 200 are 100 apart.
+- The Content filter opens only regular files: FIFOs, devices and sockets
+  (0 bytes for lstat) are left out even when 0-byte files are included.
 - The Content filter reads each file a few times at most: size, the first
   4 KiB, a hash, then a byte compare of what is still equal.
 - `J`: if neither `compare` nor a found program is available, `diff -u` runs

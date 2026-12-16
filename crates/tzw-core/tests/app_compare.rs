@@ -14,7 +14,8 @@ use std::time::{Duration, SystemTime};
 use common::*;
 use tzw_core::app::{run_request, App, Effect, OpRequest, PromptKind};
 use tzw_core::compare::{
-    read_side, BinaryRule, Criteria, Identical, SideError, SizeRule, Tolerance,
+    matches, name_key, read_side, read_side_where, BinaryRule, Criteria, Identical, Item,
+    SideError, SizeRule, Tolerance,
 };
 use tzw_core::ops::Phase;
 use tzw_core::tree::CancelToken;
@@ -533,4 +534,77 @@ fn esc_inside_a_large_directory_stops_the_read() {
     // Not cancelled: all of them.
     let r = read_side(big.path(), false, &CancelToken::default(), &mut |_| {});
     assert_eq!(r.ok().unwrap().len(), 300);
+}
+
+#[test]
+fn the_second_side_keeps_only_names_of_the_first_and_matches_the_same() {
+    let first_dir = tempfile::tempdir().unwrap();
+    let second_dir = tempfile::tempdir().unwrap();
+    for (name, content) in [("a", "1"), ("B", "22"), ("sub/c", "3"), ("only1", "4")] {
+        let p = first_dir.path().join(name);
+        fs::create_dir_all(p.parent().unwrap()).unwrap();
+        fs::write(p, content).unwrap();
+    }
+    for (name, content) in [
+        ("a", "1"),
+        ("b", "2"),
+        ("sub/c", "33"),
+        ("sub/C", "3"),
+        ("extra", "x"),
+        ("sub/extra", "y"),
+        ("deep/a", "1"),
+    ] {
+        let p = second_dir.path().join(name);
+        fs::create_dir_all(p.parent().unwrap()).unwrap();
+        fs::write(p, content).unwrap();
+    }
+    let token = CancelToken::default();
+    let first: Vec<Item> = read_side(first_dir.path(), true, &token, &mut |_| {}).unwrap();
+    let full = read_side(second_dir.path(), true, &token, &mut |_| {}).unwrap();
+    let tol = Tolerance::default();
+    for case_sensitive in [true, false] {
+        let keys: std::collections::HashSet<Vec<u8>> = (first.iter())
+            .map(|i| name_key(&i.name, case_sensitive))
+            .collect();
+        let kept = read_side_where(second_dir.path(), true, &token, &mut |_| {}, &|n| {
+            keys.contains(&name_key(n, case_sensitive))
+        })
+        .unwrap();
+        assert!(kept.len() < full.len());
+        assert!(kept
+            .iter()
+            .all(|i| keys.contains(&name_key(&i.name, case_sensitive))));
+        let rules = [
+            Criteria {
+                identical: Some(Identical::Name),
+                ..Criteria::default()
+            },
+            Criteria {
+                identical: Some(Identical::NameSize),
+                ..Criteria::default()
+            },
+            Criteria {
+                unique: true,
+                ..Criteria::default()
+            },
+            Criteria {
+                size: Some(SizeRule::Differ),
+                ..Criteria::default()
+            },
+            Criteria {
+                binary: Some(BinaryRule::Same),
+                unique: true,
+                ..Criteria::default()
+            },
+        ];
+        for c in rules {
+            let c = Criteria {
+                case_sensitive,
+                ..c
+            };
+            let all = matches(&first, &full, &c, tol, &token, &mut |_| {}).unwrap();
+            let few = matches(&first, &kept, &c, tol, &token, &mut |_| {}).unwrap();
+            assert_eq!(all, few, "{c:?}");
+        }
+    }
 }

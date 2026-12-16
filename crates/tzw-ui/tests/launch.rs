@@ -536,3 +536,22 @@ fn config_keys_compare_and_alt_compare_are_read() {
     assert_eq!(config.alt_compare, Some(vec!["k diff".to_string()]));
     assert_eq!(Config::default().compare, None);
 }
+
+#[test]
+fn programs_are_found_only_in_absolute_path_entries() {
+    use tzw_ui::launch::find_in;
+    let t = tempfile::tempdir().unwrap();
+    let bin = t.path().join("bin");
+    fs::create_dir(&bin).unwrap();
+    let prog = bin.join("tool");
+    fs::write(&prog, "#!/bin/sh\n").unwrap();
+    fs::set_permissions(&prog, fs::Permissions::from_mode(0o755)).unwrap();
+    // The same directory named relative to the working directory.
+    let cwd = std::env::current_dir().unwrap();
+    let up = "../".repeat(cwd.components().count());
+    let relative = format!("{up}{}", bin.strip_prefix("/").unwrap().display());
+    assert!(Path::new(&relative).join("tool").is_file(), "{relative}");
+    assert_eq!(find_in(OsStr::new(&relative), "tool"), None);
+    let path = std::env::join_paths([relative.as_str(), "", ".", bin.to_str().unwrap()]).unwrap();
+    assert_eq!(find_in(&path, "tool"), Some(prog));
+}

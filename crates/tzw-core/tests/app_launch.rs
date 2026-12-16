@@ -422,3 +422,21 @@ fn alt_j_uses_the_alt_request() {
     let r = launch(&key(&mut app, KeyCode::Enter)).unwrap();
     assert_eq!(r, compare(true, vec![p.join("a.txt"), p.join("a.txt.bak")]));
 }
+
+#[test]
+fn a_missing_local_name_shows_the_error() {
+    let (_t, mut app) = compare_sample();
+    key(&mut app, KeyCode::Enter);
+    ch(&mut app, 'j');
+    type_text(&mut app, "missing.txt");
+    assert_eq!(key(&mut app, KeyCode::Enter), [Effect::Beep]);
+    let msg = app.message().unwrap().to_string();
+    assert!(msg.starts_with("Cannot read "), "{msg}");
+    assert!(msg.contains("missing.txt"), "{msg}");
+    assert!(msg.contains("No such file"), "{msg}");
+    // An address of another computer.
+    type_text(&mut app, "smb://server/share/a.txt");
+    assert_eq!(key(&mut app, KeyCode::Enter), [Effect::Beep]);
+    let msg = app.message().unwrap().to_string();
+    assert!(msg.starts_with("Not a file on this computer: "), "{msg}");
+}

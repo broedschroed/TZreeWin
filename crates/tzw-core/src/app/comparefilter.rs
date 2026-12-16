@@ -156,12 +156,16 @@ fn opened(n: usize) {
     OPENS.with(|c| c.set(c.get() + n));
 }
 
-/// The first [`HEAD`] bytes of a regular file.
-fn read_head(path: &std::path::Path, buf: &mut [u8]) -> std::io::Result<Vec<u8>> {
+/// A hash of the first [`HEAD`] bytes of a regular file (equal heads give
+/// equal hashes; the byte compare later confirms equal content).
+fn read_head(path: &std::path::Path, buf: &mut [u8]) -> std::io::Result<u64> {
+    use std::hash::{DefaultHasher, Hasher};
     opened(1);
     let mut f = open_regular(path)?;
     let n = read_block(&mut f, &mut buf[..HEAD])?;
-    Ok(buf[..n].to_vec())
+    let mut h = DefaultHasher::new();
+    h.write(&buf[..n]);
+    Ok(h.finish())
 }
 
 /// A hash of the whole content of a regular file, read in blocks with the
@@ -197,7 +201,7 @@ fn hash_content(
 ///
 /// Files of the same size: in a group of three or more, the first
 /// [`HEAD`] bytes of each file are read once and only files with equal
-/// heads go on; of those, in a bucket of three or more, the whole content
+/// head hashes go on; of those, in a bucket of three or more, the whole content
 /// is hashed once. Only files that are still together are compared byte
 /// by byte, each with the first file of each class of equal content found
 /// so far, so hash collisions do not count. A file that cannot be read
@@ -229,7 +233,7 @@ pub fn run_content(
     };
     for members in groups.values() {
         let buckets: Vec<Vec<usize>> = if members.len() >= 3 {
-            let mut by_head: HashMap<Vec<u8>, Vec<usize>> = HashMap::new();
+            let mut by_head: HashMap<u64, Vec<usize>> = HashMap::new();
             for &i in members {
                 if cancel.is_cancelled() {
                     return report;
@@ -540,10 +544,12 @@ impl App {
         self.reduce(keep, None)
     }
 
-    /// Content: the files of a size listed more than once go to the job;
-    /// with none, the result (empty) is there at once.
+    /// Content: the regular files of a size listed more than once go to
+    /// the job; with none, the result (empty) is there at once. FIFOs,
+    /// devices and sockets are left out: opening one can have effects.
     fn start_content(&mut self, zero: bool) -> Vec<Effect> {
         let files: Vec<FileRef> = (self.listed_now().into_iter())
+            .filter(|&r| self.tree.files(r.dir)[r.idx].mode & 0o170000 == 0o100000)
             .filter(|&r| zero || self.size_of(r) > 0)
             .collect();
         let mut count: HashMap<u64, usize> = HashMap::new();

@@ -750,3 +750,38 @@ fn a_rename_ends_the_filter() {
     assert_eq!(app.pane().sort, by_ext);
     assert_eq!(shown(&app).len(), 3);
 }
+
+#[cfg(unix)]
+#[test]
+fn content_with_zero_byte_files_leaves_out_fifos() {
+    use std::ffi::CString;
+    use std::os::unix::ffi::OsStrExt;
+    let t = tempfile::tempdir().unwrap();
+    files(t.path(), &[("a/e", ""), ("b/f", "")]);
+    let fifo = t.path().join("c/pipe");
+    fs::create_dir_all(fifo.parent().unwrap()).unwrap();
+    let c = CString::new(fifo.as_os_str().as_bytes()).unwrap();
+    assert_eq!(unsafe { libc::mkfifo(c.as_ptr(), 0o600) }, 0);
+    let mut app = branch(t.path());
+    assert!(
+        shown(&app).contains(&"c/pipe".to_string()),
+        "{:?}",
+        shown(&app)
+    );
+    choose(&mut app, "c");
+    let fx = press(&mut app, "y");
+    let plan = fx
+        .iter()
+        .find_map(|e| match e {
+            Effect::StartOp(OpRequest::CompareFilter(p)) => Some(p.clone()),
+            _ => None,
+        })
+        .expect("a Content job");
+    let paths: Vec<_> = plan.files.iter().map(|f| f.1.clone()).collect();
+    assert!(!paths.contains(&fifo), "{paths:?}");
+    assert_eq!(paths.len(), 2, "{paths:?}");
+    let before = content_opens();
+    assert!(run_job(&mut app, fx, false));
+    assert_eq!(content_opens() - before, 2, "only the two files are opened");
+    assert_eq!(shown(&app), strs(&["a/e", "b/f"]));
+}
