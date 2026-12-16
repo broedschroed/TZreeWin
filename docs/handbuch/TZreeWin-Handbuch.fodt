@@ -32,7 +32,7 @@
 <text:p text:style-name="Contents_20_2"><text:a xlink:type="simple" xlink:href="#__RefHeading___Toc4">2.1<text:tab/>Das Verzeichnisfenster<text:tab/>5</text:a></text:p>
 <text:p text:style-name="Contents_20_2"><text:a xlink:type="simple" xlink:href="#__RefHeading___Toc5">2.2<text:tab/>Das Dateifenster<text:tab/>5</text:a></text:p>
 <text:p text:style-name="Contents_20_2"><text:a xlink:type="simple" xlink:href="#__RefHeading___Toc6">2.3<text:tab/>Die geteilte Ansicht (Split Screen)<text:tab/>5</text:a></text:p>
-<text:p text:style-name="Contents_20_2"><text:a xlink:type="simple" xlink:href="#__RefHeading___Toc7">2.4<text:tab/>Das Statistik-Fenster<text:tab/>5</text:a></text:p>
+<text:p text:style-name="Contents_20_2"><text:a xlink:type="simple" xlink:href="#__RefHeading___Toc7">2.4<text:tab/>Die erweiterte Statistik (/)<text:tab/>5</text:a></text:p>
 <text:p text:style-name="Contents_20_2"><text:a xlink:type="simple" xlink:href="#__RefHeading___Toc8">2.5<text:tab/>Während ein Auftrag läuft<text:tab/>5</text:a></text:p>
 <text:p text:style-name="Contents_20_1"><text:a xlink:type="simple" xlink:href="#__RefHeading___Toc9">3<text:tab/>Verzeichnisse<text:tab/>6</text:a></text:p>
 <text:p text:style-name="Contents_20_2"><text:a xlink:type="simple" xlink:href="#__RefHeading___Toc10">3.1<text:tab/>Verzeichnis anlegen<text:tab/>6</text:a></text:p>
@@ -57,7 +57,7 @@
 <text:p text:style-name="Contents_20_2"><text:a xlink:type="simple" xlink:href="#__RefHeading___Toc29">5.2<text:tab/>Verzeichnis direkt ansteuern (Treespec)<text:tab/>9</text:a></text:p>
 <text:p text:style-name="Contents_20_2"><text:a xlink:type="simple" xlink:href="#__RefHeading___Toc30">5.3<text:tab/>Namen im Fenster suchen<text:tab/>9</text:a></text:p>
 <text:p text:style-name="Contents_20_2"><text:a xlink:type="simple" xlink:href="#__RefHeading___Toc31">5.4<text:tab/>Markierte Dateien durchsuchen<text:tab/>9</text:a></text:p>
-<text:p text:style-name="Contents_20_2"><text:a xlink:type="simple" xlink:href="#__RefHeading___Toc32">5.5<text:tab/>Ab hier oder bis hier markieren<text:tab/>9</text:a></text:p>
+<text:p text:style-name="Contents_20_2"><text:a xlink:type="simple" xlink:href="#__RefHeading___Toc32">5.5<text:tab/>Ab hier oder bis hier markieren und Markierung aufheben<text:tab/>9</text:a></text:p>
 <text:p text:style-name="Contents_20_2"><text:a xlink:type="simple" xlink:href="#__RefHeading___Toc33">5.6<text:tab/>Markierungen und Filter umkehren<text:tab/>9</text:a></text:p>
 <text:p text:style-name="Contents_20_2"><text:a xlink:type="simple" xlink:href="#__RefHeading___Toc34">5.7<text:tab/>Sortieren<text:tab/>9</text:a></text:p>
 <text:p text:style-name="Contents_20_1"><text:a xlink:type="simple" xlink:href="#__RefHeading___Toc35">6<text:tab/>Vergleichen<text:tab/>10</text:a></text:p>
@@ -98,7 +98,7 @@
 <text:p text:style-name="Standard">Noch zu schreiben.</text:p>
 <text:h text:style-name="Heading_20_2" text:outline-level="2"><text:bookmark text:name="__RefHeading___Toc6"/><text:bookmark text:name="ctx-split"/>Die geteilte Ansicht (Split Screen)</text:h>
 <text:p text:style-name="Standard">Noch zu schreiben.</text:p>
-<text:h text:style-name="Heading_20_2" text:outline-level="2"><text:bookmark text:name="__RefHeading___Toc7"/><text:bookmark text:name="ctx-statistics"/>Das Statistik-Fenster</text:h>
+<text:h text:style-name="Heading_20_2" text:outline-level="2"><text:bookmark text:name="__RefHeading___Toc7"/><text:bookmark text:name="ctx-statistics"/>Die erweiterte Statistik (/)</text:h>
 <text:p text:style-name="Standard">Noch zu schreiben.</text:p>
 <text:h text:style-name="Heading_20_2" text:outline-level="2"><text:bookmark text:name="__RefHeading___Toc8"/><text:bookmark text:name="ctx-job"/>Während ein Auftrag läuft</text:h>
 <text:p text:style-name="Standard">Noch zu schreiben.</text:p>
@@ -148,7 +148,7 @@
 <text:p text:style-name="Standard">Noch zu schreiben.</text:p>
 <text:h text:style-name="Heading_20_2" text:outline-level="2"><text:bookmark text:name="__RefHeading___Toc31"/><text:bookmark text:name="ctx-tagged-search"/>Markierte Dateien durchsuchen</text:h>
 <text:p text:style-name="Standard">Noch zu schreiben.</text:p>
-<text:h text:style-name="Heading_20_2" text:outline-level="2"><text:bookmark text:name="__RefHeading___Toc32"/><text:bookmark text:name="ctx-tag-menu"/>Ab hier oder bis hier markieren</text:h>
+<text:h text:style-name="Heading_20_2" text:outline-level="2"><text:bookmark text:name="__RefHeading___Toc32"/><text:bookmark text:name="ctx-tag-menu"/>Ab hier oder bis hier markieren und Markierung aufheben</text:h>
 <text:p text:style-name="Standard">Noch zu schreiben.</text:p>
 <text:h text:style-name="Heading_20_2" text:outline-level="2"><text:bookmark text:name="__RefHeading___Toc33"/><text:bookmark text:name="ctx-invert"/>Markierungen und Filter umkehren</text:h>
 <text:p text:style-name="Standard">Noch zu schreiben.</text:p>

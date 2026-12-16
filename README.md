@@ -121,7 +121,8 @@ Hintergrundfarbe, `F3` speichert. Beliebige Farbwerte lassen sich in
 `F1` öffnet das Handbuch (noch ein Gerüst), `Shift-F1` zeigt Version und
 Lizenz. Die Quelle ist `docs/handbuch/TZreeWin-Handbuch.fodt` (LibreOffice
 Writer); nach Änderungen `packaging/handbuch.sh` ausführen, dann neu
-installieren. Das PDF ist im Programm enthalten.
+installieren. Das Skript braucht LibreOffice und dessen Python-Anbindung
+(Debian: `python3-uno`). Das PDF ist im Programm enthalten.
 
 - `docs/keymap-v1.md`: alle Tasten und ihr Stand.
 - `docs/behaviour-notes.md`: wo das Handbuch Lücken ließ oder TZreeWin
