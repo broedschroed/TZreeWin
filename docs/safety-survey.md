@@ -16,7 +16,8 @@ steht unter „Grenzen“.
 
 ## A. Rückfragen, Bestätigung und veraltete Anzeigen
 
-**A1. Löschen nur mit ausdrücklichem Y.** Enter bestätigt nicht, N und Esc
+**A1. Löschen nur mit ausdrücklichem Y** (Prune: mit dem getippten Wort
+„prune“, siehe E7). Enter allein bestätigt nicht, N und Esc
 brechen ab; die Frage nennt Pfad bzw. Anzahl und Größe der markierten
 Dateien und sagt „This cannot be undone“.
 Verhindert: Löschen durch versehentlichen Tastendruck.
@@ -130,7 +131,9 @@ Test: `a_target_appearing_during_the_copy_is_never_replaced`.
 mit `RENAME_NOREPLACE` (atomar; Inode, Eigentümer und erweiterte Attribute
 bleiben), wo das nicht geht harter Link und Entfernen, sonst Kopie wie in
 B2/B3. Nur der erste Weg ist atomar, aber keiner ersetzt ein inzwischen
-entstandenes Ziel.
+entstandenes Ziel. Inode, Eigentümer und erweiterte Attribute bleiben nur
+bei den ersten beiden Wegen; die Kopie hat die Grenzen von Kopien (siehe
+„Grenzen“).
 `tzw-core/src/ops.rs:1050-1090`, `tzw-core/src/fsutil.rs:18-45` –
 Test: `a_target_appearing_during_a_move_is_never_replaced`, `a_target_appearing_before_the_atomic_rename_is_never_replaced`, `move_uses_atomic_noreplace_even_when_hard_links_are_refused`, `move_falls_back_to_hard_link_when_noreplace_is_unsupported`, `move_copies_when_neither_noreplace_nor_hard_link_work`, `noreplace_refuses_an_existing_target`.
 
@@ -141,11 +144,12 @@ steht – und nur, solange die Quelle noch die kopierte Datei ist.** Die
 Kopien warten und werden gesammelt auf die Platte geschrieben: einmal
 `syncfs` je Ziel-Dateisystem nach je 1000 Dateien oder 256 MiB und am Ende
 des Auftrags, auch nach Esc (die fertigen Kopien werden noch abgeschlossen).
-Die Statuszeile zeigt dann „Writing to disk: <Ordner> …“. Auf FUSE-Zielen
+Die Fortschrittsanzeige (erste Menüzeile oder Wartebildschirm) zeigt dann
+„Writing to disk: <Ordner> …“. Auf FUSE-Zielen
 (ntfs-3g, sshfs, exfat-fuse), die `syncfs` nicht erreicht, und auf dem
 Dateisystem der Quelle selbst wird jede Kopie einzeln mit `fsync` (Datei und
 Ordner) geschrieben und ihre Quelle sofort entfernt; auch dann zeigt die
-Statuszeile „Writing to disk“. Vor dem Entfernen wird
+Fortschrittsanzeige „Writing to disk“. Vor dem Entfernen wird
 die Quelle noch einmal angesehen (Gerät, Inode, Art, Größe, Änderungszeit,
 bei nur einem Namen auch die Änderungszeit des Inodes); weicht sie ab,
 bleibt sie mit „source changed after it was copied; kept“.
@@ -343,7 +347,9 @@ das es gerade geprüft hat, entfernt Links als Links und betritt nie ein
 anderes Dateisystem (`openat2` mit `RESOLVE_NO_XDEV`, auch keinen
 Bind-Mount; ein btrfs-Subvolume mit eigener Gerätenummer ebenso wenig).
 Auf Kernen ohne `openat2` (vor Linux 5.6) werden nur die Gerätenummern
-verglichen; ein Bind-Mount desselben Dateisystems wird dann nicht erkannt.
+verglichen; ein Bind-Mount desselben Dateisystems, der erst während des
+Auftrags entsteht, wird dann nicht erkannt (frühere erkennt die
+Mount-Liste beim Start, F2).
 Verhindert: Löschen jenseits des gezeigten Zweigs, auf eingehängten
 Datenträgern oder über Links.
 `tzw-core/src/dirops/prune.rs:45-84`, `tzw-core/src/dirops/sys.rs:181-239` –
@@ -452,8 +458,9 @@ nichts als root, nichts in `/etc/fstab`; nur `smb://` und `sftp://`.
 Test: `a_volume_that_is_not_mounted_is_mounted_then_logged`, `an_address_is_mounted_and_its_password_is_kept_nowhere`.
 
 **F9. Ein in die Adresse getipptes Passwort wird nur an die erste
-Passwortfrage gegeben und nirgends gespeichert oder angezeigt** (Verlauf,
-Einstellungen, Meldungen, Kopfzeilen).
+Passwortfrage gegeben und nach Enter nirgends gespeichert oder angezeigt**
+(Verlauf, Einstellungen, Meldungen, Kopfzeilen; beim Tippen steht es in
+der Zeile).
 `tzw-core/src/volumes.rs:12-17` –
 Test: `an_address_is_mounted_and_its_password_is_kept_nowhere`, `a_password_with_a_slash_is_kept_nowhere_and_a_mistyped_one_hidden`, `passwords_with_separators_never_survive`, `addresses_are_parsed_and_shown_without_password`.
 
@@ -556,9 +563,10 @@ Test: `cancelled_pack_leaves_no_archive_and_keeps_tags`.
 
 ## I. Programme starten (Öffnen, Bearbeiten, Vergleichen, Ausführen, F1)
 
-**I1. Beim Öffnen, Bearbeiten und Vergleichen ist keine Shell beteiligt:**
-Dateinamen werden als einzelne, absolute Argumente übergeben, gleich welche
-Zeichen sie enthalten.
+**I1. Beim Öffnen, Bearbeiten und Vergleichen liest keine Shell die
+Dateinamen:** Sie werden als einzelne, absolute Argumente übergeben, gleich
+welche Zeichen sie enthalten (`diff` im Terminal läuft über `/bin/sh`,
+bekommt die Namen aber als Parameter `"$@"`).
 Verhindert: dass ein Dateiname wie `;rm -rf ~` oder `-x` als Befehl oder
 Option gelesen wird.
 `tzw-ui/src/launch.rs:123-149`, `:566-580`, `tzw-core/src/app/launch.rs:73-78` –
@@ -677,16 +685,20 @@ Was TZreeWin nicht schützt oder nicht erhält:
   harte Links (werden getrennte Dateien), Zeiten symbolischer Links. Ob
   Lücken in Dateien (sparse files) erhalten bleiben, hängt vom
   Dateisystem ab. Kopien werden nur an der Größe geprüft, nicht am Inhalt.
-  Ein Graft auf ein anderes Dateisystem hat dieselben Grenzen; Verschieben
-  innerhalb eines Dateisystems erhält dagegen alles.
+  Ein Graft auf ein anderes Dateisystem hat dieselben Grenzen. Verschieben
+  und Umbenennen innerhalb eines Dateisystems erhalten alles, solange das
+  Dateisystem umbenennen kann. Muss es kopieren (über einen Bind-Mount
+  hinweg oder ohne „umbenennen ohne Ersetzen“ und ohne harte Links, etwa
+  bei manchen FUSE- und Netzwerk-Dateisystemen), gelten dieselben Grenzen
+  wie beim Kopieren.
 - **Kopieren und Mirror zwingen die Daten nicht auf die Platte.** Verschieben
   durch Kopieren (B5), Umbenennen durch Kopieren (D6), Graft (`syncfs`) und
   Packen (`sync_all`) tun es; Kopieren von Dateien, Mirror und Entpacken
   nicht, dort bleibt ja die Quelle. Nach dem Kopieren auf einen USB-Stick
   muss der Stick ordentlich ausgehängt werden, bevor er abgezogen wird.
   Das Schreiben auf die Platte am Ende eines Verschiebens („Writing to
-  disk“) lässt sich nicht abbrechen; beim einzelnen Schreiben (FUSE, gleiches
-  Dateisystem) zeigt die Statuszeile es nicht eigens an.
+  disk“) lässt sich nicht abbrechen; die Fortschrittsanzeige zeigt es auch beim
+  einzelnen Schreiben (FUSE, gleiches Dateisystem).
 - **Vor Linux 5.8 meldet `syncfs` keine Schreibfehler.** Die Daten werden
   geschrieben, aber ein Ein-/Ausgabefehler beim Zurückschreiben kann
   unbemerkt bleiben; die Quelle wird dann trotzdem entfernt. `syncfs`
@@ -727,7 +739,10 @@ Was TZreeWin nicht schützt oder nicht erhält:
   wird ausgeführt. Die Shell bekommt das bereinigte `PATH` (I3); eine
   Shell im Terminal, die ihre Startdateien liest, kann `PATH` aber wieder
   anders setzen.
-- **Als root gibt es keine zusätzlichen Sperren.** `/`, das
+- **Als root gibt es keine zusätzlichen Sperren.** Außer der Spitze des
+  Baums, `/`, dem Home-Verzeichnis mit allem darüber, den Einhängepunkten
+  und Zweigen, die einen enthalten, ist kein Verzeichnis besonders
+  geschützt. `/`, das
   Home-Verzeichnis und die Verzeichnisse darüber sind nur vor Prune und
   Graft geschützt; umbenannt werden können sie (außer als Baumwurzel oder
   Einhängepunkt). Alles andere regeln die Dateirechte.
