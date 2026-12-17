@@ -63,3 +63,15 @@ header .site-title a { color: var(--fg); text-decoration: none; }
   table.cmds td:first-child { font-weight: 600; }
   table.cmds kbd { white-space: normal; }
 }
+ol.safety { list-style: none; margin: 0 0 1rem; padding: 0; }
+ol.safety > li { border-top: 1px solid var(--line); padding: .6rem 0; }
+ol.safety > li:first-child { border-top: 0; }
+.sid { display: inline-block; min-width: 2.6rem; font: 600 .9em var(--mono); color: var(--accent); }
+.why { display: block; margin-top: .25rem; }
+.tests { display: block; color: var(--muted); font-size: .92em; margin-top: .2rem; }
+.toc-groups { columns: 2 18rem; }
+.limits > li { margin-bottom: .6rem; }
+@media print {
+  nav { display: none; }
+  ol.safety > li { break-inside: avoid; }
+}
