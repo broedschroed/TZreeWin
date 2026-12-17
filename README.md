@@ -5,7 +5,13 @@ tastaturgesteuerter, baumbasierter Dateimanager mit Split-Screen, geschrieben
 in Rust mit GTK 4. Er soll sich wie das Original verhalten (das Handbuch ist
 die Spezifikation), ist aber kein Teil davon.
 
-**Status:** v0.10.1. Neu gegenüber v0.10.0: Statusmeldungen stehen unten im
+**Status:** v0.11.0. Neu gegenüber v0.10.1: ein PDF-Handbuch im Programm
+(`F1` öffnet es an der Stelle, die zur Ansicht oder zum aktiven Befehl passt),
+Verschieben löscht die Quelle erst, wenn die Kopie auf dem Datenträger liegt,
+Dateibefehle wirken nur auf Dateien, die eingelesen wurden, der Datumsfilter
+rechnet in Ortszeit, `O` fragt vor dem Start von Programmen nach, Programme
+starten mit absolutem Pfad, `N` (New date) steht in den Menüzeilen.
+Neu in v0.10.1: Statusmeldungen stehen unten im
 Statistikfeld, die erste Menüzeile bleibt sichtbar (in kleinen Fenstern, im
 geteilten Bildschirm und in Vollbild-Ansichten wie bisher in der Menüzeile).
 Neu in v0.10.0 gegenüber v0.9.1: Verzeichnisse und Zweige
