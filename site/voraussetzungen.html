@@ -1,0 +1,70 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Systemvoraussetzungen – TZreeWin</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header>
+<p class="site-title"><a href="index.html">TZreeWin</a></p>
+<nav aria-label="Hauptmenü">
+<ul>
+<li><a href="index.html">Start</a></li>
+<li><a href="motivation.html">Motivation/Idee</a></li>
+<li><a href="voraussetzungen.html" aria-current="page">Systemvoraussetzungen</a></li>
+<li><a href="funktionen.html">Funktionsumfang</a></li>
+<li><a href="sicherheit.html">Funktionssicherheit</a></li>
+<li><a href="umsetzung.html">Umsetzung</a></li>
+</ul>
+</nav>
+</header>
+<main>
+<h1>Systemvoraussetzungen</h1>
+<p>Es gibt noch keine fertigen Pakete. Der Quelltext folgt; veröffentlicht ist er noch nicht. Bauen lässt sich TZreeWin erst, wenn er vorliegt. Die Befehle unten zeigen den Weg dann.</p>
+<h2>Betriebssystem</h2>
+<p>TZreeWin läuft unter Linux, auf einem Rechner mit grafischer Oberfläche. Das Fenster ist mit GTK 4 gebaut, das auf X11 und auf Wayland läuft. Ohne grafische Oberfläche, etwa in einem reinen Terminal, startet das Programm nicht.</p>
+<h2>Laufzeit und Bau</h2>
+<ul>
+<li><strong>GTK 4</strong> samt GLib, Pango und Cairo. Die Rust-Anbindung (gtk4 0.9) schaltet keine Funktionen frei, die erst neuere GTK-4-Versionen bringen. Eine genaue Mindestversion ist daher nicht festgelegt; gebaut und getestet wurde mit GTK 4.14, GLib 2.80, Pango 1.52 und Cairo 1.18.</li>
+<li><strong>Rust-Toolchain</strong> (über rustup), Edition 2021. Eine Mindestversion ist im Projekt nicht eingetragen; die Abhängigkeit sevenz-rust2 0.28 verlangt Rust 1.93, und das ist die höchste Anforderung unter den Abhängigkeiten. Gebaut wurde mit Rust 1.100.</li>
+<li><strong>Bau-Pakete</strong> (Debian und Abkömmlinge): <code>libgtk-4-dev libglib2.0-dev libpango1.0-dev libcairo2-dev</code>.</li>
+<li><strong>Linux-Kernel:</strong> eine Mindestversion ist nicht festgelegt. Neuere Kerne bringen mehr Schutz: Ab Linux 5.6 (<code>openat2</code>) erkennt TZreeWin auch Bind-Mounts als Grenze zwischen Dateisystemen, ab Linux 5.8 meldet <code>syncfs</code> Schreibfehler beim Verschieben auf ein anderes Dateisystem.</li>
+<li><strong><code>/proc</code></strong> muss eingehängt sein; sonst lehnen die Dateibefehle jede Datei mit einer Meldung ab.</li>
+</ul>
+<h2>Bauen, starten, installieren, entfernen</h2>
+<p>Im Verzeichnis des Quelltexts:</p>
+<pre><code>cargo run -p tzreewin -- VERZEICHNIS
+cargo build --release -p tzreewin
+cargo test --workspace</code></pre>
+<p>Für den Alltag baut und installiert <code>packaging/install.sh</code> das Programm nach <code>~/.local/bin/tzreewin</code> und legt einen Menüeintrag an:</p>
+<pre><code>sh packaging/install.sh</code></pre>
+<p>Zum Entfernen die beiden Dateien löschen:</p>
+<pre><code>rm ~/.local/bin/tzreewin ~/.local/share/applications/tzreewin.desktop</code></pre>
+<p>Einstellungen (<code>~/.config/tzreewin/</code>) und das für <kbd>F1</kbd> abgelegte Handbuch (<code>~/.cache/tzreewin/</code>) bleiben dabei liegen und lassen sich von Hand löschen. Das PDF-Handbuch steckt im Programm; das Neubauen aus der Writer-Quelle (<code>packaging/handbuch.sh</code>) braucht LibreOffice und dessen Python-Anbindung (Debian: <code>python3-uno</code>) und ist nur für Änderer des Handbuchs nötig.</p>
+<h2>Optionale Programme</h2>
+<p>Alles hier ist Zubehör. Welches Programm TZreeWin nimmt, lässt sich in <code>~/.config/tzreewin/config</code> einstellen (Schlüssel im Handbuch, Kapitel Konfiguration). Gestartet werden Programme nur über absolute <code>PATH</code>-Einträge und mit vollem Pfad.</p>
+<div class="table-wrap">
+<table>
+<thead>
+<tr><th scope="col">Programm</th><th scope="col">Wofür</th><th scope="col">Ohne</th></tr>
+</thead>
+<tbody>
+<tr><td>PDF-Betrachter, am besten Xreader oder Evince</td><td><kbd>F1</kbd> öffnet das Handbuch an der Stelle, die zur Ansicht oder zum Befehl passt.</td><td>Mit einem anderen Betrachter öffnet das Handbuch ohne Sprung. Ohne jeden Betrachter meldet TZreeWin „No PDF viewer“ und nennt den Ort der Datei.</td></tr>
+<tr><td>Texteditor (Schlüssel <code>editor</code>, <code>alt_editor</code>)</td><td><kbd>E</kbd> bearbeitet Dateien.</td><td>Ohne Einstellung nimmt TZreeWin den Standard-Texteditor des Desktops; gibt es auch den nicht, erscheint eine Meldung.</td></tr>
+<tr><td>Terminal (Schlüssel <code>terminal</code>)</td><td><kbd>Alt-T</kbd> und <kbd>Alt-X</kbd>; auch für <kbd>J</kbd>, wenn kein Vergleichsprogramm da ist.</td><td>Gesucht wird nach <code>terminal</code>, <code>$TERMINAL</code>, der Einstellung des Desktops, dann nach x-terminal-emulator, gnome-terminal, konsole, xfce4-terminal, mate-terminal, alacritty, kitty und xterm. Findet sich keines, erscheint eine Meldung; <kbd>X</kbd> braucht kein Terminal.</td></tr>
+<tr><td>Vergleichsprogramm (Schlüssel <code>compare</code>, <code>alt_compare</code>)</td><td><kbd>J</kbd>, <kbd>Strg-J</kbd>, <kbd>Alt-J</kbd> vergleichen zwei Dateien.</td><td>Ohne Einstellung wird meld, kdiff3, kompare oder diffuse genommen (die erste, die vorhanden ist), sonst läuft <code>diff -u</code> in einem Terminal.</td></tr>
+<tr><td>Anwendungen des Desktops (GIO)</td><td><kbd>O</kbd> öffnet Dateien mit der Anwendung des Desktops.</td><td>Ohne passende Anwendung kann <kbd>O</kbd> die Datei nicht öffnen.</td></tr>
+<tr><td><code>unshare</code> (util-linux)</td><td>Nur für Entwickler: die zehn selten laufenden Tests mit echten Einhängepunkten (<code>unshare -rm cargo test -p tzw-core --test dirops_mount -- --ignored</code>).</td><td>Die Tests laufen nicht; das Programm selbst braucht es nicht.</td></tr>
+</tbody>
+</table>
+</div>
+<h2>Dateisysteme</h2>
+<p>Auf vfat, exFAT, CIFS/SMB und FUSE (auch ntfs-3g, sshfs, exfat-fuse) erfindet das Dateisystem Inode-Nummern, dort gilt eine andere Inode-Nummer als dieselbe Datei, wenn Art, Größe und Änderungszeit stimmen; auf FUSE-Zielen schreibt das Verschieben jede Datei einzeln auf den Datenträger statt gesammelt. Das Umbenennen nur der Groß-/Kleinschreibung auf vfat wird als Konflikt gemeldet und nicht ausgeführt. Nach dem Kopieren auf einen USB-Stick muss der Stick ordentlich ausgehängt werden. Einzelheiten und alle Grenzen stehen auf der Seite <a href="sicherheit.html">Funktionssicherheit</a>.</p>
+</main>
+<footer>
+<p>TZreeWin Version 0.11.0 · Lizenz: GPL-3.0-or-later</p>
+</footer>
+</body>
+</html>
