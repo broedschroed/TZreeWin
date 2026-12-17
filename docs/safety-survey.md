@@ -424,8 +424,9 @@ Test: `another_filesystem_at_the_same_mount_point_drops_its_drive`, `a_new_files
 **F4. Kein Verzeichnis ist zweimal im Speicher.** Jeder Einhängepunkt ist
 eine Grenze; sein Inhalt wird nur von seinem eigenen Laufwerk gelesen,
 verlinkte Pfade werden aufgelöst.
-Verhindert: dass dieselbe Datei doppelt erscheint und doppelt markiert und
-geändert wird.
+Verhindert: dass derselbe Pfad doppelt erscheint und doppelt markiert und
+geändert wird. (Harte Links und ein Bind-Mount, dessen Quelle als weiteres
+Laufwerk eingelesen ist, zeigen dieselbe Datei aber unter zwei Pfaden.)
 `tzw-core/src/tree.rs:618-633` –
 Test: `a_mount_point_is_a_door_whose_content_is_never_read`, `mounts_appearing_and_vanishing_never_put_a_directory_in_two_drives`, `a_symlinked_path_is_no_second_copy`.
 
@@ -579,8 +580,10 @@ gefunden („No such file or directory“). Ein relativer Pfad mit `/` (`./x`,
 Programm bekommt ein bereinigtes `PATH` aus den absoluten Einträgen (ohne
 solche: `/usr/local/bin:/usr/bin:/bin`), auch Anwendungen, die über den
 Desktop (GIO) gestartet werden.
-Verhindert: dass ein Programm gleichen Namens aus dem gerade angezeigten
-Ordner startet, auch nicht aus einer Befehlszeile von X heraus.
+Verhindert: dass ein Programm, das TZreeWin selbst startet, unter gleichem
+Namen aus dem gerade angezeigten Ordner kommt, auch nicht aus einer
+Befehlszeile von X heraus. (Anwendungen des Desktops sucht GLib, siehe
+„Grenzen“.)
 `tzw-ui/src/launch.rs:92-178`, `:400-420`, `:624-629`, `tzw-ui/src/gtk/launcher.rs:87-96` –
 Test: `programs_are_found_only_in_absolute_path_entries`, `programs_are_started_by_their_absolute_path`, `a_program_in_the_browsed_folder_is_not_started_through_a_relative_path_entry`, `started_programs_get_only_absolute_path_entries`, `diff_in_the_terminal_is_started_by_its_absolute_path`.
 
@@ -608,8 +611,10 @@ statt anzeigen würde: Programmtypen (Desktop-Einträge, Skripte,
 Windows-Programme, Java-Archive, AppImages) mit einer anderen Anwendung
 als dem Texteditor, und jede Datei, deren Anwendung ein Interpreter oder
 Starter ist (Wine, Java, Mono, .NET, Python, Perl, Shells, `gio`,
-`xdg-open` u. a., auch über `env` oder `flatpak run`). Typ und Anwendung
-werden einmal ermittelt, und genau diese Anwendung startet. Andere Dateien
+`xdg-open` u. a., auch über `env` oder `flatpak run`). Nach Y wird die
+Datei noch einmal angesehen: Ein Programm startet selbst, im Verzeichnis
+der Datei; jede andere Datei startet die Anwendung, die der Desktop dann
+für sie eingetragen hat. Andere Dateien
 desselben Befehls öffnen sofort; die Frage passt auch bei langen Namen in
 80 Spalten.
 Verhindert: dass ein Programm oder Skript durch bloßes Öffnen anläuft.
@@ -738,8 +743,9 @@ Was TZreeWin nicht schützt oder nicht erhält:
   Xreader oder Evince sucht
   GLib das Programm des Desktop-Eintrags. Ab GLib 2.76 sucht es mit dem
   bereinigten `PATH`; ältere Versionen nehmen das `PATH` von TZreeWin
-  selbst. Ein relativer Eintrag gilt dann im Arbeitsordner von TZreeWin,
-  nie im angezeigten Ordner.
+  selbst. Ein relativer Eintrag gilt dann im Arbeitsordner (Startverzeichnis)
+  von TZreeWin; ist das zufällig der angezeigte Ordner, kann ein Programm
+  gleichen Namens von dort starten.
 - **Nach einem harten Abbruch** (Absturz des Systems, `kill -9`,
   Stromausfall) können temporäre Dateien `.tzw-copy-<pid>-<n>`,
   `.tzw-<pid>-<n>.part` (auch neben einem neuen Archiv) und

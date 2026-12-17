@@ -115,7 +115,7 @@ rückwärts); `Strg-S` nimmt dieselbe Wahl, `F7` schaltet dort um.
 
 Bei Suchen, Kopieren, Löschen und den anderen Dateiaktionen aus einem
 Dateifenster bleibt die Liste stehen und die Markierung wandert mit; bedienbar
-sind nur `Esc` und `Q`. Bleibt danach keine Datei übrig, geht es zurück zum
+sind nur `Esc`, `Q` und `F1`. Bleibt danach keine Datei übrig, geht es zurück zum
 Verzeichnisfenster; `Enter`, `B`, `S` und `G` öffnen kein leeres Dateifenster.
 
 ## Farben
@@ -148,7 +148,7 @@ Herkunft: „Clean-Room nach dem Handbuch, einigen Screenshots und meiner Erfahr
 
 Die Hilfedatei `ZTW.HLP` ist nicht Teil des
 Repositorys und darf nicht eingecheckt werden (sie steht in `.gitignore`).
-Es werden weder Text noch Code noch Bildschirmfotos des Originals verwendet.
+Weder Text noch Code noch Grafiken des Originals sind enthalten.
 
 „ZTreeWin“ ist der Name eines Produkts von ZEDTEK. TZreeWin ist weder mit
 ZEDTEK verbunden noch von ihr unterstützt oder autorisiert.
