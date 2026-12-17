@@ -55,3 +55,11 @@ footer { border-top: 1px solid var(--line); padding-top: 1rem; padding-bottom: 2
   nav a { padding: .4rem .55rem; }
 }
 header .site-title a { color: var(--fg); text-decoration: none; }
+@media (max-width: 40rem) {
+  table.cmds, table.cmds tbody, table.cmds tr, table.cmds td { display: block; min-width: 0; }
+  table.cmds thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
+  table.cmds tr { border: 1px solid var(--line); border-radius: .4rem; margin: 0 0 .6rem; padding: .3rem .5rem; }
+  table.cmds td { border: 0; padding: .15rem 0; }
+  table.cmds td:first-child { font-weight: 600; }
+  table.cmds kbd { white-space: normal; }
+}

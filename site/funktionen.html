@@ -30,8 +30,9 @@
 <li><strong>Neu für Linux:</strong> Funktionen, die es nur in TZreeWin gibt.</li>
 <li><strong>Nicht umgesetzt:</strong> Funktionen des Originals, die fehlen, ob bewusst weggelassen oder zurückgestellt.</li>
 </ul>
-<p>Die Einordnung ist nach bestem Wissen des Autors; das Original liegt nicht vor. Grundlage sind das Handbuch des Originals und die eigenen Aufzeichnungen des Projekts. Einige Funktionen sind noch nicht sicher eingeordnet und fehlen deshalb vorerst auf dieser Seite. Alle Einzelheiten stehen im <a href="TZreeWin-Handbuch.pdf">Handbuch (PDF)</a>; was TZreeWin zum Schutz der Dateien tut, steht unter <a href="sicherheit.html">Funktionssicherheit</a>.</p>
-<p>Tasten sind so geschrieben wie im Handbuch: <kbd>Strg-T</kbd> heißt Strg und T zusammen, <kbd>Up</kbd> und <kbd>Down</kbd> sind die Pfeiltasten.</p>
+<p>Die Einordnung ist nach bestem Wissen des Autors; das Original liegt nicht vor. Grundlage sind das Handbuch des Originals und die eigenen Aufzeichnungen des Projekts. Alle Einzelheiten stehen im eigenen <a href="TZreeWin-Handbuch.pdf">Handbuch von TZreeWin (PDF)</a>; was TZreeWin zum Schutz der Dateien tut, steht unter <a href="sicherheit.html">Funktionssicherheit</a>.</p>
+<p>Tasten sind so geschrieben wie im Handbuch: <kbd>Strg-T</kbd> heißt Strg und T zusammen, <kbd>Up</kbd> und <kbd>Down</kbd> sind die Pfeiltasten. Eine Taste kann in mehreren Gruppen stehen, wenn ein Teil ihrer Funktion wie unter Windows arbeitet und ein anderer angepasst, neu oder nicht umgesetzt ist.</p>
+<p>Auf schmalen Bildschirmen stehen Funktion, Taste und Erklärung untereinander; breite Tabellen lassen sich sonst seitlich rollen.</p>
 
 <h2>Inhalt</h2>
 <ul>
@@ -46,7 +47,7 @@
 
 <h3>Bewegen und Anzeige</h3>
 <div class="table-wrap">
-<table>
+<table class="cmds">
 <thead>
 <tr><th scope="col">Funktion</th><th scope="col">Taste</th><th scope="col">Erklärung</th></tr>
 </thead>
@@ -66,12 +67,12 @@
 
 <h3>Verzeichnisbaum</h3>
 <div class="table-wrap">
-<table>
+<table class="cmds">
 <thead>
 <tr><th scope="col">Funktion</th><th scope="col">Taste</th><th scope="col">Erklärung</th></tr>
 </thead>
 <tbody>
-<tr><td>Im Baum bewegen</td><td><kbd>Left</kbd> <kbd>Right</kbd> <kbd>Backspace</kbd> <kbd>Tab</kbd> <kbd>Shift-Tab</kbd> <kbd>Strg-Tab</kbd> <kbd>Strg-Home</kbd> <kbd>Strg-End</kbd></td><td>Übergeordnetes Verzeichnis, nächstes darunter, nächstes, voriges, erstes oder letztes derselben Ebene.</td></tr>
+<tr><td>Im Baum bewegen</td><td><kbd>Left</kbd> <kbd>Right</kbd> <kbd>Backspace</kbd> <kbd>Tab</kbd> <kbd>Shift-Tab</kbd> <kbd>Strg-Tab</kbd> <kbd>Strg-Home</kbd> <kbd>Strg-End</kbd></td><td>Übergeordnetes Verzeichnis, nächstes darunter, nächstes, voriges, erstes oder letztes derselben Ebene; im geteilten Bildschirm wechselt <kbd>Tab</kbd> die Seite, dort gilt <kbd>Strg-Tab</kbd>.</td></tr>
 <tr><td>Eingelesene und nicht eingelesene anspringen</td><td><kbd>Shift-Up</kbd> <kbd>Shift-Down</kbd> <kbd>Shift-PgUp</kbd> <kbd>Shift-PgDn</kbd></td><td>Voriges bzw. nächstes eingelesenes oder nicht eingelesenes Verzeichnis.</td></tr>
 <tr><td>Einlesen und freigeben</td><td><kbd>+</kbd> <kbd>=</kbd> <kbd>*</kbd> <kbd>-</kbd> <kbd>_</kbd></td><td>Eine Ebene oder den ganzen Zweig im Hintergrund einlesen; einen Zweig aus dem Speicher freigeben.</td></tr>
 <tr><td>Treespec</td><td><kbd>\</kbd> <kbd>;</kbd> <kbd>Strg-\</kbd></td><td>Ein Verzeichnis über seinen Pfad ansteuern (mit Linux-Pfaden); <kbd>Strg-\</kbd> wechselt zwischen den letzten beiden.</td></tr>
@@ -86,7 +87,7 @@
 
 <h3>Dateifenster</h3>
 <div class="table-wrap">
-<table>
+<table class="cmds">
 <thead>
 <tr><th scope="col">Funktion</th><th scope="col">Taste</th><th scope="col">Erklärung</th></tr>
 </thead>
@@ -101,13 +102,13 @@
 
 <h3>Markieren und Filtern</h3>
 <div class="table-wrap">
-<table>
+<table class="cmds">
 <thead>
 <tr><th scope="col">Funktion</th><th scope="col">Taste</th><th scope="col">Erklärung</th></tr>
 </thead>
 <tbody>
 <tr><td>Markieren und aufheben</td><td><kbd>T</kbd> <kbd>U</kbd> <kbd>Strg-T</kbd> <kbd>Strg-U</kbd></td><td>Im Baum die passenden Dateien des Verzeichnisses bzw. des ganzen Baums, im Dateifenster die Datei bzw. alle gelisteten.</td></tr>
-<tr><td>Ab hier, bis hier</td><td><kbd>Alt-T</kbd> <kbd>Alt-U</kbd></td><td>Im Dateifenster die Datei und alle darüber oder darunter markieren bzw. aufheben.</td></tr>
+<tr><td>Ab hier, bis hier</td><td><kbd>Alt-T</kbd> <kbd>Alt-U</kbd> im Dateifenster</td><td>Im Dateifenster die Datei und alle darüber oder darunter markieren bzw. aufheben.</td></tr>
 <tr><td>Zweig markieren</td><td><kbd>Strg-F7</kbd> <kbd>Strg-F8</kbd> <kbd>Strg-F9</kbd></td><td>Passende Dateien des Verzeichnisses und aller darunter markieren, aufheben oder umkehren.</td></tr>
 <tr><td>Umkehren</td><td><kbd>I</kbd> <kbd>Strg-I</kbd></td><td>Markierungen oder den Filter umkehren.</td></tr>
 <tr><td>Dateifilter</td><td><kbd>F</kbd> <kbd>Strg-F</kbd></td><td>Namensmuster, Größe und Datum (auch <code>TODAY</code>); <kbd>Strg-F</kbd> wechselt zwischen den letzten beiden Filtern.</td></tr>
@@ -119,7 +120,7 @@
 
 <h3>Dateibefehle</h3>
 <div class="table-wrap">
-<table>
+<table class="cmds">
 <thead>
 <tr><th scope="col">Funktion</th><th scope="col">Taste</th><th scope="col">Erklärung</th></tr>
 </thead>
@@ -138,14 +139,15 @@
 
 <h3>Betrachter</h3>
 <div class="table-wrap">
-<table>
+<table class="cmds">
 <thead>
 <tr><th scope="col">Funktion</th><th scope="col">Taste</th><th scope="col">Erklärung</th></tr>
 </thead>
 <tbody>
 <tr><td>Ansehen</td><td><kbd>V</kbd></td><td>Interner Betrachter, nur lesend; auch sehr große Dateien öffnen sofort.</td></tr>
+<tr><td>Bewegen im Betrachter</td><td><kbd>Up</kbd> <kbd>Down</kbd> <kbd>PgUp</kbd> <kbd>PgDn</kbd> <kbd>Home</kbd> <kbd>End</kbd> <kbd>Left</kbd> <kbd>Right</kbd> <kbd>Strg-Left</kbd> <kbd>Strg-Right</kbd> <kbd>Strg-Home</kbd> <kbd>Strg-End</kbd></td><td>Zeile, Seite, Anfang, Ende, seitlich rollen; Ziffernblock <kbd>5</kbd> und <kbd>Shift</kbd> + Ziffernblock <kbd>1</kbd>…<kbd>9</kbd> wie in den Fenstern, im Zeilenmodus auch <kbd>Strg-Up</kbd> <kbd>Strg-Down</kbd> <kbd>Strg-PgUp</kbd> <kbd>Strg-PgDn</kbd>.</td></tr>
 <tr><td>Darstellungen</td><td><kbd>A</kbd> <kbd>D</kbd> <kbd>H</kbd> <kbd>J</kbd> <kbd>W</kbd></td><td>Alpha, Dump, Hex, Junk und Wrap.</td></tr>
-<tr><td>Suchen</td><td><kbd>F</kbd> <kbd>B</kbd> <kbd>/</kbd> <kbd>\</kbd> <kbd>+</kbd> <kbd>-</kbd> <kbd>Strg-S</kbd> <kbd>F8</kbd></td><td>Text, Hex oder Unicode vorwärts und rückwärts suchen und weitersuchen.</td></tr>
+<tr><td>Suchen</td><td><kbd>F</kbd> <kbd>B</kbd> <kbd>/</kbd> <kbd>S</kbd> <kbd>F9</kbd> <kbd>\</kbd> <kbd>+</kbd> <kbd>-</kbd> <kbd>Space</kbd> <kbd>Strg-S</kbd> <kbd>F8</kbd></td><td>Text, Hex oder Unicode vorwärts und rückwärts suchen und weitersuchen.</td></tr>
 <tr><td>Springen und Lesezeichen</td><td><kbd>O</kbd> <kbd>0</kbd>…<kbd>9</kbd> <kbd>Strg-0</kbd>…<kbd>9</kbd> <kbd>Alt-0</kbd>…<kbd>9</kbd></td><td>Zeile oder Position ansteuern; Lesezeichen setzen und anspringen.</td></tr>
 <tr><td>Zeilenmodus, Maske, Lineal, Tabweite</td><td><kbd>L</kbd> <kbd>M</kbd> <kbd>R</kbd> <kbd>Tab</kbd></td><td>Anzeige des Betrachters einstellen.</td></tr>
 <tr><td>Zeile kopieren</td><td><kbd>F4</kbd> <kbd>F5</kbd></td><td>Im Zeilenmodus die aktuelle Zeile in die Zwischenablage kopieren bzw. anhängen.</td></tr>
@@ -157,7 +159,7 @@
 
 <h3>Eingabezeilen</h3>
 <div class="table-wrap">
-<table>
+<table class="cmds">
 <thead>
 <tr><th scope="col">Funktion</th><th scope="col">Taste</th><th scope="col">Erklärung</th></tr>
 </thead>
@@ -172,7 +174,7 @@
 
 <h2 id="angepasst">Umgesetzt und angepasst für Linux</h2>
 <div class="table-wrap">
-<table>
+<table class="cmds">
 <thead>
 <tr><th scope="col">Funktion</th><th scope="col">Taste</th><th scope="col">Erklärung</th></tr>
 </thead>
@@ -188,7 +190,7 @@
 <tr><td>Neu einlesen als Auftrag</td><td><kbd>F3</kbd> <kbd>Shift-F3</kbd></td><td>Läuft im Hintergrund und lässt sich abbrechen; ein Verzeichnis, das sich nicht lesen lässt, behält, was bekannt war.</td></tr>
 <tr><td>Netzlaufwerke einlesen</td><td><kbd>+</kbd> <kbd>Enter</kbd> auf einer Freigabe</td><td>Freigaben werden Ebene für Ebene im Hintergrund gelesen, damit ein stummer Server das Fenster nicht anhält.</td></tr>
 <tr><td>Geänderte Einhängungen</td><td>keine Taste</td><td>Wird etwas ein- oder ausgehängt, verwirft TZreeWin das dort Gelesene samt Markierungen und meldet es.</td></tr>
-<tr><td>Rechte statt Attribute</td><td><kbd>A</kbd> <kbd>Alt-A</kbd> <kbd>Strg-A</kbd></td><td>Rechte oktal (<code>644</code>) oder wie bei <code>chmod</code> (<code>g+w</code>) setzen.</td></tr>
+<tr><td>Rechte statt Attribute</td><td><kbd>A</kbd> <kbd>Strg-A</kbd>, im Baum auch <kbd>Alt-A</kbd></td><td>Rechte oktal (<code>644</code>) oder wie bei <code>chmod</code> (<code>g+w</code>) setzen.</td></tr>
 <tr><td>Anzeigeformate</td><td><kbd>Alt-F</kbd></td><td>Drei einspaltige Formate, eines mit den Rechten wie bei <code>ls -l</code>.</td></tr>
 <tr><td>Erweiterte Statistik</td><td><kbd>/</kbd> <kbd>?</kbd></td><td>Dateisystem, Einhängepunkt, Größe und freier Platz statt der Windows-Werte.</td></tr>
 <tr><td>Datumsfilter in Ortszeit</td><td><kbd>F</kbd>, etwa <code>=TODAY</code></td><td>Datumsangaben gelten für das Ortsdatum, wie die Liste es zeigt; ein Filter mit <code>TODAY</code> folgt nach Mitternacht dem neuen Tag.</td></tr>
@@ -210,7 +212,7 @@
 <h2 id="neu">Neu für Linux</h2>
 <p>Diese Funktionen gibt es nur in TZreeWin.</p>
 <div class="table-wrap">
-<table>
+<table class="cmds">
 <thead>
 <tr><th scope="col">Funktion</th><th scope="col">Taste</th><th scope="col">Erklärung</th></tr>
 </thead>
@@ -231,7 +233,7 @@
 <h2 id="nicht-umgesetzt">Nicht umgesetzt</h2>
 <p>„Bewusst weggelassen“ heißt: Es wird nicht kommen. „Zurückgestellt“ heißt: vielleicht in einer späteren Version.</p>
 <div class="table-wrap">
-<table>
+<table class="cmds">
 <thead>
 <tr><th scope="col">Funktion</th><th scope="col">Taste</th><th scope="col">Erklärung</th></tr>
 </thead>
@@ -248,8 +250,11 @@
 <tr><td>Extras des geteilten Bildschirms</td><td><kbd>Shift-F8</kbd> <kbd>Strg-F6</kbd></td><td>Seiten tauschen, Statistik-Felder, Markierungen zusammenführen, getrennte Sortierung. Zurückgestellt.</td></tr>
 <tr><td>Lesezeichen für Verzeichnisse</td><td><kbd>[</kbd> <kbd>]</kbd> <kbd>Alt-Left</kbd> <kbd>Alt-Right</kbd> <kbd>F11</kbd></td><td>Zurückgestellt.</td></tr>
 <tr><td>Weitere Befehle des Originals</td><td><kbd>P</kbd> <kbd>Y</kbd> <kbd>H</kbd> <kbd>W</kbd> <kbd>Z</kbd> <kbd>F9</kbd> <kbd>F12</kbd> <kbd>Alt-F10</kbd></td><td>Drucken, ZAAP, Verknüpfungen, Switch, Zlist, Menü, Makros, Konfigurationsseiten. Zurückgestellt.</td></tr>
+<tr><td>Weitere Kleinigkeiten</td><td><kbd>Shift-Esc</kbd> <kbd>Strg-Enter</kbd> im Baum</td><td>Anzeige der Namenssuche löschen; mit <kbd>Strg-Enter</kbd> ein nicht eingelesenes Verzeichnis einlesen; <kbd>Alt-C</kbd> und <kbd>Alt-M</kbd> für Verzeichnisse. Zurückgestellt.</td></tr>
+<tr><td>Relog</td><td><kbd>Alt-F3</kbd></td><td>Bewusst weggelassen; <kbd>Shift-F3</kbd> und <kbd>F3</kbd> decken es ab.</td></tr>
+<tr><td>Weiteres im Betrachter</td><td><kbd>Shift-F2</kbd>…<kbd>F7</kbd> <kbd>Strg-F3</kbd> <kbd>Alt-F5</kbd>…<kbd>F9</kbd> im Betrachter</td><td>Automatisches Rollen, automatisches Neuladen, Farben und Fenstergröße. Zurückgestellt.</td></tr>
 <tr><td>Batch, Megaview, Goto, Ordinal</td><td><kbd>Strg-B</kbd> <kbd>Alt-B</kbd> <kbd>Alt-G</kbd> <kbd>Alt-\</kbd> im Dateifenster</td><td>Zurückgestellt.</td></tr>
-<tr><td>Markieren nach Attributen</td><td><kbd>Alt-T</kbd> <kbd>Alt-U</kbd></td><td>Die übrigen Einträge der Markier-Menüs (Attribute, Name, Endung, Filter). Zurückgestellt.</td></tr>
+<tr><td>Markieren nach Attributen</td><td><kbd>Alt-T</kbd> <kbd>Alt-U</kbd> im Dateifenster</td><td>Die übrigen Einträge der Markier-Menüs (Attribute, Name, Endung, Filter). Zurückgestellt.</td></tr>
 <tr><td>Log-Optionen</td><td><kbd>Strg-L</kbd> <kbd>Alt-L</kbd></td><td>Einlese-Methoden, alle Laufwerke auf einmal, mehrere Datenträger markieren, freier Platz in der Liste. Zurückgestellt.</td></tr>
 <tr><td>Mehrspaltige Anzeige</td><td><kbd>Alt-F</kbd></td><td>Die Formate mit mehreren Spalten von Dateinamen. Zurückgestellt.</td></tr>
 <tr><td>Extras beim Umbenennen</td><td><kbd>F5</kbd> in der Rename-Zeile</td><td>Voriger Name, Name des Datenträgers (<code>%v</code>), Umbenennungsschutz. Zurückgestellt.</td></tr>
