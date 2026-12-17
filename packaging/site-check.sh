@@ -126,6 +126,13 @@ if a.exists():
         for m in re.finditer(r"(\d+)\s+Seiten", txt):
             if int(m.group(1)) != n: errors.append(f"{name}: '{m.group(0)}' stimmt nicht mit PDF ({n} Seiten)")
 
+sp = site / "sicherheit.html"
+if sp.exists():
+    r = subprocess.run([sys.executable, "-I", str(root / "packaging/survey2html.py"), "--check",
+                        str(sp), str(root / "docs/safety-survey.md")], capture_output=True, text=True)
+    if r.returncode != 0:
+        errors.append("sicherheit.html weicht von docs/safety-survey.md ab: " + (r.stderr or r.stdout).strip())
+
 for e in errors: print("FEHLER:", e)
 if not errors: print(f"site-check: {len(pages)} Seite(n) in Ordnung")
 sys.exit(1 if errors else 0)

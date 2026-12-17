@@ -75,3 +75,4 @@ ol.safety > li:first-child { border-top: 0; }
   nav { display: none; }
   ol.safety > li { break-inside: avoid; }
 }
+ol.safety > li:target { background: var(--panel); }

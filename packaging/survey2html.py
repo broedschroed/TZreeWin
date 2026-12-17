@@ -2,6 +2,11 @@
 """Überführt die Sicherheitsdurchsicht docs/safety-survey.md in ein HTML-Fragment.
 
 Aufruf:  python3 packaging/survey2html.py [docs/safety-survey.md] > fragment.html
+         python3 packaging/survey2html.py --check site/sicherheit.html [docs/safety-survey.md]
+
+--check vergleicht die Seite mit der Durchsicht: dieselben Kennungen in derselben
+Reihenfolge, je Eintrag dieselbe Zahl der Tests und der nur auf Anfrage
+laufenden Tests („Kein eigener Test“ bei null). Exit 0 = gleich.
 
 Ausgabe: je Gruppe A bis K ein <section id="gruppe-x"> mit Überschrift und je
 Schutzmaßnahme ein Eintrag mit Kennung (A1 ...), Titel und Text. Fundstellen im
@@ -127,7 +132,7 @@ def render(groups, entries, limits) -> str:
     for g in groups:
         out.append(f'<section id="gruppe-{g.lower()}">')
         out.append(f"<h3>{g}. {html.escape(GROUP_TITLES[g])}</h3>")
-        out.append('<ol class="safety">')
+        out.append('<ol class="safety" role="list">')
         for eg, n, text, (count, ignored, no_test, partial) in entries:
             if eg != g:
                 continue
@@ -150,8 +155,56 @@ def render(groups, entries, limits) -> str:
     return "\n".join(out) + "\n"
 
 
+def page_entries(page: str):
+    """Kennung, Zahl der Tests und der nur auf Anfrage laufenden je Eintrag der Seite."""
+    out = []
+    for m in re.finditer(r'<li id="([a-k]\d+)">(.*?)</li>', page, re.S):
+        span = re.search(r'<span class="tests">(.*?)</span>', m.group(2), re.S)
+        if not span:
+            sys.exit(f"Seite: Eintrag {m.group(1)} ohne Testangabe")
+        s = span.group(1)
+        if s.startswith("Kein eigener Test"):
+            count = 0
+        else:
+            c = re.match(r"(\d+) Tests?\b", s)
+            if not c:
+                sys.exit(f"Seite: Eintrag {m.group(1)}: Testangabe nicht lesbar: {s}")
+            count = int(c.group(1))
+        d = re.search(r"davon (\d+)", s)
+        out.append((m.group(1).upper(), count, int(d.group(1)) if d else 0))
+    return out
+
+
+def check(page_path: pathlib.Path, entries) -> None:
+    want = [(f"{g}{n}", c[0], c[1]) for g, n, _, c in entries]
+    have = page_entries(page_path.read_text(encoding="utf-8"))
+    errors = []
+    if [w[0] for w in want] != [h[0] for h in have]:
+        errors.append(f"Kennungen/Reihenfolge: Seite {len(have)}, Durchsicht {len(want)}")
+        ws, hs = {w[0] for w in want}, {h[0] for h in have}
+        if ws - hs: errors.append("fehlen auf der Seite: " + ", ".join(sorted(ws - hs)))
+        if hs - ws: errors.append("nicht in der Durchsicht: " + ", ".join(sorted(hs - ws)))
+    hd = {h[0]: h for h in have}
+    for w in want:
+        h = hd.get(w[0])
+        if h and h != w:
+            errors.append(f"{w[0]}: Seite {h[1]} Tests/{h[2]} auf Anfrage, Durchsicht {w[1]}/{w[2]}")
+    for e in errors:
+        print("survey2html --check:", e, file=sys.stderr)
+    if errors:
+        sys.exit(1)
+    print(f"survey2html --check: {len(have)} Einträge wie in der Durchsicht", file=sys.stderr)
+
+
 def main():
-    src = pathlib.Path(sys.argv[1] if len(sys.argv) > 1 else "docs/safety-survey.md")
+    args = sys.argv[1:]
+    page = None
+    if args[:1] == ["--check"]:
+        if len(args) < 2:
+            sys.exit("--check braucht den Pfad der Seite")
+        page = pathlib.Path(args[1])
+        args = args[2:]
+    src = pathlib.Path(args[0] if args else "docs/safety-survey.md")
     groups, entries, limits = parse(src.read_text(encoding="utf-8"))
     if len(entries) != EXPECTED:
         sys.exit(f"{len(entries)} Einträge statt {EXPECTED} gefunden: Durchsicht oder EXPECTED prüfen")
@@ -163,6 +216,9 @@ def main():
             sys.exit(f"Gruppe {g}: Nummern {nums} nicht lückenlos")
     if not limits:
         sys.exit("Abschnitt „Grenzen“ fehlt oder ist leer")
+    if page is not None:
+        check(page, entries)
+        return
     sys.stdout.write(render(groups, entries, limits))
     print(f"survey2html: {len(entries)} Einträge in {len(groups)} Gruppen, "
           f"{len(limits)} Grenzen", file=sys.stderr)
