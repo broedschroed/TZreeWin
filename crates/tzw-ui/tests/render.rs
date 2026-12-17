@@ -568,6 +568,22 @@ fn status_message_keeps_the_menu_line_when_the_panel_is_too_short() {
     assert!(find_row(&g, "No tagged files").unwrap() >= 22);
 }
 
+#[test]
+fn new_date_is_listed_in_the_menus_of_a_normal_sized_window() {
+    // Directory window: the commands line.
+    let (_t, mut app) = sample();
+    let g = draw(&mut app, 110, 40);
+    let menu: String = (g.rows - 2..g.rows).map(|r| g.text_of_row(r)).collect();
+    assert!(menu.contains("New date"), "{menu}");
+    // File window, Ctrl held: the tagged commands.
+    press(&mut app, &[key(KeyCode::Enter)]);
+    assert!(matches!(app.window(), tzw_core::keys::Window::File(_)));
+    let g = draw(&mut app, 110, 40);
+    let menu: String = (g.rows - 2..g.rows).map(|r| g.text_of_row(r)).collect();
+    assert!(menu.contains("FILE"), "{menu}");
+    assert!(menu.contains("New date"), "{menu}");
+}
+
 // ---------------------------------------------------------------------------
 // Size limits, names, dates
 // ---------------------------------------------------------------------------

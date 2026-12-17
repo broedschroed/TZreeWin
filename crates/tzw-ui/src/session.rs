@@ -266,8 +266,15 @@ pub struct Session {
     beep: bool,
 }
 
+/// Shown at the start, in the statistics panel: where the help is.
+const START_HINT: &str = "F1 opens the help, inside a command the matching section";
+
 impl Session {
     pub fn new(app: App) -> Session {
+        let mut app = app;
+        if app.message().is_none() {
+            app.set_message(START_HINT);
+        }
         Session {
             app,
             job: None,
@@ -278,7 +285,7 @@ impl Session {
             fault_hook: None,
             history: None,
             settings: None,
-            start_note: None,
+            start_note: Some(START_HINT.to_owned()),
             launcher: Box::new(SystemLauncher),
             config: Config::default(),
             watched: Vec::new(),

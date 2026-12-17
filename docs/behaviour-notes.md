@@ -424,3 +424,5 @@ unit and headless tests only. Please try, in a real window:
 ## Status messages
 
 A status message (for example "No tagged files match the filter") is shown at the bottom of the statistics panel in the right-hand column, wrapped to its width, so the first menu line stays visible. Where the panel has no spare rows (small windows such as 80x24), in a Split Screen, and in the other full-screen views, the message keeps the first menu line as before.
+
+At the start the statistics panel says where the help is ("F1 opens the help, inside a command the matching section"); the first status message replaces it. "N New date" is the last item of the directory window's first menu line and of the Ctrl file menu, and the item before "J compare" in the file window's second line, so it shows in windows of about 110 columns and wider.

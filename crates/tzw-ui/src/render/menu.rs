@@ -35,6 +35,8 @@ const DIR_MENU: [&[Item]; 2] = [
         ("T", "ag"),
         ("U", "ntag"),
         ("*", " log"),
+        // Last: shown only in a wide window.
+        ("N", "ew date"),
     ],
     &[
         ("M", "kdir"),
@@ -77,6 +79,7 @@ const FILE_MENU: [&[Item]; 2] = [
         ("F8", " split"),
         ("L", "og"),
         ("<>", " drive"),
+        ("N", "ew date"),
         // Last: shown only in a wide window.
         ("J", " compare"),
     ],
@@ -125,6 +128,7 @@ const FILE_CTRL: [&[Item]; 2] = [
         ("O", "pen"),
         ("R", "ename"),
         ("S", "earch"),
+        ("N", "ew date"),
     ],
     &[
         ("T/U", " all"),

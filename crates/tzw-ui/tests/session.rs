@@ -1118,3 +1118,14 @@ fn the_ui_passes_the_tolerance_from_the_config() {
     assert!(!compared_within_an_hour(""));
     assert!(compared_within_an_hour("compare_ignore_1h = yes"));
 }
+
+#[test]
+fn the_start_shows_where_the_help_is() {
+    let t = tempfile::tempdir().unwrap();
+    fs::write(t.path().join("a"), "x").unwrap();
+    let s = Session::new(App::new(logged(t.path())));
+    assert_eq!(
+        s.app().message(),
+        Some("F1 opens the help, inside a command the matching section")
+    );
+}
