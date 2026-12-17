@@ -99,10 +99,24 @@ const SH: &str = "/bin/sh";
 /// (or unset), [`DEFAULT_PATH`]. Every started program gets this as its
 /// `PATH`, so neither it nor what it starts finds programs through an
 /// empty, `.` or relative entry in the folder it runs in.
+/// An entry `~` or `~/...` is taken in the home directory (`HOME`).
 pub fn clean_path(path: Option<&OsStr>) -> OsString {
+    clean_path_in(path, std::env::var_os("HOME").as_deref())
+}
+
+/// [`clean_path`] with the home directory `home`; without an absolute one
+/// `~` entries are dropped like other relative ones.
+pub fn clean_path_in(path: Option<&OsStr>, home: Option<&OsStr>) -> OsString {
+    let home = home.map(Path::new).filter(|h| h.is_absolute());
+    let expand = |d: PathBuf| match (d.strip_prefix("~"), home) {
+        (Ok(rest), Some(h)) if rest.as_os_str().is_empty() => h.to_path_buf(),
+        (Ok(rest), Some(h)) => h.join(rest),
+        _ => d,
+    };
     let absolute: Vec<PathBuf> = path
         .map(|p| {
             std::env::split_paths(p)
+                .map(expand)
                 .filter(|d| d.is_absolute())
                 .collect()
         })

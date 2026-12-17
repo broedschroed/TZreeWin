@@ -836,9 +836,18 @@ fn a_fuse_destination_is_flushed_file_by_file_with_fsync() {
         "fsync-dir fuse 2",
     ];
     assert_eq!(fake_log(), want);
+    // Each flush is shown ("Writing to disk"): a slow stick does not look
+    // frozen.
     assert_eq!(
         seen,
-        ["start a.txt", "done a.txt", "start b.txt", "done b.txt"]
+        [
+            "start a.txt",
+            "flush fuse",
+            "done a.txt",
+            "start b.txt",
+            "flush fuse",
+            "done b.txt"
+        ]
     );
 }
 

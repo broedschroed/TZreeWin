@@ -619,3 +619,47 @@ fn a_new_date_on_one_hard_link_updates_the_other_listed_name() {
     let r = go(&mut tree, &plan(OpKind::Delete, items, Path::new("")));
     assert_eq!(r.done, 1, "{:?}", r.failed);
 }
+
+/// An `fsync` that, flushing a copied file, puts another file in its place
+/// (the name now holds something the rename did not make).
+fn swapping_fsync(f: &fs::File) -> std::io::Result<()> {
+    use std::os::fd::AsRawFd;
+    if f.metadata()?.is_file() {
+        let p = fs::read_link(format!("/proc/self/fd/{}", f.as_raw_fd()))?;
+        let other = p.with_extension("other");
+        fs::write(&other, "other")?;
+        fs::rename(&other, &p)?;
+    }
+    f.sync_all()
+}
+
+#[test]
+fn a_rename_by_copy_records_only_its_own_copy() {
+    for (policy, deleted) in [(strict as fn(&Path) -> bool, 0), (synthetic, 1)] {
+        let env = OpEnv {
+            rename_noreplace: unsupported,
+            hard_link: no_links,
+            fsync: swapping_fsync,
+            synthetic_inodes: policy,
+            ..OpEnv::default()
+        };
+        let t = tempfile::tempdir().unwrap();
+        fs::write(t.path().join("a.txt"), "a").unwrap();
+        let mut tree = logged(t.path());
+        let items = vec![fref(&tree, "", "a.txt")];
+        let r = rename_numbered(
+            &mut tree,
+            &items,
+            |_, n| upper(n),
+            &CancelToken::default(),
+            &env,
+            &mut |_| {},
+        );
+        assert_eq!(r.done, 1, "{:?}", r.failed);
+        // Strict: the swapped-in file is not the copy, its stamp is not
+        // taken and a Delete refuses it.
+        let items = vec![tag(&mut tree, "", "A.TXT")];
+        let r = go(&mut tree, &plan(OpKind::Delete, items, Path::new("")));
+        assert_eq!(r.done, deleted, "{:?}", r.failed);
+    }
+}

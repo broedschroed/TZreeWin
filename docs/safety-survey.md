@@ -144,7 +144,8 @@ des Auftrags, auch nach Esc (die fertigen Kopien werden noch abgeschlossen).
 Die Statuszeile zeigt dann „Writing to disk: <Ordner> …“. Auf FUSE-Zielen
 (ntfs-3g, sshfs, exfat-fuse), die `syncfs` nicht erreicht, und auf dem
 Dateisystem der Quelle selbst wird jede Kopie einzeln mit `fsync` (Datei und
-Ordner) geschrieben und ihre Quelle sofort entfernt. Vor dem Entfernen wird
+Ordner) geschrieben und ihre Quelle sofort entfernt; auch dann zeigt die
+Statuszeile „Writing to disk“. Vor dem Entfernen wird
 die Quelle noch einmal angesehen (Gerät, Inode, Art, Größe, Änderungszeit,
 bei nur einem Namen auch die Änderungszeit des Inodes); weicht sie ab,
 bleibt sie mit „source changed after it was copied; kept“.
@@ -570,7 +571,8 @@ in den absoluten `PATH`-Einträgen.** Das gilt für alles, was TZreeWin
 selbst startet: `/bin/sh` für X und Alt-X, Terminal, Editor,
 Vergleichsprogramm (auch `diff` im Terminal), „Open with“, PDF-Betrachter
 und mit O gestartete Programme. Leere, `.`- und relative Einträge in `PATH`
-werden übergangen; ein Programm, das nur dort läge, gilt als nicht
+werden übergangen (ein Eintrag `~/…` gilt im Home-Ordner); ein Programm,
+das nur dort läge, gilt als nicht
 gefunden („No such file or directory“). Ein relativer Pfad mit `/` (`./x`,
 `bin/x`, `~/x`) in der Konfiguration oder bei „Open with“ wird abgelehnt:
 „a relative path is not started; give the full path“. Jedes gestartete

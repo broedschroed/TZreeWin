@@ -506,6 +506,14 @@ pub fn run_with(
                             rel: &it.rel,
                             shown: &it.dest_dir,
                             dirs: &mut st.dest_dirs,
+                            flushing: &mut |dir: &Path| {
+                                progress(OpProgress {
+                                    done: i,
+                                    total: st.total,
+                                    path: dir.to_path_buf(),
+                                    phase: Phase::Flushing,
+                                })
+                            },
                         },
                         &it.name,
                         &Protected {
@@ -948,6 +956,9 @@ struct Dest<'a> {
     rel: &'a [OsString],
     shown: &'a Path,
     dirs: &'a mut DestDirs,
+    /// Announces a flush of one copy ([`Phase::Flushing`] of the shown
+    /// directory).
+    flushing: &'a mut dyn FnMut(&Path),
 }
 
 /// Deletes `src` (in its opened directory) while it is the file `listed`.
@@ -1111,6 +1122,7 @@ fn transfer(
     // The copy is complete and its size verified; the source goes once
     // the copy is on the disk (see `run_with`).
     if info.fuse || info.dev == meta.dev() {
+        (dest.flushing)(dest.shown);
         let flushed = durable::open_dir(dest_dir)
             .and_then(|d| durable::flush_one(env, copy.file.as_ref(), &d, info.fuse));
         return finish_move(

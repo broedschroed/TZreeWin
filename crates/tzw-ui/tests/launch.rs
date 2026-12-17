@@ -977,3 +977,19 @@ fn applications_that_run_the_file_are_told_from_viewers() {
     }
     assert!(!command_runs_files(&[]));
 }
+
+#[test]
+fn a_path_entry_in_the_home_directory_is_kept() {
+    use tzw_ui::launch::{clean_path_in, DEFAULT_PATH};
+    let path = OsStr::new("~/bin:~:/usr/bin:~other/bin");
+    assert_eq!(
+        clean_path_in(Some(path), Some(OsStr::new("/home/u"))),
+        OsString::from("/home/u/bin:/home/u:/usr/bin")
+    );
+    // Without an absolute HOME the entries are dropped.
+    assert_eq!(clean_path_in(Some(path), None), OsString::from("/usr/bin"));
+    assert_eq!(
+        clean_path_in(Some(OsStr::new("~/bin")), Some(OsStr::new("rel"))),
+        OsString::from(DEFAULT_PATH)
+    );
+}

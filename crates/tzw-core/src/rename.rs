@@ -644,7 +644,16 @@ fn attempt(job: &Job, at: &At, env: &OpEnv) -> Attempt {
                         );
                     }
                     match durable::remove_if_unchanged(&at.src, &copy.stamp, env.synthetic_inodes) {
-                        Ok(()) => Attempt::Done(fs::symlink_metadata(&at.target).ok()),
+                        // Only the copy itself gives the entry its stamp
+                        // (another inode number counts only where the file
+                        // system makes them up); else the old one stays and
+                        // later commands refuse the file.
+                        Ok(()) => {
+                            Attempt::Done(fs::symlink_metadata(&at.target).ok().filter(|m| {
+                                (m.dev(), m.ino()) == copy.id
+                                    || (env.synthetic_inodes)(crate::ops::parent(&at.target))
+                            }))
+                        }
                         Err(e) => {
                             // If the old name is gone, the copy is the
                             // only one left: keep it.

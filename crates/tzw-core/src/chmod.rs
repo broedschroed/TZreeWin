@@ -215,7 +215,7 @@ pub(crate) fn is_target(tree: &Tree, t: &Target, st: &libc::stat, fd: &OwnedFd) 
     let (Some(name), Some(_)) = (&t.name, t.ident) else {
         return false;
     };
-    let Some(e) = tree.files(t.dir).iter().find(|f| f.name == *name) else {
+    let Some(e) = tree.file_named(t.dir, name) else {
         return false;
     };
     let proc = PathBuf::from(format!("/proc/self/fd/{}", fd.as_raw_fd()));

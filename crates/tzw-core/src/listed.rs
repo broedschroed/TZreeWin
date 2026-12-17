@@ -82,6 +82,8 @@ impl Anchor {
             if let Err(e) = sys::mkdir_at(fd, name, 0o777) {
                 return match sys::locate_child(fd, name) {
                     Ok(child) => Anchor::new(child),
+                    // Something that is no directory is there: say what.
+                    Err(l) if e.kind() == io::ErrorKind::AlreadyExists => Err(l),
                     Err(_) => Err(e),
                 };
             }
@@ -174,6 +176,41 @@ impl DestDirs {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_existing_link_or_file_is_not_made_a_directory() {
+        let t = tempfile::tempdir().unwrap();
+        std::os::unix::fs::symlink(t.path(), t.path().join("l")).unwrap();
+        std::fs::write(t.path().join("f"), "f").unwrap();
+        let a = Anchor::open_path(t.path()).unwrap();
+        for name in ["l", "f"] {
+            let e = a.child(OsStr::new(name), true).unwrap_err();
+            assert!(
+                e.to_string().contains("symbolic links are not followed"),
+                "{name}: {e}"
+            );
+        }
+        std::fs::create_dir(t.path().join("d")).unwrap();
+        assert!(a.child(OsStr::new("d"), true).is_ok());
+    }
+
+    #[test]
+    fn a_refused_mkdir_opens_an_existing_directory_or_says_why() {
+        use std::os::unix::fs::PermissionsExt;
+        // SAFETY: no arguments, no memory.
+        if unsafe { libc::geteuid() } == 0 {
+            return; // root may write anywhere
+        }
+        let t = tempfile::tempdir().unwrap();
+        let ro = t.path().join("ro");
+        std::fs::create_dir_all(ro.join("d")).unwrap();
+        std::fs::set_permissions(&ro, std::fs::Permissions::from_mode(0o555)).unwrap();
+        let a = Anchor::open_path(&ro).unwrap();
+        assert!(a.child(OsStr::new("d"), true).is_ok());
+        let e = a.child(OsStr::new("new"), true).unwrap_err();
+        assert_eq!(e.kind(), io::ErrorKind::PermissionDenied, "{e}");
+        std::fs::set_permissions(&ro, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
 
     #[test]
     fn without_proc_the_message_says_so() {

@@ -490,10 +490,17 @@ fn change(tree: &Tree, t: &Target, plan: &DatePlan, k: usize) -> io::Result<Opti
     // The times the tree keeps are those of a fresh look after the file is
     // closed: some file systems (GVfs) round them only then.
     drop(fd);
+    // Only the same file counts (another inode number only where the file
+    // system makes them up).
     let fresh = open_target(tree, t.dir, t.name.as_ref())
-        .and_then(|f| sys::fstat(f.as_raw_fd()))
         .ok()
-        .filter(|n| n.st_mode & libc::S_IFMT == after.st_mode & libc::S_IFMT);
+        .and_then(|f| {
+            let n = sys::fstat(f.as_raw_fd()).ok()?;
+            let proc = std::path::PathBuf::from(format!("/proc/self/fd/{}", f.as_raw_fd()));
+            let same = sys::ident_of(&n) == sys::ident_of(&after)
+                || crate::durable::real_synthetic_inodes(&proc);
+            (same && n.st_mode & libc::S_IFMT == after.st_mode & libc::S_IFMT).then_some(n)
+        });
     Ok(Some(fresh.unwrap_or(after)))
 }
 
