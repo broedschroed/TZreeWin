@@ -12,6 +12,7 @@ use std::time::{Duration, SystemTime};
 use tzw_core::app::App;
 use tzw_core::filter::Date;
 use tzw_core::keys::{Key, KeyCode, Mods};
+use tzw_core::localtime::Zone;
 use tzw_core::mounts::Mounts;
 use tzw_core::tree::{log_dir, CancelToken, LogOptions, Tree};
 use tzw_core::view::{EXT_DEFAULT, EXT_MAX};
@@ -567,6 +568,22 @@ fn status_message_keeps_the_menu_line_when_the_panel_is_too_short() {
     assert!(find_row(&g, "No tagged files").unwrap() >= 22);
 }
 
+#[test]
+fn new_date_is_listed_in_the_menus_of_a_normal_sized_window() {
+    // Directory window: the commands line.
+    let (_t, mut app) = sample();
+    let g = draw(&mut app, 110, 40);
+    let menu: String = (g.rows - 2..g.rows).map(|r| g.text_of_row(r)).collect();
+    assert!(menu.contains("New date"), "{menu}");
+    // File window, Ctrl held: the tagged commands.
+    press(&mut app, &[key(KeyCode::Enter)]);
+    assert!(matches!(app.window(), tzw_core::keys::Window::File(_)));
+    let g = draw(&mut app, 110, 40);
+    let menu: String = (g.rows - 2..g.rows).map(|r| g.text_of_row(r)).collect();
+    assert!(menu.contains("FILE"), "{menu}");
+    assert!(menu.contains("New date"), "{menu}");
+}
+
 // ---------------------------------------------------------------------------
 // Size limits, names, dates
 // ---------------------------------------------------------------------------
@@ -622,11 +639,11 @@ fn non_utf8_wide_and_control_names_keep_columns_aligned() {
 }
 
 #[test]
-fn file_dates_use_the_given_utc_offset() {
+fn file_dates_use_the_given_zone() {
     let (_t, mut app) = sample();
     app.set_page_rows(page_rows_for(&app, 80, 24));
     let c = RenderCtx {
-        utc_offset_secs: 3600,
+        zone: Zone::Fixed(3600),
         ..ctx()
     };
     let g = render_with(&app, 80, 24, &c);
@@ -791,6 +808,7 @@ fn names_with_control_characters_combining_marks_and_great_length() {
             size: i as u64 + 1,
             mtime: SystemTime::UNIX_EPOCH + Duration::from_secs(MTIME),
             mode: 0o100644,
+            id: (0, 0),
             tags: 0,
         });
     }

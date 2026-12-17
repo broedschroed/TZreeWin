@@ -4,12 +4,13 @@
 //!
 //! Layout of this file:
 //! 1. public API (`Filter`, `FilterError`)
-//! 2. `Date` and civil-calendar arithmetic (UTC, no external crates)
+//! 2. `Date` and civil-calendar arithmetic (no external crates)
 //! 3. name-spec compilation and matching
 //! 4. numeric specs (date / size / length) and their combination logic
 //! 5. parsing of the whole filter string
 //! 6. filters suggested from a file
 
+use crate::localtime::Zone;
 use crate::tree::FileEntry;
 use std::ffi::OsStr;
 use std::time::SystemTime;
@@ -55,10 +56,18 @@ pub struct Filter {
     inverted: bool,
     names: NameSet,
     nums: [NumSet; NUM_KINDS],
+    /// Where the calendar date of a file comes from (date specs).
+    zone: Zone,
+    /// The date `TODAY` was resolved with, if a date spec uses it.
+    today: Option<Date>,
+    /// The date specs as parsed, in order: [`Filter::rebase_today`] groups
+    /// them again, since which of them form a range depends on the values.
+    date_specs: Vec<NumSpec>,
 }
 
 impl Filter {
     /// Parses a filter string. `today` resolves `TODAY` and `TODAY-n`.
+    /// Dates of files are taken in local time ([`Filter::in_zone`]).
     pub fn parse(s: &str, today: Date) -> Result<Filter, FilterError> {
         parse_filter(s, today, TRAILING_STAR_IS_STAR_DOT_STAR, false)
     }
@@ -92,6 +101,34 @@ impl Filter {
         let mut f = parse_filter(s, today, TRAILING_STAR_IS_STAR_DOT_STAR, case_sensitive)?;
         f.names.case_sensitive = case_sensitive;
         Ok(f)
+    }
+
+    /// The filter with the calendar dates of files taken in `zone`.
+    pub fn in_zone(mut self, zone: Zone) -> Filter {
+        self.zone = zone;
+        self
+    }
+
+    /// The date `TODAY` and `TODAY-n` were resolved with; `None` if no
+    /// spec uses them.
+    pub fn today(&self) -> Option<Date> {
+        self.today
+    }
+
+    /// Resolves `TODAY` and `TODAY-n` again with `today` (after midnight).
+    /// A filter without them stays as it is.
+    pub fn rebase_today(&mut self, today: Date) {
+        if self.today.is_none() {
+            return;
+        }
+        self.today = Some(today);
+        let days = i128::from(today.days_since_epoch());
+        for s in &mut self.date_specs {
+            if let Some(back) = s.days_back {
+                s.value = days - i128::from(back);
+            }
+        }
+        self.nums[Kind::Date as usize] = NumSet::build(&self.date_specs);
     }
 
     pub fn case_sensitive(&self) -> bool {
@@ -147,7 +184,7 @@ impl Filter {
         let name = e.name.to_string_lossy();
         let ok = self.names.matches(&name)
             && num(Kind::Date, &|| {
-                Date::from_system_time(e.mtime).days_since_epoch() as i128
+                i128::from(self.zone.wall_secs(e.mtime).div_euclid(86_400))
             })
             && self.nums[Kind::Size as usize].matches(e.size as i128)
             && num(Kind::NameLen, &|| name.chars().count() as i128)
@@ -170,14 +207,10 @@ pub struct Date {
 }
 
 impl Date {
-    /// Calendar date of a file time. File times are converted in UTC (no
-    /// time-zone database, deterministic tests).
+    /// Calendar date of a file time in UTC. Dates shown to the user or
+    /// compared with what they typed use [`Zone::date`] instead.
     pub fn from_system_time(t: SystemTime) -> Date {
-        let secs = match t.duration_since(SystemTime::UNIX_EPOCH) {
-            Ok(d) => d.as_secs() as i64,
-            Err(e) => -(e.duration().as_secs() as i64) - i64::from(e.duration().subsec_nanos() > 0),
-        };
-        Date::from_days(secs.div_euclid(86_400))
+        Zone::UTC.date(t)
     }
 
     /// Days since 1970-01-01 (negative before).
@@ -589,6 +622,8 @@ impl Rel {
 struct NumSpec {
     rel: Rel,
     value: i128,
+    /// `TODAY-n`: the `n` (0 for `TODAY`), to resolve it again.
+    days_back: Option<i64>,
 }
 
 /// Positive specs are OR-ed, except a `>`-type spec immediately followed by a
@@ -598,7 +633,7 @@ struct NumSpec {
 #[derive(Debug, Clone, Default, PartialEq)]
 struct NumSet {
     groups: Vec<Vec<NumSpec>>,
-    not_equal: Vec<i128>,
+    not_equal: Vec<NumSpec>,
 }
 
 impl NumSet {
@@ -612,7 +647,7 @@ impl NumSet {
                 .groups
                 .iter()
                 .any(|g| g.iter().all(|s| s.rel.test(v, s.value))))
-            && !self.not_equal.contains(&v)
+            && !self.not_equal.iter().any(|s| s.value == v)
     }
 
     fn build(specs: &[NumSpec]) -> NumSet {
@@ -621,7 +656,7 @@ impl NumSet {
         while i < specs.len() {
             let s = specs[i];
             if s.rel.is_not_equal() {
-                set.not_equal.push(s.value);
+                set.not_equal.push(s);
             } else if let Some(next) = specs
                 .get(i + 1)
                 .filter(|n| s.rel.gt && !s.rel.lt && n.rel.lt && !n.rel.gt && s.value <= n.value)
@@ -690,15 +725,19 @@ fn parse_num_spec(text: &str, neg: bool, today: Date) -> Result<(Kind, NumSpec),
         _ => return Err(err),
     };
     let rel = if neg { rel.negated() } else { rel };
+    let mut days_back = None;
     let value = if kind == Kind::Date {
         let up = digits.to_ascii_uppercase();
         let date = if up == "TODAY" {
+            days_back = Some(0);
             today.days_since_epoch()
         } else if let Some(n) = up.strip_prefix("TODAY-") {
             if n.is_empty() || !n.bytes().all(|b| b.is_ascii_digit()) {
                 return Err(err);
             }
-            today.days_since_epoch() - n.parse::<i64>().map_err(|_| err)?
+            let n = n.parse::<i64>().map_err(|_| err)?;
+            days_back = Some(n);
+            today.days_since_epoch() - n
         } else {
             parse_date(digits)?.days_since_epoch()
         };
@@ -709,7 +748,14 @@ fn parse_num_spec(text: &str, neg: bool, today: Date) -> Result<(Kind, NumSpec),
         }
         digits.parse::<u64>().map_err(|_| err)?.into()
     };
-    Ok((kind, NumSpec { rel, value }))
+    Ok((
+        kind,
+        NumSpec {
+            rel,
+            value,
+            days_back,
+        },
+    ))
 }
 
 // ---------------------------------------------------------------------------
@@ -794,6 +840,7 @@ fn parse_filter(
     let (label, body) = split_label(s);
     let mut names = NameSet::default();
     let mut by_kind: [Vec<NumSpec>; NUM_KINDS] = Default::default();
+    let mut uses_today = false;
     let specs = split_specs(body);
     if specs.is_empty() {
         return Err(FilterError::Empty);
@@ -801,6 +848,7 @@ fn parse_filter(
     for sp in specs {
         if !sp.quoted && sp.text.starts_with(['<', '=', '>']) {
             let (kind, n) = parse_num_spec(&sp.text, sp.neg, today)?;
+            uses_today |= n.days_back.is_some();
             by_kind[kind as usize].push(n);
         } else {
             let spec = compile_name_spec(&sp.text, trailing_star, case_sensitive)?;
@@ -815,7 +863,10 @@ fn parse_filter(
         label,
         inverted: false,
         names,
+        date_specs: by_kind[Kind::Date as usize].clone(),
         nums: by_kind.map(|v| NumSet::build(&v)),
+        zone: Zone::Local,
+        today: uses_today.then_some(today),
     })
 }
 
@@ -824,9 +875,9 @@ fn parse_filter(
 // ---------------------------------------------------------------------------
 
 /// Filters built from a file (Tab in the filter line): `name.ext`, `name.*`,
-/// `*.ext`, `=s<size>` and `=YYYY-MM-DD`. Each of them matches that file; the
-/// name is read literally.
-pub fn filter_suggestions(name: &OsStr, size: u64, mtime: SystemTime) -> [String; 5] {
+/// `*.ext`, `=s<size>` and `=YYYY-MM-DD` (the date in `zone`, as the filter
+/// takes it). Each of them matches that file; the name is read literally.
+pub fn filter_suggestions(name: &OsStr, size: u64, mtime: SystemTime, zone: Zone) -> [String; 5] {
     let chars: Vec<char> = name.to_string_lossy().chars().collect();
     let (stem, ext) = split_file_name(&chars);
     let has_period = stem.len() < chars.len();
@@ -841,7 +892,7 @@ pub fn filter_suggestions(name: &OsStr, size: u64, mtime: SystemTime) -> [String
             whole.push('.');
         }
     }
-    let date = Date::from_system_time(mtime);
+    let date = zone.date(mtime);
     [
         quote_spec(whole),
         quote_spec(format!("{stem_spec}.*")),

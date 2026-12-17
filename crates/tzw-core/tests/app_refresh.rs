@@ -30,6 +30,7 @@ fn mem_tree(tops: usize, subs: usize, files: u64) -> Tree {
                     size: v,
                     mtime: SystemTime::UNIX_EPOCH + Duration::from_secs(v * 1000),
                     mode: 0o100644,
+                    id: (0, 0),
                     tags: u8::from(k % 7 == 0),
                 });
             }
@@ -290,6 +291,7 @@ fn external_tree_changes_rebuild_on_refresh() {
             size: 1,
             mtime: SystemTime::UNIX_EPOCH,
             mode: 0o100644,
+            id: (0, 0),
             tags: 0,
         },
     );

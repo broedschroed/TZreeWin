@@ -89,7 +89,9 @@ impl App {
     }
 
     fn date_target(&self, dir: DirId, name: Option<std::ffi::OsString>) -> Target {
-        let ident = chmod::ident_of(&self.tree, dir, name.as_ref()).ok();
+        // A file must still be the one listed; a directory what it is now.
+        let listed = (name.as_ref()).and_then(|n| self.tree.file_named(dir, n).map(|f| f.id));
+        let ident = listed.or_else(|| chmod::ident_of(&self.tree, dir, name.as_ref()).ok());
         Target { dir, name, ident }
     }
 

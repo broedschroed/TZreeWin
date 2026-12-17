@@ -25,6 +25,11 @@ pub struct FileEntry {
     pub size: u64,
     pub mtime: SystemTime,
     pub mode: u32,
+    /// Device and inode number as listed. With the type, size and
+    /// modification time they tell whether the name still holds the file
+    /// that was listed (Delete, Move and Rename refuse it otherwise, see
+    /// `crate::listed`).
+    pub id: (u64, u64),
     /// Tag bits, one per side of a Split Screen (bit 0 and bit 1, manual
     /// 1.8: each side keeps its own tags). Which bit counts is the tree's
     /// [`Tree::tag_side`]; read and change tags through [`Tree::is_tagged`]
@@ -833,6 +838,15 @@ impl Tree {
         &self.dirs[d.0 as usize].files
     }
 
+    /// The entry `name` of `d` (the file lists are sorted by name).
+    pub(crate) fn file_named(&self, d: DirId, name: &OsStr) -> Option<&FileEntry> {
+        let files = self.files(d);
+        let i = files
+            .binary_search_by(|f| f.name.as_os_str().cmp(name))
+            .ok()?;
+        Some(&files[i])
+    }
+
     /// Mutable file list of `d`. Counts as a structural change (see
     /// [`Tree::structure_generation`]), whatever the caller changes.
     pub fn files_mut(&mut self, d: DirId) -> &mut Vec<FileEntry> {
@@ -1369,6 +1383,11 @@ impl tzw_archive::Cancel for CancelToken {
 #[derive(Debug, Clone, Default)]
 pub struct LogOptions {
     /// Descend into symlinks that point to directories (default: false).
+    ///
+    /// The program never sets it. If it ever did, the file commands that
+    /// reach files without following links below the drive top (Copy,
+    /// Move, Delete, Rename, Attributes, New date; `crate::listed`) would
+    /// refuse every file below such a link as changed since it was logged.
     pub follow_symlinks: bool,
 }
 
@@ -1491,6 +1510,8 @@ fn read_listing(
                 let is_dir = if meta.is_dir() {
                     true
                 } else if meta.file_type().is_symlink() && opts.follow_symlinks {
+                    // See `LogOptions::follow_symlinks`: the guarded file
+                    // commands refuse what is listed below this link.
                     fs::metadata(&epath).is_ok_and(|m| m.is_dir())
                         && !points_to_ancestor(&epath, &path)
                 } else {
@@ -1504,6 +1525,7 @@ fn read_listing(
                         size: meta.len(),
                         mtime: meta.modified().unwrap_or(SystemTime::UNIX_EPOCH),
                         mode: meta.mode(),
+                        id: (meta.dev(), meta.ino()),
                         tags: 0,
                     });
                     *count += 1;

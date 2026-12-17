@@ -6,9 +6,10 @@
 use std::ffi::{OsStr, OsString};
 use std::fs::File;
 use std::io::{self, Read};
+use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::{Child, Command, Stdio};
 
 use tzw_core::app::{LaunchKind, LaunchRequest};
 
@@ -16,6 +17,9 @@ use tzw_core::app::{LaunchKind, LaunchRequest};
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum LaunchError {
     NoApplication,
+    /// The desktop's application would run the file as a program; nothing
+    /// was started ([`Launcher::open_document`]).
+    WouldRun,
     Failed(String),
 }
 
@@ -38,6 +42,37 @@ pub trait Launcher {
     fn find_program(&self, name: &str) -> Option<PathBuf> {
         find_in_path(name)
     }
+    /// The desktop entry id of the default application for PDF files
+    /// (`xreader.desktop`); `None` if unknown.
+    fn pdf_viewer(&mut self) -> Option<String> {
+        None
+    }
+    /// [`Launcher::open`], unless the application it picks would run
+    /// `file` as a program (a desktop entry given to a launcher, a Windows
+    /// program to Wine, a script to its interpreter): then nothing starts
+    /// and the answer is [`LaunchError::WouldRun`]. The application is
+    /// chosen once, for the check and the start.
+    fn open_document(&mut self, file: &Path) -> Result<(), LaunchError> {
+        self.open(file)
+    }
+}
+
+/// The program and arguments that open `file` at the named destination
+/// `anchor`, for the PDF viewers known to take `--named-dest`; `None` for
+/// any other viewer.
+pub fn jump_args(
+    viewer_id: &str,
+    anchor: &str,
+    file: &Path,
+) -> Option<(&'static str, Vec<OsString>)> {
+    let program = match viewer_id {
+        "xreader.desktop" => "xreader",
+        "org.gnome.Evince.desktop" | "evince.desktop" => "evince",
+        _ => return None,
+    };
+    let mut dest = OsString::from("--named-dest=");
+    dest.push(anchor);
+    Some((program, vec![dest, file.as_os_str().to_owned()]))
 }
 
 /// A launcher without a desktop: it only runs commands.
@@ -54,18 +89,105 @@ impl Launcher for SystemLauncher {
     }
 }
 
+/// The search path when `PATH` is unset or has no absolute entry.
+pub const DEFAULT_PATH: &str = "/usr/local/bin:/usr/bin:/bin";
+
+/// The shell for command lines (X, the terminal's waiting script).
+const SH: &str = "/bin/sh";
+
+/// The absolute entries of the search path `path`, in order; without any
+/// (or unset), [`DEFAULT_PATH`]. Every started program gets this as its
+/// `PATH`, so neither it nor what it starts finds programs through an
+/// empty, `.` or relative entry in the folder it runs in.
+/// An entry `~` or `~/...` is taken in the home directory (`HOME`).
+pub fn clean_path(path: Option<&OsStr>) -> OsString {
+    clean_path_in(path, std::env::var_os("HOME").as_deref())
+}
+
+/// [`clean_path`] with the home directory `home`; without an absolute one
+/// `~` entries are dropped like other relative ones.
+pub fn clean_path_in(path: Option<&OsStr>, home: Option<&OsStr>) -> OsString {
+    let home = home.map(Path::new).filter(|h| h.is_absolute());
+    let expand = |d: PathBuf| match (d.strip_prefix("~"), home) {
+        (Ok(rest), Some(h)) if rest.as_os_str().is_empty() => h.to_path_buf(),
+        (Ok(rest), Some(h)) => h.join(rest),
+        _ => d,
+    };
+    let absolute: Vec<PathBuf> = path
+        .map(|p| {
+            std::env::split_paths(p)
+                .map(expand)
+                .filter(|d| d.is_absolute())
+                .collect()
+        })
+        .unwrap_or_default();
+    match std::env::join_paths(&absolute) {
+        Ok(joined) if !absolute.is_empty() => joined,
+        _ => DEFAULT_PATH.into(),
+    }
+}
+
+/// [`clean_path`] of this process's `PATH`.
+pub fn child_path() -> OsString {
+    clean_path(std::env::var_os("PATH").as_deref())
+}
+
+/// Starts `program` in `dir` (found in this process's `PATH`, see
+/// [`start`]) without waiting for it.
 pub fn spawn(program: &OsStr, args: &[OsString], dir: &Path) -> io::Result<()> {
-    let mut child = Command::new(program)
+    let path = std::env::var_os("PATH");
+    let mut child = start(program, args, dir, path.as_deref())?;
+    // Collect the exit status so no zombie stays behind.
+    std::thread::spawn(move || child.wait());
+    Ok(())
+}
+
+/// Starts `program` in `dir`, by the path [`resolve_program`] gives for it
+/// with the search path `path`, and with `PATH` = [`clean_path`] of it;
+/// its output goes nowhere.
+pub fn start(
+    program: &OsStr,
+    args: &[OsString],
+    dir: &Path,
+    path: Option<&OsStr>,
+) -> io::Result<Child> {
+    let path = clean_path(path);
+    Command::new(resolve_program(program, Some(&path))?)
+        .env("PATH", &path)
         .args(args)
         .current_dir(dir)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
-        .spawn()?;
-    // Collect the exit status so no zombie stays behind.
-    std::thread::spawn(move || child.wait());
-    Ok(())
+        .spawn()
 }
+
+/// The absolute path to start `program` by. An absolute path is kept; a
+/// bare name is looked for in the absolute entries of the search path
+/// `path` only ([`find_in`]), so an empty, `.` or relative entry cannot
+/// start a program from the folder it is started in; not found is
+/// `NotFound`. A relative path with a `/` (`./x`, `bin/x`, `~/x`) is
+/// refused (`InvalidInput`): it would be taken in that folder.
+pub fn resolve_program(program: &OsStr, path: Option<&OsStr>) -> io::Result<PathBuf> {
+    let as_path = Path::new(program);
+    if as_path.is_absolute() {
+        return Ok(as_path.to_path_buf());
+    }
+    if program.as_bytes().contains(&b'/') {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "a relative path is not started; give the full path",
+        ));
+    }
+    let not_found = || io::Error::from_raw_os_error(ENOENT);
+    if program.is_empty() {
+        return Err(not_found());
+    }
+    path.and_then(|p| find_in(p, program)).ok_or_else(not_found)
+}
+
+/// "No such file or directory".
+const ENOENT: i32 = 2;
 
 /// The settings of `~/.config/tzreewin/config`.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -167,6 +289,116 @@ fn is_program(path: &Path) -> bool {
         && (head == *b"\x7fELF" || head.starts_with(b"#!"))
 }
 
+/// Programs that run the file they are given: interpreters, Wine, Java,
+/// .NET, shells, and launchers that hand a file on (desktop entries
+/// included). A name also counts with a version after it (`python3.12`,
+/// `wine64`, `wine-stable`, `php8.2`).
+const RUNNERS: [&str; 40] = [
+    "wine",
+    "wine64",
+    "wineconsole",
+    "java",
+    "javaw",
+    "javaws",
+    "mono",
+    "dotnet",
+    "python",
+    "pypy",
+    "perl",
+    "ruby",
+    "node",
+    "nodejs",
+    "deno",
+    "bun",
+    "php",
+    "pwsh",
+    "powershell",
+    "lua",
+    "tclsh",
+    "wish",
+    "sh",
+    "bash",
+    "dash",
+    "zsh",
+    "ksh",
+    "mksh",
+    "fish",
+    "csh",
+    "tcsh",
+    "gio",
+    "xdg-open",
+    "gtk-launch",
+    "dex",
+    "exo-open",
+    "kioclient",
+    "kde-open",
+    "appimage-run",
+    "bottles-cli",
+];
+
+/// Words in a Flatpak application id that mark one that runs programs.
+const FLATPAK_RUNNERS: [&str; 5] = ["wine", "bottles", "java", "mono", "dotnet"];
+
+/// True if `name` is `runner`, alone or followed by a version
+/// (digit, `.` or `-`).
+fn is_runner_name(name: &str, runner: &str) -> bool {
+    name.strip_prefix(runner).is_some_and(|rest| {
+        rest.is_empty() || rest.starts_with(|c: char| c.is_ascii_digit() || c == '.' || c == '-')
+    })
+}
+
+/// True if the command line `argv` of a desktop application (its `Exec`)
+/// runs the file it is given rather than showing it: its program is one of
+/// [`RUNNERS`]. `env` is looked through to the program it starts; `flatpak
+/// run` by its `--command`, else by its application id. Ordinary
+/// applications, a Flatpak viewer among them, do not count.
+pub fn command_runs_files(argv: &[String]) -> bool {
+    let Some((program, rest)) = argv.split_first() else {
+        return false;
+    };
+    let name = Path::new(program)
+        .file_name()
+        .and_then(OsStr::to_str)
+        .unwrap_or(program);
+    match name {
+        "env" => {
+            let mut words = rest.iter();
+            while let Some(w) = words.next() {
+                match w.as_str() {
+                    "-u" | "--unset" | "-C" | "--chdir" => {
+                        words.next();
+                    }
+                    // -S splits a command line of its own: assume the worst.
+                    "-S" | "--split-string" => return true,
+                    w if w.starts_with('-') || w.contains('=') => {}
+                    _ => {
+                        let start = argv.len() - words.as_slice().len() - 1;
+                        return command_runs_files(&argv[start..]);
+                    }
+                }
+            }
+            false
+        }
+        "flatpak" => {
+            let Some(run) = rest.iter().position(|w| w == "run") else {
+                return false;
+            };
+            let after = &rest[run + 1..];
+            if let Some(command) = after.iter().find_map(|w| w.strip_prefix("--command=")) {
+                return command_runs_files(&[command.to_string()]);
+            }
+            after
+                .iter()
+                .find(|w| !w.starts_with('-'))
+                .is_some_and(|id| {
+                    let id = id.to_ascii_lowercase();
+                    FLATPAK_RUNNERS.iter().any(|r| id.contains(r))
+                })
+        }
+        _ => RUNNERS.iter().any(|r| is_runner_name(name, r)),
+    }
+}
+
 /// Terminals looked for when nothing else says which one to use.
 const TERMINALS: [&str; 8] = [
     "x-terminal-emulator",
@@ -183,15 +415,16 @@ fn in_path(program: &str) -> bool {
     find_in_path(program).is_some()
 }
 
-/// The first executable `program` in the directories of `PATH`.
+/// The first executable `program` in the directories of [`child_path`].
 fn find_in_path(program: &str) -> Option<PathBuf> {
-    find_in(&std::env::var_os("PATH")?, program)
+    find_in(&child_path(), program)
 }
 
 /// The first executable `program` in the directories of the search path
 /// `path`. Entries that are not absolute (empty, `.`, relative) are
 /// skipped: they would find a program in the working directory.
-pub fn find_in(path: &OsStr, program: &str) -> Option<PathBuf> {
+pub fn find_in(path: &OsStr, program: impl AsRef<Path>) -> Option<PathBuf> {
+    let program = program.as_ref();
     std::env::split_paths(path)
         .filter(|d| d.is_absolute())
         .map(|d| d.join(program))
@@ -304,7 +537,7 @@ fn terminal_run_args(
         let wait = format!(
             "{script}; s=$?; printf '\\n[exit status %s - press Enter to close] ' \"$s\"; read dummy"
         );
-        args.extend(["sh".into(), "-c".into(), wait.into(), "tzw".into()]);
+        args.extend([SH.into(), "-c".into(), wait.into(), "tzw".into()]);
         args.extend(words);
     }
     args
@@ -321,7 +554,23 @@ pub fn terminal_argv_args(terminal: &[String], dir: &Path, argv: Vec<OsString>) 
 pub struct Outcome {
     /// Files to ask an "Open with" command for.
     pub no_application: Vec<PathBuf>,
+    /// Programs Open runs only after the Run question.
+    pub to_run: Vec<PathBuf>,
     pub message: Option<String>,
+}
+
+impl Outcome {
+    /// What opening `file` came to.
+    fn note(&mut self, file: &Path, result: Result<(), LaunchError>) {
+        match result {
+            Ok(()) => {}
+            Err(LaunchError::NoApplication) => self.no_application.push(file.to_path_buf()),
+            Err(LaunchError::WouldRun) => self.to_run.push(file.to_path_buf()),
+            Err(LaunchError::Failed(e)) => {
+                self.message = Some(format!("Cannot open {}: {e}", file.display()));
+            }
+        }
+    }
 }
 
 fn dir_of(file: &Path) -> &Path {
@@ -359,7 +608,7 @@ fn run_line(
         let run = (!command.is_empty()).then_some(command);
         (term[0].clone(), terminal_args(&term, dir, run))
     } else {
-        ("sh".to_string(), vec!["-c".into(), command.into()])
+        (SH.to_string(), vec!["-c".into(), command.into()])
     };
     launcher
         .spawn(OsStr::new(&program), &args, dir)
@@ -386,7 +635,11 @@ fn compare(
                         .into(),
                 );
             };
-            let mut argv: Vec<OsString> = ["diff", "-u", "--"].map(OsString::from).to_vec();
+            // By its path when known; else the terminal's clean PATH finds it.
+            let diff = launcher
+                .find_program("diff")
+                .map_or_else(|| OsString::from("diff"), PathBuf::into_os_string);
+            let mut argv: Vec<OsString> = vec![diff, "-u".into(), "--".into()];
             argv.extend(files.iter().map(|f| f.clone().into_os_string()));
             launcher
                 .spawn(
@@ -406,6 +659,17 @@ pub fn run(launcher: &mut dyn Launcher, config: &Config, req: &LaunchRequest) ->
     let editor = match req.kind {
         LaunchKind::Open => {
             for file in files {
+                if is_program(file) {
+                    outcome.to_run.push(file.clone());
+                    continue;
+                }
+                let result = launcher.open_document(file);
+                outcome.note(file, result);
+            }
+            return outcome;
+        }
+        LaunchKind::RunPrograms => {
+            for file in files {
                 let result = if is_program(file) {
                     launcher
                         .spawn(file.as_os_str(), &[], dir_of(file))
@@ -413,13 +677,7 @@ pub fn run(launcher: &mut dyn Launcher, config: &Config, req: &LaunchRequest) ->
                 } else {
                     launcher.open(file)
                 };
-                match result {
-                    Ok(()) => {}
-                    Err(LaunchError::NoApplication) => outcome.no_application.push(file.clone()),
-                    Err(LaunchError::Failed(e)) => {
-                        outcome.message = Some(format!("Cannot open {}: {e}", file.display()));
-                    }
-                }
+                outcome.note(file, result);
             }
             return outcome;
         }
@@ -448,7 +706,7 @@ pub fn run(launcher: &mut dyn Launcher, config: &Config, req: &LaunchRequest) ->
     outcome.message = match editor {
         Some(command) => with_command(launcher, command, files),
         None => launcher.edit(files).err().map(|e| match e {
-            LaunchError::NoApplication => {
+            LaunchError::NoApplication | LaunchError::WouldRun => {
                 "No text editor; set \"editor = ...\" in ~/.config/tzreewin/config".into()
             }
             LaunchError::Failed(e) => format!("Cannot start the editor: {e}"),

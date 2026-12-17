@@ -43,6 +43,7 @@ use std::time::{Duration, Instant};
 use gtk4::prelude::*;
 use gtk4::{gio, glib};
 use tzw_core::app::{App, Effect};
+use tzw_core::localtime::Zone;
 
 pub use keymap::{held_after, translate, translate_key};
 pub use term::TermView;
@@ -279,6 +280,13 @@ fn build_window(gapp: &gtk4::Application, app: App, cfg: RunConfig) {
             if let Ok(s) = session.try_borrow() {
                 root = space_root(s.app());
             }
+            // After midnight a `TODAY` filter lists other files.
+            if let Ok(mut s) = session.try_borrow_mut() {
+                let changed = catch_unwind(AssertUnwindSafe(|| s.app_mut().tick()));
+                if changed.unwrap_or(false) {
+                    view.queue_draw();
+                }
+            }
             let before = ctx.borrow().clone();
             // A failure here must not take the window down (a panic in a
             // GTK callback aborts the process); keep the old values.
@@ -410,13 +418,13 @@ fn beep(view: &TermView, last: &Cell<Option<Instant>>) {
     view.display().beep();
 }
 
-/// Local date, time and UTC offset.
+/// Local date and time; file times in the local zone.
 fn update_clock(ctx: &mut RenderCtx) {
+    ctx.zone = Zone::Local;
     if let Ok(now) = glib::DateTime::now_local() {
         if let Ok(s) = now.format("%Y-%m-%d %H:%M") {
             ctx.datetime = s.to_string();
         }
-        ctx.utc_offset_secs = now.utc_offset().as_seconds();
     }
 }
 

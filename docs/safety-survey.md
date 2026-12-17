@@ -1,0 +1,811 @@
+# Schutzmaßnahmen von TZreeWin – Bestandsaufnahme
+
+Stand: 17.12.2026, Version 0.10.1 (Zweig `feature/documentation`).
+
+Diese Liste ist die Quelle für den Abschnitt „Funktionssicherheit“ der
+Projektwebseite. Sie entstand durch Durchsicht aller Stellen, die Dateien
+anlegen, ändern, löschen, entpacken oder Programme starten, und von
+`docs/behaviour-notes.md`. Jeder Eintrag ist am Code geprüft. Angegeben sind
+die Fundstelle (`Datei:Zeile`, Pfade ab `crates/`) und der Test, der die
+Maßnahme belegt, sonst „kein Test“. Tests, die mit `(ignoriert)` markiert
+sind, brauchen echte Einhängepunkte und laufen nur von Hand in einem
+Benutzer-Namensraum (siehe „Grenzen“).
+
+Was hier nicht steht, ist nicht geschützt. Was nur teilweise geschützt ist,
+steht unter „Grenzen“.
+
+## A. Rückfragen, Bestätigung und veraltete Anzeigen
+
+**A1. Löschen nur mit ausdrücklichem Y** (Prune: mit dem getippten Wort
+„prune“, siehe E7). Enter allein bestätigt nicht, N und Esc
+brechen ab; die Frage nennt Pfad bzw. Anzahl und Größe der markierten
+Dateien und sagt „This cannot be undone“.
+Verhindert: Löschen durch versehentlichen Tastendruck.
+`tzw-core/src/app/fileops.rs:1121-1149`, `:1631-1665` –
+Test: `delete_needs_a_confirmation`, `ctrl_delete_confirms_the_number_of_tagged_files`.
+
+**A2. Ctrl-D fragt standardmäßig für jede Datei einzeln** (Y, N, A für alle
+übrigen, Esc für nichts). Gelöscht wird erst nach der letzten Antwort.
+Verhindert: Mitlöschen einer übersehenen markierten Datei.
+`tzw-core/src/app/mod.rs:381`, `tzw-core/src/app/fileops.rs:1747-1800` –
+Test: `ctrl_d_asks_for_each_file_by_default`, `yes_no_all_decide_which_files_are_deleted`, `esc_in_a_question_deletes_nothing`.
+
+**A3. Befehle für markierte Dateien wirken nur auf angezeigte Dateien.**
+Markierte Dateien, die der Filter oder Ctrl-H ausblendet, bleiben unberührt.
+Verhindert: Löschen, Verschieben usw. von Dateien, die man nicht sieht.
+`tzw-core/src/app/fileops.rs:847-868` –
+Test: `ctrl_delete_never_includes_filter_hidden_tagged_files`.
+
+**A4. Eine offene Rückfrage gehört zu genau der Anzeige, aus der sie kam.**
+Sie merkt sich den Strukturstand des Baums und die Namen der Dateien. Wird
+inzwischen neu eingelesen oder ändert sich ein Name, wird der Befehl mit
+„Directory list changed - operation cancelled“ abgebrochen, bei jedem
+bestätigenden Schritt erneut geprüft.
+Verhindert: dass eine Bestätigung auf eine andere Datei wirkt als die
+gezeigte, weil sich die Liste darunter verschoben hat.
+`tzw-core/src/app/fileops.rs:932-967`, `:1002-1022` –
+Test: `stale_draft_is_refused_at_every_consuming_step`, `relog_during_delete_confirmation_cancels_via_install_log`, `a_relog_during_the_questions_cancels`, `a_graft_that_moves_an_approved_file_cancels_everything`.
+
+**A5. Das Ersetzen-Menü ersetzt im Zweifel nichts.** Enter bedeutet „nein“:
+vorhandene Ziele bleiben, die Dateien bleiben markiert und werden als
+Konflikt gezählt.
+Verhindert: Überschreiben durch bloßes Enter.
+`tzw-core/src/app/fileops.rs:1591-1609` – Test: `replace_menu_choices`.
+
+**A6. Ein fehlendes Ziel wird nur nach Rückfrage angelegt** („Make new
+path?“).
+Verhindert: Kopien in einen falsch getippten, neu entstehenden Ordner.
+`tzw-core/src/app/fileops.rs:1409-1413` –
+Test: `missing_destination_asks_to_make_the_new_path`, `esc_at_make_path_and_file_exists_changes_nothing`.
+
+**A7. Beenden nur nach Rückfrage; laufende Aufträge werden sauber
+abgebrochen.** Q oder das Schließen des Fensters bricht einen Auftrag ab,
+die aktuelle Datei wird noch fertig gestellt bzw. ihre Teilkopie entfernt,
+erst dann endet das Programm.
+Verhindert: halb geschriebene Dateien durch Beenden.
+`tzw-core/src/app/prompt.rs:490`, `tzw-ui/src/session.rs:642-664` –
+Test: `q_quits_after_confirmation`, `quit_cancels_a_running_job`, `closing_the_window_during_an_operation_waits_for_it`.
+
+**A8. Während eines Auftrags gelten nur Esc und Q.**
+Verhindert: neue Befehle auf einen Baum, der gerade geändert wird.
+`tzw-core/src/app/fileops.rs:831-845` – Test: `busy_app_only_accepts_quit`.
+
+**A9. Ein Fehler bei einer Datei bricht die übrigen nicht ab;** was nicht
+erledigt wurde, bleibt markiert und wird gemeldet.
+Verhindert: unklarer Zustand nach Teilfehlern.
+`tzw-core/src/ops.rs:708-750` –
+Test: `delete_removes_files_and_failed_ones_keep_their_tag`, `a_vanished_source_is_reported_and_the_operation_continues`, `finish_job_keeps_conflicts_tagged_and_reports`.
+
+**A10. Interne Fehler beenden das Programm nicht.** Ein Programmfehler beim
+Tastendruck, beim Abfragen eines Auftrags oder beim Zeichnen wird
+abgefangen; Betrachter und Rückfrage werden geschlossen, der Baum neu
+eingelesen. Bricht ein Auftrag intern ab, wird der Baum ebenfalls neu
+eingelesen.
+Verhindert: Weiterarbeiten auf einem inkonsistenten Zustand.
+`tzw-ui/src/session.rs:561-634` –
+Test: `a_panicking_key_is_contained_and_the_state_is_reset`, `a_panicking_poll_is_contained`, `a_runner_panicking_midway_leaves_a_consistent_app_and_relogs`.
+
+**A11. Der Datumsfilter rechnet in Ortszeit, und nach Mitternacht wirkt
+keine Taste auf die Liste von gestern.** Datumsangaben im Filter
+(`=2026-12-16`, `TODAY`, `TODAY-n`) vergleichen das Datum in der Ortszeit
+des Rechners, für jede Datei mit ihrer eigenen Sommer- oder Winterzeit,
+also dasselbe Datum, das die Dateiliste zeigt. Ein Filter mit `TODAY`
+folgt dem Tageswechsel: Die Uhr der Oberfläche prüft jede Sekunde, ob sich
+das Datum geändert hat (nicht während eines Auftrags oder einer offenen
+Rückfrage), liest die Liste neu und meldet „New day: TODAY in
+the filter is now …“. Kommt der Tageswechsel erst mit einem Tastendruck
+zur Geltung, wird jede Taste außer reinen Cursor- und Blätterbewegungen
+verworfen (kein Markieren, kein Datei-Befehl auf der alten Liste); erst der
+nächste Druck wirkt auf die neue Liste.
+Verhindert: dass markierte Befehle (A3) auf Dateien wirken, die der Filter
+gar nicht zeigen will, oder auf die Liste eines vergangenen Tages.
+`tzw-core/src/filter.rs:112-131`, `:187`, `tzw-core/src/localtime.rs:37-60`, `tzw-core/src/app/mod.rs:786-826`, `:954-958`, `:1249-1268`, `tzw-ui/src/gtk/mod.rs:276-292` –
+Test: `a_date_spec_matches_the_local_date`, `today_is_the_local_date`, `a_tag_key_after_midnight_does_not_act_on_yesterdays_list`, `ctrl_t_after_midnight_tags_nothing`, `cursor_movement_after_midnight_moves_on_the_new_list`, `the_clock_tick_follows_midnight`, `the_tick_waits_while_a_prompt_is_open`, `rebasing_today_groups_the_specs_anew`.
+
+## B. Kopieren und Verschieben
+
+**B1. Nichts wird ohne gewählte Ersetzen-Regel überschrieben.** Ein
+vorhandenes Ziel bleibt, die Quelle bleibt markiert und wird als Konflikt
+gemeldet.
+`tzw-core/src/ops.rs:1006-1042` –
+Test: `ask_reports_conflicts_and_changes_nothing_for_them`, `existing_target_file_asks_to_replace`.
+
+**B2. Kopien entstehen zuerst als temporäre Datei** (`.tzw-copy-<pid>-<n>`,
+exklusiv angelegt, Rechte 0600) im Zielordner und bekommen ihren Namen erst,
+wenn sie vollständig sind; bei jedem Fehler wird die temporäre Datei
+entfernt.
+Verhindert: halbe Dateien unter dem echten Namen; ein misslungenes
+Überschreiben zerstört die alte Datei nicht.
+`tzw-core/src/ops.rs:1210-1269`, `:1315-1331` –
+Test: `a_copy_never_exists_under_its_final_name_before_it_is_complete`, `failed_overwrite_keeps_the_existing_destination`.
+
+**B3. Ohne Ersetzen wird der Name atomar und ohne Überschreiben vergeben**
+(`renameat2` mit `RENAME_NOREPLACE`; wo das Dateisystem es nicht kann,
+erst exklusiv belegen, dann umbenennen).
+Verhindert: Überschreiben einer Datei, die zwischen Prüfung und Abschluss
+entstanden ist.
+`tzw-core/src/ops.rs:1295-1313` –
+Test: `a_target_appearing_during_the_copy_is_never_replaced`.
+
+**B4. Verschieben ohne Ersetzen ersetzt nie ein Ziel.** Erst `renameat2`
+mit `RENAME_NOREPLACE` (atomar; Inode, Eigentümer und erweiterte Attribute
+bleiben), wo das nicht geht harter Link und Entfernen, sonst Kopie wie in
+B2/B3. Nur der erste Weg ist atomar, aber keiner ersetzt ein inzwischen
+entstandenes Ziel. Inode, Eigentümer und erweiterte Attribute bleiben nur
+bei den ersten beiden Wegen; die Kopie hat die Grenzen von Kopien (siehe
+„Grenzen“).
+`tzw-core/src/ops.rs:1050-1090`, `tzw-core/src/fsutil.rs:18-45` –
+Test: `a_target_appearing_during_a_move_is_never_replaced`, `a_target_appearing_before_the_atomic_rename_is_never_replaced`, `move_uses_atomic_noreplace_even_when_hard_links_are_refused`, `move_falls_back_to_hard_link_when_noreplace_is_unsupported`, `move_copies_when_neither_noreplace_nor_hard_link_work`, `noreplace_refuses_an_existing_target`.
+
+**B5. Verschieben durch Kopieren (auf ein anderes Dateisystem, oder wo
+weder `RENAME_NOREPLACE` noch harte Links gehen) entfernt die Quelle erst,
+wenn die Kopie vollständig ist, ihre Größe stimmt und sie auf der Platte
+steht – und nur, solange die Quelle noch die kopierte Datei ist.** Die
+Kopien warten und werden gesammelt auf die Platte geschrieben: einmal
+`syncfs` je Ziel-Dateisystem nach je 1000 Dateien oder 256 MiB und am Ende
+des Auftrags, auch nach Esc (die fertigen Kopien werden noch abgeschlossen).
+Die Fortschrittsanzeige (erste Menüzeile oder Wartebildschirm) zeigt dann
+„Writing to disk: <Ordner> …“. Auf FUSE-Zielen
+(ntfs-3g, sshfs, exfat-fuse), die `syncfs` nicht erreicht, und auf dem
+Dateisystem der Quelle selbst wird jede Kopie einzeln mit `fsync` (Datei und
+Ordner) geschrieben und ihre Quelle sofort entfernt; auch dann zeigt die
+Fortschrittsanzeige „Writing to disk“. Vor dem Entfernen wird
+die Quelle noch einmal angesehen (Gerät, Inode, Art, Größe, Änderungszeit,
+bei nur einem Namen auch die Änderungszeit des Inodes); weicht sie ab,
+bleibt sie mit „source changed after it was copied; kept“.
+Scheitert das Schreiben auf die Platte, bleibt jede betroffene Quelle
+markiert („source kept: the copy could not be written to the disk …“); eine
+Kopie, die nichts ersetzt hat, wird wieder entfernt, eine, die eine Datei
+ersetzt hat, bleibt und wird als möglicherweise unvollständig gemeldet.
+Verhindert: Verlust der Quelle bei Lese-, Schreib- oder Platzfehler, auch
+bei einem Fehler, der erst beim Zurückschreiben aus dem Cache auftritt,
+oder bei Stromausfall bzw. Abziehen des Datenträgers direkt nach dem
+Verschieben; Verlust einer Datei, die ein anderes Programm während des
+Kopierens geändert hat.
+`tzw-core/src/ops.rs:420-430`, `:551-555`, `:636-700`, `:755-778`, `:1091-1132`, `:1358-1364`, `tzw-core/src/durable.rs:86-121`, `:133-146`, `:237-312`, `tzw-ui/src/session.rs:199-205` –
+Test: `move_across_filesystems_keeps_the_source_when_the_copy_fails`, `move_across_filesystems_keeps_the_source_on_a_short_copy`, `move_across_filesystems_falls_back_to_copy_and_delete`, `move_across_filesystems_flushes_once_before_removing_the_sources`, `move_across_filesystems_keeps_the_source_when_the_flush_fails`, `a_failed_flush_keeps_every_waiting_source_and_removes_new_copies`, `a_failed_flush_over_a_replaced_file_keeps_the_copy_and_says_so`, `the_flush_comes_when_the_batch_is_full`, `each_destination_file_system_is_flushed_once_and_fails_alone`, `a_waiting_source_that_changed_is_kept`, `a_fuse_destination_is_flushed_file_by_file_with_fsync`, `a_failed_fsync_on_fuse_keeps_the_source`, `a_copying_move_on_one_file_system_removes_each_source_at_once`, `without_directory_fsync_the_file_system_is_synced`, `a_cancelled_cross_device_move_still_finishes_the_copied_files`, `hard_links_moved_in_one_batch_are_all_removed_after_the_flush`, `a_move_shows_when_it_writes_to_the_disk`.
+
+**B6. Eine Datei wird nie auf sich selbst kopiert oder verschoben.**
+Verglichen werden Gerät und Inode, also auch über verlinkte Zielpfade und
+harte Links; ein Link wird nie auf seine eigene Zieldatei kopiert. Kopieren
+bietet dann eine nummerierte Kopie an, Verschieben verweigert.
+Verhindert: das Leeren einer Datei durch Kopie auf sich selbst.
+`tzw-core/src/ops.rs:1008-1017`, `:1136-1142`, `tzw-core/src/app/fileops.rs:1499-1530` –
+Test: `copy_onto_itself_never_truncates_the_file`, `copy_onto_itself_through_a_symlinked_dest_is_detected`, `move_onto_itself_through_a_symlinked_dest_is_detected`, `a_hard_link_of_the_source_counts_as_the_same_file`, `a_symlink_is_never_copied_or_moved_onto_its_own_target`, `move_onto_itself_fails_and_keeps_the_file`, `copy_into_itself_offers_rename_seq_and_move_refuses`.
+
+**B7. Ein Auftrag überschreibt nie, was er selbst geschrieben hat, und nie
+eine seiner noch nicht bearbeiteten Quellen** (zwei gleichnamige Dateien in
+einen flachen Zielordner; harte Links unter mehreren Namen).
+`tzw-core/src/ops.rs:446-466`, `:603-608`, `:1024-1031` –
+Test: `a_file_written_in_this_run_is_never_overwritten_by_the_same_run`, `a_pending_source_is_never_replaced_by_another_file_of_the_run`, `same_names_into_a_flat_dest_with_skip_skip_the_second`.
+
+**B8. Ein Verzeichnis wird nie durch eine Datei ersetzt.**
+`tzw-core/src/ops.rs:1032-1034` – Test: `an_existing_directory_is_never_replaced_by_a_file`.
+
+**B9. Nur reguläre Dateien und Links werden kopiert.** FIFOs, Geräte und
+Sockets werden vor dem Öffnen abgelehnt. Die Quelle wird einmal geöffnet
+(`O_NOFOLLOW | O_NONBLOCK`) und muss noch dieselbe reguläre Datei sein
+(Gerät und Inode); gelesen wird aus genau diesem Deskriptor.
+Verhindert: Hängen an einer FIFO, endloses Lesen aus `/dev/zero` und das
+Kopieren einer Datei, die vor Beginn der Kopie ausgetauscht wurde.
+`tzw-core/src/ops.rs:1218-1226`, `:1271-1291` –
+Test: `special_files_are_not_copied`, `special_files_are_not_moved_across_filesystems`, `a_source_swapped_for_a_fifo_is_refused_without_hanging`, `a_source_replaced_by_another_file_is_not_copied_or_deleted`.
+
+**B10. Kopien bekommen nie setuid- oder setgid-Bits.**
+`tzw-core/src/ops.rs:1348` – Test: `copies_drop_setuid_and_setgid_bits` (prüft nur, wo setuid gesetzt werden kann).
+
+**B11. Symbolische Links werden als Links kopiert**, nicht als Inhalt.
+`tzw-core/src/ops.rs:1228-1238` – Test: `symlinks_are_copied_as_links`.
+
+**B12. „Older“ und „Diff“ tauschen nie eine Datei gegen einen Link oder
+umgekehrt** (deren Zeiten und Größen sind nicht vergleichbar).
+`tzw-core/src/ops.rs:1169-1171` – Test: `older_and_diff_do_not_exchange_a_link_and_a_file`.
+
+**B13. Abbrechen mit Esc wirkt zwischen Dateien und alle 8 MiB innerhalb
+einer Datei;** die angefangene Kopie wird entfernt, die Datei bleibt
+markiert.
+`tzw-core/src/ops.rs:310-325`, `:1264-1267` –
+Test: `cancel_during_a_copy_removes_the_partial_file`, `cancel_mid_run_leaves_a_consistent_state`, `cancelled_job_message_and_tags`.
+
+**B14. Kopieren mit Ordnerstruktur in den eigenen Quellzweig wird
+verweigert** (Vergleich der aufgelösten Pfade).
+Verhindert: endlose Verschachtelung.
+`tzw-core/src/ops.rs:370-393` –
+Test: `dest_inside_source_is_rejected_and_nothing_changes`, `dest_equal_to_the_base_is_rejected`, `structure_copy_into_the_source_branch_gives_a_message`.
+
+**B15. Ein Ziel, das eine Datei oder ein toter Link ist, wird abgelehnt.**
+`tzw-core/src/ops.rs:362-368` –
+Test: `dest_that_is_a_file_is_rejected`, `destination_that_is_a_file_gives_a_message_and_keeps_the_tags`.
+
+**B16. Kopieren, Verschieben, Löschen und Umbenennen von Dateien erreichen
+die Datei nur auf dem eingelesenen Weg.** Der Ordner der Datei wird von der
+Wurzel ihres Laufwerks aus Ebene für Ebene geöffnet, ohne einem
+symbolischen Link zu folgen (`O_PATH | O_DIRECTORY | O_NOFOLLOW`); die
+Wurzel selbst darf ein Link sein, den hat der Benutzer gewählt. Alles
+Weitere (Ansehen, Entfernen, Umbenennen) geschieht im geöffneten Ordner,
+gleich was danach mit seinem Pfad passiert. Ist ein Ordner auf dem Weg
+inzwischen ein Link, wird die Datei abgelehnt. Am Ziel gilt dasselbe für
+die Unterordner, die Alt-Copy und Alt-Move anlegen; das getippte Ziel
+selbst darf über einen Link führen.
+Verhindert: dass ein Ordner, der nach dem Einlesen durch einen Link ersetzt
+wurde, einen Befehl an einen anderen Ort umlenkt.
+`tzw-core/src/listed.rs:1-17`, `:93-114`, `:136-170`, `tzw-core/src/ops.rs:446-456`, `:940-961` –
+Test: `delete_never_reaches_through_a_directory_swapped_for_a_link`, `move_and_copy_never_reach_through_a_directory_swapped_for_a_link`, `rename_never_reaches_through_a_directory_swapped_for_a_link`, `showall_delete_never_reaches_through_a_swapped_directory`, `a_destination_subdirectory_that_is_a_link_is_not_followed`, `a_destination_chosen_through_a_link_is_followed`, `a_tree_whose_root_is_a_link_still_works`, `a_file_that_is_a_link_is_handled_as_the_link`, `files_on_a_mounted_drive_are_still_deleted` (ignoriert).
+
+**B17. Löschen, Verschieben und Umbenennen lehnen eine Datei ab, die sich
+seit dem Einlesen geändert hat.** Verglichen werden Gerät, Inode, Art,
+Größe und Änderungszeit mit dem Stand der Anzeige; weicht etwas ab, bleibt
+die Datei markiert und unberührt, mit „changed since it was logged, left
+alone (F3 reads it again)“. Das gilt auch, wenn die Datei zwischen der
+Einzelfrage von Ctrl-D und der Ausführung ersetzt wurde. Kopieren lehnt
+nicht ab, es kopiert die Datei so, wie sie jetzt ist. Was TZreeWin selbst
+umbenannt, verschoben oder neu datiert hat, gilt als eingelesen.
+Verhindert: dass eine Datei gelöscht oder verschoben wird, die ein anderes
+Programm nach dem Einlesen unter demselben Namen neu angelegt oder
+umgeschrieben hat.
+`tzw-core/src/durable.rs:108-121`, `:133-163`, `:215-223`, `tzw-core/src/ops.rs:953-961`, `:994-997`, `tzw-core/src/rename.rs:579-587` –
+Test: `a_replaced_file_is_neither_deleted_nor_moved_nor_renamed`, `a_rewritten_file_is_not_deleted`, `copy_takes_a_rewritten_file_as_it_is_now`, `unchanged_files_next_to_a_changed_one_are_still_handled`, `a_move_by_copy_checks_the_listing_too`, `a_file_replaced_before_the_per_file_answer_is_kept_and_stays_tagged`, `a_file_renamed_by_the_program_can_then_be_deleted`, `a_file_dated_by_the_program_can_then_be_moved`, `a_new_date_on_one_hard_link_updates_the_other_listed_name`, `a_listing_with_whole_second_times_still_matches`.
+
+## C. Löschen von Dateien
+
+(Rückfragen siehe A1 bis A4; Weg und Stand der Datei siehe B16 und B17.)
+
+**C1. Datei-Löschen entfernt nie ein Verzeichnis;** ein Link wird als Link
+entfernt, sein Ziel bleibt.
+`tzw-core/src/ops.rs:953-961`, `tzw-core/src/app/fileops.rs:947-953` – kein Test.
+
+## D. Umbenennen von Dateien
+
+**D1. Umbenennen überschreibt nie.** Ein vorhandenes Ziel ist ein Konflikt;
+der Name wird atomar mit `RENAME_NOREPLACE` vergeben, sonst über harten
+Link oder exklusive Kopie, die ebenfalls nie ersetzen. Schlägt nach dem
+Link das Entfernen des alten Namens fehl, bleibt der einzige Name erhalten.
+`tzw-core/src/rename.rs:579-664` –
+Test: `existing_target_is_a_conflict_not_overwritten`, `a_target_appearing_before_the_atomic_rename_is_never_replaced`, `exclusive_copy_fallback_never_replaces_an_intruder`, `failed_unlink_after_link_keeps_the_only_link`, `rename_is_atomic_when_hard_links_are_refused`.
+
+**D2. Ketten und Ringe verlieren nichts.** `a→b, b→c` funktioniert, weil
+`a` wartet, bis `b` frei ist; Ringe (`a↔b`) und zwei Dateien auf denselben
+Namen werden als Konflikt gemeldet.
+`tzw-core/src/rename.rs:574-577`, `:847-860` –
+Test: `chain_a_to_b_and_b_to_c_loses_nothing`, `swap_cycle_is_reported_and_nothing_is_lost`, `two_files_to_the_same_name_second_conflicts`.
+
+**D3. Ungültige Namen** (leer, mit `/` oder NUL, `.` und `..`) werden für
+diese Datei abgelehnt, der Rest läuft weiter.
+`tzw-core/src/rename.rs:530-540` –
+Test: `invalid_new_names_fail_and_run_continues`, `dot_new_name_is_rejected`.
+
+**D4. Vorschau mit Rückfrage je Datei** (F4 in der Umbenennen-Zeile): jede
+Namensänderung `alt -> neu` wird einzeln bestätigt, vor dem ersten
+Umbenennen.
+`tzw-core/src/app/fileops.rs:1876-1908` – Test: `f4_previews_each_rename`.
+
+**D5. Namen, die kein UTF-8 sind, bleiben Byte für Byte erhalten.**
+`tzw-core/src/rename.rs:8-14` –
+Test: `find_replace_non_utf8_is_lossless`, `rename_mask_keeps_the_raw_bytes_of_a_non_utf8_name`.
+
+**D6. Umbenennen durch Kopieren entfernt den alten Namen erst, wenn die
+Kopie auf der Platte steht und die Datei noch die kopierte ist** (dieser
+Weg wird nur genommen, wo das Dateisystem weder `RENAME_NOREPLACE` noch
+harte Links kann). Die Kopie wird mit `fsync` geschrieben; scheitert das
+oder hat sich die Datei während des Kopierens geändert, wird die Kopie
+wieder entfernt und die Datei behält ihren alten Namen. Weg und Stand der
+Datei vor dem Umbenennen: B16, B17.
+`tzw-core/src/rename.rs:620-660` –
+Test: `the_copy_fallback_flushes_before_the_old_name_is_removed`, `a_failed_flush_keeps_the_old_name_and_removes_the_copy`, `a_file_changed_while_it_was_copied_keeps_its_old_name`, `renames_without_a_copy_do_not_flush`.
+
+## E. Verzeichnisbefehle (Anlegen, Umbenennen, Löschen, Prune, Graft, Mirror)
+
+**E1. Verzeichnisbefehle arbeiten über Verzeichnis-Deskriptoren und folgen
+unterhalb der Baumwurzel keinem symbolischen Link.**
+Verhindert: dass ein inzwischen durch einen Link ersetzter Ordner die
+Aktion an einen anderen Ort umlenkt.
+`tzw-core/src/dirops/mod.rs:394-409`, `tzw-core/src/dirops/sys.rs:65-87` –
+Test: `make_does_not_go_through_a_symlink`, `delete_of_a_directory_replaced_by_a_symlink_is_refused`, `neither_a_symlink`.
+
+**E2. Die Rückfrage ist an das Verzeichnis gebunden** (Baum-ID, Name, Gerät
+und Inode) und wird beim Bestätigen und beim Ausführen erneut geprüft.
+`tzw-core/src/dirops/mod.rs:266-272`, `:411-431` –
+Test: `a_tree_change_behind_an_open_prompt_is_refused`, `another_directory_of_the_same_name_on_disk_is_refused`, `a_relog_while_a_prompt_is_open_cancels_it`.
+
+**E3. Anlegen nimmt nur Ebenen unterhalb des aktuellen Ordners**, keine
+absoluten Pfade, kein `..`; ein vorhandener Name bleibt unverändert.
+`tzw-core/src/dirops/mod.rs:82-100`, `:433-444` –
+Test: `make_refuses_absolute_parent_and_empty_names`, `make_of_an_existing_name_changes_nothing`.
+
+**E4. Umbenennen nimmt nur einen schlichten Namen und ersetzt nichts**
+(`RENAME_NOREPLACE`; wo das Dateisystem es nicht kann, wird vorher
+geprüft, dann könnte nur ein in diesem Augenblick entstandener leerer
+Ordner ersetzt werden).
+`tzw-core/src/dirops/mod.rs:102-109`, `:446-451`, `tzw-core/src/dirops/sys.rs:145-179` –
+Test: `rename_refuses_bad_names_and_never_replaces`, `rename_does_not_replace_a_directory_that_appeared_after_the_prompt`.
+
+**E5. Löschen (D) entfernt nur leere Verzeichnisse;** ob leer, wird auf der
+Platte geprüft, nicht in der Anzeige, und `rmdir` scheitert ohnehin an
+einem nicht leeren Ordner.
+`tzw-core/src/app/dirops.rs:165-185`, `tzw-core/src/dirops/mod.rs:453-462` –
+Test: `delete_of_a_non_empty_directory_beeps_and_names_prune`, `delete_judges_emptiness_by_the_disk_not_the_tree`.
+
+**E6. Die Wurzel des Baums wird nie umbenannt, gelöscht, beschnitten oder
+verschoben.**
+`tzw-core/src/app/dirops.rs:113-120` –
+Test: `rename_of_the_tree_root_is_refused`, `delete_is_cancelled_by_n_and_esc_and_refused_for_the_root`, `graft_refuses_itself_its_parent_an_existing_name_and_the_root`.
+
+**E7. Prune (Alt-P) verlangt das getippte Wort „prune“** (Groß- und
+Kleinschreibung egal); alles andere bricht ab. Die Frage zeigt den vollen Pfad und warnt, wenn Teile des Zweigs
+nicht eingelesen und damit nicht sichtbar sind.
+`tzw-core/src/app/dirops.rs:187-216` –
+Test: `prune_deletes_the_branch_after_the_word`, `prune_is_cancelled_by_anything_else`, `prune_prompt_names_the_path_and_warns_about_unlogged_parts`.
+
+**E8. `/`, das Home-Verzeichnis und jedes Verzeichnis darüber werden nie
+beschnitten oder verschoben** – geprüft im Dialog und noch einmal im
+Auftrag, nach Gerät und Inode (andere Schreibweisen helfen nicht).
+`tzw-core/src/dirops/mod.rs:116-138`, `tzw-core/src/dirops/prune.rs:21-25`, `tzw-core/src/dirops/transfer.rs:340-342` –
+Test: `prune_refuses_the_root_the_home_directory_and_its_ancestors`, `the_operation_itself_refuses_the_home_directory_too`, `the_protected_list_is_checked_against_the_identity_too`, `graft_refuses_the_home_directory_and_its_ancestors`.
+
+**E9. Prune entfernt Eintrag für Eintrag**, betritt nur das Verzeichnis,
+das es gerade geprüft hat, entfernt Links als Links und betritt nie ein
+anderes Dateisystem (`openat2` mit `RESOLVE_NO_XDEV`, auch keinen
+Bind-Mount; ein btrfs-Subvolume mit eigener Gerätenummer ebenso wenig).
+Auf Kernen ohne `openat2` (vor Linux 5.6) werden nur die Gerätenummern
+verglichen; ein Bind-Mount desselben Dateisystems, der erst während des
+Auftrags entsteht, wird dann nicht erkannt (frühere erkennt die
+Mount-Liste beim Start, F2).
+Verhindert: Löschen jenseits des gezeigten Zweigs, auf eingehängten
+Datenträgern oder über Links.
+`tzw-core/src/dirops/prune.rs:45-84`, `tzw-core/src/dirops/sys.rs:181-239` –
+Test: `prune_removes_links_and_never_what_they_point_to`, `a_directory_swapped_for_a_symlink_during_the_walk_is_not_entered`, `a_directory_swapped_for_another_one_during_the_walk_is_left`, `a_mounted_file_system_is_not_entered`, `another_device_is_not_entered_even_without_a_mount`, `prune_does_not_enter_a_bind_mount` (ignoriert).
+
+**E10. Was tiefer als 256 Ebenen liegt, bleibt mit Meldung unberührt;**
+der Rest des Zweigs wird bearbeitet (ein Graft auf ein anderes
+Dateisystem behält dann die ganze Quelle).
+`tzw-core/src/dirops/prune.rs:14-19` – Test: `a_very_deep_branch_is_reported_not_crashed_on`.
+
+**E11. Graft und Mirror erkennen ein Ziel innerhalb der Quelle nach Gerät
+und Inode**, auch über Links und Bind-Mounts, und prüfen jedes geöffnete
+Verzeichnis.
+`tzw-core/src/dirops/transfer.rs:285-307`, `:346-357`, `:392-397`, `:559-576` –
+Test: `graft_refuses_itself_its_parent_an_existing_name_and_the_root`, `a_destination_inside_the_source_is_refused`, `the_operation_itself_creates_nothing_inside_the_source`, `a_destination_that_is_a_bind_mount_of_the_branch_is_refused` (ignoriert).
+
+**E12. Ein Ziel mit `..` hinter einer noch nicht vorhandenen Ebene wird
+abgelehnt**, bevor etwas angelegt wird.
+`tzw-core/src/dirops/mod.rs:140-157` –
+Test: `dot_dot_after_a_missing_level_is_refused_and_nothing_is_made` (Graft und Mirror).
+
+**E13. Graft ersetzt nie ein vorhandenes Ziel** (`RENAME_NOREPLACE`; ohne
+Unterstützung dafür gilt dieselbe Einschränkung wie bei E4).
+`tzw-core/src/dirops/transfer.rs:358-368` –
+Test: `graft_does_not_replace_what_appeared_after_the_prompt`.
+
+**E14. Graft auf ein anderes Dateisystem löscht erst, wenn alles kopiert,
+am Ziel geprüft (Art und Größe jedes Eintrags) und mit `syncfs` auf die
+Platte geschrieben ist** – und dann nur, was es selbst kopiert hat, jede
+Datei nur, wenn sie seitdem unverändert ist (Inode, Größe, Zeiten). Es
+löscht nie rekursiv. Ist die Kopie unvollständig, bleibt die ganze Quelle.
+`tzw-core/src/dirops/transfer.rs:381-526` –
+Test: `an_abort_keeps_the_whole_source_and_leaves_no_partial_file`, `a_damaged_copy_keeps_the_whole_source`, `what_changed_or_appeared_after_it_was_copied_is_not_deleted`, `a_special_file_keeps_the_whole_source`, `an_unreadable_file_keeps_the_whole_source`, `a_directory_swapped_for_a_symlink_is_neither_copied_nor_deleted`, `a_copying_graft_does_not_enter_a_bind_mount_and_keeps_the_source` (ignoriert).
+
+**E15. Mirror schreibt nie in die Quelle:** keine Quelldatei wird ersetzt,
+ein Link nie über seine Zieldatei, Datei und Verzeichnis werden nie
+getauscht, Datei und Link nur unter „Always“, harte Links der Quelle bleiben
+unberührt.
+`tzw-core/src/dirops/transfer.rs:183-266` –
+Test: `a_file_of_the_source_is_never_replaced`, `a_link_never_replaces_the_file_it_points_to`, `links_are_copied_as_links_and_never_written_through`, `a_file_and_a_directory_are_never_exchanged`, `a_file_and_a_link_are_only_exchanged_under_always`, `a_hard_link_to_a_source_file_is_left_alone`.
+
+**E16. Mirror kopiert nur, was eingelesen ist, und sagt das in der
+Frage;** weicht die Platte von der Anzeige ab (Datei statt Ordner), wird der
+Eintrag nicht kopiert, sondern gemeldet. Einhängepunkte im Zweig werden
+ausgelassen.
+`tzw-core/src/dirops/transfer.rs:80-104`, `:144-149` –
+Test: `only_logged_directories_are_copied_and_the_prompt_says_so`, `mirror_does_not_copy_across_a_mount_point`.
+
+**E17. Abbrechen hinterlässt bei Graft und Mirror keine Teildatei und einen
+Baum, der der Platte entspricht.**
+`tzw-core/src/dirops/mod.rs:303-354` –
+Test: `an_abort_leaves_no_partial_file_and_a_true_tree`, `a_partial_prune_leaves_a_true_tree_and_the_other_tags`.
+
+## F. Einhängepunkte, Laufwerke und Netzwerk
+
+**F1. Ein Einhängepunkt wird nie umbenannt, gelöscht, beschnitten oder
+verschoben; ein Zweig, der einen enthält, wird nie umbenannt, beschnitten
+oder verschoben.** Die Mount-Liste wird vorher neu gelesen.
+`tzw-core/src/dirops/mod.rs:165-197`, `tzw-core/src/app/dirops.rs:100-111` –
+Test: `mount_points_are_never_renamed_deleted_pruned_or_grafted`, `a_branch_holding_a_mount_point_is_not_pruned_or_grafted`, `a_directory_holding_a_mount_point_is_not_renamed`, `a_mount_appearing_later_is_honoured_before_a_prune`, `a_mounted_directory_itself_is_neither_pruned_nor_grafted` (ignoriert).
+
+**F2. Jeder schreibende Auftrag liest die Mount-Liste beim Start neu** und
+tut nichts, wenn sich an, über oder unter seinen Quellen oder seinem Ziel
+ein Einhängepunkt geändert hat (Löschen, Kopieren, Verschieben, Umbenennen,
+Rechte, Datum, Packen, Entpacken, Verzeichnisbefehle).
+Verhindert: Löschen auf einem Datenträger, der nach der Frage dort
+eingehängt wurde.
+`tzw-core/src/app/fileops.rs:337-351`, `tzw-core/src/dirops/mod.rs:252-265`, `tzw-core/src/tree.rs:702-711` –
+Test: `delete_confirmed_after_another_filesystem_was_mounted_deletes_nothing`, `a_mount_swapped_between_the_question_and_the_work_stops_the_work`, `delete_after_a_filesystem_was_mounted_over_the_directory_deletes_nothing` (ignoriert), `delete_after_another_filesystem_replaced_the_mount_deletes_nothing` (ignoriert).
+
+**F3. Ein Einhängepunkt wird an seiner Identität erkannt** (Mount-ID,
+Gerät, Verzeichnis, Dateisystemtyp und, ab Linux 6.8, die nie wieder
+vergebene Mount-ID), so dass ein anderes Dateisystem am selben Ort nicht
+für das alte gehalten wird.
+`tzw-core/src/mounts.rs:432-460` –
+Test: `another_filesystem_at_the_same_mount_point_drops_its_drive`, `a_new_filesystem_of_the_same_kind_at_the_same_place_is_told_apart` (ignoriert).
+
+**F4. Kein Verzeichnis ist zweimal im Speicher.** Jeder Einhängepunkt ist
+eine Grenze; sein Inhalt wird nur von seinem eigenen Laufwerk gelesen,
+verlinkte Pfade werden aufgelöst.
+Verhindert: dass derselbe Pfad doppelt erscheint und doppelt markiert und
+geändert wird. (Harte Links und ein Bind-Mount, dessen Quelle als weiteres
+Laufwerk eingelesen ist, zeigen dieselbe Datei aber unter zwei Pfaden.)
+`tzw-core/src/tree.rs:618-633` –
+Test: `a_mount_point_is_a_door_whose_content_is_never_read`, `mounts_appearing_and_vanishing_never_put_a_directory_in_two_drives`, `a_symlinked_path_is_no_second_copy`.
+
+**F5. Ändert sich ein Einhängepunkt, wird alles verworfen, was dort
+gelesen wurde, auch Markierungen;** ein Einlese-Ergebnis, während dessen
+sich ein Mount änderte, wird nicht übernommen.
+`tzw-core/src/tree.rs:647-695` –
+Test: `a_swapped_mount_releases_the_drive_shown_and_says_so`, `a_log_that_ran_while_its_mount_changed_is_discarded`, `a_filesystem_mounted_above_the_drive_drops_what_was_read` (ignoriert), `a_log_that_read_the_directory_before_a_mount_is_not_installed` (ignoriert).
+
+**F6. Alt-R fragt, bevor ein Laufwerk mit markierten Dateien freigegeben
+wird.**
+`tzw-core/src/app/drives.rs:658-692` – Test: `alt_r_releases_the_current_drive_and_asks_if_files_are_tagged`.
+
+**F7. Aushängen nur nach Rückfrage, nie erzwungen, und nur, wenn kein
+anderes Laufwerk auf demselben Datenträger liegt;** ein belegter Datenträger
+bleibt eingehängt, mit Meldung.
+`tzw-core/src/app/drives.rs:694-757`, `tzw-ui/src/gtk/volumes.rs:271-290` –
+Test: `alt_r_on_a_share_asks_whether_to_unmount`, `alt_r_does_not_unmount_what_another_drive_lies_on`, `alt_r_unmounts_through_the_service_and_reports_busy`.
+
+**F8. Eingehängt wird als Benutzer über GIO/GVfs**, wie im Dateimanager;
+nichts als root, nichts in `/etc/fstab`; nur `smb://` und `sftp://`.
+`tzw-ui/src/gtk/volumes.rs:192-240`, `tzw-core/src/volumes.rs:35-52` –
+Test: `a_volume_that_is_not_mounted_is_mounted_then_logged`, `an_address_is_mounted_and_its_password_is_kept_nowhere`.
+
+**F9. Ein in die Adresse getipptes Passwort wird nur an die erste
+Passwortfrage gegeben und nach Enter nirgends gespeichert oder angezeigt**
+(Verlauf, Einstellungen, Meldungen, Kopfzeilen; beim Tippen steht es in
+der Zeile).
+`tzw-core/src/volumes.rs:12-17` –
+Test: `an_address_is_mounted_and_its_password_is_kept_nowhere`, `a_password_with_a_slash_is_kept_nowhere_and_a_mistyped_one_hidden`, `passwords_with_separators_never_survive`, `addresses_are_parsed_and_shown_without_password`.
+
+## G. Rechte (A) und Datum (N)
+
+**G1. Rechte ändern folgt keinem Link.** Das Ziel wird Ebene für Ebene mit
+`O_NOFOLLOW` geöffnet, muss noch dieselbe Datei sein (bei Dateien Gerät
+und Inode aus der Anzeige, bei Ordnern wie bei der Frage) und wird über
+genau diesen Deskriptor geändert; Links
+werden übersprungen; keine Rekursion in Unterordner.
+Verhindert: Rechteänderung an einer fremden Datei, auf die ein Link zeigt
+oder die inzwischen an die Stelle getreten ist.
+`tzw-core/src/chmod.rs:176-248`, `:208-226` –
+Test: `a_on_a_link_is_refused_and_its_target_left_alone`, `a_file_swapped_for_a_link_after_the_prompt_is_not_followed`, `a_directory_on_the_way_swapped_for_a_link_is_not_followed`, `another_file_of_the_same_name_is_not_changed`, `ctrl_a_changes_the_tagged_files_and_skips_links`, `attributes_of_a_file_replaced_since_the_listing_are_left_alone`.
+
+**G2. Datum ändern nach demselben Prinzip:** kein Link wird gefolgt oder
+geändert, das Ziel muss dieselbe Datei sein.
+`tzw-core/src/newdate.rs:445-497` –
+Test: `a_symbolic_link_is_skipped_with_the_reason`, `a_target_not_identified_at_the_start_says_so`, `a_vanished_file_is_reported_and_the_run_goes_on`, `the_date_of_a_file_replaced_since_the_listing_is_left_alone`.
+
+**G3. Enter auf der unveränderten Zeit ändert nichts** (die Zeile kann
+Sekundenbruchteile nicht zeigen und würde sie sonst löschen).
+`tzw-core/src/app/newdate.rs:330` – Test: `enter_on_the_unchanged_time_changes_nothing`.
+
+**G4. Eine nicht darstellbare Zeit ist ein Fehler nur für diese Datei.**
+`tzw-core/src/newdate.rs:431-443` – Test: `an_overflow_is_an_error_for_that_file_only`.
+
+## H. Archive (Packen, Entpacken, Ansehen)
+
+**H1. Jeder Name im Archiv wird geprüft.** Leere Namen, NUL, absolute Pfade,
+Laufwerksangaben (`C:`), jedes `..` (auch mit `\` als Trenner), Namen über
+4096 Bytes oder 128 Ebenen beenden das Entpacken; bei ZIP und 7z vor dem
+ersten geschriebenen Byte.
+Verhindert: Schreiben außerhalb des Zielordners („Zip Slip“).
+`tzw-archive/src/safe.rs:22-88` –
+Test: `safe_member_path_rules`, `tar_unsafe_names_are_refused`, `zip_unsafe_names_are_refused_before_anything_is_written`, `sevenz_unsafe_names_are_refused`, `overlong_and_too_deep_names_are_refused_everywhere`.
+
+**H2. Symbolische Links, Geräte und FIFOs aus Archiven werden nie
+erzeugt;** ein harter Link nur als Kopie einer Datei, die in demselben Lauf
+entpackt wurde.
+Verhindert: dass ein Link im Archiv spätere Dateien nach außen umlenkt.
+`tzw-archive/src/safe.rs:496-571` –
+Test: `zip_symlink_member_is_not_created`, `tar_symlink_escape_is_neutralised`, `tar_hard_links_become_copies_of_extracted_members`.
+
+**H3. Ein Link, der im Zielordner schon liegt, wird nie gefolgt:** jede
+Ebene wird mit `openat(O_NOFOLLOW | O_DIRECTORY)` betreten.
+`tzw-archive/src/safe.rs:102-129`, `:428-446` – Test: `existing_symlink_in_dest_is_not_followed`.
+
+**H4. Entpackte Dateien entstehen als temporäre Datei** (`O_CREAT | O_EXCL
+| O_NOFOLLOW`) und bekommen ihren Namen ohne Überschreiben, außer die
+gewählte Regel will es; ein abgebrochenes Mitglied hinterlässt nichts.
+`tzw-archive/src/safe.rs:577-700`, `:740-768` –
+Test: `cancel_inside_a_large_file_leaves_nothing_partial`, `conflict_policies`.
+
+**H5. Keine setuid-, setgid- oder Sticky-Bits aus Archiven;** die umask
+gilt, Ordner entstehen mit 0755.
+`tzw-archive/src/safe.rs:441`, `:754` – Test: `setuid_bits_are_stripped`.
+
+**H6. Entpacken lässt Platz übrig.** Es stoppt mit Meldung, bevor der freie
+Platz unter min(max(5 %, 1 GiB), 10 %) des Dateisystems fällt oder die
+freien Inodes unter max(5 %, 10 000); jede Datei kostet mindestens einen
+Block.
+Verhindert: volle Systemplatte, Dekompressionsbomben.
+`tzw-archive/src/lib.rs:405-450`, `tzw-archive/src/safe.rs:448-469`, `:720-723` –
+Test: `free_space_headroom`, `inode_budget_is_kept`, `size_cap_stops_a_bomb_without_partial_file`, `empty_files_and_directories_are_charged_a_block`.
+
+**H7. Speicher, Einträge und Zeit sind begrenzt:** Decoder-Speicher 512 MiB,
+höchstens 2 Mio. Einträge, Archivlisten im Betrachter mit 2 s, 100 000
+Einträgen und 16 MiB; kein Puffer wird nach einer Größenangabe aus dem
+Archiv bemessen.
+`tzw-archive/src/lib.rs:86-107`, `tzw-core/src/app/archive.rs:555-680` –
+Test: `listing_caps_entries_and_counts_the_rest`, `listing_caps_bytes`, `listing_deadline_applies_inside_a_huge_member`, `sevenz_listing_header_is_bounded`, `real_caps_are_the_reviewed_ones`.
+
+**H8. Beschädigte Archive ergeben eine Fehlermeldung, keinen Absturz;
+verschlüsselte Mitglieder werden mit Grund übersprungen.**
+`tzw-archive/src/safe.rs:490-495` –
+Test: `damaged_archives_are_errors_not_panics`; verschlüsselte Mitglieder: kein Test.
+
+**H9. Ein vorhandenes Archiv wird nur nach Rückfrage ersetzt;** seine
+Rechte bleiben.
+`tzw-core/src/app/archive.rs:318-326`, `tzw-archive/src/lib.rs:944-946`, `:1011-1017` –
+Test: `existing_archive_asks_before_replacing`, `create_refuses_existing_output_and_overwrites_on_request`, `replacing_an_archive_keeps_its_mode`.
+
+**H10. Ein Archiv wird nie in sich selbst gepackt** (Gerät und Inode, auch
+über Links).
+`tzw-archive/src/lib.rs:947-983`, `tzw-core/src/app/archive.rs:288-300` –
+Test: `create_refuses_to_write_into_a_source`, `packing_into_a_link_to_a_source_is_refused`.
+
+**H11. Packen speichert keine Links und Spezialdateien;** jede Quelle wird
+ohne Linkfolgen und ohne Blockieren geöffnet, muss noch dieselbe Datei sein
+und liefert genau die erwartete Größe.
+`tzw-archive/src/lib.rs:984-991`, `:1083-1102` –
+Test: `create_skips_symlinks_and_specials_and_refuses_unsafe_names`.
+
+**H12. Ein neues Archiv entsteht als temporäre Datei, wird auf die Platte
+geschrieben (`sync_all`) und bekommt erst dann seinen Namen;** bei Fehler
+oder Abbruch gibt es kein Archiv, die Markierungen bleiben.
+`tzw-archive/src/lib.rs:1010-1061`, `tzw-archive/src/zip.rs:180`, `tzw-archive/src/tar.rs:304`, `tzw-archive/src/sevenz.rs:198` –
+Test: `cancelled_pack_leaves_no_archive_and_keeps_tags`.
+
+## I. Programme starten (Öffnen, Bearbeiten, Vergleichen, Ausführen, F1)
+
+**I1. Beim Öffnen, Bearbeiten und Vergleichen liest keine Shell die
+Dateinamen:** Sie werden als einzelne, absolute Argumente übergeben, gleich
+welche Zeichen sie enthalten (`diff` im Terminal läuft über `/bin/sh`,
+bekommt die Namen aber als Parameter `"$@"`).
+Verhindert: dass ein Dateiname wie `;rm -rf ~` oder `-x` als Befehl oder
+Option gelesen wird.
+`tzw-ui/src/launch.rs:123-149`, `:566-580`, `tzw-core/src/app/launch.rs:73-78` –
+Test: `names_with_spaces_and_dashes_stay_single_arguments`, `command_lines_are_split_without_a_shell`.
+
+**I2. `diff` bekommt die Dateien nach `--`.**
+`tzw-ui/src/launch.rs:624-629` – Test: `diff_in_terminal_is_the_last_resort`.
+
+**I3. Jedes Programm wird mit seinem absoluten Pfad gestartet, gesucht nur
+in den absoluten `PATH`-Einträgen.** Das gilt für alles, was TZreeWin
+selbst startet: `/bin/sh` für X und Alt-X, Terminal, Editor,
+Vergleichsprogramm (auch `diff` im Terminal), „Open with“, PDF-Betrachter
+und mit O gestartete Programme. Leere, `.`- und relative Einträge in `PATH`
+werden übergangen (ein Eintrag `~/…` gilt im Home-Ordner); ein Programm,
+das nur dort läge, gilt als nicht
+gefunden („No such file or directory“). Ein relativer Pfad mit `/` (`./x`,
+`bin/x`, `~/x`) in der Konfiguration oder bei „Open with“ wird abgelehnt:
+„a relative path is not started; give the full path“. Jedes gestartete
+Programm bekommt ein bereinigtes `PATH` aus den absoluten Einträgen (ohne
+solche: `/usr/local/bin:/usr/bin:/bin`), auch Anwendungen, die über den
+Desktop (GIO) gestartet werden.
+Verhindert: dass ein Programm, das TZreeWin selbst startet, unter gleichem
+Namen aus dem gerade angezeigten Ordner kommt, auch nicht aus einer
+Befehlszeile von X heraus. (Anwendungen des Desktops sucht GLib, siehe
+„Grenzen“.)
+`tzw-ui/src/launch.rs:92-178`, `:400-420`, `:624-629`, `tzw-ui/src/gtk/launcher.rs:87-96` –
+Test: `programs_are_found_only_in_absolute_path_entries`, `programs_are_started_by_their_absolute_path`, `a_program_in_the_browsed_folder_is_not_started_through_a_relative_path_entry`, `started_programs_get_only_absolute_path_entries`, `diff_in_the_terminal_is_started_by_its_absolute_path`.
+
+**I4. Mehr als fünf markierte Dateien öffnen oder bearbeiten erst nach
+Rückfrage.**
+`tzw-core/src/app/launch.rs:19-20`, `:94-122` – Test: `ctrl_takes_the_tagged_files_and_asks_above_five`.
+
+**I5. X / Alt-X führen nur eine ausdrücklich eingegebene und mit Enter
+bestätigte Befehlszeile aus;** eine leere Zeile startet bei X nichts (bei
+Alt-X öffnet sie nur ein Terminal), eine angebotene ausführbare Datei steht
+in Anführungszeichen.
+`tzw-core/src/app/launch.rs:124-168` –
+Test: `x_without_a_command_beeps_and_starts_nothing`, `x_in_a_file_window_offers_an_executable_file`.
+
+**I6. F1 startet den PDF-Betrachter ohne Shell;** nur bekannte Betrachter
+bekommen ein Sprungziel.
+`tzw-ui/src/launch.rs:60-76` – Test: `f1_spawns_the_viewer_with_the_destination`, `unknown_viewer_has_no_jump`.
+
+**I7. Öffnen (O, Ctrl-O) fragt, bevor es ein Programm startet:** „Run
+<Name>?  Yes  No“, bei mehreren markierten „Run <n> programs?  Yes  No“.
+Nur Y startet, N und Esc starten nichts, jede andere Taste piept und lässt
+die Frage stehen. Als Programm gilt eine ausführbare Datei, die mit `#!`
+oder als ELF-Programm beginnt, und eine Datei, die der Desktop ausführen
+statt anzeigen würde: Programmtypen (Desktop-Einträge, Skripte,
+Windows-Programme, Java-Archive, AppImages) mit einer anderen Anwendung
+als dem Texteditor, und jede Datei, deren Anwendung ein Interpreter oder
+Starter ist (Wine, Java, Mono, .NET, Python, Perl, Shells, `gio`,
+`xdg-open` u. a., auch über `env` oder `flatpak run`). Nach Y wird die
+Datei noch einmal angesehen: Ein Programm startet selbst, im Verzeichnis
+der Datei; jede andere Datei startet die Anwendung, die der Desktop dann
+für sie eingetragen hat. Andere Dateien
+desselben Befehls öffnen sofort; die Frage passt auch bei langen Namen in
+80 Spalten.
+Verhindert: dass ein Programm oder Skript durch bloßes Öffnen anläuft.
+`tzw-core/src/app/launch.rs:277-319`, `tzw-core/src/app/prompt.rs:152-153`, `tzw-ui/src/launch.rs:265-395`, `:642-670`, `tzw-ui/src/gtk/launcher.rs:16-74`, `:105-114` –
+Test: `a_program_runs_only_after_y`, `several_programs_are_one_question_with_their_count`, `files_without_an_application_are_asked_for_after_the_run_question`, `programs_are_run_in_their_directory_after_y`, `n_or_esc_runs_nothing`, `tagged_files_open_and_the_programs_wait_for_one_question`, `a_file_the_desktop_would_run_is_asked_for_too`, `the_run_question_keeps_its_answers_visible_in_80_columns`, `applications_that_run_the_file_are_told_from_viewers`, `program_types_include_scripts_and_desktop_entries`.
+
+## J. Lesen und Anzeigen
+
+**J1. Der Betrachter ändert nichts;** FIFOs blockieren ihn nicht, und eine
+Datei, die ein anderes Programm während des Ansehens kürzt, führt zu einer
+Meldung statt zum Absturz.
+`tzw-core/src/viewer/source.rs:1-40`, `:196-205` –
+Test: `fifo_is_refused_without_blocking`, `file_truncated_underneath_does_not_crash`, `opening_more_maps_than_protected_slots_is_refused`.
+
+**J2. Einlesen folgt keinen Links auf Ordner** (sie erscheinen als
+Einträge); F3 liest nicht durch einen Ordner, der inzwischen ein Link ist.
+`tzw-core/src/tree.rs:1486-1500`, `:862-871` –
+Test: `d_symlink_loop_terminates`, `f3_never_reads_through_a_directory_that_became_a_link`.
+
+**J3. Ein nicht lesbarer Ordner verliert nichts:** Dateien, Markierungen
+und Unterordner, die bekannt waren, bleiben, der Fehler wird gemeldet.
+`tzw-core/src/tree.rs:135-150` –
+Test: `f3_keeps_what_it_knows_of_a_directory_that_cannot_be_listed`, `a_log_result_does_not_empty_a_directory_that_cannot_be_listed`.
+
+**J4. Suchen in markierten Dateien und Inhaltsvergleich öffnen nur ohne
+Blockieren;** FIFOs und Geräte werden ausgelassen.
+`tzw-core/src/viewer/source.rs:196-205`, `tzw-core/src/compare.rs:270-276` –
+Test: `fifo_and_missing_files_are_unreadable_not_blocking`, `content_with_zero_byte_files_leaves_out_fifos`.
+
+**J5. Vergleichen (C, Alt-C) setzt nur Markierungen, nimmt keine weg;** ein
+abgebrochener Vergleich markiert nichts.
+`tzw-core/src/compare.rs:397-471` – Test: `existing_tags_stay`; dass ein abgebrochener Vergleich nichts markiert: kein Test.
+
+## K. Eigene Dateien des Programms
+
+**K1. Verlauf, Einstellungen und Farben sind privat (0600) und werden in
+einem Schritt ersetzt;** Namen, die kein UTF-8 sind, werden nicht
+gespeichert.
+`tzw-core/src/input.rs:28-46`, `tzw-ui/src/settings.rs:50-77`, `tzw-ui/src/colors.rs:253-285` –
+Test: `files_are_private_and_lossy_texts_are_not_stored`, `an_unwritable_store_is_reported_not_fatal`.
+
+**K2. Das Absturzprotokoll folgt keinem Link und wird privat (0600)
+angelegt** (die Rechte gelten beim Anlegen; eine schon vorhandene Datei
+behält ihre).
+`tzw-ui/src/crash.rs:31-54` – Test: `the_crash_log_is_appended_with_mode_0600`.
+
+**K3. Archivlisten für den Betrachter liegen in einem privaten temporären
+Ordner (0700, Datei 0600) und werden beim Schließen entfernt.**
+`tzw-core/src/app/archive.rs:468-518` – Test: `closing_the_listing_removes_the_temporary_file`.
+
+Zusammen: 92 Schutzmaßnahmen in 11 Gruppen.
+
+## Grenzen
+
+Was TZreeWin nicht schützt oder nicht erhält:
+
+- **Kein Papierkorb.** Löschen, Prune und Überschreiben sind endgültig.
+- **Kopien erhalten nicht alles:** Eigentümer und Gruppe (die Kopie gehört
+  dem Benutzer), erweiterte Attribute und ACLs, setuid-/setgid-Bits,
+  harte Links (werden getrennte Dateien), Zeiten symbolischer Links. Ob
+  Lücken in Dateien (sparse files) erhalten bleiben, hängt vom
+  Dateisystem ab. Kopien werden nur an der Größe geprüft, nicht am Inhalt.
+  Ein Graft auf ein anderes Dateisystem hat dieselben Grenzen. Verschieben
+  und Umbenennen innerhalb eines Dateisystems erhalten alles, solange das
+  Dateisystem umbenennen kann. Muss es kopieren (über einen Bind-Mount
+  hinweg oder ohne „umbenennen ohne Ersetzen“ und ohne harte Links, etwa
+  bei manchen FUSE- und Netzwerk-Dateisystemen), gelten dieselben Grenzen
+  wie beim Kopieren.
+- **Kopieren und Mirror zwingen die Daten nicht auf die Platte.** Verschieben
+  durch Kopieren (B5), Umbenennen durch Kopieren (D6), Graft (`syncfs`) und
+  Packen (`sync_all`) tun es; Kopieren von Dateien, Mirror und Entpacken
+  nicht, dort bleibt ja die Quelle. Nach dem Kopieren auf einen USB-Stick
+  muss der Stick ordentlich ausgehängt werden, bevor er abgezogen wird.
+  Das Schreiben auf die Platte am Ende eines Verschiebens („Writing to
+  disk“) lässt sich nicht abbrechen; die Fortschrittsanzeige zeigt es auch beim
+  einzelnen Schreiben (FUSE, gleiches Dateisystem).
+- **Vor Linux 5.8 meldet `syncfs` keine Schreibfehler.** Die Daten werden
+  geschrieben, aber ein Ein-/Ausgabefehler beim Zurückschreiben kann
+  unbemerkt bleiben; die Quelle wird dann trotzdem entfernt. `syncfs`
+  schreibt außerdem die Daten anderer Programme auf demselben Dateisystem
+  mit; scheitert es an deren Daten, bleiben alle wartenden Quellen
+  (auf der sicheren Seite).
+- **Zwischen der letzten Prüfung und dem Entfernen bleibt ein kurzer
+  Moment.** Löschen, Verschieben und Umbenennen prüfen die Datei im
+  geöffneten Ordner (B16, B17) und entfernen bzw. benennen sie unmittelbar
+  danach um. Ersetzt ein anderes Programm sie genau in diesem Augenblick,
+  trifft der Befehl die neue Datei. Der Weg dorthin ist geschützt.
+- **Die Prüfung „seit dem Einlesen geändert“ sieht nur Gerät, Inode, Art,
+  Größe und Änderungszeit.** Eine Änderung nur der Rechte oder des
+  Eigentümers gilt nicht als Änderung;
+  eine neue Datei mit gleicher Größe und gleicher Änderungszeit am selben
+  Inode auch nicht. Auf vfat, exFAT, CIFS/SMB und FUSE (also auch ntfs-3g,
+  sshfs, exfat-fuse) erfindet das Dateisystem die Inode-Nummern; dort gilt
+  eine andere Inode-Nummer auf demselben Gerät als dieselbe Datei, wenn Art,
+  Größe und Änderungszeit stimmen. Änderungszeiten werden auf ganze
+  Sekunden verglichen, wenn eine Seite keine Sekundenbruchteile hat.
+  Kopieren prüft den Stand nicht, es nimmt die Datei, wie sie jetzt ist.
+- **`/proc` muss eingehängt sein.** Datei-Befehle erreichen die geöffneten
+  Ordner über `/proc/self/fd`; fehlt es, lehnen sie jede Datei mit einer
+  Meldung ab.
+- **Packen liest seine Quellen über den Pfad.** Ein Ordner auf dem Weg, der
+  inzwischen ein Link ist, wird dabei gefolgt; es wird nur gelesen, nichts
+  geändert.
+- **Ob Öffnen ein Programm startet, wird teils geschätzt.** Ausführbare
+  Dateien (`#!`, ELF) werden sicher erkannt. Bei anderen Dateien entscheidet
+  der Programmtyp oder eine Liste bekannter Interpreter und Starter (I7). Ein
+  unbekannter Interpreter, den der Desktop als Anwendung für einen Typ
+  eingetragen hat, der nicht als Programmtyp gilt, wird nicht erkannt; die
+  Datei öffnet dann ohne Frage. Umgekehrt fragt O bei einem Programmtyp
+  auch dann, wenn die Anwendung ihn nur anzeigt, aber nicht der Texteditor
+  ist. Nach Y wird die Datei noch einmal angesehen; was die gestartete
+  Anwendung danach liest, prüft TZreeWin nicht mehr.
+- **X / Alt-X übergeben die Zeile unverändert an `sh -c`.** Was dort steht,
+  wird ausgeführt. Die Shell bekommt das bereinigte `PATH` (I3); eine
+  Shell im Terminal, die ihre Startdateien liest, kann `PATH` aber wieder
+  anders setzen.
+- **Als root gibt es keine zusätzlichen Sperren.** Außer der Spitze des
+  Baums, `/`, dem Home-Verzeichnis mit allem darüber, den Einhängepunkten
+  und Zweigen, die einen enthalten, ist kein Verzeichnis besonders
+  geschützt. `/`, das
+  Home-Verzeichnis und die Verzeichnisse darüber sind nur vor Prune und
+  Graft geschützt; umbenannt werden können sie (außer als Baumwurzel oder
+  Einhängepunkt). Alles andere regeln die Dateirechte.
+- **Prune löscht alles, was beim Ausführen im Zweig auf der Platte liegt** –
+  auch durch Filter oder Ctrl-H ausgeblendete Dateien und Dateien, die
+  nach dem Einlesen entstanden sind. Die Warnung der Frage nennt nur nicht
+  eingelesene Teile.
+- **Ein abgebrochener oder unvollständiger Graft auf ein anderes
+  Dateisystem** lässt die bis dahin kopierten Teile am Ziel liegen; die
+  Quelle bleibt vollständig.
+- **Anwendungen des Desktops startet GLib.** Bei Öffnen, Bearbeiten ohne
+  eingestellten Editor und bei F1 mit einem anderen PDF-Betrachter als
+  Xreader oder Evince sucht
+  GLib das Programm des Desktop-Eintrags. Ab GLib 2.76 sucht es mit dem
+  bereinigten `PATH`; ältere Versionen nehmen das `PATH` von TZreeWin
+  selbst. Ein relativer Eintrag gilt dann im Arbeitsordner (Startverzeichnis)
+  von TZreeWin; ist das zufällig der angezeigte Ordner, kann ein Programm
+  gleichen Namens von dort starten.
+- **Nach einem harten Abbruch** (Absturz des Systems, `kill -9`,
+  Stromausfall) können temporäre Dateien `.tzw-copy-<pid>-<n>`,
+  `.tzw-<pid>-<n>.part` (auch neben einem neuen Archiv) und
+  `<Einstellungsdatei>.tmp<pid>` liegen bleiben. Sie werden nicht automatisch
+  aufgeräumt.
+- **Kopieren prüft den freien Platz nicht vorher.** Ein volles Ziel führt
+  zu einem Fehler für die Datei, ihre Teilkopie wird entfernt. Die
+  Platzreserve gilt nur beim Entpacken.
+- **Archive:** RAR wird nicht unterstützt; verschlüsselte Mitglieder,
+  Links und Spezialdateien werden übersprungen; ZIP-Namen mit `\` bleiben
+  ein Dateiname; Zeiten vor 1970 und Mitglieder über 8 GiB werden nicht
+  unterstützt; eine bei einer Mitgliedsgrenze abgeschnittene, unkomprimierte
+  TAR-Datei wird nicht erkannt; entpackte Dateien werden nicht mit
+  `fsync` geschrieben.
+- **Netzwerk:** Einige Lesezugriffe auf Freigaben laufen noch im
+  Bedienfaden und können bei einem Server, der nicht mehr antwortet,
+  hängen (siehe `docs/behaviour-notes.md`, Abschnitt 2). Ob eine Freigabe
+  belegt ist, erkennt das System nur bei offenen Dateien, nicht bei einem
+  Programm, dessen aktueller Ordner dort liegt.
+- **Datum:** Sekundenbruchteile gehen beim Setzen über die Zeile verloren;
+  in der doppelten Stunde am Ende der Sommerzeit kann der andere Zeitpunkt
+  gewählt werden; eine Zeit, die das Dateisystem nicht speichern kann,
+  kürzt der Kern ohne Fehlermeldung.
+- **Umbenennen nur der Groß-/Kleinschreibung** auf einem Dateisystem ohne
+  Unterscheidung (vfat) wird als Konflikt gemeldet und nicht ausgeführt.
+- **Der Betrachter** fängt gekürzte Dateien mit einem Signal-Handler ab
+  (unsicherer Code, `unsafe`); eine Datei, die während des Ansehens durch
+  Umbenennen ersetzt wird, bemerkt er nicht.
+- **Tests mit echten Einhängepunkten** (`dirops_mount`, 10 Tests) laufen
+  nicht automatisch; sie brauchen einen Benutzer-Namensraum:
+  `unshare -rm cargo test -p tzw-core --test dirops_mount -- --ignored`.
+  Die übrigen Mount-Fälle sind mit nachgebildeten Mount-Listen getestet.
+
+## Testzahlen
+
+Ergebnis von `cargo test --workspace` am 17.12.2026 (alle bestanden):
+
+| Crate | bestanden | ignoriert |
+|---|---:|---:|
+| `tzreewin` | 6 | 0 |
+| `tzw-archive` | 40 | 0 |
+| `tzw-core` | 1024 | 12 |
+| `tzw-ui` | 243 | 1 |
+| **gesamt** | **1313** | **13** |
+
+Ignoriert sind die 10 Mount-Tests aus „Grenzen“ und 3 Zeitmessungen mit
+200 000 Dateien. Die 10 Mount-Tests liefen am selben Tag mit
+`unshare -rm` und bestanden alle.

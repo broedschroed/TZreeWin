@@ -12,6 +12,7 @@ use common::{press, set_line};
 use tzw_core::app::App;
 use tzw_core::filter::Date;
 use tzw_core::keys::{Key, KeyCode};
+use tzw_core::localtime::Zone;
 use tzw_core::tree::{log_dir, CancelToken, LogOptions, Tree};
 
 fn app_of(p: &std::path::Path) -> App {
@@ -26,7 +27,10 @@ fn app_of(p: &std::path::Path) -> App {
         &mut |_| {},
     )
     .unwrap();
-    App::new(tree)
+    let mut app = App::new(tree);
+    // The suggested date does not depend on the machine's zone.
+    app.set_zone(Zone::UTC);
+    app
 }
 
 /// root: r.txt; a: f.txt g.bin; a/a1: h.txt; b: i.txt. The highlight is on

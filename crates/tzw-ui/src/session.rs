@@ -94,14 +94,14 @@ use std::time::{Duration, Instant};
 use std::panic::{catch_unwind, AssertUnwindSafe};
 
 use crate::history::HistoryStore;
-use crate::launch::{self, Config, LaunchError, Launcher, SystemLauncher};
+use crate::launch::{self, jump_args, Config, LaunchError, Launcher, SystemLauncher};
 use crate::manual;
 use crate::settings::Settings;
 use tzw_core::app::LaunchRequest;
-use tzw_core::app::{run_request, App, Effect, Notice, OpRequest, STALE_MSG};
+use tzw_core::app::{run_request, App, Effect, HelpTopic, Notice, OpRequest, STALE_MSG};
 use tzw_core::keys::{Key, KeyCode, Window};
 use tzw_core::mounts::Mounts;
-use tzw_core::ops::{OpProgress, OpReport};
+use tzw_core::ops::{OpProgress, OpReport, Phase};
 use tzw_core::tree::{log_dir, CancelToken, DirId, LogOptions, Tree};
 use tzw_core::volumes::{NoVolumes, VolumeEvent, VolumeService};
 
@@ -198,6 +198,11 @@ impl OpJob {
             self.activity.to_string()
         };
         match p {
+            // A Move writes its copies to the disk before it removes the
+            // sources; that cannot be aborted half-way.
+            Some(p) if p.phase == Phase::Flushing => {
+                format!("{what}: Writing to disk: {} ...", p.path.display())
+            }
             // Extraction does not know its total in advance.
             Some(p) if p.total == 0 => {
                 format!("{what} {}: {} (Esc aborts)", p.done, p.path.display())
@@ -261,8 +266,15 @@ pub struct Session {
     beep: bool,
 }
 
+/// Shown at the start, in the statistics panel: where the help is.
+const START_HINT: &str = "F1 opens the help, inside a command the matching section";
+
 impl Session {
     pub fn new(app: App) -> Session {
+        let mut app = app;
+        if app.message().is_none() {
+            app.set_message(START_HINT);
+        }
         Session {
             app,
             job: None,
@@ -273,7 +285,7 @@ impl Session {
             fault_hook: None,
             history: None,
             settings: None,
-            start_note: None,
+            start_note: Some(START_HINT.to_owned()),
             launcher: Box::new(SystemLauncher),
             config: Config::default(),
             watched: Vec::new(),
@@ -447,6 +459,11 @@ impl Session {
             self.color_screen = Some(Editor::new(self.scheme.clone()));
             return Some(vec![Effect::Redraw]);
         };
+        if k == Key::plain(KeyCode::F(1)) {
+            // The manual on the colors; the screen stays as it is.
+            self.open_manual(HelpTopic::Colors);
+            return Some(vec![Effect::Redraw]);
+        }
         match screen.key(k) {
             Outcome::Changed => {}
             Outcome::Beep => return Some(vec![Effect::Beep]),
@@ -468,23 +485,43 @@ impl Session {
         self.manual_file = Some(file);
     }
 
-    fn open_manual(&mut self) {
-        let Some(file) = self.manual_file.as_ref() else {
+    /// F1: the manual at `topic` if the PDF viewer can jump there, else
+    /// the manual as the desktop opens it.
+    fn open_manual(&mut self, topic: HelpTopic) {
+        let Some(file) = self.manual_file.clone() else {
             self.app
                 .set_message("No place for the manual (HOME is not set)");
             return;
         };
+        let file = file.as_path();
         let message = match manual::put(file) {
             Err(e) => format!("Cannot write the manual: {e}"),
+            Ok(()) if self.jump_to(topic, file) => "Opening the manual ...".into(),
             Ok(()) => match self.launcher.open(file) {
                 Ok(()) => "Opening the manual ...".into(),
-                Err(LaunchError::NoApplication) => {
+                Err(LaunchError::NoApplication | LaunchError::WouldRun) => {
                     format!("No PDF viewer; the manual is {}", file.display())
                 }
                 Err(LaunchError::Failed(e)) => format!("Cannot open the manual: {e}"),
             },
         };
         self.app.set_message(message);
+    }
+
+    /// Starts the desktop's PDF viewer on `file` at `topic`; false if it
+    /// cannot jump there, is not installed or does not start.
+    fn jump_to(&mut self, topic: HelpTopic, file: &Path) -> bool {
+        let Some(viewer) = self.launcher.pdf_viewer() else {
+            return false;
+        };
+        let Some((name, args)) = jump_args(&viewer, topic.anchor(), file) else {
+            return false;
+        };
+        let Some(program) = self.launcher.find_program(name) else {
+            return false;
+        };
+        let dir = file.parent().unwrap_or(Path::new("/"));
+        self.launcher.spawn(program.as_os_str(), &args, dir).is_ok()
     }
 
     fn launch(&mut self, req: LaunchRequest) {
@@ -494,8 +531,8 @@ impl Session {
             }
         }
         let outcome = launch::run(self.launcher.as_mut(), &self.config, &req);
-        if !outcome.no_application.is_empty() {
-            self.app.ask_open_with(outcome.no_application);
+        if !outcome.to_run.is_empty() || !outcome.no_application.is_empty() {
+            self.app.ask_run(outcome.to_run, outcome.no_application);
         }
         if let Some(message) = outcome.message {
             self.app.set_message(message);
@@ -1079,8 +1116,8 @@ impl Session {
                     self.volumes.unmount(path, name);
                     push_once(&mut out, Effect::Redraw);
                 }
-                Effect::OpenManual => {
-                    self.open_manual();
+                Effect::OpenManual(topic) => {
+                    self.open_manual(topic);
                     push_once(&mut out, Effect::Redraw);
                 }
                 Effect::Launch(req) => {

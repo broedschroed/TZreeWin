@@ -24,6 +24,7 @@ mod comparefilter;
 mod dirops;
 mod drives;
 mod fileops;
+mod help;
 mod hidden;
 mod histwin;
 mod launch;
@@ -40,11 +41,11 @@ mod viewer;
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::path::PathBuf;
-use std::time::SystemTime;
 
 use crate::filter::{Date, Filter};
 use crate::input::{History, InputLine};
 use crate::keys::{Command, Key, KeyMap, Window};
+use crate::localtime::Zone;
 use crate::ops::OpKind;
 use crate::tree::{log_dir, CancelToken, LogOptions};
 use crate::tree::{DirId, Tree};
@@ -63,9 +64,10 @@ pub use fileops::{
     op_summary, run_request, AskMark, AskThen, Notice, OpRequest, RenameSpec, ASK_EACH_LABEL,
     STALE_MSG,
 };
+pub use help::HelpTopic;
 pub use histwin::HistoryRow;
 pub use launch::{LaunchKind, LaunchRequest};
-pub use prompt::{PathMode, Prompt, PromptKind, ASK_EACH_MENU};
+pub use prompt::{PathMode, Prompt, PromptKind, ASK_EACH_MENU, RUN_MENU};
 pub use split::Side;
 pub use statistics::DriveStats;
 
@@ -105,8 +107,8 @@ pub enum Effect {
     /// Run a file operation (Copy, Move, Delete, Rename), see
     /// [`run_request`], [`App::take_tree_for_job`] and [`App::finish_job`].
     StartOp(OpRequest),
-    /// F1: show the manual.
-    OpenManual,
+    /// F1: show the manual at this topic.
+    OpenManual(HelpTopic),
     /// Start a program (Open, Edit).
     Launch(LaunchRequest),
     /// Open the viewer on this file: the front end calls
@@ -210,7 +212,10 @@ pub struct App {
     tree: Tree,
     keymap: KeyMap,
     pane: Pane,
-    today: Date,
+    /// Fixed date for `TODAY` (tests); `None`: the clock in [`App::zone`].
+    today: Option<Date>,
+    /// Where calendar dates of files and of `TODAY` come from.
+    zone: Zone,
     page_rows: usize,
     histories: Histories,
     /// The two most recently used filters other than `*.*`, newest first
@@ -263,6 +268,8 @@ pub struct App {
     home: Option<PathBuf>,
     /// Files waiting for the answer of an Open/Edit prompt.
     pending_launch: Vec<PathBuf>,
+    /// Programs waiting for the answer of the Run question.
+    pending_run: Vec<PathBuf>,
     /// J / Alt-J between the key and the answer.
     compare_files: Option<launch::CompareDraft>,
     /// Set while the tree is out on a job (busy state).
@@ -356,7 +363,8 @@ impl App {
                 prompt: None,
                 compare_filter: None,
             },
-            today: Date::from_system_time(SystemTime::now()),
+            today: None,
+            zone: Zone::Local,
             page_rows: DEFAULT_PAGE_ROWS,
             histories: Histories::default(),
             recent_filters: Vec::new(),
@@ -382,6 +390,7 @@ impl App {
             statistics_cache: RefCell::new(None),
             home: std::env::var_os("HOME").map(PathBuf::from),
             pending_launch: Vec::new(),
+            pending_run: Vec::new(),
             compare_files: None,
             job: None,
             raw_dests: HashMap::new(),
@@ -718,14 +727,26 @@ impl App {
         self.home = home;
     }
 
+    /// The date `TODAY` in a filter means: the current date in
+    /// [`App::zone`], unless fixed with [`App::set_today`].
     pub fn today(&self) -> Date {
-        self.today
+        self.today.unwrap_or_else(|| self.zone.today())
     }
 
-    /// Date used for `TODAY` in filters (default: the system clock at
-    /// [`App::new`]).
+    /// Fixes the date used for `TODAY` in filters (default: the clock,
+    /// read whenever a filter is applied or the list is refreshed).
     pub fn set_today(&mut self, today: Date) {
-        self.today = today;
+        self.today = Some(today);
+    }
+
+    /// Where calendar dates of files come from (filter, suggestions,
+    /// `TODAY`). Default: [`Zone::Local`].
+    pub fn zone(&self) -> Zone {
+        self.zone
+    }
+
+    pub fn set_zone(&mut self, zone: Zone) {
+        self.zone = zone;
     }
 
     pub fn page_rows(&self) -> usize {
@@ -763,10 +784,59 @@ impl App {
         self.refresh_inactive_if_stale();
     }
 
+    /// Called by the GUI's clock (every second): follows midnight with a
+    /// `TODAY` filter (see [`App::follow_today`]); true if the screen must
+    /// be drawn again. Waits while an operation runs or a prompt is open.
+    pub fn tick(&mut self) -> bool {
+        if self.pane.prompt.is_some() {
+            return false;
+        }
+        self.follow_today()
+    }
+
+    /// If the active filter uses `TODAY` and the date has changed since it
+    /// was resolved: resolves it with the new date, rebuilds the list and
+    /// says so on the message line (also that a Compare filter ended).
+    /// True if the list changed or a Compare filter ended.
+    fn follow_today(&mut self) -> bool {
+        if self.is_busy() {
+            return false;
+        }
+        let Some(was) = self.pane.filter.today() else {
+            return false;
+        };
+        let today = self.today();
+        if today == was {
+            return false;
+        }
+        let before = self.pane.files.clone();
+        let had_compare = self.pane.compare_filter.is_some();
+        self.refresh();
+        let compare_ended = had_compare && self.pane.compare_filter.is_none();
+        if self.pane.files == before && !compare_ended {
+            return false;
+        }
+        let date = format!("{:04}-{:02}-{:02}", today.y, today.m, today.d);
+        self.set_message(if compare_ended {
+            format!("New day: TODAY in the filter is now {date}; the Compare filter has ended")
+        } else {
+            format!("New day: TODAY in the filter is now {date}; the list has changed")
+        });
+        true
+    }
+
     /// [`App::refresh`] for the active side only.
     fn refresh_active(&mut self) {
         if self.is_busy() {
             return; // the tree is a placeholder
+        }
+        // A filter with `TODAY` follows the date (also between keys:
+        // [`App::tick`]).
+        if let Some(was) = self.pane.filter.today() {
+            let today = self.today();
+            if today != was {
+                self.pane.filter.rebase_today(today);
+            }
         }
         self.sync_drive();
         // Whatever led here (Treespec, a drive switch, the start): the
@@ -858,7 +928,7 @@ impl App {
         // F1 works everywhere and changes nothing that is open.
         if k.code == crate::keys::KeyCode::F(1) && !k.mods.ctrl && !k.mods.alt {
             if !k.mods.shift {
-                return vec![Effect::OpenManual];
+                return vec![Effect::OpenManual(self.help_topic())];
             }
             self.set_message(ABOUT);
             return redraw();
@@ -878,10 +948,15 @@ impl App {
         if self.pane.prompt.is_some() {
             return self.prompt_key(k);
         }
-        match self
+        let cmd = self
             .keymap
-            .lookup_split(&self.pane.window, k, self.split.is_some())
-        {
+            .lookup_split(&self.pane.window, k, self.split.is_some());
+        // After midnight a `TODAY` filter lists other files: a key that
+        // acts on files must not act on the list the user saw before.
+        if self.follow_today() && cmd.as_ref().is_some_and(|c| !only_moves(c)) {
+            return redraw();
+        }
+        match cmd {
             Some(cmd) => self.run(cmd),
             None => Vec::new(),
         }
@@ -1169,4 +1244,26 @@ fn redraw() -> Vec<Effect> {
 
 fn beep() -> Vec<Effect> {
     vec![Effect::Beep]
+}
+
+/// Commands that only move the highlight or scroll: after the list changed
+/// under them (midnight, `TODAY`) they may still run on the new list.
+fn only_moves(c: &Command) -> bool {
+    use Command::*;
+    matches!(
+        c,
+        Up | Down
+            | Home
+            | End
+            | PageUp
+            | PageDown
+            | ScrollPageUp
+            | ScrollPageDown
+            | JumpLogged { .. }
+            | ScrollLine(_)
+            | ScrollEdge(_)
+            | CenterRow
+            | JumpTenth(_)
+            | SpellJump(_)
+    )
 }

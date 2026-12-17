@@ -56,10 +56,14 @@ the original are used or included.
 | Extension column | Extensions are aligned; the default extension length is 3 | Aligned column of 6 cells including the dot by default (2 to 24 with Shift-Left / Shift-Right); one step past the narrowest there is no column and names are shown whole. A cut extension ends in `→` like a cut name. In narrow windows the column shrinks. The width is kept in the settings file | User decision on the default | Shift-Home (back to the default) is not built |
 | Extended Statistics (`/`, `?`) | Shows drive, file and Windows system figures; Ctrl-F3 refreshes automatically | Drive (path, file system, mount point, size, used, free), filter, files total / matching / tagged, logged directories, displayed files and average size. "Tagged" counts all tagged files of the drive, whether they match the filter or not. No Windows figures (clusters, sectors, system, display, login) and no Ctrl-F3 | Windows figures have no use here; the disk figures are asked for every second anyway | - |
 | Tagging a branch | Not looked up | Ctrl-F7 / F8 / F9 tag, untag, invert the matching files of the current directory and everything below: collapsed directories included, unlogged and hidden ones not | User request | - |
-| Filter from the highlighted file | Not looked up | Tab goes through `name.ext`, `name.*`, `*.ext`, `=s<size>`, `=YYYY-MM-DD`, Shift-Tab backwards. So that the date suggestion reads back, the filter also takes dates as `YYYY-MM-DD` (four-digit year first, `-` `/` `.`); `M-D-Y` stays valid | User request | Forms and order may differ from the original |
+| Filter from the highlighted file | Not looked up | Tab goes through `name.ext`, `name.*`, `*.ext`, `=s<size>`, `=YYYY-MM-DD` (the file's date in local time, as the list shows it), Shift-Tab backwards. So that the date suggestion reads back, the filter also takes dates as `YYYY-MM-DD` (four-digit year first, `-` `/` `.`); `M-D-Y` stays valid | User request | Forms and order may differ from the original |
 | Search in tagged files (2.6) | Ctrl-S searches the tagged files and untags those without the string; ZIP directories can be searched too | No error dialog: unreadable files stay tagged and are counted in the result (also files that cannot be memory-mapped, that change size while being read, or that report no size but have content). No search of the ZIP directory: an archive is searched as its bytes. "Any case" covers every letter whose two cases have the same length in the encoding searched (`ä`/`Ä`, Greek, Cyrillic; not `ß`/`ẞ`), as in the viewer. Text is searched in the character set chosen with `C` / F7 (UTF-8, Latin-1, Windows-1252); there is no detection. The viewer then has the string | No dialog from the worker; one search engine for viewer and Ctrl-S | Umlauts are only found with the right character set chosen; compressed contents are not found |
 | Watching an operation | Tagged operations are seen in the file list | The list stays and the highlight follows the file being handled; only Esc and Q work. ◆ goes as soon as a file is done; packing removes all marks at the end, as the archive is valid only then. Rename and attribute change of one file keep the tag; Ctrl-A untags what it changed. Directory commands and F3 keep the busy screen. The list is drawn from a copy of the tree | User request | The copy costs memory on very large trees |
 | Empty File Windows | By default a File Window without files is left | Opening one (Enter, B, S, G) stays in the Directory Window with a message; after an operation on files a window left empty closes (both sides of a Split Screen). Not otherwise: a filter change, Backspace, Ctrl-`\`, a drive switch, Ctrl-H, Alt-R, a mount change, F3 or a relog can leave an empty File Window open | Rule limited to opening and operations | Differs if the original leaves the window in those cases too |
+| Date filter and time zone | Dates in the filter, `TODAY` | Dates in the filter (`=2026-12-16`, `TODAY`, `TODAY-n`) compare the local date of each file, with its own summer or winter time, the same date the file list shows. A `TODAY` filter follows midnight: the GUI clock checks every second (not while a job runs or a prompt is open), reads the list again and says "New day: TODAY in the filter is now YYYY-MM-DD; the list has changed" (or that a Compare filter has ended). If a key press is the first to see the new day, only cursor and scroll keys still act; every other key is dropped so that nothing acts on yesterday's list | The list shows local times; the filter must agree with it (UTC would put files written late in the evening on the wrong day) | The filter text stays `=TODAY`; without a GUI clock (tests, other front ends) the change is seen at the next refresh or key |
+| Open (O, Ctrl-O) on a program | The application belonging to the file starts; a program runs | A program asks first: "Run <name>?  Yes  No" (several tagged: "Run <n> programs?  Yes  No"); only Y starts it, N and Esc do not, other keys beep. A program is an executable file starting with `#!` or ELF, or a file the desktop would run instead of show (program types such as desktop entries, scripts, Windows programs, Java archives and AppImages, unless their application is the text editor; or any file whose application is an interpreter or launcher such as Wine, Java, Mono, .NET, Python, Perl, a shell, `gio` or `xdg-open`, also behind `env` or `flatpak run`). Other files of the same Open open at once; files without an application get the Open-with question after the Run question | Running a program by opening it is the most dangerous single key on Linux | One more key for programs; the recognition of desktop handlers is a heuristic (an unknown interpreter set as handler of a type that is not a program type is not caught) |
+| Starting programs | Not stated | Every program TZreeWin starts (`/bin/sh` for X, terminal, editor, compare program, Open with, PDF viewer, programs run by O) is looked up in the absolute `PATH` entries only and started by its absolute path; empty, `.` and relative entries are skipped. A relative path with `/` (`./x`, `bin/x`, `~/x`) in the config or at Open with is refused: "a relative path is not started; give the full path". Started programs, also desktop applications started through GIO, get a `PATH` of the absolute entries only (none: `/usr/local/bin:/usr/bin:/bin`) | A program of the same name in the browsed folder must never start by accident | A `PATH` entry `~` or `~/...` is taken in `HOME` (an absolute one; else dropped); `~` is not expanded in config paths; GLib before 2.76 resolves a desktop entry's program with TZreeWin's own `PATH` |
+| Files changed since the listing | Not stated | Delete, Move and Rename of files compare device, inode, type, size and modification time with the listing; a file that differs stays tagged and untouched with "changed since it was logged, left alone (F3 reads it again)". Copy does not refuse: it copies the file as it is now. The file's directory is reached from the top of its drive without following a symbolic link that was not there when it was listed; the destination typed by the user may go through a link, subdirectories made below it by Alt-Copy / Alt-Move may not | Another program may replace or rewrite a file after it was read | On vfat, exFAT, CIFS/SMB and FUSE another inode number counts as the same file when type, size and time agree (those file systems make inode numbers up); times are compared at whole seconds when one side has none; a change of permissions alone is not a change; needs `/proc` |
 | Ctrl menus | - | The bottom lines shown while Ctrl is held are condensed ("Tagged:" followed by the verbs, `B/S/G tagged`, `T/U all`) to fit 80 columns | The new keys needed the room | Terser than before |
 
 ## 2. Known gaps and deferred features
@@ -125,8 +129,9 @@ the original are used or included.
 - Alt-F5 (extract) is taken by GNOME/Mutter (it un-maximizes the window)
   and never reaches the program there; Shift-F5 (also Alt-Shift-F5) does the
   same and works everywhere.
-- eXecute (X, Alt-X) and Alt-T: the command line goes to `sh -c` unchanged,
-  as the user typed it; there is no Batch parameter or environment expansion
+- eXecute (X, Alt-X) and Alt-T: the command line goes to `/bin/sh -c`
+  unchanged, as the user typed it, with the cleaned `PATH` (absolute entries
+  only, see the rulings); there is no Batch parameter or environment expansion
   of the original. Without a terminal the output is discarded. A terminal
   started from a terminal-less launcher is looked up in the config, `$TERMINAL`,
   the desktop setting and a list of known ones; the options for directory and
@@ -160,6 +165,31 @@ the original are used or included.
 
 - No-replace move: `renameat2` with `RENAME_NOREPLACE` (see rulings); a file
   that appears at the target between check and move is never overwritten.
+- Move by copy (to another file system, or where neither `RENAME_NOREPLACE`
+  nor hard links work) removes a source only after its copy is on the disk
+  and only while the source is still the file that was copied (device,
+  inode, type, size, mtime, and ctime for a file with one name). Copies to
+  another file system wait and are flushed together: one `syncfs` per
+  destination file system after 1000 files or 256 MiB and at the end of the
+  run, also after Esc; the status line shows "Writing to disk: <dir> ...",
+  which cannot be aborted. On FUSE destinations (ntfs-3g, sshfs, exfat-fuse),
+  which `syncfs` does not reach, and on the source's own file system each
+  copy is flushed with `fsync` (file, then directory; a directory that
+  refuses `fsync` is accepted on FUSE and synced with `syncfs` elsewhere) and
+  its source removed at once; the status line shows "Writing to disk" for
+  each of them. A
+  failed flush keeps every source it concerns, tagged, with "source kept:
+  the copy could not be written to the disk ..."; a copy that replaced
+  nothing is removed again, one that replaced a file stays and is reported
+  as possibly incomplete. Rename by copy flushes the same way, file by file.
+  Copy, Mirror and extraction do not flush. Before Linux 5.8 `syncfs` does
+  not report write-back errors.
+- Files of Copy, Move, Delete and Rename are reached through their directory
+  opened from the drive top without following links (`/proc/self/fd/<n>`);
+  every later step is on that directory. Delete, Move and Rename refuse a
+  file that is not what the listing says (see the rulings). A short window
+  stays between the last check and the `unlink` / `rename` in that
+  directory.
 - Copies (and moves across filesystems) are written to a temporary file
   `.tzw-copy-<pid>-<n>` in the destination directory and take their final
   name only when complete (`rename` when replacing, `RENAME_NOREPLACE`
@@ -325,7 +355,8 @@ unit and headless tests only. Please try, in a real window:
   toggles it for the rest of the session) asks all questions before the job
   starts. Y approves this file, N skips it, A approves it and all the rest,
   Esc cancels the whole command. Nothing is deleted until the last answer; a
-  file that changed meanwhile is skipped and counted in the result message.
+  file replaced or rewritten meanwhile is not deleted: it stays tagged and
+  the result message says "changed since it was logged".
   A relog during the questions cancels the command.
 - The rename preview (F4 in the Rename prompt, off for each new rename) asks
   the same way, `old -> new`, only for files whose name changes. If no name
@@ -393,3 +424,5 @@ unit and headless tests only. Please try, in a real window:
 ## Status messages
 
 A status message (for example "No tagged files match the filter") is shown at the bottom of the statistics panel in the right-hand column, wrapped to its width, so the first menu line stays visible. Where the panel has no spare rows (small windows such as 80x24), in a Split Screen, and in the other full-screen views, the message keeps the first menu line as before.
+
+At the start the statistics panel says where the help is ("F1 opens the help, inside a command the matching section"); the first status message replaces it. "N New date" is the last item of the directory window's first menu line and of the Ctrl file menu, and the item before "J compare" in the file window's second line, so it shows in windows of about 110 columns and wider.

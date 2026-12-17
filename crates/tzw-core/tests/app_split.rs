@@ -768,6 +768,7 @@ fn tab_does_no_per_file_work_at_200k_files() {
             size: 1,
             mtime: SystemTime::UNIX_EPOCH,
             mode: 0o100644,
+            id: (0, 0),
             tags: 0,
         });
     }

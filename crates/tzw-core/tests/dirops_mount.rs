@@ -18,6 +18,7 @@ use std::os::unix::ffi::OsStrExt;
 use std::path::Path;
 
 use common::*;
+use tzw_core::app::PromptKind;
 use tzw_core::dirops::{self, DirAction, DirEnv, DirOp};
 use tzw_core::tree::{CancelToken, Tree};
 
@@ -186,14 +187,26 @@ fn a_destination_that_is_a_bind_mount_of_the_branch_is_refused() {
     }
 }
 
-/// Tags the file `name` in directory `rel` of the App's tree and asks to
-/// delete the tagged files; returns with the confirmation open.
+/// Tags the file in directory `rel` of the App's tree, asks to delete the
+/// tagged files and confirms; returns with the per-file question
+/// (`Delete <path>?  Yes  No  All  Esc`, the default) open, so that the
+/// final `y` starts the job.
 fn tag_and_ask_delete(app: &mut tzw_core::app::App, rel: &str) {
     if !rel.is_empty() {
         go(app, rel);
     }
     press(app, "Enter t C-d");
-    assert!(app.prompt().is_some(), "the confirmation is open");
+    assert_eq!(
+        app.prompt().map(|p| p.kind),
+        Some(PromptKind::DeleteConfirm),
+        "the confirmation is open"
+    );
+    press(app, "y");
+    assert_eq!(
+        app.prompt().map(|p| p.kind),
+        Some(PromptKind::AskEach),
+        "the per-file question is open"
+    );
 }
 
 #[test]
@@ -311,4 +324,27 @@ fn a_log_that_read_the_directory_before_a_mount_is_not_installed() {
         assert!(app.message().unwrap().contains("discarded"));
         assert_eq!(fs::read(t.path().join("m/precious")).unwrap(), b"B");
     }
+}
+
+#[test]
+#[ignore = "needs a user namespace: unshare -rm"]
+fn files_on_a_mounted_drive_are_still_deleted() {
+    // A mount point is the top of its own drive; the walk from that top
+    // must not refuse files that are unchanged.
+    let t = tempfile::tempdir().unwrap();
+    let outside = tempfile::tempdir().unwrap();
+    make(t.path(), &["m/"]);
+    make(outside.path(), &["IMG_0001.JPG", "IMG_0002.JPG"]);
+    let _bind = Bind::new(outside.path(), &t.path().join("m"));
+    let mut app = app_on(&t.path().join("m"));
+    tag_and_ask_delete(&mut app, "");
+    let report = act(&mut app, "y").expect("the request runs");
+    assert_eq!(
+        (report.done, report.failed.len()),
+        (1, 0),
+        "{:?}",
+        report.failed
+    );
+    assert!(!outside.path().join("IMG_0001.JPG").exists());
+    assert!(outside.path().join("IMG_0002.JPG").exists());
 }

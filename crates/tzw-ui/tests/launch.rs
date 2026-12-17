@@ -11,13 +11,14 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
-use tzw_core::app::App;
+use tzw_core::app::{App, Effect};
 use tzw_core::keys::{Key, KeyCode, Mods};
 use tzw_core::tree::{log_dir, CancelToken, LogOptions, Tree};
-use tzw_ui::launch::{split_command, Config, LaunchError, Launcher};
+use tzw_ui::launch::{jump_args, split_command, Config, LaunchError, Launcher};
+use tzw_ui::render::RenderCtx;
 use tzw_ui::session::Session;
 
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 enum Call {
     Spawn(OsString, Vec<OsString>, PathBuf),
     Open(PathBuf),
@@ -28,7 +29,14 @@ struct Fake {
     calls: Rc<RefCell<Vec<Call>>>,
     /// Files with this extension have no application.
     unknown: &'static str,
+    /// The desktop's PDF viewer (desktop entry id).
+    viewer: Option<&'static str>,
+    /// Installed programs: name and where.
+    programs: Vec<(&'static str, PathBuf)>,
 }
+
+/// Files with this extension are run by the desktop's application.
+const DESKTOP_RUNS: &str = "desktop";
 
 impl Launcher for Fake {
     fn spawn(&mut self, program: &OsStr, args: &[OsString], dir: &Path) -> io::Result<()> {
@@ -57,12 +65,34 @@ impl Launcher for Fake {
         config.terminal.clone()
     }
 
-    fn find_program(&self, _name: &str) -> Option<PathBuf> {
-        None
+    fn find_program(&self, name: &str) -> Option<PathBuf> {
+        let found = self.programs.iter().find(|(n, _)| *n == name);
+        found.map(|(_, p)| p.clone())
+    }
+
+    fn pdf_viewer(&mut self) -> Option<String> {
+        self.viewer.map(String::from)
+    }
+
+    fn open_document(&mut self, file: &Path) -> Result<(), LaunchError> {
+        let name = file.file_name().unwrap().to_string_lossy();
+        if file.extension() == Some(OsStr::new(DESKTOP_RUNS)) || name.contains(".run.") {
+            return Err(LaunchError::WouldRun);
+        }
+        self.open(file)
     }
 }
 
 fn session(root: &Path, config: &str) -> (Session, Rc<RefCell<Vec<Call>>>) {
+    session_with(root, config, None, Vec::new())
+}
+
+fn session_with(
+    root: &Path,
+    config: &str,
+    viewer: Option<&'static str>,
+    programs: Vec<(&'static str, PathBuf)>,
+) -> (Session, Rc<RefCell<Vec<Call>>>) {
     let mut tree = Tree::new(root.to_path_buf());
     let r = tree.root();
     log_dir(
@@ -79,6 +109,8 @@ fn session(root: &Path, config: &str) -> (Session, Rc<RefCell<Vec<Call>>>) {
     s.set_launcher(Box::new(Fake {
         calls: calls.clone(),
         unknown: "zzz",
+        viewer,
+        programs,
     }));
     s.set_config(Config::parse(config));
     s.handle_key(Key::plain(KeyCode::Enter));
@@ -119,13 +151,99 @@ fn documents_go_to_the_default_application() {
 }
 
 #[test]
-fn programs_are_run_in_their_directory() {
+fn programs_are_run_in_their_directory_after_y() {
     let t = tempfile::tempdir().unwrap();
     let p = file(t.path(), "run.sh", "#!/bin/sh\n", 0o755);
     let (mut s, calls) = session(t.path(), "");
     ch(&mut s, 'o');
+    assert!(calls.borrow().is_empty());
+    let label = s.app().prompt().unwrap().label();
+    assert_eq!(label, "Run run.sh?  Yes  No");
+    ch(&mut s, 'y');
     let want = Call::Spawn(p.into_os_string(), vec![], t.path().to_path_buf());
     assert_eq!(*calls.borrow(), [want]);
+}
+
+#[test]
+fn n_or_esc_runs_nothing() {
+    let t = tempfile::tempdir().unwrap();
+    // A binary as well as a script.
+    file(t.path(), "a.out", "\x7fELF\x02\x01", 0o755);
+    let (mut s, calls) = session(t.path(), "");
+    for answer in [Key::char('n'), Key::plain(KeyCode::Esc)] {
+        ch(&mut s, 'o');
+        assert!(s.app().prompt().unwrap().label().starts_with("Run a.out?"));
+        s.handle_key(answer);
+        assert!(s.app().prompt().is_none());
+    }
+    assert!(calls.borrow().is_empty());
+}
+
+#[test]
+fn tagged_files_open_and_the_programs_wait_for_one_question() {
+    let t = tempfile::tempdir().unwrap();
+    let doc = file(t.path(), "a.txt", "x", 0o644);
+    let b = file(t.path(), "b.sh", "#!/bin/sh\n", 0o755);
+    let c = file(t.path(), "c.sh", "#!/bin/sh\n", 0o700);
+    let (mut s, calls) = session(t.path(), "");
+    for _ in 0..3 {
+        ch(&mut s, 't');
+    }
+    let ctrl = Mods {
+        ctrl: true,
+        ..Mods::default()
+    };
+    s.handle_key(Key::new(KeyCode::Char('o'), ctrl));
+    assert_eq!(*calls.borrow(), [Call::Open(doc.clone())]);
+    let label = s.app().prompt().unwrap().label();
+    assert_eq!(label, "Run 2 programs?  Yes  No");
+    ch(&mut s, 'y');
+    let dir = t.path().to_path_buf();
+    assert_eq!(
+        *calls.borrow(),
+        [
+            Call::Open(doc),
+            Call::Spawn(b.into_os_string(), vec![], dir.clone()),
+            Call::Spawn(c.into_os_string(), vec![], dir),
+        ]
+    );
+}
+
+#[test]
+fn a_file_the_desktop_would_run_is_asked_for_too() {
+    let t = tempfile::tempdir().unwrap();
+    let p = file(t.path(), "start.desktop", "[Desktop Entry]\n", 0o644);
+    let (mut s, calls) = session(t.path(), "");
+    ch(&mut s, 'o');
+    assert!(calls.borrow().is_empty());
+    assert_eq!(
+        s.app().prompt().unwrap().label(),
+        "Run start.desktop?  Yes  No"
+    );
+    ch(&mut s, 'n');
+    assert!(calls.borrow().is_empty());
+    ch(&mut s, 'o');
+    ch(&mut s, 'y');
+    // The desktop's application starts it.
+    assert_eq!(*calls.borrow(), [Call::Open(p)]);
+}
+
+#[test]
+fn the_run_question_keeps_its_answers_visible_in_80_columns() {
+    let t = tempfile::tempdir().unwrap();
+    let long = format!("{}-end.sh", "x".repeat(120));
+    file(t.path(), &long, "#!/bin/sh\n", 0o755);
+    let (mut s, calls) = session(t.path(), "");
+    ch(&mut s, 'o');
+    let grid = s.render_guarded(80, 25, &RenderCtx::default());
+    let row = (0..grid.rows)
+        .map(|r| grid.text_of_row(r))
+        .find(|r| r.starts_with("Run "))
+        .expect("the question is shown");
+    let row = row.trim_end();
+    assert!(row.ends_with("-end.sh?  Yes  No"), "{row}");
+    assert!(row.chars().count() <= 80, "{row}");
+    assert!(calls.borrow().is_empty());
 }
 
 #[test]
@@ -230,6 +348,118 @@ fn f1_says_so_when_there_is_nowhere_for_the_manual() {
     assert!(s.app().message().unwrap().contains("manual"));
 }
 
+#[test]
+fn jump_args_for_xreader_and_evince() {
+    let file = Path::new("/c/TZreeWin-Handbuch.pdf");
+    for (id, program) in [
+        ("xreader.desktop", "xreader"),
+        ("org.gnome.Evince.desktop", "evince"),
+        ("evince.desktop", "evince"),
+    ] {
+        let want = vec![os("--named-dest=ctx-copy"), file.as_os_str().to_owned()];
+        assert_eq!(
+            jump_args(id, "ctx-copy", file),
+            Some((program, want)),
+            "{id}"
+        );
+    }
+}
+
+#[test]
+fn unknown_viewer_has_no_jump() {
+    let file = Path::new("/c/m.pdf");
+    for id in ["okular.desktop", "firefox.desktop", "xreader", ""] {
+        assert_eq!(jump_args(id, "ctx-dir", file), None, "{id}");
+    }
+}
+
+fn f1_with(
+    viewer: Option<&'static str>,
+    programs: Vec<(&'static str, PathBuf)>,
+) -> (Session, Vec<Call>, PathBuf) {
+    let t = tempfile::tempdir().unwrap();
+    let cache = tempfile::tempdir().unwrap();
+    let manual = cache.path().join("tzreewin/TZreeWin-Handbuch.pdf");
+    file(t.path(), "a.txt", "x", 0o644);
+    let (mut s, calls) = session_with(t.path(), "", viewer, programs);
+    s.set_manual_file(manual.clone());
+    s.handle_key(Key::char('c'));
+    let prompt = s.app().prompt().cloned();
+    assert!(prompt.is_some());
+    s.handle_key(Key::plain(KeyCode::F(1)));
+    // F1 changes nothing that is open.
+    assert_eq!(s.app().prompt().cloned(), prompt);
+    let calls = calls.borrow().clone();
+    (s, calls, manual)
+}
+
+#[test]
+fn f1_spawns_the_viewer_with_the_destination() {
+    let xreader = PathBuf::from("/usr/bin/xreader");
+    let (s, calls, manual) = f1_with(Some("xreader.desktop"), vec![("xreader", xreader.clone())]);
+    let args = vec![os("--named-dest=ctx-copy"), manual.clone().into_os_string()];
+    let dir = manual.parent().unwrap().to_path_buf();
+    assert_eq!(calls, [Call::Spawn(xreader.into_os_string(), args, dir)]);
+    assert_eq!(s.app().message(), Some("Opening the manual ..."));
+}
+
+#[test]
+fn f1_falls_back_to_open_when_the_viewer_cannot_jump() {
+    // Another viewer, no viewer known, or a jumping one not installed.
+    for (viewer, programs) in [
+        (
+            Some("okular.desktop"),
+            vec![("okular", PathBuf::from("/usr/bin/okular"))],
+        ),
+        (None, vec![("xreader", PathBuf::from("/usr/bin/xreader"))]),
+        (Some("org.gnome.Evince.desktop"), vec![]),
+    ] {
+        let (s, calls, manual) = f1_with(viewer, programs);
+        assert_eq!(calls, [Call::Open(manual)], "{viewer:?}");
+        assert_eq!(s.app().message(), Some("Opening the manual ..."));
+    }
+}
+
+#[test]
+fn f1_falls_back_when_the_start_fails() {
+    let (s, calls, manual) = f1_with(
+        Some("xreader.desktop"),
+        vec![("xreader", PathBuf::from("missing"))],
+    );
+    assert_eq!(calls, [Call::Open(manual)]);
+    assert_eq!(s.app().message(), Some("Opening the manual ..."));
+}
+
+#[test]
+fn f1_on_the_color_screen_opens_the_colors_and_keeps_the_screen() {
+    let t = tempfile::tempdir().unwrap();
+    let cache = tempfile::tempdir().unwrap();
+    let manual = cache.path().join("tzreewin/TZreeWin-Handbuch.pdf");
+    let evince = PathBuf::from("/usr/bin/evince");
+    let viewer = Some("org.gnome.Evince.desktop");
+    let (mut s, calls) = session_with(t.path(), "", viewer, vec![("evince", evince.clone())]);
+    s.set_manual_file(manual.clone());
+    let ctrl = Mods {
+        ctrl: true,
+        ..Mods::default()
+    };
+    s.handle_key(Key::new(KeyCode::F(10), ctrl));
+    let fx = s.handle_key(Key::plain(KeyCode::F(1)));
+    assert!(!fx.contains(&Effect::Beep));
+    let args = vec![
+        os("--named-dest=ctx-colors"),
+        manual.clone().into_os_string(),
+    ];
+    let dir = manual.parent().unwrap().to_path_buf();
+    assert_eq!(
+        *calls.borrow(),
+        [Call::Spawn(evince.into_os_string(), args, dir)]
+    );
+    let grid = s.render_guarded(100, 30, &RenderCtx::default());
+    let screen: String = (0..grid.rows).map(|r| grid.text_of_row(r)).collect();
+    assert!(screen.contains("Color configuration"), "{screen}");
+}
+
 // -- eXecute and the terminal ------------------------------------------------------
 
 fn escape(s: &mut Session) {
@@ -252,7 +482,7 @@ fn x_runs_a_command_line_in_the_current_directory() {
     ch(&mut s, 'x');
     type_line(&mut s, "touch 'a b'");
     let want = Call::Spawn(
-        os("sh"),
+        os("/bin/sh"),
         vec![os("-c"), os("touch 'a b'")],
         t.path().to_path_buf(),
     );
@@ -279,7 +509,7 @@ fn x_in_a_file_window_offers_an_executable_file() {
     assert_eq!(s.app().prompt().unwrap().line.text, "'./it'\\''s.sh'");
     s.handle_key(Key::plain(KeyCode::Enter));
     let want = Call::Spawn(
-        os("sh"),
+        os("/bin/sh"),
         vec![os("-c"), os("'./it'\\''s.sh'")],
         t.path().to_path_buf(),
     );
@@ -304,7 +534,7 @@ fn alt_x_runs_the_command_in_a_terminal_that_waits() {
     };
     assert_eq!(program, &os("myterm"));
     assert_eq!(dir, t.path());
-    assert_eq!(&args[..3], [os("-e"), os("sh"), os("-c")]);
+    assert_eq!(&args[..3], [os("-e"), os("/bin/sh"), os("-c")]);
     let script = args[3].to_str().unwrap();
     assert!(script.contains("read"), "{script}");
     assert_eq!(&args[4..], [os("tzw"), os("ls -l")]);
@@ -365,11 +595,14 @@ fn terminals_get_their_own_options_for_the_directory_and_the_command() {
     );
     assert_eq!(
         args("gnome-terminal", run)[..3],
-        ["--working-directory=/d", "--", "sh"]
+        ["--working-directory=/d", "--", "/bin/sh"]
     );
     assert_eq!(args("konsole", run)[..3], ["--workdir", "/d", "-e"]);
-    assert_eq!(args("xterm", run)[..2], ["-e", "sh"]);
-    assert_eq!(args("kitty", run)[..4], ["--directory", "/d", "sh", "-c"]);
+    assert_eq!(args("xterm", run)[..2], ["-e", "/bin/sh"]);
+    assert_eq!(
+        args("kitty", run)[..4],
+        ["--directory", "/d", "/bin/sh", "-c"]
+    );
     assert_eq!(args("xterm -fa Mono", None), ["-fa", "Mono"]);
     assert_eq!(
         args("xfce4-terminal", run)[..2],
@@ -469,7 +702,7 @@ fn diff_in_terminal_is_the_last_resort() {
     };
     assert_eq!(program, &os("myterm"));
     assert_eq!(dir, t.path());
-    assert_eq!(&args[..3], [os("-e"), os("sh"), os("-c")]);
+    assert_eq!(&args[..3], [os("-e"), os("/bin/sh"), os("-c")]);
     assert!(args[3].to_str().unwrap().contains("read"));
     let tail = [
         os("tzw"),
@@ -554,4 +787,209 @@ fn programs_are_found_only_in_absolute_path_entries() {
     assert_eq!(find_in(OsStr::new(&relative), "tool"), None);
     let path = std::env::join_paths([relative.as_str(), "", ".", bin.to_str().unwrap()]).unwrap();
     assert_eq!(find_in(&path, "tool"), Some(prog));
+}
+
+/// `name` in `dir`: a script that leaves `<name>.ran` next to itself.
+fn marker_program(dir: &Path, name: &str) -> PathBuf {
+    fs::create_dir_all(dir).unwrap();
+    file(dir, name, "#!/bin/sh\n: > \"$0.ran\"\n", 0o755)
+}
+
+#[test]
+fn programs_are_started_by_their_absolute_path() {
+    use tzw_ui::launch::resolve_program;
+    let t = tempfile::tempdir().unwrap();
+    let bin = t.path().join("bin");
+    let tool = marker_program(&bin, "tool");
+    // The same directory named relative to the working directory.
+    let cwd = std::env::current_dir().unwrap();
+    let up = "../".repeat(cwd.components().count());
+    let relative = format!("{up}{}", bin.strip_prefix("/").unwrap().display());
+    let unsafe_path = std::env::join_paths(["", ".", relative.as_str()]).unwrap();
+    let err = resolve_program(OsStr::new("tool"), Some(&unsafe_path)).unwrap_err();
+    assert_eq!(err.kind(), io::ErrorKind::NotFound);
+    let err = resolve_program(OsStr::new("tool"), None).unwrap_err();
+    assert_eq!(err.kind(), io::ErrorKind::NotFound);
+    let path = std::env::join_paths(["", ".", relative.as_str(), bin.to_str().unwrap()]).unwrap();
+    assert_eq!(
+        resolve_program(OsStr::new("tool"), Some(&path)).unwrap(),
+        tool
+    );
+    // An absolute path is kept; a relative one with a slash is refused.
+    let abs = OsStr::new("/opt/x/tool");
+    assert_eq!(resolve_program(abs, Some(&path)).unwrap(), Path::new(abs));
+    for rel in ["./tool", "bin/tool", "~/bin/tool"] {
+        let err = resolve_program(OsStr::new(rel), Some(&path)).unwrap_err();
+        assert_eq!(err.kind(), io::ErrorKind::InvalidInput, "{rel}");
+    }
+}
+
+#[test]
+fn a_program_in_the_browsed_folder_is_not_started_through_a_relative_path_entry() {
+    use tzw_ui::launch::start;
+    let t = tempfile::tempdir().unwrap();
+    let work = t.path().join("work");
+    let planted = marker_program(&work, "tool");
+    marker_program(&work.join("bin"), "tool");
+    let ran = |p: &Path| p.with_file_name("tool.ran").exists();
+    let unsafe_path = std::env::join_paths(["", ".", "bin"]).unwrap();
+    for program in ["tool", "./tool", "bin/tool"] {
+        let r = start(OsStr::new(program), &[], &work, Some(&unsafe_path));
+        assert!(r.is_err(), "{program}");
+    }
+    assert!(!ran(&planted) && !ran(&work.join("bin/tool")));
+    // Found in an absolute entry, it is started by that path.
+    let bin = t.path().join("abs");
+    let wanted = marker_program(&bin, "tool");
+    let path = std::env::join_paths([OsStr::new("."), bin.as_os_str()]).unwrap();
+    let mut child = start(OsStr::new("tool"), &[], &work, Some(&path)).unwrap();
+    assert!(child.wait().unwrap().success());
+    assert!(ran(&wanted) && !ran(&planted));
+    // A missing program gives the usual message.
+    let err = start(OsStr::new("no-such-tool"), &[], &work, Some(&path)).unwrap_err();
+    assert!(
+        err.to_string().contains("No such file or directory"),
+        "{err}"
+    );
+}
+
+#[test]
+fn started_programs_get_only_absolute_path_entries() {
+    use tzw_ui::launch::{clean_path, start, DEFAULT_PATH};
+    let t = tempfile::tempdir().unwrap();
+    let bin = t.path().join("bin");
+    fs::create_dir(&bin).unwrap();
+    let tool = file(
+        &bin,
+        "tool",
+        "#!/bin/sh\nprintf '%s' \"$PATH\" > \"$0.path\"\n",
+        0o755,
+    );
+    let path = std::env::join_paths([
+        OsStr::new(""),
+        OsStr::new("."),
+        OsStr::new("rel"),
+        bin.as_os_str(),
+        OsStr::new("/usr/bin"),
+    ])
+    .unwrap();
+    let mut child = start(OsStr::new("tool"), &[], t.path(), Some(&path)).unwrap();
+    assert!(child.wait().unwrap().success());
+    let seen = fs::read_to_string(tool.with_file_name("tool.path")).unwrap();
+    assert_eq!(seen, format!("{}:/usr/bin", bin.display()));
+    assert_eq!(clean_path(Some(&path)), OsString::from(seen));
+    // Unset, or nothing absolute in it: the usual system directories.
+    assert_eq!(DEFAULT_PATH, "/usr/local/bin:/usr/bin:/bin");
+    assert_eq!(clean_path(None), OsString::from(DEFAULT_PATH));
+    assert_eq!(
+        clean_path(Some(OsStr::new(".::rel"))),
+        OsString::from(DEFAULT_PATH)
+    );
+}
+
+#[test]
+fn diff_in_the_terminal_is_started_by_its_absolute_path() {
+    let t = tempfile::tempdir().unwrap();
+    file(t.path(), "a.txt", "a", 0o644);
+    file(t.path(), "a.txt.bak", "b", 0o644);
+    let (mut s, calls) = session_with(
+        t.path(),
+        "terminal = myterm",
+        None,
+        vec![("diff", PathBuf::from("/usr/bin/diff"))],
+    );
+    ch(&mut s, 'j');
+    s.handle_key(Key::plain(KeyCode::Enter));
+    let calls = calls.borrow();
+    let [Call::Spawn(_, args, _)] = calls.as_slice() else {
+        panic!("{calls:?}");
+    };
+    assert_eq!(args[1], os("/bin/sh"));
+    assert_eq!(args[5], os("/usr/bin/diff"));
+}
+
+#[test]
+fn a_confirmed_file_without_an_application_joins_the_open_with_question() {
+    let t = tempfile::tempdir().unwrap();
+    let a = file(t.path(), "a.zzz", "x", 0o644);
+    let b = file(t.path(), "b.run.zzz", "x", 0o644);
+    let (mut s, calls) = session(t.path(), "");
+    ch(&mut s, 't');
+    ch(&mut s, 't');
+    let ctrl = Mods {
+        ctrl: true,
+        ..Mods::default()
+    };
+    s.handle_key(Key::new(KeyCode::Char('o'), ctrl));
+    assert_eq!(s.app().prompt().unwrap().label(), "Run b.run.zzz?  Yes  No");
+    ch(&mut s, 'y');
+    assert_eq!(s.app().prompt().unwrap().label(), "Open 2 files with:");
+    type_line(&mut s, "tool");
+    let want = Call::Spawn(
+        os("tool"),
+        vec![a.into_os_string(), b.into_os_string()],
+        t.path().to_path_buf(),
+    );
+    assert_eq!(*calls.borrow(), [want]);
+}
+
+#[test]
+fn applications_that_run_the_file_are_told_from_viewers() {
+    use tzw_ui::launch::command_runs_files;
+    let runs = |line: &str| command_runs_files(&split_command(line).unwrap());
+    for line in [
+        "wine start /unix %f",
+        "/usr/bin/wine64 %f",
+        "wine-stable %f",
+        "java -jar %f",
+        "/usr/bin/python3.12 %f",
+        "perl %f",
+        "mono %f",
+        "dotnet %f",
+        "pwsh -File %f",
+        "php8.2 %f",
+        "sh -c \"exec %f\"",
+        "/bin/bash %f",
+        "gtk-launch %f",
+        "xdg-open %f",
+        "gio open %f",
+        "env WINEPREFIX=/x wine %f",
+        "/usr/bin/env -u X LANG=C python3 %f",
+        "env -S \"x %f\"",
+        "flatpak run --command=wine org.example.App %f",
+        "/usr/bin/flatpak run --branch=stable org.winehq.Wine %f",
+        "flatpak run com.usebottles.bottles %f",
+    ] {
+        assert!(runs(line), "{line}");
+    }
+    for line in [
+        "xed %U",
+        "eog %U",
+        "file-roller %U",
+        "env BAMF_DESKTOP_FILE_HINT=/x.desktop /snap/bin/vlc %U",
+        "/usr/bin/flatpak run --branch=stable --arch=x86_64 --command=evince org.gnome.Evince %U",
+        "flatpak run org.gnome.Loupe %U",
+        "/usr/bin/shotwell %U",
+        "javaviewer %f",
+        "dashboard %f",
+    ] {
+        assert!(!runs(line), "{line}");
+    }
+    assert!(!command_runs_files(&[]));
+}
+
+#[test]
+fn a_path_entry_in_the_home_directory_is_kept() {
+    use tzw_ui::launch::{clean_path_in, DEFAULT_PATH};
+    let path = OsStr::new("~/bin:~:/usr/bin:~other/bin");
+    assert_eq!(
+        clean_path_in(Some(path), Some(OsStr::new("/home/u"))),
+        OsString::from("/home/u/bin:/home/u:/usr/bin")
+    );
+    // Without an absolute HOME the entries are dropped.
+    assert_eq!(clean_path_in(Some(path), None), OsString::from("/usr/bin"));
+    assert_eq!(
+        clean_path_in(Some(OsStr::new("~/bin")), Some(OsStr::new("rel"))),
+        OsString::from(DEFAULT_PATH)
+    );
 }

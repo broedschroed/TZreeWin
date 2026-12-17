@@ -31,8 +31,10 @@
 //!   where that is unsupported `link` + `unlink`; both never replace a
 //!   target that appeared in the meantime. Across filesystems (`EXDEV`) or
 //!   without hard link support it copies (as above) and deletes the source
-//!   only after the copy fully succeeded and the copied size matches the
-//!   source.
+//!   only after the copy fully succeeded, the copied size matches the
+//!   source, the copy was flushed to the disk (see [`run_with`]) and the
+//!   source is still the file that was copied; otherwise the source is
+//!   kept. Plain Copy does not flush.
 //! - Only regular files and symlinks are copied; FIFOs, devices and sockets
 //!   are refused before anything is opened (a same-filesystem Move of them
 //!   is allowed). The source is opened once without following symlinks or
@@ -40,6 +42,12 @@
 //!   inode); the contents are copied from that descriptor.
 //! - Cancel is checked between files and between 8 MiB chunks of a file; a
 //!   file interrupted by it is removed again and keeps its tag.
+//! - Each source is reached from the top of its drive without following a
+//!   link below it, each destination directory below the chosen
+//!   destination likewise (see `crate::listed`). Move and Delete refuse a
+//!   file that is not the listed one any more (replaced or rewritten:
+//!   other device, inode, type, size or modification time) as "changed
+//!   since it was logged"; Copy takes the file as it is now.
 //! - [`OpKind::Delete`] removes files permanently (v1 has no trash).
 //! - Files that succeed lose their tag; skipped, conflicting and failed
 //!   files keep it. A problem with one file never aborts the others.
@@ -58,7 +66,10 @@ use std::os::unix::fs::MetadataExt;
 use std::path::{Component, Path, PathBuf};
 use std::time::SystemTime;
 
+pub use crate::durable::FsInfo;
+use crate::durable::{self, Copy, FileId, Stamp};
 use crate::fsutil::noreplace_unsupported;
+use crate::listed::{Anchor, DestDirs, Dirs};
 use crate::tree::{CancelToken, DirId, FileEntry, Tree};
 use crate::view::FileRef;
 
@@ -180,6 +191,10 @@ pub enum Phase {
         /// skipped and conflicting files and where tags are kept.
         untag: bool,
     },
+    /// A Move writes the copies made so far to the disk before it removes
+    /// their sources; `path` is the destination directory. Shown as a
+    /// status only, it is not a file event.
+    Flushing,
 }
 
 /// Outcome of [`run`].
@@ -265,6 +280,23 @@ pub struct OpEnv {
     /// Renames without ever replacing the target (`renameat2` with
     /// `RENAME_NOREPLACE`): fails with `AlreadyExists` if it exists.
     pub rename_noreplace: fn(&Path, &Path) -> io::Result<()>,
+    /// Device and type of the file system of an open destination
+    /// directory: decides between one flush per batch and one per file.
+    pub fs_info: fn(&File) -> io::Result<FsInfo>,
+    /// `syncfs` on an open directory: flushes a batch of copies on one
+    /// file system before their sources are removed.
+    pub syncfs: fn(&File) -> io::Result<()>,
+    /// `fsync` of an open file or directory: flushes one copy and its
+    /// directory entry (FUSE, or a copying Move on one file system).
+    pub fsync: fn(&File) -> io::Result<()>,
+    /// At most this many files and bytes of a Move by copy wait for one
+    /// batch flush ([`FLUSH_FILES`], [`FLUSH_BYTES`]).
+    pub flush_after: (usize, u64),
+    /// True if the file system of a directory makes inode numbers up
+    /// (vfat, exFAT, CIFS, FUSE): there a file whose inode number changed
+    /// still counts as the listed (or copied) one if its type, size and
+    /// modification time are the same.
+    pub synthetic_inodes: fn(&Path) -> bool,
 }
 
 fn real_hard_link(from: &Path, to: &Path) -> io::Result<()> {
@@ -303,6 +335,11 @@ impl Default for OpEnv {
             copy_file: real_copy,
             hard_link: real_hard_link,
             rename_noreplace: crate::fsutil::rename_noreplace,
+            fs_info: crate::durable::real_fs_info,
+            syncfs: crate::durable::real_syncfs,
+            fsync: crate::durable::real_fsync,
+            flush_after: (FLUSH_FILES, FLUSH_BYTES),
+            synthetic_inodes: crate::durable::real_synthetic_inodes,
         }
     }
 }
@@ -379,6 +416,18 @@ pub fn run(
 /// sources are untagged, and destination entries are added or replaced
 /// when the destination directory (or its nearest existing ancestor, for
 /// newly created directories) is part of the tree.
+///
+/// A Move that has to copy removes the source only after its copy is on
+/// the disk, and only while the source is still the file that was copied.
+/// To another (not FUSE) file system the copied files wait: every
+/// [`OpEnv::flush_after`] files or bytes, and at the end of the run (also
+/// when cancelled), each destination file system is flushed once with
+/// `syncfs` (announced by [`Phase::Flushing`]) and then the sources are
+/// removed; their [`Phase::End`] comes after the flush. On a FUSE
+/// destination, which `syncfs` does not reach, and on the source's own
+/// file system (where waiting sources would need extra free space) each
+/// copy is flushed with `fsync` and its source removed at once. A failed
+/// flush fails the file and keeps the source (see [`crate::durable`]).
 pub fn run_with(
     tree: &mut Tree,
     plan: &OpPlan,
@@ -386,8 +435,8 @@ pub fn run_with(
     progress: &mut dyn FnMut(OpProgress),
     env: &OpEnv,
 ) -> OpReport {
-    let mut report = OpReport::default();
     if let Err(e) = validate(tree, plan) {
+        let mut report = OpReport::default();
         report.failed.push((
             plan.dest.clone(),
             io::Error::new(io::ErrorKind::InvalidInput, e),
@@ -395,106 +444,343 @@ pub fn run_with(
         return report;
     }
     let items = snapshot(tree, plan);
-    let total = items.len();
-    // Targets written by this run: never replaced again by the same run.
-    let mut written: HashSet<PathBuf> = HashSet::new();
-    // (dev, inode) of sources not done yet, with a count for hard links
-    // tagged under several names: never replaced by another file of the
-    // run, because that would destroy them before they are processed.
-    let mut pending: Pending = HashMap::new();
+    let mut srcs = Dirs::default();
     let ids: Vec<Option<FileId>> = items
         .iter()
         .map(|it| {
-            fs::symlink_metadata(&it.src)
+            let dir = srcs.get(tree, it.dir).ok()?;
+            fs::symlink_metadata(dir.join(&it.name))
                 .ok()
                 .map(|m| (m.dev(), m.ino()))
         })
         .collect();
+    let mut pending: Pending = HashMap::new();
     for id in ids.iter().flatten() {
         *pending.entry(*id).or_default() += 1;
     }
-    // Sources not (yet) done: their tree entries keep their tag even if an
-    // earlier target replaced the entry.
-    let mut open: HashSet<(DirId, OsString)> =
-        items.iter().map(|it| (it.dir, it.name.clone())).collect();
-    // File list changes, applied once per directory after the loop.
-    let mut batch = Batch::default();
-    for (i, it) in items.iter().enumerate() {
+    let mut st = RunState {
+        kind: plan.kind,
+        total: items.len(),
+        report: OpReport::default(),
+        written: HashSet::new(),
+        pending,
+        open: items.iter().map(|it| (it.dir, it.name.clone())).collect(),
+        batch: Batch::default(),
+        dests: Dests::default(),
+        srcs,
+        dest_dirs: DestDirs::default(),
+        dest: plan.dest.clone(),
+        waiting: Vec::new(),
+        waiting_bytes: 0,
+        items,
+        ids,
+    };
+    let (max_files, max_bytes) = env.flush_after;
+    // Files handled so far, as reported in `OpProgress::done`.
+    let mut reached = 0;
+    for i in 0..st.items.len() {
         if cancel.is_cancelled() {
             break;
         }
-        let mut report_phase = |done, phase| {
-            progress(OpProgress {
-                done,
-                total,
-                path: it.src.clone(),
-                phase,
-            })
-        };
-        report_phase(i, Phase::Start);
-        let mut untag = false;
-        let outcome = match plan.kind {
-            OpKind::Delete => match delete_one(&it.src) {
-                Ok(()) => Outcome::Done(None),
-                Err(e) => Outcome::Failed(e, None),
-            },
-            OpKind::Copy | OpKind::Move => transfer(
-                env,
-                plan.kind,
-                plan.conflict,
-                &it.src,
-                &it.dest_dir,
-                &it.name,
-                &Protected {
-                    written: &written,
-                    pending: &pending,
-                },
-                cancel,
-            ),
-        };
-        match outcome {
-            Outcome::Done(dest) => {
-                untag = true;
-                report.done += 1;
-                open.remove(&(it.dir, it.name.clone()));
-                if let Some(id) = ids[i] {
-                    if let Some(n) = pending.get_mut(&id) {
-                        *n -= 1;
-                        if *n == 0 {
-                            pending.remove(&id);
-                        }
-                    }
-                }
-                if plan.kind == OpKind::Copy {
-                    batch.untag(tree, it.dir, &it.name);
-                } else {
-                    batch.remove(tree, it.dir, &it.name);
-                }
-                if let Some(d) = dest {
-                    batch.add_dest(tree, &d, &open);
-                    written.insert(d);
+        st.event(progress, &st.items[i].src, i, Phase::Start);
+        let it = &st.items[i];
+        let outcome = match st.srcs.get(tree, it.dir) {
+            Err(e) => Outcome::Failed(e, None),
+            Ok(dir) => {
+                let src = dir.join(&it.name);
+                match plan.kind {
+                    OpKind::Delete => match delete_one(&src, &it.stamp, env.synthetic_inodes) {
+                        Ok(()) => Outcome::Done(None),
+                        Err(e) => Outcome::Failed(e, None),
+                    },
+                    OpKind::Copy | OpKind::Move => transfer(
+                        env,
+                        plan.kind,
+                        plan.conflict,
+                        Source {
+                            path: &src,
+                            listed: (plan.kind == OpKind::Move).then_some(&it.stamp),
+                        },
+                        Dest {
+                            root: &plan.dest,
+                            rel: &it.rel,
+                            shown: &it.dest_dir,
+                            dirs: &mut st.dest_dirs,
+                            flushing: &mut |dir: &Path| {
+                                progress(OpProgress {
+                                    done: i,
+                                    total: st.total,
+                                    path: dir.to_path_buf(),
+                                    phase: Phase::Flushing,
+                                })
+                            },
+                        },
+                        &it.name,
+                        &Protected {
+                            written: &st.written,
+                            pending: &st.pending,
+                        },
+                        &mut st.dests,
+                        cancel,
+                    ),
                 }
             }
+        };
+        let outcome = outcome.shown_in(&st.items[i].dest_dir);
+        match outcome {
             // Interrupted by the user: nothing was written, the file
             // keeps its tag and counts nowhere.
             Outcome::Cancelled => {
-                report_phase(i, Phase::End { untag: false });
+                st.event(progress, &st.items[i].src, i, Phase::End { untag: false });
                 break;
             }
-            Outcome::Skipped => report.skipped += 1,
-            Outcome::Conflict(dest) => report.conflicts.push((it.src.clone(), dest)),
-            Outcome::Failed(e, dest) => {
-                report.failed.push((it.src.clone(), e));
-                if let Some(d) = dest {
-                    batch.add_dest(tree, &d, &open);
-                    written.insert(d);
+            Outcome::Copied(copy) => {
+                reached = i + 1;
+                st.written.insert(copy.dest.clone());
+                st.waiting_bytes += copy.stamp.size();
+                st.waiting.push((i, copy));
+                if st.waiting.len() >= max_files || st.waiting_bytes >= max_bytes {
+                    st.flush(tree, env, progress, reached);
                 }
             }
+            outcome => {
+                reached = i + 1;
+                let untag = st.settle(tree, i, outcome);
+                st.event(progress, &st.items[i].src, reached, Phase::End { untag });
+            }
         }
-        report_phase(i + 1, Phase::End { untag });
     }
-    batch.apply(tree);
-    report
+    st.flush(tree, env, progress, reached);
+    st.batch.apply(tree);
+    st.report
+}
+
+/// Default of the most copied files of a Move that wait for one flush.
+pub const FLUSH_FILES: usize = 1000;
+
+/// Default of the most bytes of copied files of a Move that wait for one
+/// flush.
+pub const FLUSH_BYTES: u64 = 256 << 20;
+
+/// A complete copy of a Move whose source waits for the flush.
+struct Waiting {
+    /// The copy, as shown.
+    dest: PathBuf,
+    /// Device of the copy's directory: one flush per file system.
+    dev: u64,
+    stamp: Stamp,
+    /// The copy itself.
+    id: FileId,
+    /// The copy replaced an existing file.
+    replace: bool,
+}
+
+/// The destination directories of a run, each opened before the first
+/// copy into it (so a flush sees every write-back error since), and one
+/// open directory per device for its batch flush.
+#[derive(Default)]
+struct Dests {
+    info: HashMap<PathBuf, FsInfo>,
+    by_dev: HashMap<u64, (PathBuf, File)>,
+}
+
+impl Dests {
+    /// The file system of the destination directory `shown`, open as `dir`.
+    fn get(&mut self, env: &OpEnv, shown: &Path, dir: &Path) -> io::Result<FsInfo> {
+        if let Some(info) = self.info.get(shown) {
+            return Ok(*info);
+        }
+        let d = durable::open_dir(dir)?;
+        let info = (env.fs_info)(&d)?;
+        self.by_dev
+            .entry(info.dev)
+            .or_insert_with(|| (shown.to_path_buf(), d));
+        self.info.insert(shown.to_path_buf(), info);
+        Ok(info)
+    }
+}
+
+/// The state of one [`run_with`].
+struct RunState {
+    kind: OpKind,
+    total: usize,
+    items: Vec<Item>,
+    /// Device and inode of each item before the run.
+    ids: Vec<Option<FileId>>,
+    report: OpReport,
+    /// Targets written by this run: never replaced again by the same run.
+    written: HashSet<PathBuf>,
+    /// (dev, inode) of sources not done yet, with a count for hard links
+    /// tagged under several names: never replaced by another file of the
+    /// run, because that would destroy them before they are processed.
+    pending: Pending,
+    /// Sources not (yet) done: their tree entries keep their tag even if
+    /// an earlier target replaced the entry.
+    open: HashSet<(DirId, OsString)>,
+    /// File list changes, applied once per directory after the loop.
+    batch: Batch,
+    dests: Dests,
+    /// The source directories, opened without following links.
+    srcs: Dirs,
+    /// The destination directories, likewise below the destination.
+    dest_dirs: DestDirs,
+    /// The destination the user chose.
+    dest: PathBuf,
+    /// Moves by copy (item index) whose sources go after the next flush.
+    waiting: Vec<(usize, Waiting)>,
+    waiting_bytes: u64,
+}
+
+impl RunState {
+    fn event(&self, progress: &mut dyn FnMut(OpProgress), path: &Path, done: usize, phase: Phase) {
+        progress(OpProgress {
+            done,
+            total: self.total,
+            path: path.to_path_buf(),
+            phase,
+        })
+    }
+
+    /// Flushes each file system of the waiting copies once, then removes
+    /// their sources (each only if unchanged); on a failed flush the
+    /// sources stay. Sends the waiting files' [`Phase::End`] with `done`.
+    fn flush(
+        &mut self,
+        tree: &mut Tree,
+        env: &OpEnv,
+        progress: &mut dyn FnMut(OpProgress),
+        done: usize,
+    ) {
+        let waiting = std::mem::take(&mut self.waiting);
+        self.waiting_bytes = 0;
+        let mut flushed: HashMap<u64, io::Result<()>> = HashMap::new();
+        for (_, w) in &waiting {
+            if flushed.contains_key(&w.dev) {
+                continue;
+            }
+            let res = match self.dests.by_dev.get(&w.dev) {
+                Some((dir, fd)) => {
+                    self.event(progress, dir, done, Phase::Flushing);
+                    (env.syncfs)(fd)
+                }
+                None => Err(io::Error::other("destination not open")),
+            };
+            flushed.insert(w.dev, res);
+        }
+        for (i, w) in waiting {
+            let res = match &flushed[&w.dev] {
+                Ok(()) => Ok(()),
+                Err(e) => Err(io::Error::new(e.kind(), e.to_string())),
+            };
+            let it = &self.items[i];
+            let name = w.dest.file_name().unwrap_or_default();
+            // The copy is reached as it was made; should its directory not
+            // open again, by its path (it is removed only while it is the
+            // copy).
+            let copy = match self.dest_dirs.get(&self.dest, &it.rel) {
+                Ok(d) => d.join(name),
+                Err(_) => w.dest.clone(),
+            };
+            let outcome = match self.srcs.get(tree, it.dir) {
+                Ok(d) => finish_move(
+                    env,
+                    &d.join(&it.name),
+                    &copy,
+                    w.dest,
+                    w.replace,
+                    &w.stamp,
+                    w.id,
+                    res,
+                ),
+                Err(e) if res.is_ok() => Outcome::Failed(e, Some(w.dest)),
+                Err(_) => finish_move(
+                    env,
+                    Path::new(""),
+                    &copy,
+                    w.dest,
+                    w.replace,
+                    &w.stamp,
+                    w.id,
+                    res,
+                ),
+            };
+            let untag = self.settle(tree, i, outcome);
+            self.event(progress, &self.items[i].src, done, Phase::End { untag });
+        }
+    }
+
+    /// Records the outcome of item `i` in the report and the tree batch;
+    /// true if the file lost its tag.
+    fn settle(&mut self, tree: &mut Tree, i: usize, outcome: Outcome) -> bool {
+        let it = &self.items[i];
+        match outcome {
+            Outcome::Done(dest) => {
+                self.report.done += 1;
+                self.open.remove(&(it.dir, it.name.clone()));
+                if let Some(id) = self.ids[i] {
+                    if let Some(n) = self.pending.get_mut(&id) {
+                        *n -= 1;
+                        if *n == 0 {
+                            self.pending.remove(&id);
+                        }
+                    }
+                }
+                if self.kind == OpKind::Copy {
+                    self.batch.untag(tree, it.dir, &it.name);
+                } else {
+                    self.batch.remove(tree, it.dir, &it.name);
+                }
+                if let Some(d) = dest {
+                    self.batch.add_dest(tree, &d, &self.open);
+                    self.written.insert(d);
+                }
+                true
+            }
+            Outcome::Skipped => {
+                self.report.skipped += 1;
+                false
+            }
+            Outcome::Conflict(dest) => {
+                self.report.conflicts.push((it.src.clone(), dest));
+                false
+            }
+            Outcome::Failed(e, dest) => {
+                self.report.failed.push((it.src.clone(), e));
+                if let Some(d) = dest {
+                    self.batch.add_dest(tree, &d, &self.open);
+                    self.written.insert(d);
+                }
+                false
+            }
+            // Handled by the caller.
+            Outcome::Copied(_) | Outcome::Cancelled => false,
+        }
+    }
+}
+
+/// The end of a Move by copy once its flush is done (`flushed`): the
+/// source is removed if it is unchanged, else kept; after a failed flush
+/// it is kept and a copy that replaced nothing is removed. `dest` is the
+/// copy, `shown` its path in the outcome.
+#[allow(clippy::too_many_arguments)]
+fn finish_move(
+    env: &OpEnv,
+    src: &Path,
+    dest: &Path,
+    shown: PathBuf,
+    replace: bool,
+    stamp: &Stamp,
+    id: FileId,
+    flushed: io::Result<()>,
+) -> Outcome {
+    if let Err(e) = flushed {
+        let (e, kept) = durable::unflushed(&e, dest, id, replace);
+        return Outcome::Failed(e, kept.then_some(shown));
+    }
+    match durable::remove_if_unchanged(src, stamp, env.synthetic_inodes) {
+        Ok(()) => Outcome::Done(Some(shown)),
+        Err(e) => Outcome::Failed(e, Some(shown)),
+    }
 }
 
 /// A plan item resolved before anything changes (file refs go stale as
@@ -502,8 +788,14 @@ pub fn run_with(
 struct Item {
     dir: DirId,
     name: OsString,
+    /// The source as shown.
     src: PathBuf,
+    /// The file as listed.
+    stamp: Stamp,
+    /// The destination directory as shown.
     dest_dir: PathBuf,
+    /// The destination directory below the destination.
+    rel: Vec<OsString>,
 }
 
 fn snapshot(tree: &Tree, plan: &OpPlan) -> Vec<Item> {
@@ -513,22 +805,28 @@ fn snapshot(tree: &Tree, plan: &OpPlan) -> Vec<Item> {
         if !seen.insert((r.dir, r.idx)) {
             continue;
         }
-        let name = tree.files(r.dir)[r.idx].name.clone();
+        let entry = &tree.files(r.dir)[r.idx];
+        let name = entry.name.clone();
         let src = tree.path(r.dir).join(&name);
-        let dest_dir = dest_dir(tree, plan, r.dir);
+        let rel = dest_rel(tree, plan, r.dir);
+        let mut dest_dir = plan.dest.clone();
+        dest_dir.extend(&rel);
         out.push(Item {
             dir: r.dir,
             name,
             src,
+            stamp: Stamp::listed(entry),
             dest_dir,
+            rel,
         });
     }
     out
 }
 
-/// Destination directory of the files of `dir` (validated plans only).
-fn dest_dir(tree: &Tree, plan: &OpPlan, dir: DirId) -> PathBuf {
-    let mut out = plan.dest.clone();
+/// Destination directory of the files of `dir` below the destination
+/// (validated plans only).
+fn dest_rel(tree: &Tree, plan: &OpPlan, dir: DirId) -> Vec<OsString> {
+    let mut out = Vec::new();
     match plan.layout {
         DestLayout::Flat => {}
         DestLayout::KeepRelative(base) => {
@@ -537,14 +835,14 @@ fn dest_dir(tree: &Tree, plan: &OpPlan, dir: DirId) -> PathBuf {
         DestLayout::KeepCurrent(base) => {
             // A root without a name ("/") contributes nothing.
             if let Some(name) = tree.path(base).file_name() {
-                out.push(name);
+                out.push(name.to_owned());
             }
             out.extend(rel_below(tree, dir, base).unwrap_or_default());
         }
         DestLayout::KeepFull => {
             for c in tree.path(dir).components() {
                 if let Component::Normal(n) = c {
-                    out.push(n);
+                    out.push(n.to_owned());
                 }
             }
         }
@@ -597,9 +895,6 @@ fn resolve(p: &Path) -> PathBuf {
     }
 }
 
-/// Device and inode number of a file.
-type FileId = (u64, u64);
-
 /// Sources of a run that are not done yet, by [`FileId`], with a count.
 type Pending = HashMap<FileId, usize>;
 
@@ -614,20 +909,71 @@ struct Protected<'a> {
 enum Outcome {
     /// Finished; the destination file if one was created.
     Done(Option<PathBuf>),
+    /// Move by copy to another file system: the copy is complete, the
+    /// source is still there and is removed only after the batch flush.
+    Copied(Waiting),
     Skipped,
     /// Cancelled while the file was copied; its partial copy was removed.
     Cancelled,
     Conflict(PathBuf),
     /// Failed; a destination file that exists anyway (Move whose source
-    /// could not be deleted after the copy).
+    /// was kept after the copy).
     Failed(io::Error, Option<PathBuf>),
 }
 
-fn delete_one(src: &Path) -> io::Result<()> {
-    if fs::symlink_metadata(src)?.is_dir() {
+impl Outcome {
+    /// The outcome with the destination files named in the directory
+    /// `dir` as shown (instead of the opened directory).
+    fn shown_in(self, dir: &Path) -> Outcome {
+        let f = |p: PathBuf| match p.file_name() {
+            Some(n) => dir.join(n),
+            None => p,
+        };
+        match self {
+            Outcome::Done(p) => Outcome::Done(p.map(f)),
+            Outcome::Conflict(p) => Outcome::Conflict(f(p)),
+            Outcome::Failed(e, p) => Outcome::Failed(e, p.map(f)),
+            Outcome::Copied(mut w) => {
+                w.dest = f(w.dest);
+                Outcome::Copied(w)
+            }
+            o @ (Outcome::Skipped | Outcome::Cancelled) => o,
+        }
+    }
+}
+
+/// The source of [`transfer`]: the file in its opened directory and, for
+/// a Move, the file as listed (a Copy takes the file as it is now).
+struct Source<'a> {
+    path: &'a Path,
+    listed: Option<&'a Stamp>,
+}
+
+/// The destination directory of [`transfer`]: `rel` below `root`, shown
+/// as `shown`.
+struct Dest<'a> {
+    root: &'a Path,
+    rel: &'a [OsString],
+    shown: &'a Path,
+    dirs: &'a mut DestDirs,
+    /// Announces a flush of one copy ([`Phase::Flushing`] of the shown
+    /// directory).
+    flushing: &'a mut dyn FnMut(&Path),
+}
+
+/// Deletes `src` (in its opened directory) while it is the file `listed`.
+fn delete_one(src: &Path, listed: &Stamp, synthetic: fn(&Path) -> bool) -> io::Result<()> {
+    let meta = fs::symlink_metadata(src)?;
+    listed.check_listed(&meta, &|| synthetic(parent(src)))?;
+    if meta.is_dir() {
         return Err(io::Error::other("source is a directory"));
     }
     fs::remove_file(src)
+}
+
+/// The directory of `path`.
+pub(crate) fn parent(path: &Path) -> &Path {
+    path.parent().unwrap_or(Path::new("."))
 }
 
 fn into_itself() -> io::Error {
@@ -637,28 +983,37 @@ fn into_itself() -> io::Error {
     )
 }
 
-/// Copies or moves one file into `dest_dir`.
+/// Copies or moves one file into the destination directory. The paths of
+/// the outcome are in the opened directory (see [`Outcome::shown_in`]).
 #[allow(clippy::too_many_arguments)]
 fn transfer(
     env: &OpEnv,
     kind: OpKind,
     conflict: Conflict,
-    src: &Path,
-    dest_dir: &Path,
+    source: Source,
+    dest: Dest,
     name: &OsStr,
     protected: &Protected,
+    dests: &mut Dests,
     cancel: &CancelToken,
 ) -> Outcome {
+    let src = source.path;
     let meta = match fs::symlink_metadata(src) {
-        Ok(m) if m.is_dir() => {
-            return Outcome::Failed(io::Error::other("source is a directory"), None)
-        }
         Ok(m) => m,
         Err(e) => return Outcome::Failed(e, None),
     };
-    if let Err(e) = fs::create_dir_all(dest_dir) {
+    let synthetic = || (env.synthetic_inodes)(parent(src));
+    if let Some(Err(e)) = source.listed.map(|l| l.check_listed(&meta, &synthetic)) {
         return Outcome::Failed(e, None);
     }
+    if meta.is_dir() {
+        return Outcome::Failed(io::Error::other("source is a directory"), None);
+    }
+    let dest_dir: &Anchor = match dest.dirs.get(dest.root, dest.rel) {
+        Ok(d) => d,
+        Err(e) => return Outcome::Failed(e, None),
+    };
+    let dest_dir = dest_dir.path();
     let mut target = dest_dir.join(name);
     let mut replace = false;
     match fs::symlink_metadata(&target) {
@@ -680,7 +1035,7 @@ fn transfer(
                 // Never replace what this run itself wrote (e.g. two
                 // sources with the same name into a flat destination).
                 Decision::Replace
-                    if protected.written.contains(&target)
+                    if protected.written.contains(&dest.shown.join(name))
                         || protected.pending.contains_key(&(dm.dev(), dm.ino())) =>
                 {
                     return Outcome::Conflict(target)
@@ -716,7 +1071,7 @@ fn transfer(
                 match (env.hard_link)(src, &target) {
                     // Both names refer to the same inode; nothing can be lost.
                     Ok(()) => {
-                        return match fs::remove_file(src) {
+                        return match durable::remove_if_is(src, (meta.dev(), meta.ino())) {
                             Ok(()) => Outcome::Done(Some(target)),
                             Err(e) => Outcome::Failed(e, Some(target)),
                         }
@@ -744,21 +1099,50 @@ fn transfer(
             }
         }
     }
-    match copy_one(env, src, &meta, &target, replace, cancel) {
-        Ok(()) => {}
+    // A Move opens the destination directory before the copy: its flush
+    // then sees every write-back error of the copy.
+    let fs_info = match kind {
+        OpKind::Move => match dests.get(env, dest.shown, dest_dir) {
+            Ok(info) => Some(info),
+            Err(e) => return Outcome::Failed(e, None),
+        },
+        _ => None,
+    };
+    let copy = match copy_one(env, src, &meta, &target, replace, cancel) {
+        Ok(c) => c,
         Err(_) if cancel.is_cancelled() => return Outcome::Cancelled,
         Err(e) if !replace && e.kind() == io::ErrorKind::AlreadyExists => {
             return Outcome::Conflict(target)
         }
         Err(e) => return Outcome::Failed(e, None),
+    };
+    let Some(info) = fs_info else {
+        return Outcome::Done(Some(target));
+    };
+    // The copy is complete and its size verified; the source goes once
+    // the copy is on the disk (see `run_with`).
+    if info.fuse || info.dev == meta.dev() {
+        (dest.flushing)(dest.shown);
+        let flushed = durable::open_dir(dest_dir)
+            .and_then(|d| durable::flush_one(env, copy.file.as_ref(), &d, info.fuse));
+        return finish_move(
+            env,
+            src,
+            &target,
+            target.clone(),
+            replace,
+            &copy.stamp,
+            copy.id,
+            flushed,
+        );
     }
-    if kind == OpKind::Move {
-        // The copy is complete and its size verified; only now delete.
-        if let Err(e) = fs::remove_file(src) {
-            return Outcome::Failed(e, Some(target));
-        }
-    }
-    Outcome::Done(Some(target))
+    Outcome::Copied(Waiting {
+        dest: target,
+        dev: info.dev,
+        stamp: copy.stamp,
+        id: copy.id,
+        replace,
+    })
 }
 
 /// True if `target` (lstat metadata `dm`) is the source itself: the same
@@ -832,6 +1216,9 @@ fn free_seq_name(dir: &Path, name: &OsStr) -> io::Result<PathBuf> {
 /// `fstat` to be the regular file that was planned (same device and inode
 /// as `meta`), and the contents are copied from that descriptor: a source
 /// swapped for a FIFO, device or another file is refused, never read.
+///
+/// Returns the source's [`Stamp`] as it was opened (a later change shows
+/// in it), the copy's identity and, for a regular file, the open copy.
 pub(crate) fn copy_one(
     env: &OpEnv,
     src: &Path,
@@ -839,7 +1226,7 @@ pub(crate) fn copy_one(
     target: &Path,
     replace: bool,
     cancel: &CancelToken,
-) -> io::Result<()> {
+) -> io::Result<Copy> {
     // Checked before anything is opened: copying a FIFO blocks in open,
     // a device like /dev/zero never ends.
     let ft = meta.file_type();
@@ -855,9 +1242,14 @@ pub(crate) fn copy_one(
         let (work, _) = create_temp::<File>(dir, &|p| {
             std::os::unix::fs::symlink(&link, p).map(|()| None)
         })?;
-        (work, Ok(()))
+        let made = fs::symlink_metadata(&work).map(|m| Copy {
+            stamp: Stamp::of(meta),
+            id: (m.dev(), m.ino()),
+            file: None,
+        });
+        (work, made)
     } else {
-        let from = open_source(src, meta)?;
+        let (from, opened) = open_source(src, meta)?;
         let (work, file) = create_temp(dir, &|p| {
             use std::os::unix::fs::OpenOptionsExt;
             OpenOptions::new()
@@ -869,12 +1261,19 @@ pub(crate) fn copy_one(
                 .map(Some)
         })?;
         let res = match file {
-            Some(f) => fill(env, &from, meta, &f, cancel),
+            Some(f) => fill(env, &from, meta, &f, cancel).and_then(|()| {
+                let m = f.metadata()?;
+                Ok(Copy {
+                    stamp: Stamp::of(&opened),
+                    id: (m.dev(), m.ino()),
+                    file: Some(f),
+                })
+            }),
             None => Err(io::Error::other("temporary file not opened")),
         };
         (work, res)
     };
-    let res = filled.and_then(|()| commit(&work, target, replace));
+    let res = filled.and_then(|c| commit(&work, target, replace).map(|()| c));
     if res.is_err() {
         let _ = fs::remove_file(&work);
     }
@@ -883,7 +1282,8 @@ pub(crate) fn copy_one(
 
 /// Opens the planned source once, without following symlinks and without
 /// blocking on a FIFO, and checks that it is still the same regular file.
-fn open_source(src: &Path, meta: &Metadata) -> io::Result<File> {
+/// Returns it with its metadata as opened.
+fn open_source(src: &Path, meta: &Metadata) -> io::Result<(File, Metadata)> {
     use std::os::unix::fs::OpenOptionsExt;
     let from = OpenOptions::new()
         .read(true)
@@ -899,7 +1299,7 @@ fn open_source(src: &Path, meta: &Metadata) -> io::Result<File> {
     if (now.dev(), now.ino()) != (meta.dev(), meta.ino()) {
         return Err(io::Error::other("source was replaced while copying"));
     }
-    Ok(from)
+    Ok((from, now))
 }
 
 /// Gives the finished temporary file `work` its final name (see
@@ -1087,6 +1487,7 @@ fn dest_entry(name: &OsStr, meta: &Metadata) -> FileEntry {
         size: meta.len(),
         mtime: meta.modified().unwrap_or(SystemTime::UNIX_EPOCH),
         mode: meta.mode(),
+        id: (meta.dev(), meta.ino()),
         tags: 0,
     }
 }
