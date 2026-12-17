@@ -45,8 +45,9 @@ beiden Dateien löschen (`~/.local/share/applications/tzreewin.desktop`).
 
 ## Editor
 
-`E` öffnet den Standard-Texteditor des Desktops. Andere Programme trägst du in
-`~/.config/tzreewin/config` ein (gelesen beim Start):
+`E` öffnet den Standard-Texteditor des Desktops. Andere Programme stehen in
+`~/.config/tzreewin/config` (gelesen beim Start; alle Schlüssel im Handbuch,
+Kapitel Konfiguration):
 
 ```
 editor = xed
@@ -62,6 +63,12 @@ das Terminal. Im Verzeichnisfenster öffnet `Alt-T` ein Terminal im markierten
 Verzeichnis. Welches Terminal: `terminal` in der Datei oben, sonst
 `$TERMINAL`, die Einstellung des Desktops und zuletzt ein installiertes
 (gnome-terminal, konsole, xterm ...). Ein Archiv entpackt `Shift-F5`.
+
+`O` öffnet eine Datei mit der Anwendung des Desktops; ein Programm (oder eine
+Datei, die der Desktop ausführen würde) startet erst nach der Frage
+`Run <Name>?` und `Y`. Programme werden nur über absolute `PATH`-Einträge
+gefunden und mit vollem Pfad gestartet; ein relativer Pfad wie `./x` in der
+Konfiguration wird abgelehnt.
 
 ## Baum und Anzeige
 
@@ -94,7 +101,8 @@ ausgeblendete nicht), `Strg-F8` enttaggt, `Strg-F9` kehrt um. In der
 Filterzeile (`F`) eines Dateifensters setzt `Tab` reihum Filter aus der
 markierten Datei ein: Name, Name mit beliebiger Endung, Endung, Größe,
 Änderungsdatum (`Shift-Tab` rückwärts). Datumsangaben versteht der Filter als
-`MM-TT-JJJJ` und als `JJJJ-MM-TT`.
+`MM-TT-JJJJ` und als `JJJJ-MM-TT`, immer in Ortszeit; ein Filter mit `TODAY`
+folgt dem Tageswechsel.
 
 `Strg-S` im Dateifenster durchsucht die getaggten Dateien (Text, Hex oder
 Unicode; ganze Datei, Anfang oder Ende) und enttaggt die ohne Treffer. „Any
@@ -118,13 +126,16 @@ Hintergrundfarbe, `F3` speichert. Beliebige Farbwerte lassen sich in
 
 ## Dokumentation
 
-`F1` öffnet das Handbuch (noch ein Gerüst), `Shift-F1` zeigt Version und
-Lizenz. Die Quelle ist `docs/handbuch/TZreeWin-Handbuch.fodt` (LibreOffice
+`F1` öffnet das Handbuch an der Stelle, die zur aktuellen Ansicht oder zum
+offenen Befehl passt (Xreader und Evince springen dorthin), `Shift-F1` zeigt
+Version und Lizenz. Die Quelle ist `docs/handbuch/TZreeWin-Handbuch.fodt` (LibreOffice
 Writer); nach Änderungen `packaging/handbuch.sh` ausführen, dann neu
 installieren. Das Skript braucht LibreOffice und dessen Python-Anbindung
 (Debian: `python3-uno`). Das PDF ist im Programm enthalten.
 
 - `docs/keymap-v1.md`: alle Tasten und ihr Stand.
+- `docs/safety-survey.md`: alle Schutzmaßnahmen mit Fundstelle und Test, und
+  ihre Grenzen.
 - `docs/behaviour-notes.md`: wo das Handbuch Lücken ließ oder TZreeWin
   bewusst abweicht, bekannte Lücken, Sicherheitsentscheidungen und offene
   Punkte für den Alltagstest (auf Englisch).
@@ -133,8 +144,9 @@ installieren. Das Skript braucht LibreOffice und dessen Python-Anbindung
 
 TZreeWin steht unter der GPL-3.0-or-later (siehe `LICENSE`).
 
-Clean-Room: Entwickelt wurde nach dem Handbuch von ZTreeWin und durch reine
-Black-Box-Beobachtung. Die Hilfedatei `ZTW.HLP` ist nicht Teil des
+Herkunft: „Clean-Room nach dem Handbuch, einigen Screenshots und meiner Erfahrung als langjähriger Nutzer, ohne verfügbares Programm, ohne Code, Texte oder Grafiken des Originals.“
+
+Die Hilfedatei `ZTW.HLP` ist nicht Teil des
 Repositorys und darf nicht eingecheckt werden (sie steht in `.gitignore`).
 Es werden weder Text noch Code noch Bildschirmfotos des Originals verwendet.
 
@@ -178,18 +190,17 @@ ZEDTEK verbunden noch von ihr unterstützt oder autorisiert.
   (F5/F6) beim Kopieren und das Einlesen/Freigeben während der Navigation
   (Ctrl-Links/Rechts).
 - Ctrl-V (getaggte Dateien ansehen) fehlt.
-- Viewer: nur lesend. Bearbeiten, Gather, Hex-Editor, Zeichensatzwahl,
+- Viewer: nur lesend. Bearbeiten, Gather, Hex-Editor,
   Auto-Scroll, eXecute und Autoview fehlen.
 - Split Screen: Shift-F8 (Tausch/Statistik), Ctrl-F6 (Tags zusammenführen)
   und die Optionen Same/Diff und Tab-Tausch fehlen.
 - Archive: Mitglieder aus der Liste ansehen und die Baumansicht fehlen.
 - Die Maus wird nicht unterstützt. Windows-spezifische Funktionen
-  (Laufwerke, ZAAP, Drucken usw.) sind nicht vorgesehen.
+  (Laufwerksbuchstaben, ZAAP, Drucken usw.) sind nicht vorgesehen.
 - Die Eingabe-Verläufe liegen in `~/.config/tzreewin/history/` und bleiben
   über Neustarts erhalten. Im History-Fenster fehlen Suchen, Filtern und
   Sortieren.
 - Die Verzeichnis-Lesezeichen (F11, `[` `]`) fehlen.
-- Das Handbuch ist erst ein Gerüst.
 - Alt-F5 (Entpacken) fängt GNOME/Mutter ab (Fenster wird
   verkleinert), die Taste kommt dort nie im Programm an; Shift-F5 (und
   Alt-Shift-F5) tun dasselbe und funktionieren überall.
