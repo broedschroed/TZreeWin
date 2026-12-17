@@ -36,8 +36,9 @@ Viewer (`C`).
 
 ## Bauen und starten
 
-Voraussetzungen: Rust-Toolchain (rustup) und die Systempakete
-`libgtk-4-dev libglib2.0-dev libpango1.0-dev libcairo2-dev`.
+Voraussetzungen: Rust-Toolchain (rustup), ein C-Compiler als Linker und
+`pkg-config` sowie die Systempakete
+`build-essential pkg-config libgtk-4-dev libglib2.0-dev libpango1.0-dev libcairo2-dev`.
 
 ```
 cargo run -p tzreewin -- VERZEICHNIS
