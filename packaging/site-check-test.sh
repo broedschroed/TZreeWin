@@ -58,6 +58,7 @@ mutf "deutsche Menübeschriftung auf englischer Seite" en/index.html '>Requireme
 mutf "Menübeschriftung weicht ab" en/motivation.html '>Features</a>' '>Functions</a>'
 mutf "deutsche Fußzeile auf englischer Seite" en/index.html 'License: GPL' 'Lizenz: GPL'
 mutf "falsche Version in englischer Fußzeile" en/index.html 'TZreeWin version 0.11.1 ·' 'TZreeWin version 0.11.0 ·'
+mutf "englische Fußzeile ohne XTGold" en/motivation.html 'ZTreeWin and XTGold; neither' 'ZTreeWin; neither'
 mutf "PDF-Link ohne (German)" en/index.html '(German, PDF' '(PDF'
 mutf "englische Reste auf deutscher Seite" motivation.html '<h2>Ziele</h2>' '<p>The goals and the rest are not clear and not final.</p><h2>Ziele</h2>'
 mutf "deutsche Seite fehlt Umschalter" motivation.html '<p class="lang">' '<p class="x">'

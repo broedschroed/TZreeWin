@@ -27,8 +27,9 @@ LABELS = {"de": ["Start", "Motivation/Idee", "Systemvoraussetzungen", "Funktions
           "en": ["Home", "Motivation/Idea", "Requirements", "Features", "Safety", "Implementation"]}
 NAVLABEL = {"de": "Hauptmenü", "en": "Main menu"}
 SWITCH = {"de": ("Deutsch", "English"), "en": ("Deutsch", "English")}
-FOOTER_EN = ("TZreeWin version {v} · License: GPL-3.0-or-later · Independent project, not "
-             "supported or authorised by the makers of ZTreeWin · Source code on GitHub")
+FOOTER_EN = ("TZreeWin version {v} · License: GPL-3.0-or-later · Independent project with no "
+             "connection to the makers of ZTreeWin and XTGold; neither supported nor authorised "
+             "by them. · Source code on GitHub")
 # Stoppwörter zur Erkennung sprachlicher Reste (außerhalb von code, kbd, q, blockquote)
 DE_STOP = {"und", "der", "die", "das", "nicht", "mit", "für", "ist", "ein", "eine",
            "dem", "auf", "von", "wird", "sind", "oder", "bei", "nur", "wie"}
