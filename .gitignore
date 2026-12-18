@@ -2,3 +2,4 @@ target/
 ZTW.HLP
 *.exe
 .superpowers/
+docs/superpowers/
