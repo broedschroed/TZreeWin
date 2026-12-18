@@ -9,7 +9,8 @@ resolution, no dev or build-only crates); authors come from
 preferred) and its text is added: full texts from packaging/licenses/*.txt,
 or a pointer to /usr/share/common-licenses for the ones Debian ships.
 With `--markdown` it prints the table of bundled libraries (for
-docs/third-party-licenses.md) instead of the copyright file.
+docs/third-party-licenses.md; language-neutral, SPDX terms only) instead of the
+copyright file.
 Exit 1 with a message on stderr if a licence is unknown, not GPL-3
 compatible, or has no text.
 """
@@ -147,10 +148,10 @@ def main():
         return 1
     w = sys.stdout.write
     if "--markdown" in sys.argv[1:]:
-        w("| Bibliothek | Version | Lizenz laut Paket | verwendet |\n")
+        w("| Crate | Version | SPDX declared (Cargo.toml) | SPDX used |\n")
         w("|---|---|---|---|\n")
         for name, version, lic, ids, authors in rows:
-            w(f"| {name} | {version} | {lic.replace('|', '/')} | {' und '.join(ids)} |\n")
+            w(f"| {name} | {version} | {lic.replace('|', '/')} | {' AND '.join(ids)} |\n")
         return 0
     w("Format: https://www.debian.org/doc/packaging-manuals/copyright-format/1.0/\n")
     w("Upstream-Name: TZreeWin\n")

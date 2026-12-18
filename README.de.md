@@ -1,0 +1,96 @@
+# TZreeWin
+
+English version: [README.md](README.md)
+
+TZreeWin ist ein freier, tastaturgesteuerter Dateimanager für Linux mit
+Verzeichnisbaum und geteiltem Bildschirm, geschrieben in Rust mit GTK 4. Er ist
+ein unabhängiger Nachbau des Windows-Dateimanagers ZTreeWin und wird von den
+Herstellern von ZTreeWin weder unterstützt noch autorisiert. Entstanden ist er
+„Clean-Room nach dem Handbuch, einigen Screenshots und meiner Erfahrung als
+langjähriger Nutzer, ohne verfügbares Programm, ohne Code oder Grafiken des
+Originals“.
+
+Projektwebseite: https://broedschroed.github.io/TZreeWin/  
+Debian-Paket: [Releases](https://github.com/broedschroed/TZreeWin/releases)
+
+**Status:** v0.11.1. Die Änderungen je Version stehen in `CHANGELOG.de.md`.
+
+## Was er kann
+
+- Verzeichnisbaum, Dateifenster für ein Verzeichnis, einen Zweig, ein Laufwerk
+  oder alle Laufwerke, geteilter Bildschirm, Filter, Taggen und Suchen in
+  getaggten Dateien.
+- Kopieren, Verschieben, Löschen, Umbenennen (mit Vorschau, Nummerierung und
+  Umschalten der Schreibung), Datum und Attribute ändern.
+- Verzeichnisse anlegen, umbenennen, löschen, Zweige löschen (Prune),
+  verschieben (Graft) und spiegeln (Mirror).
+- Verzeichnisse, Zweige und Dateien vergleichen, Duplikate finden.
+- Archive packen und entpacken, interner Betrachter (UTF-8, Latin-1,
+  Windows-1252), Befehle und Programme starten, Laufwerke und Netzwerkziele
+  ein- und aushängen, Farben einstellen (`Strg-F10`).
+- Sicherheit: Löschen nur nach Rückfrage, Verschieben löscht die Quelle erst,
+  wenn die Kopie auf dem Datenträger liegt, Dateibefehle wirken nur auf Dateien,
+  die eingelesen wurden (Einzelheiten und Grenzen in `docs/safety-survey.md`).
+
+## Bauen und starten
+
+Voraussetzungen: Rust-Toolchain (rustup), ein C-Compiler als Linker und
+`pkg-config` sowie die Systempakete
+`build-essential pkg-config libgtk-4-dev libglib2.0-dev libpango1.0-dev libcairo2-dev`.
+
+```
+cargo run -p tzreewin -- VERZEICHNIS
+cargo build --release -p tzreewin
+cargo test --workspace
+```
+
+Für den Alltag installiert `packaging/install.sh` das Programm nach
+`~/.local/bin/tzreewin` und legt einen Menüeintrag an. Zum Entfernen die
+beiden Dateien löschen, `~/.local/bin/tzreewin` und
+`~/.local/share/applications/tzreewin.desktop`.
+
+Für Ubuntu 24.04 und neuer, Linux Mint 22 und neuer und Debian 13 und neuer
+(amd64) entsteht mit `bash packaging/deb.sh` ein Paket
+`target/deb/tzreewin_<Version>_amd64.deb`; installiert wird es mit
+`sudo apt install ./tzreewin_<Version>_amd64.deb`, entfernt mit
+`sudo apt remove tzreewin`. Auf anderen Systemen baut man selbst (siehe oben).
+
+## Dokumentation
+
+- Projektwebseite: Ordner `site/`, `site/index.html` im Browser öffnen.
+- Handbuch: `docs/handbuch/TZreeWin-Handbuch.pdf`; im Programm öffnet `F1` es an
+  der passenden Stelle, `Shift-F1` zeigt Version und Lizenz. Quelle ist
+  `docs/handbuch/TZreeWin-Handbuch.fodt` (LibreOffice Writer); nach Änderungen
+  `packaging/handbuch.sh` ausführen (braucht LibreOffice und `python3-uno`).
+  Einstellungen (`~/.config/tzreewin/config`, `colors`) stehen im Kapitel
+  „Konfiguration“. Ein englisches Handbuch ist geplant; das jetzige ist nur deutsch.
+- `docs/keymap-v1.md`: alle Tasten und ihr Stand.
+- `docs/safety-survey.md`: alle Schutzmaßnahmen mit Fundstelle und Test, und
+  ihre Grenzen.
+- `docs/behaviour-notes.md`: wo das Handbuch Lücken ließ oder TZreeWin bewusst
+  abweicht (auf Englisch).
+- `docs/third-party-licenses.md`: Lizenzen der eingebauten Bibliotheken.
+
+## Bekannte Lücken
+
+Die ausführliche Liste steht im Handbuch (Kapitel „Grenzen“) und auf der Seite
+„Funktionssicherheit“ der Webseite. Kurz:
+
+- Es gibt keinen Papierkorb; Löschen ist endgültig.
+- RAR-Archive werden nicht unterstützt (die verwendeten Rust-Bibliotheken lesen kein RAR). Archive
+  werden entpackt, nicht als Baum geöffnet; Mitglieder lassen sich nicht aus der
+  Liste ansehen. Links und Spezialdateien in Archiven werden übersprungen.
+- Der Betrachter ist nur lesend (kein Bearbeiten, Hex-Editor, Gather, Autoview);
+  `Strg-V` (getaggte Dateien ansehen) fehlt.
+- Es fehlen unter anderem die Sync-Modi von Mirror, „As:“ beim Kopieren,
+  Verzeichnis-Lesezeichen (`F11`), einige Split-Screen-Optionen und beim
+  Umbenennen `%v` und der Umbenennschutz.
+- Graft auf ein anderes Dateisystem übernimmt Eigentümer, erweiterte Attribute
+  und Hardlinks nicht.
+- Keine Maus; Windows-spezifische Funktionen sind nicht vorgesehen.
+- `Alt-F5` fängt GNOME ab; `Shift-F5` entpackt überall.
+- Der Betrachter nutzt Memory-Mapping mit einem SIGBUS-Handler (`unsafe`).
+
+## Lizenz
+
+GPL-3.0-or-later (siehe `LICENSE`).

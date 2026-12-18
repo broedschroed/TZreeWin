@@ -1,4 +1,14 @@
-# Lizenzen von Drittmaterial
+# Third-party licences / Lizenzen von Drittmaterial
+
+English first, then German in each section (the table is shared).
+Englisch zuerst, dann Deutsch in jedem Abschnitt (die Tabelle gilt für beide).
+
+TZreeWin is released under the GPL-3.0-or-later (see `LICENSE`, the full text
+of the GPL-3). All licences of the libraries named below are compatible with
+the GPL-3.0-or-later (MIT, Apache-2.0, BSD-style licences, Zlib, Unicode-3.0,
+bzip2-1.0.6, CC0/MIT-0); Apache-2.0 is compatible with the GPL-3 but not with
+the GPL-2.0-only, which does not occur here at all. Where a package offers
+several licences to choose from, the licence used is named.
 
 TZreeWin steht unter der GPL-3.0-or-later (siehe `LICENSE`, der volle Text der
 GPL-3). Alle Lizenzen der unten genannten Bibliotheken lassen sich mit der
@@ -7,14 +17,21 @@ Unicode-3.0, bzip2-1.0.6, CC0/MIT-0); Apache-2.0 ist mit der GPL-3 verträglich,
 mit der GPL-2.0-only nicht, die hier nirgends vorkommt. Wo ein Paket mehrere
 Lizenzen zur Wahl stellt, ist die verwendete Lizenz genannt.
 
-## Eingebaute Rust-Bibliotheken
+## Built-in Rust libraries / Eingebaute Rust-Bibliotheken
+
+The table is generated (`python3 packaging/licenses.py --markdown`) and lists
+exactly the libraries that are compiled into the program (`cargo tree -e
+normal`, without test and pure build tools). The script aborts if a licence is
+unknown or not compatible with the GPL-3. The table uses SPDX terms only, so it
+is the same for both languages.
 
 Die Tabelle wird erzeugt (`python3 packaging/licenses.py --markdown`) und
 enthält genau die Bibliotheken, die in das Programm einkompiliert werden
 (`cargo tree -e normal`, ohne Test- und reine Bauwerkzeuge). Das Skript bricht
-ab, wenn eine Lizenz unbekannt oder nicht GPL-3-verträglich ist.
+ab, wenn eine Lizenz unbekannt oder nicht GPL-3-verträglich ist. Die Tabelle
+enthält nur SPDX-Begriffe und gilt daher für beide Sprachen.
 
-| Bibliothek | Version | Lizenz laut Paket | verwendet |
+| Crate | Version | SPDX declared (Cargo.toml) | SPDX used |
 |---|---|---|---|
 | adler2 | 2.0.1 | 0BSD OR MIT OR Apache-2.0 | MIT |
 | bitflags | 2.13.2 | MIT OR Apache-2.0 | MIT |
@@ -85,12 +102,21 @@ ab, wenn eine Lizenz unbekannt oder nicht GPL-3-verträglich ist.
 | toml_parser | 1.1.7+spec-1.1.0 | MIT OR Apache-2.0 | MIT |
 | typed-path | 0.13.0 | MIT OR Apache-2.0 | MIT |
 | typenum | 1.20.1 | MIT OR Apache-2.0 | MIT |
-| unicode-ident | 1.0.27 | (MIT OR Apache-2.0) AND Unicode-3.0 | MIT und Unicode-3.0 |
+| unicode-ident | 1.0.27 | (MIT OR Apache-2.0) AND Unicode-3.0 | MIT AND Unicode-3.0 |
 | winnow | 1.0.5 | MIT | MIT |
 | zeroize | 1.9.2 | Apache-2.0 OR MIT | MIT |
 | zip | 9.9.0 | MIT | MIT |
 
-## Dynamisch gebundene Systembibliotheken
+## Dynamically linked system libraries / Dynamisch gebundene Systembibliotheken
+
+They are not part of the package but are supplied by the system (the .deb
+lists them as dependencies):
+
+- GTK 4 (`libgtk-4`), GLib/GIO/GObject, Pango, Cairo, HarfBuzz, GdkPixbuf,
+  Graphene, Fontconfig, FreeType, Fribidi and other graphics libraries:
+  LGPL-2.1 or later, or MIT/BSD-style; linking against free software under
+  the GPL is permitted.
+- C library (glibc): LGPL-2.1 or later.
 
 Sie liegen nicht im Paket, sondern werden vom System geliefert (das .deb
 trägt sie als Abhängigkeiten ein):
@@ -101,7 +127,18 @@ trägt sie als Abhängigkeiten ein):
   der GPL ist erlaubt.
 - C-Bibliothek (glibc): LGPL-2.1 oder neuer.
 
-## Weiteres Material im Repository
+## Other material in the repository / Weiteres Material im Repository
+
+- The icon `packaging/tzreewin.svg` was drawn by the author.
+- The pictures in `site/bilder/` are screenshots of TZreeWin with example
+  data.
+- The website uses no embedded fonts and no third-party scripts or styles; it
+  uses the fonts of the system.
+- The PDF manual embeds subsets of the fonts Liberation Sans and Liberation
+  Mono (SIL Open Font License 1.1) and Nimbus Mono PS (URW, licence with a
+  font exception); embedding in documents is permitted by these licences.
+- Texts and program code are original work; nothing was taken from the
+  original.
 
 - Das Symbol `packaging/tzreewin.svg` ist selbst gezeichnet.
 - Die Bilder in `site/bilder/` sind Aufnahmen von TZreeWin mit Beispieldaten.
@@ -114,7 +151,13 @@ trägt sie als Abhängigkeiten ein):
 - Texte und Programmcode sind eigene Arbeit; es wurde nichts aus dem Original
   übernommen.
 
-## Im .deb-Paket
+## In the .deb package / Im .deb-Paket
+
+The Debian package contains, in `/usr/share/doc/tzreewin/copyright`, the
+complete list of built-in libraries with licence and copyright holders, as
+well as the licence texts (`packaging/licenses/`). The GPL-3, Apache-2.0 and
+other standard texts are in `/usr/share/common-licenses` on every Debian
+system.
 
 Das Debian-Paket enthält unter `/usr/share/doc/tzreewin/copyright` die
 vollständige Liste der eingebauten Bibliotheken mit Lizenz und

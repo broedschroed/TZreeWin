@@ -1,0 +1,50 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Motivation/Idea – TZreeWin</title>
+<link rel="stylesheet" href="../style.css">
+<link rel="alternate" hreflang="de" href="../motivation.html">
+<link rel="alternate" hreflang="en" href="motivation.html">
+</head>
+<body>
+<a class="skip" href="#hauptinhalt">Skip to content</a>
+<header>
+<p class="site-title"><a href="index.html">TZreeWin</a></p>
+<p class="lang"><a href="../motivation.html" hreflang="de" lang="de">Deutsch</a> | <span aria-current="true">English</span></p>
+<nav aria-label="Main menu">
+<ul>
+<li><a href="index.html">Home</a></li>
+<li><a href="motivation.html" aria-current="page">Motivation/Idea</a></li>
+<li><a href="voraussetzungen.html">Requirements</a></li>
+<li><a href="funktionen.html">Features</a></li>
+<li><a href="sicherheit.html">Safety</a></li>
+<li><a href="umsetzung.html">Implementation</a></li>
+</ul>
+</nav>
+</header>
+<main id="hauptinhalt">
+<h1>Motivation/Idea</h1>
+<p>I worked with XTGold for a long time and later with ZTreeWin, and I value both highly. I still admire the idea of operating the directory tree and the file list entirely from the keyboard, and the care with which ZTreeWin is implemented. The key combinations are in my muscle memory, and I did not want to do without them.</p>
+<p>For some time now I have been working on Linux. There are reimplementations there that run as console programs. They struggle with key combinations in the terminal and with a poorly handled window size. ZTreeWin could be run under Wine, but a Windows file manager is not a sensible fit for Linux.</p>
+<p>So I decided to rebuild the file manager with vibe coding. TZreeWin is a reimplementation for Linux and a bow to the developers of ZTreeWin, not a replacement and not a criticism of the original. Without their truly good program this one would not exist, and I thank them for it.</p>
+<h2>Goals</h2>
+<ul>
+<li>Commands and behaviour as identical as possible.</li>
+<li>Adapt functions from Windows to Linux where it makes sense.</li>
+<li>Full keyboard support.</li>
+<li>Maximum speed.</li>
+<li>New functions for Linux.</li>
+<li>A window size that can be changed smoothly and easily.</li>
+</ul>
+<h2>Technology</h2>
+<p>The core is a Rust program; the window is built with GTK4. TZreeWin therefore does not run in a terminal without a graphical interface. A different terminal frontend on the Rust core would be possible and welcome.</p>
+<h2>Disclaimer</h2>
+<p>ZTreeWin and XTGold are the names of the originals. TZreeWin is not part of them and has no connection with the makers of ZTreeWin and XTGold; it is neither supported nor authorised by them. How TZreeWin came about is described under <a href="umsetzung.html">Implementation</a>.</p>
+</main>
+<footer>
+<p>TZreeWin version 0.11.1 · License: GPL-3.0-or-later · Independent project with no connection to the makers of ZTreeWin and XTGold; neither supported nor authorised by them. · <a href="https://github.com/broedschroed/TZreeWin">Source code on GitHub</a></p>
+</footer>
+</body>
+</html>

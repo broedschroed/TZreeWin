@@ -1,0 +1,330 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Safety – TZreeWin</title>
+<link rel="stylesheet" href="../style.css">
+<link rel="alternate" hreflang="de" href="../sicherheit.html">
+<link rel="alternate" hreflang="en" href="sicherheit.html">
+</head>
+<body>
+<a class="skip" href="#hauptinhalt">Skip to content</a>
+<header>
+<p class="site-title"><a href="index.html">TZreeWin</a></p>
+<p class="lang"><a href="../sicherheit.html" hreflang="de" lang="de">Deutsch</a> | <span aria-current="true">English</span></p>
+<nav aria-label="Main menu">
+<ul>
+<li><a href="index.html">Home</a></li>
+<li><a href="motivation.html">Motivation/Idea</a></li>
+<li><a href="voraussetzungen.html">Requirements</a></li>
+<li><a href="funktionen.html">Features</a></li>
+<li><a href="sicherheit.html" aria-current="page">Safety</a></li>
+<li><a href="umsetzung.html">Implementation</a></li>
+</ul>
+</nav>
+</header>
+<main id="hauptinhalt">
+<h1>Safety</h1>
+<p class="lead">What TZreeWin does so that no data is lost when copying, moving, deleting, renaming, unpacking and starting programs – and where the limits are.</p>
+
+<h2 id="erklaerung">Author's statement</h2>
+<p>Functional safety has the highest priority for me. Nevertheless, I give no guarantee of any kind: everyone uses TZreeWin at their own risk.</p>
+<p>The only thing I can offer: I use TZreeWin very intensively myself and have had no data accidents with it so far.</p>
+<p class="box"><strong>Important:</strong> Not everything is protected. What TZreeWin does not protect or does not preserve – among other things, there is no trash – is listed in the section <a href="#grenzen">Limits</a>.</p>
+
+<h2 id="grundsaetze">The principles in brief</h2>
+<p>Details and restrictions are given in the list and under <a href="#grenzen">Limits</a>.</p>
+<ul>
+<li>When moving by copying, the source is removed only once the copy is complete (checked by its size) and is on the disk (<a href="#b5">B5</a>; before Linux 5.8 with one restriction, see <a href="#grenzen">Limits</a>).</li>
+<li>Commands for tagged files act only on displayed files, and deleting, moving and renaming leave a file alone if it has recognisably changed since it was logged (<a href="#a3">A3</a>, <a href="#b17">B17</a>). If a mount point at its sources or its destination has changed before a writing operation begins, the operation does nothing (<a href="#f2">F2</a>). Prune and Graft, on the other hand, act on the whole branch as it is on the disk; what the check does not detect is listed under <a href="#grenzen">Limits</a>.</li>
+<li>Deleting is preceded by a prompt: files only with <kbd>Y</kbd>, a whole branch only with the typed word <code>prune</code> (<a href="#a1">A1</a>, <a href="#e7">E7</a>).</li>
+<li>Copying, moving, renaming and unpacking overwrite nothing unless a chosen replace rule allows it (<a href="#b1">B1</a>, <a href="#d1">D1</a>, <a href="#h4">H4</a>; exception for folders without “rename without replacing”: <a href="#e4">E4</a>).</li>
+<li>Programs that TZreeWin itself starts run only by their absolute path; when opening, editing and comparing, no shell reads the file names (<a href="#i1">I1</a>, <a href="#i3">I3</a>; desktop applications are started by GLib, see <a href="#grenzen">Limits</a>).</li>
+</ul>
+
+<h2 id="inhalt">Contents</h2>
+<ul>
+<li><a href="#grenzen">Limits</a></li>
+<li><a href="#liste">All protections</a>
+<ul class="toc-groups">
+<li><a href="#gruppe-a">A. Prompts, confirmations and stale displays</a></li>
+<li><a href="#gruppe-b">B. Copying and moving files</a></li>
+<li><a href="#gruppe-c">C. Deleting files</a></li>
+<li><a href="#gruppe-d">D. Renaming files</a></li>
+<li><a href="#gruppe-e">E. Making, renaming, deleting, pruning, grafting and mirroring directories</a></li>
+<li><a href="#gruppe-f">F. Drives, mount points and network shares</a></li>
+<li><a href="#gruppe-g">G. Changing permissions and dates</a></li>
+<li><a href="#gruppe-h">H. Packing, unpacking and viewing archives</a></li>
+<li><a href="#gruppe-i">I. Starting programs</a></li>
+<li><a href="#gruppe-j">J. Reading and displaying</a></li>
+<li><a href="#gruppe-k">K. TZreeWin's own files</a></li>
+</ul>
+</li>
+<li><a href="#tests">Tests and how it was checked</a></li>
+</ul>
+
+<h2 id="grenzen">Limits</h2>
+<p>What TZreeWin does not protect or does not preserve:</p>
+<ul class="limits">
+<li><strong>No trash.</strong> Deleting, Prune and overwriting are final.</li>
+<li><strong>Copies do not preserve everything:</strong> owner and group (the copy belongs to the user), extended attributes and access control lists (ACLs), setuid and setgid bits, hard links (they become separate files), times of symbolic links. Whether holes in files (<i>sparse files</i>) are preserved depends on the file system. Copies are checked only by their size, not by their content. A Graft to another file system has the same limits. Moving and renaming within one file system preserve everything, as long as the file system can rename. If it has to copy (across a bind mount, or without “rename without replacing” and without hard links, for example on some FUSE and network file systems), the same limits apply as for copying.</li>
+<li><strong>Copying and Mirror do not force the data onto the disk.</strong> Moving by copying (<a href="#b5">B5</a>), renaming by copying (<a href="#d6">D6</a>), Graft and packing do; copying files, Mirror and unpacking do not, since the source remains there. After copying to a USB stick, the stick must be unmounted properly before it is pulled out. Writing to the disk at the end of a move (“Writing to disk”) cannot be cancelled; the progress display also shows it when writing file by file (FUSE, same file system).</li>
+<li><strong>Before Linux 5.8, the collected writing to the disk (<code>syncfs</code>) reports no write errors.</strong> The data are written, but an input/output error during write-back can go unnoticed; the source is then removed nevertheless. <code>syncfs</code> also writes the data of other programs on the same file system; if it fails on their data, all waiting sources are kept (on the safe side).</li>
+<li><strong>A short moment remains between the last check and the removal.</strong> Deleting, moving and renaming check the file in the opened folder (<a href="#b16">B16</a>, <a href="#b17">B17</a>) and remove or rename it immediately afterwards. If another program replaces it at exactly that instant, the command hits the new file. The path to it is protected.</li>
+<li><strong>The check “changed since logging” looks only at device, inode, type, size and modification time.</strong> A change of only the permissions or the owner does not count as a change; nor does a new file with the same size and the same modification time at the same inode. On vfat, exFAT, CIFS/SMB and FUSE (thus also ntfs-3g, sshfs, exfat-fuse) the file system invents the inode numbers; there, a different inode number on the same device counts as the same file if type, size and modification time match. Modification times are compared to whole seconds if one side has no fractions of a second. Copying does not check the state; it takes the file as it is now.</li>
+<li><strong><code>/proc</code> must be mounted.</strong> File commands reach the opened folders via <code>/proc/self/fd</code>; if it is missing, they refuse every file with a message.</li>
+<li><strong>Packing reads its sources by path.</strong> A folder on the way that has become a link in the meantime is followed; it is only read, nothing is changed.</li>
+<li><strong>Whether opening starts a program is partly estimated.</strong> Executable files (beginning with <code>#!</code> or as an ELF program) are recognised reliably. For other files, the program type or a list of known interpreters and launchers decides (<a href="#i7">I7</a>). An unknown interpreter that the desktop has registered as the application for a type that does not count as a program type is not recognised; the file then opens without a question. Conversely, <kbd>O</kbd> also asks for a program type when the application only displays it but is not the text editor. After <kbd>Y</kbd> the file is looked at once more; what the started application reads afterwards is no longer checked by TZreeWin.</li>
+<li><strong><kbd>X</kbd> and <kbd>Alt-X</kbd> pass the line unchanged to the shell (<code>sh -c</code>).</strong> Whatever is there is executed. The shell gets the cleaned <code>PATH</code> (<a href="#i3">I3</a>); a shell in the terminal that reads its startup files can, however, set <code>PATH</code> differently again.</li>
+<li><strong>As root there are no additional locks.</strong> Apart from the top of the tree, <code>/</code>, the home directory with everything above it, the mount points and branches that contain one, no directory is specially protected. <code>/</code>, the home directory and the directories above it are protected only against Prune and Graft; they can be renamed (except as tree root or mount point). Everything else is governed by the file permissions.</li>
+<li><strong>Prune deletes everything that lies in the branch on the disk when it is executed</strong> – including files hidden by the filter or <kbd>Ctrl-H</kbd> and files that appeared after logging. The warning of the question names only parts that are not logged.</li>
+<li><strong>A cancelled or incomplete Graft to another file system</strong> leaves the parts copied up to then at the destination; the source remains complete.</li>
+<li><strong>Desktop applications are started by GLib.</strong> For opening, for editing without a configured editor and for <kbd>F1</kbd> with a PDF viewer other than Xreader or Evince, GLib (the library underneath GTK) looks up the program of the desktop entry. From GLib 2.76 it searches with the cleaned <code>PATH</code>; older versions use the <code>PATH</code> of TZreeWin itself. A relative entry is then resolved against the working folder (start directory) of TZreeWin; if that happens to be the displayed folder, a program of the same name can start from there.</li>
+<li><strong>After a hard abort</strong> (system crash, <code>kill -9</code>, power failure), temporary files <code>.tzw-copy-&lt;pid&gt;-&lt;n&gt;</code>, <code>.tzw-&lt;pid&gt;-&lt;n&gt;.part</code> (also next to a new archive) and <code>&lt;settings file&gt;.tmp&lt;pid&gt;</code> can be left behind. They are not cleaned up automatically.</li>
+<li><strong>Copying does not check the free space beforehand.</strong> A full destination leads to an error for the file, its partial copy is removed. The space reserve applies only when unpacking.</li>
+<li><strong>Archives:</strong> RAR is not supported; encrypted members, links and special files are skipped; ZIP names with <code>\</code> remain one file name; times before 1970 and members over 8 GiB are not supported; an uncompressed TAR file cut off at a member boundary is not detected; unpacked files are not separately written to the disk (<code>fsync</code>).</li>
+<li><strong>Network:</strong> Some read accesses to shares still run in the user interface thread and can hang if a server no longer responds. Whether a share is busy is detected by the system only for open files, not for a program whose current folder lies there.</li>
+<li><strong>Date:</strong> Fractions of a second are lost when the time is set via the input line; in the repeated hour at the end of daylight saving time the other point in time can be chosen; a time that the file system cannot store is truncated by the kernel without an error message.</li>
+<li><strong>Renaming that changes only upper/lower case</strong> on a file system without this distinction (vfat) is reported as a conflict and not carried out.</li>
+<li><strong>The viewer</strong> catches truncated files with a signal handler (unsafe code in the sense of Rust, <code>unsafe</code>); a file that is replaced by renaming while it is being viewed goes unnoticed.</li>
+<li><strong>Tests with real mount points</strong> (10 tests) do not run automatically; they need a user namespace (see <a href="#tests">Tests</a>). The other cases with mount points are tested with simulated mount lists.</li>
+<li><strong>A review can miss something.</strong> The list below was produced by reviewing every place in the code that creates, changes, deletes or unpacks files or starts programs. What is not listed there is not protected.</li>
+</ul>
+
+<h2 id="liste">All protections</h2>
+<p>The following 92 protections in eleven groups come from a review of every place in the code that creates, changes, deletes or unpacks files or starts programs. Each entry was checked against the code. What is not listed here is not protected; what is only partly protected is listed under <a href="#grenzen">Limits</a>. Each entry states how many automated tests demonstrate it. Messages of the program are given as TZreeWin shows them (in English).</p>
+<div class="box">
+<p><strong>Some terms:</strong></p>
+<ul>
+<li><strong>Logging:</strong> TZreeWin reads directories (“logs” them) and shows their state. “Logged” means: as the display knows it.</li>
+<li><strong>Device and inode:</strong> the numbers by which Linux identifies a file, independently of its name (on vfat, exFAT, CIFS/SMB and FUSE the file system invents the inode number; there it is not reliable, see <a href="#grenzen">Limits</a>). The same name does not mean the same file.</li>
+<li><strong>In one step (atomic):</strong> without an intermediate state that another program could see or disturb.</li>
+<li><strong>“Rename without replacing”:</strong> a Linux function (<code>renameat2</code> with <code>RENAME_NOREPLACE</code>) that assigns a name in one step and fails if it already exists. Not every file system supports it.</li>
+<li><strong>Writing to the disk:</strong> Linux first keeps written data in memory. Only a separate step (<code>fsync</code> for a file, <code>syncfs</code> for a whole file system) makes sure that they are on the medium.</li>
+<li><strong>Link:</strong> a symbolic link, a reference to another file or a folder. A <strong>hard link</strong> is a further name of the same file.</li>
+<li><strong>Mount point:</strong> a folder at which another file system is mounted, for example a USB stick. A <strong>bind mount</strong> mounts an existing folder at a second place. <strong>FUSE</strong> file systems run as a program, for example ntfs-3g, sshfs or exfat-fuse.</li>
+<li><strong>Prune, Graft, Mirror:</strong> directory commands of TZreeWin: delete a branch with its content, move a branch to another place, copy a branch into a destination.</li>
+</ul>
+</div>
+
+<section id="gruppe-a">
+<h3>A. Prompts, confirmations and stale displays</h3>
+<ol class="safety" role="list">
+<li id="a1"><span class="sid">A1</span> <strong>Deleting only with an explicit <kbd>Y</kbd></strong> (Prune only with the typed word “prune”, see <a href="#e7">E7</a>). Enter alone does not confirm, <kbd>N</kbd> and <kbd>Esc</kbd> cancel; the question names the path or the number and size of the tagged files and says “This cannot be undone”. <span class="why">Protects against: deleting by an accidental keystroke.</span> <span class="tests">2 tests.</span></li>
+<li id="a2"><span class="sid">A2</span> <strong><kbd>Ctrl-D</kbd> asks for each file separately by default</strong> (<kbd>Y</kbd>, <kbd>N</kbd>, <kbd>A</kbd> for all remaining, <kbd>Esc</kbd> for none). Nothing is deleted before the last answer. <span class="why">Protects against: deleting an overlooked tagged file along with the others.</span> <span class="tests">3 tests.</span></li>
+<li id="a3"><span class="sid">A3</span> <strong>Commands for tagged files act only on displayed files.</strong> Tagged files hidden by the filter or by <kbd>Ctrl-H</kbd> are left untouched. <span class="why">Protects against: deleting, moving etc. of files one cannot see.</span> <span class="tests">1 test.</span></li>
+<li id="a4"><span class="sid">A4</span> <strong>An open prompt belongs to exactly the display it came from.</strong> It remembers the state of the directory tree and the names of the files. If the tree is read again in the meantime or a name changes, the command is cancelled with “Directory list changed - operation cancelled”; this is checked again at every confirming step. <span class="why">Protects against a confirmation acting on a different file than the one shown because the list has shifted underneath.</span> <span class="tests">4 tests.</span></li>
+<li id="a5"><span class="sid">A5</span> <strong>When in doubt, the replace menu replaces nothing.</strong> Enter means “no”: existing targets remain, the files stay tagged and are counted as conflicts. <span class="why">Protects against: overwriting by a mere Enter.</span> <span class="tests">1 test.</span></li>
+<li id="a6"><span class="sid">A6</span> <strong>A missing destination is created only after a prompt</strong> (“Make new path?”). <span class="why">Protects against: copies into a mistyped, newly created folder.</span> <span class="tests">2 tests.</span></li>
+<li id="a7"><span class="sid">A7</span> <strong>Quitting only after a prompt; running operations are cancelled cleanly.</strong> <kbd>Q</kbd> or closing the window cancels a running operation; the current file is still completed or its partial copy removed, and only then does the program end. <span class="why">Protects against: half-written files caused by quitting.</span> <span class="tests">3 tests.</span></li>
+<li id="a8"><span class="sid">A8</span> <strong>While an operation runs, only <kbd>Esc</kbd>, <kbd>Q</kbd> and <kbd>F1</kbd> are accepted.</strong> <span class="why">Protects against: new commands on a tree that is being changed.</span> <span class="tests">1 test.</span></li>
+<li id="a9"><span class="sid">A9</span> <strong>An error on one file does not cancel the others;</strong> whatever was not done stays tagged and is reported. <span class="why">Protects against: an unclear state after partial failures.</span> <span class="tests">3 tests.</span></li>
+<li id="a10"><span class="sid">A10</span> <strong>Internal errors do not end the program.</strong> A program error during a keystroke, while polling a running operation or while drawing is caught; viewer and prompt are closed, the tree is read again. If an operation aborts internally, the tree is read again as well. <span class="why">Protects against: continuing to work on an inconsistent state.</span> <span class="tests">3 tests.</span></li>
+<li id="a11"><span class="sid">A11</span> <strong>The date filter works in local time, and after midnight no key acts on yesterday's list.</strong> Dates in the filter (<code>=2026-12-16</code>, <code>TODAY</code>, <code>TODAY-n</code>) compare the date in the computer's local time, for each file with its own daylight saving or standard time – that is, the same date the file list shows. A filter with <code>TODAY</code> follows the change of day: the clock of the user interface checks every second whether the date has changed (not during an operation or while a prompt is open), reads the list again and reports “New day: TODAY in the filter is now …”. If the change of day only takes effect with a keystroke, every key except plain cursor and scrolling movements is discarded (no tagging, no file command on the old list); only the next keystroke acts on the new list. <span class="why">Protects against commands for tagged files (<a href="#a3">A3</a>) acting on files the filter does not mean to show at all, or on the list of a past day.</span> <span class="tests">8 tests.</span></li>
+</ol>
+</section>
+
+<section id="gruppe-b">
+<h3>B. Copying and moving files</h3>
+<ol class="safety" role="list">
+<li id="b1"><span class="sid">B1</span> <strong>Nothing is overwritten without a chosen replace rule.</strong> An existing target remains, the source stays tagged and is reported as a conflict. <span class="tests">2 tests.</span></li>
+<li id="b2"><span class="sid">B2</span> <strong>Copies are first created as a temporary file</strong> in the destination folder (name <code>.tzw-copy-&lt;pid&gt;-&lt;n&gt;</code>, created exclusively, accessible only to the owner, mode 0600) and get their name only when they are complete; on any error the temporary file is removed. <span class="why">Protects against: half files under the real name; a failed overwrite does not destroy the old file.</span> <span class="tests">2 tests.</span></li>
+<li id="b3"><span class="sid">B3</span> <strong>Without replacing, the name is assigned in one step and without overwriting</strong> (“rename without replacing”; where the file system cannot do that, the name is first claimed exclusively, then renamed). <span class="why">Protects against: overwriting a file that appeared between the check and the completion.</span> <span class="tests">1 test.</span></li>
+<li id="b4"><span class="sid">B4</span> <strong>Moving without replacing never replaces a target.</strong> First “rename without replacing” is tried (in one step; inode, owner and extended attributes are kept); where that is not possible, a hard link under the new name and then removal of the old one; otherwise a copy as in <a href="#b2">B2</a> and <a href="#b3">B3</a>. Only the first way happens in one step, but none of them replaces a target that has appeared in the meantime. Inode, owner and extended attributes are kept only with the first two ways; the copy has the limits of copies (see <a href="#grenzen">Limits</a>). <span class="tests">6 tests.</span></li>
+<li id="b5"><span class="sid">B5</span> <strong>Moving by copying removes the source only when the copy is complete, its size is right and it is on the disk – and only as long as the source is still the copied file.</strong> Moving is done by copying to another file system, or where neither “rename without replacing” nor hard links work. The copies wait and are written to the disk together: once per destination file system (<code>syncfs</code>) after every 1000 files or 256 MiB and at the end of the operation, also after <kbd>Esc</kbd> (the finished copies are still completed). The progress display (first menu line or waiting screen) then shows “Writing to disk: &lt;folder&gt; …”. On FUSE destinations (ntfs-3g, sshfs, exfat-fuse), which the collected writing does not reach, and on the file system of the source itself, each copy is written to the disk individually (<code>fsync</code> for file and folder) and its source removed at once; in that case, too, the progress display shows “Writing to disk”. Before removal the source is looked at once more (device, inode, type, size, modification time, and for a file with only one name also the inode change time); if it differs, it is kept with “source changed after it was copied; kept”. If writing to the disk fails, every affected source stays tagged (“source kept: the copy could not be written to the disk …”); a copy that replaced nothing is removed again, one that replaced a file is kept and is reported as possibly incomplete. <span class="why">Protects against: loss of the source on read, write or space errors, also on an error that only occurs when the cache is written back, or on a power failure or removal of the medium right after the move; loss of a file that another program changed while it was being copied.</span> <span class="tests">16 tests.</span></li>
+<li id="b6"><span class="sid">B6</span> <strong>A file is never copied or moved onto itself.</strong> Device and inode are compared, so this also holds across linked destination paths and hard links; a link is never copied onto its own target file. Copying then offers a numbered copy, moving refuses. <span class="why">Protects against a file being emptied by a copy onto itself.</span> <span class="tests">7 tests.</span></li>
+<li id="b7"><span class="sid">B7</span> <strong>An operation never overwrites what it has written itself, and never one of its sources not yet processed</strong> (for example two files of the same name into a flat destination folder, or hard links under several names). <span class="tests">3 tests.</span></li>
+<li id="b8"><span class="sid">B8</span> <strong>A directory is never replaced by a file.</strong> <span class="tests">1 test.</span></li>
+<li id="b9"><span class="sid">B9</span> <strong>Only regular files and links are copied.</strong> FIFOs (named pipes), devices and sockets are refused before opening. The source is opened once (without following a link and without blocking) and must still be the same regular file (device and inode); reading is done from exactly this opened file. <span class="why">Protects against: hanging on a FIFO, endless reading from <code>/dev/zero</code> and copying a file that was exchanged before the copy began.</span> <span class="tests">4 tests.</span></li>
+<li id="b10"><span class="sid">B10</span> <strong>Copies never get setuid or setgid bits</strong> (permissions with which a program runs as another user or another group). <span class="tests">1 test; it checks only where setuid can be set.</span></li>
+<li id="b11"><span class="sid">B11</span> <strong>Symbolic links are copied as links</strong>, not as content. <span class="tests">1 test.</span></li>
+<li id="b12"><span class="sid">B12</span> <strong>The replace rules “Older” and “Diff” never exchange a file for a link or vice versa</strong> (their times and sizes are not comparable). <span class="tests">1 test.</span></li>
+<li id="b13"><span class="sid">B13</span> <strong>Cancelling with <kbd>Esc</kbd> takes effect between files and every 8 MiB within a file;</strong> the partial copy is removed, the file stays tagged. <span class="tests">3 tests.</span></li>
+<li id="b14"><span class="sid">B14</span> <strong>Copying with folder structure into its own source branch is refused</strong> (the resolved paths are compared). <span class="why">Protects against: endless nesting.</span> <span class="tests">3 tests.</span></li>
+<li id="b15"><span class="sid">B15</span> <strong>A destination that is a file or a dead link is refused.</strong> <span class="tests">2 tests.</span></li>
+<li id="b16"><span class="sid">B16</span> <strong>Copying, moving, deleting and renaming files reach the file only along the logged path.</strong> The folder of the file is opened level by level from the root of its drive, without following a symbolic link; the root itself may be a link, since the user chose it. Everything else (looking at, removing, renaming) happens in the opened folder, whatever happens to its path afterwards. If a folder on the way has become a link in the meantime, the file is refused. At the destination the same holds for the subfolders that copying and moving with folder structure (<kbd>Alt-C</kbd>, <kbd>Alt-M</kbd> in the file window) create; the typed destination itself may lead through a link. <span class="why">Protects against a folder that was replaced by a link after logging redirecting a command to another place.</span> <span class="tests">9 tests, of which 1 with a real mount point that runs only on request.</span></li>
+<li id="b17"><span class="sid">B17</span> <strong>Deleting, moving and renaming refuse a file that has changed since it was logged.</strong> Device, inode, type, size and modification time are compared with the state of the display; if anything differs, the file stays tagged and untouched, with “changed since it was logged, left alone (F3 reads it again)”. This also holds if the file was replaced between the per-file question of <kbd>Ctrl-D</kbd> and the execution. Copying does not refuse; it copies the file as it is now. What TZreeWin itself has renamed, moved or re-dated counts as logged. <span class="why">Protects against deleting or moving a file that another program has newly created or rewritten under the same name after logging.</span> <span class="tests">10 tests.</span></li>
+</ol>
+</section>
+
+<section id="gruppe-c">
+<h3>C. Deleting files</h3>
+<p>For prompts see <a href="#a1">A1</a> to <a href="#a4">A4</a>; for path and state of the file see <a href="#b16">B16</a> and <a href="#b17">B17</a>.</p>
+<ol class="safety" role="list">
+<li id="c1"><span class="sid">C1</span> <strong>Deleting files never removes a directory;</strong> a link is removed as a link, its target remains. <span class="tests">No dedicated test.</span></li>
+</ol>
+</section>
+
+<section id="gruppe-d">
+<h3>D. Renaming files</h3>
+<ol class="safety" role="list">
+<li id="d1"><span class="sid">D1</span> <strong>Renaming never overwrites.</strong> An existing target is a conflict; the name is assigned in one step with “rename without replacing”, otherwise via a hard link or an exclusively created copy, which never replace either. If removing the old name fails after the link has been created, the file's then only name is kept. <span class="tests">5 tests.</span></li>
+<li id="d2"><span class="sid">D2</span> <strong>Chains and cycles lose nothing.</strong> <code>a→b, b→c</code> works because <code>a</code> waits until <code>b</code> is free; cycles (<code>a↔b</code>) and two files to the same name are reported as conflicts. <span class="tests">3 tests.</span></li>
+<li id="d3"><span class="sid">D3</span> <strong>Invalid names</strong> (empty, with <code>/</code> or the null character, <code>.</code> and <code>..</code>) <strong>are refused for that file</strong>, the rest continues. <span class="tests">2 tests.</span></li>
+<li id="d4"><span class="sid">D4</span> <strong>Preview with a question per file</strong> (<kbd>F4</kbd> in the rename line): every name change <code>old -&gt; new</code> is confirmed individually, before the first rename. <span class="tests">1 test.</span></li>
+<li id="d5"><span class="sid">D5</span> <strong>Names that are not UTF-8</strong> (for example in an older character encoding) <strong>are kept byte for byte.</strong> <span class="tests">2 tests.</span></li>
+<li id="d6"><span class="sid">D6</span> <strong>Renaming by copying removes the old name only when the copy is on the disk and the file is still the copied one</strong> (this way is taken only where the file system can do neither “rename without replacing” nor hard links). The copy is written to the disk (<code>fsync</code>); if that fails or the file changed while it was being copied, the copy is removed again and the file keeps its old name. Path and state of the file before renaming: <a href="#b16">B16</a>, <a href="#b17">B17</a>. <span class="tests">4 tests.</span></li>
+</ol>
+</section>
+
+<section id="gruppe-e">
+<h3>E. Making, renaming, deleting, pruning, grafting and mirroring directories</h3>
+<p>This means the directory commands make, rename, delete, Prune (delete a branch with its content), Graft (move a branch) and Mirror (copy a branch into a destination).</p>
+<ol class="safety" role="list">
+<li id="e1"><span class="sid">E1</span> <strong>Directory commands work through opened directories and follow no symbolic link below the tree root.</strong> <span class="why">Protects against a folder that has been replaced by a link in the meantime redirecting the action to another place.</span> <span class="tests">3 tests.</span></li>
+<li id="e2"><span class="sid">E2</span> <strong>The prompt is bound to the directory</strong> (id of the tree, name, device and inode) and is checked again on confirming and on execution. <span class="tests">3 tests.</span></li>
+<li id="e3"><span class="sid">E3</span> <strong>Making a directory accepts only levels below the current folder</strong>, no absolute paths, no <code>..</code>; an existing name is left unchanged. <span class="tests">2 tests.</span></li>
+<li id="e4"><span class="sid">E4</span> <strong>Renaming accepts only a plain name and replaces nothing</strong> (“rename without replacing”; where the file system cannot do that, it is checked beforehand – then only an empty folder created at that very moment could be replaced). <span class="tests">2 tests.</span></li>
+<li id="e5"><span class="sid">E5</span> <strong>Delete (<kbd>D</kbd>) removes only empty directories;</strong> whether a directory is empty is checked on the disk, not in the display, and the system refuses to remove a folder that is not empty anyway. <span class="tests">2 tests.</span></li>
+<li id="e6"><span class="sid">E6</span> <strong>The root of the tree is never renamed, deleted, pruned or moved.</strong> <span class="tests">3 tests.</span></li>
+<li id="e7"><span class="sid">E7</span> <strong>Prune (<kbd>Alt-P</kbd>) requires the typed word “prune”</strong> (upper or lower case does not matter); anything else cancels. The question shows the full path and warns if parts of the branch are not logged and therefore not visible. <span class="tests">3 tests.</span></li>
+<li id="e8"><span class="sid">E8</span> <strong><code>/</code>, the home directory and every directory above it are never pruned or moved</strong> – checked in the dialog and once more in the operation, by device and inode (other spellings of the path do not get around this). <span class="tests">4 tests.</span></li>
+<li id="e9"><span class="sid">E9</span> <strong>Prune removes entry by entry</strong>, enters only the directory it has just checked, removes links as links and never enters another file system, not a bind mount either (nor a btrfs subvolume with its own device number). On Linux versions without the function <code>openat2</code> needed for this (before Linux 5.6), only the device numbers are compared; a bind mount of the same file system that only appears during the operation is then not detected (earlier ones are detected by the mount list at the start, see <a href="#f2">F2</a>). <span class="why">Protects against: deleting beyond the branch shown, on mounted media or through links.</span> <span class="tests">6 tests, of which 1 with a real mount point that runs only on request.</span></li>
+<li id="e10"><span class="sid">E10</span> <strong>Whatever lies deeper than 256 levels is left untouched with a message;</strong> the rest of the branch is processed (a Graft to another file system then keeps the whole source). <span class="tests">1 test.</span></li>
+<li id="e11"><span class="sid">E11</span> <strong>Graft and Mirror detect a destination inside the source by device and inode</strong>, also through links and bind mounts, and check every opened directory. <span class="tests">4 tests, of which 1 with a real mount point that runs only on request.</span></li>
+<li id="e12"><span class="sid">E12</span> <strong>A destination with <code>..</code> after a level that does not exist yet is refused</strong>, before anything is created (Graft and Mirror). <span class="tests">1 test.</span></li>
+<li id="e13"><span class="sid">E13</span> <strong>Graft never replaces an existing target</strong> (“rename without replacing”; without support for it, the same restriction as for <a href="#e4">E4</a> applies). <span class="tests">1 test.</span></li>
+<li id="e14"><span class="sid">E14</span> <strong>Graft to another file system deletes only when everything is copied, checked at the destination (type and size of every entry) and written to the disk</strong> (<code>syncfs</code>) – and then only what it has copied itself, each file only if it is unchanged since then (inode, size, times). It never deletes recursively: files one by one, folders only once they are empty; whatever is left behind is reported. If the copy is incomplete, the whole source remains. <span class="tests">7 tests, of which 1 with a real mount point that runs only on request.</span></li>
+<li id="e15"><span class="sid">E15</span> <strong>Mirror never writes into the source:</strong> no source file is replaced, a link is never written through to its target file, a file and a directory are never exchanged for each other, a file and a link only under the rule “Always”, hard links of the source are left untouched. <span class="tests">6 tests.</span></li>
+<li id="e16"><span class="sid">E16</span> <strong>Mirror copies only what is logged, and says so in the question;</strong> if the disk differs from the display (file instead of folder), the entry is not copied but reported. Mount points in the branch are skipped. <span class="tests">2 tests.</span></li>
+<li id="e17"><span class="sid">E17</span> <strong>Cancelling Graft or Mirror leaves no partial file and a tree that matches the disk.</strong> <span class="tests">2 tests.</span></li>
+</ol>
+</section>
+
+<section id="gruppe-f">
+<h3>F. Drives, mount points and network shares</h3>
+<ol class="safety" role="list">
+<li id="f1"><span class="sid">F1</span> <strong>A mount point is never renamed, deleted, pruned or moved; a branch that contains one is never renamed, pruned or moved.</strong> The list of mounted file systems (mount list) is read again beforehand. <span class="tests">5 tests, of which 1 with a real mount point that runs only on request.</span></li>
+<li id="f2"><span class="sid">F2</span> <strong>Every writing operation reads the mount list again at its start</strong> and does nothing if a mount point at, above or below its sources or its destination has changed (delete, copy, move, rename, permissions, date, pack, unpack, directory commands). <span class="why">Protects against: deleting on a medium that was mounted there after the question.</span> <span class="tests">4 tests, of which 2 with a real mount point that run only on request.</span></li>
+<li id="f3"><span class="sid">F3</span> <strong>A mount point is recognised by its identity</strong> (mount id, device, directory, file system type and, from Linux 6.8, the mount id that is never reused), so that another file system at the same place is not taken for the old one. <span class="tests">2 tests, of which 1 with a real mount point that runs only on request.</span></li>
+<li id="f4"><span class="sid">F4</span> <strong>No directory is held in memory twice.</strong> Every mount point is a boundary; its content is read only from its own drive, linked paths are resolved. <span class="why">Protects against the same path appearing twice and being tagged and changed twice. (Hard links and a bind mount whose source is logged as another drive do, however, show the same file under two paths.)</span> <span class="tests">3 tests.</span></li>
+<li id="f5"><span class="sid">F5</span> <strong>If a mount point changes, everything that was read there is discarded, tags included;</strong> a logging result during which a mount point changed is not taken over. <span class="tests">4 tests, of which 2 with a real mount point that run only on request.</span></li>
+<li id="f6"><span class="sid">F6</span> <strong><kbd>Alt-R</kbd> asks before a drive with tagged files is released</strong> (removed from the display of TZreeWin). <span class="tests">1 test.</span></li>
+<li id="f7"><span class="sid">F7</span> <strong>Unmounting only after a prompt, never forced, and only if no other drive lies on the same medium;</strong> a busy medium stays mounted, with a message. <span class="tests">3 tests.</span></li>
+<li id="f8"><span class="sid">F8</span> <strong>Mounting is done as the user via GIO/GVfs</strong>, as in the desktop's file manager; nothing as root, nothing in <code>/etc/fstab</code>; only <code>smb://</code> and <code>sftp://</code>. <span class="tests">2 tests.</span></li>
+<li id="f9"><span class="sid">F9</span> <strong>A password typed into the address is given only to the first password question and after Enter is stored or shown nowhere</strong> (not in the history, the settings, messages or header lines; while typing it is shown in the line). <span class="tests">4 tests.</span></li>
+</ol>
+</section>
+
+<section id="gruppe-g">
+<h3>G. Changing permissions and dates</h3>
+<ol class="safety" role="list">
+<li id="g1"><span class="sid">G1</span> <strong>Changing permissions (<kbd>A</kbd>) follows no link.</strong> The target is opened level by level without following a link, must still be the same file (for files, device and inode from the display, for folders as at the time of the question) and is changed through exactly this opened file; links are skipped; subfolders are not changed along with it (no recursion). <span class="why">Protects against: changing the permissions of a foreign file that a link points to or that has taken its place in the meantime.</span> <span class="tests">6 tests.</span></li>
+<li id="g2"><span class="sid">G2</span> <strong>Changing the date (<kbd>N</kbd>) follows the same principle:</strong> no link is followed or changed, the target must be the same file. <span class="tests">4 tests.</span></li>
+<li id="g3"><span class="sid">G3</span> <strong>Enter on the unchanged time changes nothing</strong> (the input line cannot show fractions of a second and would otherwise delete them). <span class="tests">1 test.</span></li>
+<li id="g4"><span class="sid">G4</span> <strong>A time that cannot be represented is an error for that file only.</strong> <span class="tests">1 test.</span></li>
+</ol>
+</section>
+
+<section id="gruppe-h">
+<h3>H. Packing, unpacking and viewing archives</h3>
+<ol class="safety" role="list">
+<li id="h1"><span class="sid">H1</span> <strong>Every name in the archive is checked.</strong> Empty names, the null character, absolute paths, drive specifications (<code>C:</code>), every <code>..</code> (also with <code>\</code> as separator), names over 4096 bytes or 128 levels end the unpacking; for ZIP and 7z before the first byte is written. <span class="why">Protects against: writing outside the destination folder (“Zip Slip”).</span> <span class="tests">5 tests.</span></li>
+<li id="h2"><span class="sid">H2</span> <strong>Symbolic links, devices and FIFOs from archives are never created;</strong> a hard link only as a copy of a file that was unpacked in the same run. <span class="why">Protects against a link in the archive redirecting later files to the outside.</span> <span class="tests">3 tests.</span></li>
+<li id="h3"><span class="sid">H3</span> <strong>A link that already lies in the destination folder is never followed:</strong> every level is entered without following a link. <span class="tests">1 test.</span></li>
+<li id="h4"><span class="sid">H4</span> <strong>Unpacked files are created as a temporary file</strong> (created exclusively, without following a link) and get their name without overwriting, unless the chosen rule wants that; a cancelled member (a file in the archive) leaves nothing behind. <span class="tests">2 tests.</span></li>
+<li id="h5"><span class="sid">H5</span> <strong>No setuid, setgid or sticky bits from archives;</strong> the default for new permissions (umask) applies, folders are created with 0755. <span class="tests">1 test.</span></li>
+<li id="h6"><span class="sid">H6</span> <strong>Unpacking leaves space free.</strong> It stops with a message before the free space falls below min(max(5 %, 1 GiB), 10 %) of the file system (that is, 5 % or 1 GiB, whichever is more, but at most 10 %) or the free inodes below max(5 %, 10 000); every file costs at least one block. <span class="why">Protects against: a full system disk and decompression bombs (small archives with huge content).</span> <span class="tests">4 tests.</span></li>
+<li id="h7"><span class="sid">H7</span> <strong>Memory, entries and time are limited:</strong> memory for unpacking (decoder) 512 MiB, at most 2 million entries, archive listings in the viewer with 2 seconds, 100 000 entries and 16 MiB; no buffer is sized according to a size field from the archive. <span class="tests">5 tests.</span></li>
+<li id="h8"><span class="sid">H8</span> <strong>Damaged archives result in an error message, not a crash; encrypted members are skipped with a reason.</strong> <span class="tests">1 test for damaged archives; for encrypted members no dedicated test.</span></li>
+<li id="h9"><span class="sid">H9</span> <strong>An existing archive is replaced only after a prompt;</strong> its permissions are kept. <span class="tests">3 tests.</span></li>
+<li id="h10"><span class="sid">H10</span> <strong>An archive is never packed into itself</strong> (detected by device and inode, also through links). <span class="tests">2 tests.</span></li>
+<li id="h11"><span class="sid">H11</span> <strong>Packing stores no links and special files;</strong> every source is opened without following links and without blocking, must still be the same file and delivers exactly the expected size. <span class="tests">1 test.</span></li>
+<li id="h12"><span class="sid">H12</span> <strong>A new archive is created as a temporary file, written to the disk and only then gets its name;</strong> on error or cancellation there is no archive, the tags remain. <span class="tests">1 test.</span></li>
+</ol>
+</section>
+
+<section id="gruppe-i">
+<h3>I. Starting programs</h3>
+<p>This means opening, editing, comparing in an external program, executing a command line and the manual with <kbd>F1</kbd>.</p>
+<ol class="safety" role="list">
+<li id="i1"><span class="sid">I1</span> <strong>When opening, editing and comparing, no shell reads the file names:</strong> they are passed as single, absolute arguments, whatever characters they contain (<code>diff</code> in the terminal runs via <code>/bin/sh</code>, but gets the names as separate parameters <code>"$@"</code>). <span class="why">Protects against a file name such as <code>;rm -rf ~</code> or <code>-x</code> being read as a command or option.</span> <span class="tests">2 tests.</span></li>
+<li id="i2"><span class="sid">I2</span> <strong><code>diff</code> gets the files after <code>--</code></strong> (after it, no name counts as an option). <span class="tests">1 test.</span></li>
+<li id="i3"><span class="sid">I3</span> <strong>Every program is started with its absolute path, searched only in the absolute entries of <code>PATH</code></strong> (the list of folders in which programs are searched for). This holds for everything TZreeWin itself starts: <code>/bin/sh</code> for <kbd>X</kbd> and <kbd>Alt-X</kbd>, terminal, editor, comparison program (also <code>diff</code> in the terminal), “Open with”, PDF viewer and programs started with <kbd>O</kbd>. Empty, <code>.</code> and relative entries in <code>PATH</code> are skipped (an entry <code>~/…</code> is taken relative to the home folder); a program that would only be found there counts as not found (“No such file or directory”). A relative path with <code>/</code> (<code>./x</code>, <code>bin/x</code>, <code>~/x</code>) in the configuration or in “Open with” is refused: “a relative path is not started; give the full path”. Every started program gets a cleaned <code>PATH</code> made of the absolute entries (if there are none: <code>/usr/local/bin:/usr/bin:/bin</code>), also applications started via the desktop (GIO). <span class="why">Protects against a program that TZreeWin itself starts being taken from the currently displayed folder because it has the same name – also with a command line of <kbd>X</kbd>. (Desktop applications are looked up by GLib, see <a href="#grenzen">Limits</a>.)</span> <span class="tests">5 tests.</span></li>
+<li id="i4"><span class="sid">I4</span> <strong>Opening or editing more than five tagged files only after a prompt.</strong> <span class="tests">1 test.</span></li>
+<li id="i5"><span class="sid">I5</span> <strong><kbd>X</kbd> and <kbd>Alt-X</kbd> execute only a command line that was explicitly entered and confirmed with Enter;</strong> an empty line starts nothing with <kbd>X</kbd> (with <kbd>Alt-X</kbd> it only opens a terminal), an offered executable file is put in quotes. <span class="tests">2 tests.</span></li>
+<li id="i6"><span class="sid">I6</span> <strong><kbd>F1</kbd> starts the PDF viewer without a shell;</strong> only known viewers get a jump target (the matching place in the manual). <span class="tests">2 tests.</span></li>
+<li id="i7"><span class="sid">I7</span> <strong>Opening (<kbd>O</kbd>, <kbd>Ctrl-O</kbd>) asks before it starts a program:</strong> “Run &lt;Name&gt;?  Yes  No”, with several tagged ones “Run &lt;n&gt; programs?  Yes  No”. Only <kbd>Y</kbd> starts, <kbd>N</kbd> and <kbd>Esc</kbd> start nothing, every other key beeps and leaves the question in place. A program is an executable file that begins with <code>#!</code> or as an ELF program, and a file that the desktop would run instead of displaying it: program types (desktop entries, scripts, Windows programs, Java archives, AppImages) with an application other than the text editor, and every file whose application is an interpreter or launcher (Wine, Java, Mono, .NET, Python, Perl, shells, <code>gio</code>, <code>xdg-open</code> and others, also via <code>env</code> or <code>flatpak run</code>). After <kbd>Y</kbd> the file is looked at once more: a program starts itself, in the directory of the file; every other file starts the application that the desktop then has registered for it. Other files of the same command open at once; the question fits into 80 columns even with long names. <span class="why">Protects against a program or script starting by merely opening it.</span> <span class="tests">10 tests.</span></li>
+</ol>
+</section>
+
+<section id="gruppe-j">
+<h3>J. Reading and displaying</h3>
+<ol class="safety" role="list">
+<li id="j1"><span class="sid">J1</span> <strong>The viewer changes nothing;</strong> FIFOs do not block it, and a file that another program truncates while it is being viewed leads to a message instead of a crash. <span class="tests">3 tests.</span></li>
+<li id="j2"><span class="sid">J2</span> <strong>Logging follows no links to folders</strong> (they appear as entries); <kbd>F3</kbd> (read again) does not read through a folder that has become a link in the meantime. <span class="tests">2 tests.</span></li>
+<li id="j3"><span class="sid">J3</span> <strong>An unreadable folder loses nothing:</strong> files, tags and subfolders that were known remain, the error is reported. <span class="tests">2 tests.</span></li>
+<li id="j4"><span class="sid">J4</span> <strong>Searching in tagged files and content comparison open only without blocking;</strong> FIFOs and devices are left out. <span class="tests">2 tests.</span></li>
+<li id="j5"><span class="sid">J5</span> <strong>Comparing (<kbd>C</kbd>, <kbd>Alt-C</kbd>) only sets tags, it removes none;</strong> a cancelled comparison tags nothing. <span class="tests">1 test that tags remain; that a cancelled comparison tags nothing: no dedicated test.</span></li>
+</ol>
+</section>
+
+<section id="gruppe-k">
+<h3>K. TZreeWin's own files</h3>
+<ol class="safety" role="list">
+<li id="k1"><span class="sid">K1</span> <strong>History, settings and colours are private (mode 0600) and are replaced in one step;</strong> names that are not UTF-8 are not stored. <span class="tests">2 tests.</span></li>
+<li id="k2"><span class="sid">K2</span> <strong>The crash log follows no link and is created private (0600)</strong> (the permissions apply on creation; an already existing file keeps its own). <span class="tests">1 test.</span></li>
+<li id="k3"><span class="sid">K3</span> <strong>Archive listings for the viewer lie in a private temporary folder (0700, file 0600) and are removed on closing.</strong> <span class="tests">1 test.</span></li>
+</ol>
+</section>
+
+<h2 id="tests">Tests and how it was checked</h2>
+<h3>Automated tests</h3>
+<p>As of version 0.11.0, determined on 2026-12-17 with <code>cargo test --workspace</code>:</p>
+<ul>
+<li><strong>1319 tests passed, 0 failed.</strong></li>
+<li><strong>13 tests run only on request</strong> (“ignored” in Rust):
+<ul>
+<li>10 tests need real mount points. They require a separate user namespace, which a normal test run does not have. They run with <code>unshare -rm cargo test -p tzw-core --test dirops_mount -- --ignored</code> and all passed on 2026-12-17. The other cases with mount points are tested with simulated mount lists and always run.</li>
+<li>3 tests are timing measurements with 200 000 files. They check speed, not safety, and would slow down every test run.</li>
+</ul>
+</li>
+</ul>
+
+<h3>New in the last development phase</h3>
+<p>Before version 0.11.0, the protections were improved once more in a targeted way. Among other things, tests were added for the following:</p>
+<ul>
+<li>Moving to another file system writes the copies to the disk once before the sources are removed.</li>
+<li>If this writing fails, all waiting sources are kept, and newly created copies are removed again.</li>
+<li>If a copy replaced an existing file in the process, it is kept and reported as possibly incomplete.</li>
+<li>Collected writing happens at the latest when the set number of files or amount of data is reached.</li>
+<li>Each destination file system is written once, and an error on one affects only its files.</li>
+<li>A waiting source that has changed after copying is kept.</li>
+<li>On FUSE destinations, writing is done file by file; if that fails, the source is kept.</li>
+<li>Where a folder cannot be written to the disk on its own, the whole file system is written.</li>
+<li>A move cancelled with <kbd>Esc</kbd> still properly completes the files already copied.</li>
+<li>Several hard links of a file, moved in one pass, are all removed only after writing to the disk.</li>
+<li>Copying, and a move that only renames within one file system, do without this additional writing.</li>
+<li>A move shows when it writes to the disk (“Writing to disk”).</li>
+<li>Renaming by copying removes the old name only after writing to the disk; if that fails, the old name is kept and the copy disappears.</li>
+<li>A file that changes while being renamed by copying keeps its old name.</li>
+<li>Renaming by copying remembers only its own copy as logged, not a file that another program slipped in at that moment.</li>
+<li>Deleting, moving, copying and renaming reach no file through a folder that was swapped for a link after logging.</li>
+<li>A subfolder at the destination that is a link is not followed; a destination typed through a link and a tree whose root is a link keep working.</li>
+<li>When subfolders are created at the destination, an existing link or file is not used as a folder; if creating is not permitted, an existing folder is used or the reason is given.</li>
+<li>A file replaced or rewritten since logging is neither deleted nor moved nor renamed; copying takes it as it is now.</li>
+<li>Unchanged files next to a changed one are still processed.</li>
+<li>A file that was replaced between the per-file question of <kbd>Ctrl-D</kbd> and the execution is kept and stays tagged.</li>
+<li>What TZreeWin itself has renamed or re-dated can afterwards be deleted or moved; a new date on a hard link also applies to the other displayed name.</li>
+<li>Permissions and date of a file replaced since logging remain unchanged.</li>
+<li>A different inode number is accepted only on file systems that invent inode numbers; times in whole seconds match times with fractions of a second.</li>
+<li>If <code>/proc</code> is missing, the message says so.</li>
+<li>Deleting on a mounted drive still works (with a real mount point, only on request).</li>
+<li>The date filter means the date in local time, for each file with its own daylight saving or standard time; the suggested date is the local one, too.</li>
+<li>After midnight no key tags anything on yesterday's list, cursor movements act on the new list; the clock notices the change of day but waits as long as a prompt is open.</li>
+<li><kbd>O</kbd> starts a program only after <kbd>Y</kbd>; several programs get one question that states their number; <kbd>N</kbd> or <kbd>Esc</kbd> starts nothing; after <kbd>Y</kbd> the program runs in its directory.</li>
+<li>A file that the desktop would run (script, desktop entry) also gets the question; applications that run files are told apart from mere viewers.</li>
+<li>The question shows its answers in 80 columns even with long names.</li>
+<li>Programs are started with their absolute path, also <code>diff</code> in the terminal; a program in the displayed folder is not started through a relative <code>PATH</code> entry; started programs get only absolute <code>PATH</code> entries, an entry <code>~/…</code> becomes the home folder.</li>
+</ul>
+
+<h3>How it was checked</h3>
+<p>The list of protections was produced by a review of every place in the code that creates, changes, deletes or unpacks files or starts programs. Each entry was checked against the code and, where there is one, assigned to a test. Independent reviewer agents cross-checked the review and the manual against the code in several passes; the gaps found in the process were closed before version 0.11.0 or, where that was not possible, described under <a href="#grenzen">Limits</a>, and the texts were corrected afterwards.</p>
+<p>Even a careful review can miss something. What is not in the list is not protected, and tests show that the checked cases work, not that there are no errors.</p>
+</main>
+<footer>
+<p>TZreeWin version 0.11.1 · License: GPL-3.0-or-later · Independent project with no connection to the makers of ZTreeWin and XTGold; neither supported nor authorised by them. · <a href="https://github.com/broedschroed/TZreeWin">Source code on GitHub</a></p>
+</footer>
+</body>
+</html>

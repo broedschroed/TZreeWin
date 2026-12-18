@@ -1,0 +1,288 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Features – TZreeWin</title>
+<link rel="stylesheet" href="../style.css">
+<link rel="alternate" hreflang="de" href="../funktionen.html">
+<link rel="alternate" hreflang="en" href="funktionen.html">
+</head>
+<body>
+<a class="skip" href="#hauptinhalt">Skip to content</a>
+<header>
+<p class="site-title"><a href="index.html">TZreeWin</a></p>
+<p class="lang"><a href="../funktionen.html" hreflang="de" lang="de">Deutsch</a> | <span aria-current="true">English</span></p>
+<nav aria-label="Main menu">
+<ul>
+<li><a href="index.html">Home</a></li>
+<li><a href="motivation.html">Motivation/Idea</a></li>
+<li><a href="voraussetzungen.html">Requirements</a></li>
+<li><a href="funktionen.html" aria-current="page">Features</a></li>
+<li><a href="sicherheit.html">Safety</a></li>
+<li><a href="umsetzung.html">Implementation</a></li>
+</ul>
+</nav>
+</header>
+<main id="hauptinhalt">
+<h1>Features</h1>
+<p class="lead">What TZreeWin can do, compared with its model ZTreeWin under Windows.</p>
+<p>The functions are divided into four groups:</p>
+<ul>
+<li><strong>Implemented as under Windows:</strong> same keys, same procedure as in the original.</li>
+<li><strong>Implemented and adapted for Linux:</strong> the function exists in the original, but under Linux it works differently, has additions or is on a different key, for example mount points instead of drive letters or permissions instead of attributes.</li>
+<li><strong>New for Linux:</strong> functions that the original does not have, according to the documents.</li>
+<li><strong>Not implemented:</strong> functions of the original or obvious expectations that are missing, whether deliberately left out or deferred.</li>
+</ul>
+<p>The classification is to the best of the author's knowledge; the original is not available. On how it came about, the author writes: “Clean-room implementation based on the manual, a few screenshots and my own experience as a long-time user, without access to the program and without code or graphics of the original.” The basis is the manual of the original and the project's own notes. All details are in <a href="../TZreeWin-Handbuch.pdf">TZreeWin's own manual (German, PDF)</a>; what TZreeWin does to protect files is described under <a href="sicherheit.html">Safety</a>.</p>
+<p>Keys are written as in the manual: <kbd>Ctrl-T</kbd> means Ctrl and T together, <kbd>Up</kbd> and <kbd>Down</kbd> are the arrow keys. A key can appear in several groups if part of its function works as under Windows and another part is adapted, new or not implemented.</p>
+<p>On narrow screens, function, key and explanation are stacked; otherwise wide tables can be scrolled sideways.</p>
+
+<figure id="bild-geteilt">
+<img src="../bilder/geteilt.png" width="1100" height="760" alt="TZreeWin with a split screen: on the left and on the right a directory tree each with a file list, at the bottom the command lines.">
+<figcaption>Split screen (F8), example data</figcaption>
+</figure>
+<figure id="bild-eingabe">
+<img src="../bilder/eingabe.png" width="1100" height="760" alt="TZreeWin with the Filter input line open, with *.pdf typed into it; below it the keys Enter, Esc, Up/Down, F2 and F4 with their effects.">
+<figcaption>Input line with help (filter, F), example data</figcaption>
+</figure>
+
+<h2>Contents</h2>
+<ul>
+<li><a href="#wie-windows">Implemented as under Windows</a></li>
+<li><a href="#angepasst">Implemented and adapted for Linux</a></li>
+<li><a href="#neu">New for Linux</a></li>
+<li><a href="#nicht-umgesetzt">Not implemented</a></li>
+</ul>
+
+<h2 id="wie-windows">Implemented as under Windows</h2>
+<p>Smaller differences in the procedure are mentioned in the manual at the relevant place.</p>
+
+<h3>Moving and display</h3>
+<div class="table-wrap">
+<table class="cmds">
+<thead>
+<tr><th scope="col">Function</th><th scope="col">Key</th><th scope="col">Explanation</th></tr>
+</thead>
+<tbody>
+<tr><td>Line, page, start, end</td><td data-label="Key"><kbd>Up</kbd> <kbd>Down</kbd> <kbd>Space</kbd> <kbd>PgUp</kbd> <kbd>PgDn</kbd> <kbd>Home</kbd> <kbd>End</kbd></td><td data-label="Explanation">Move the selection bar.</td></tr>
+<tr><td>Scroll the list</td><td data-label="Key"><kbd>Ctrl-Up</kbd> <kbd>Ctrl-Down</kbd> <kbd>Ctrl-PgUp</kbd> <kbd>Ctrl-PgDn</kbd></td><td data-label="Explanation">Scroll the list by one line, or bring the current entry to the edge of the window.</td></tr>
+<tr><td>Middle and tenths</td><td data-label="Key">Numeric keypad <kbd>5</kbd>, <kbd>Shift</kbd> + numeric keypad <kbd>1</kbd>…<kbd>9</kbd></td><td data-label="Explanation">Bring the entry to the middle of the window, jump to 10 % to 90 % of the list (NumLock off).</td></tr>
+<tr><td>Name search</td><td data-label="Key"><kbd>Shift-letter</kbd>, digit, <kbd>|</kbd></td><td data-label="Explanation">Jump to the next entry starting with this; <kbd>|</kbd> asks for a search pattern.</td></tr>
+<tr><td>Collapse</td><td data-label="Key"><kbd>F6</kbd> <kbd>F5</kbd></td><td data-label="Explanation">Collapse and re-expand subdirectories without releasing anything.</td></tr>
+<tr><td>Extension column</td><td data-label="Key"><kbd>Shift-Left</kbd> <kbd>Shift-Right</kbd></td><td data-label="Explanation">Move the column where the extensions begin to the left or right.</td></tr>
+<tr><td>Re-read</td><td data-label="Key"><kbd>F3</kbd> <kbd>Shift-F3</kbd></td><td data-label="Explanation">Re-read the directory with the branch read so far, or the list of the file window; <kbd>Shift-F3</kbd> only the directory and its subdirectories. Tags are kept.</td></tr>
+<tr><td>Split screen</td><td data-label="Key"><kbd>F8</kbd> <kbd>Tab</kbd></td><td data-label="Explanation">Two sides, each with its own directory, filter and tags; <kbd>Tab</kbd> switches the side.</td></tr>
+<tr><td>Quit</td><td data-label="Key"><kbd>Q</kbd></td><td data-label="Explanation">After a confirmation with <kbd>Y</kbd> or <kbd>Q</kbd>.</td></tr>
+<tr><td>Colours</td><td data-label="Key"><kbd>Ctrl-F10</kbd></td><td data-label="Explanation">Colour screen for all areas; instead of <kbd>Alt-F10</kbd>, which Cinnamon uses.</td></tr>
+</tbody>
+</table>
+</div>
+
+<h3>Directory tree</h3>
+<div class="table-wrap">
+<table class="cmds">
+<thead>
+<tr><th scope="col">Function</th><th scope="col">Key</th><th scope="col">Explanation</th></tr>
+</thead>
+<tbody>
+<tr><td>Move in the tree</td><td data-label="Key"><kbd>Left</kbd> <kbd>Right</kbd> <kbd>Backspace</kbd> <kbd>Tab</kbd> <kbd>Shift-Tab</kbd> <kbd>Ctrl-Tab</kbd> <kbd>Ctrl-Home</kbd> <kbd>Ctrl-End</kbd></td><td data-label="Explanation">Parent directory, next one below, next, previous, first or last on the same level; in split screen <kbd>Tab</kbd> switches the side, there <kbd>Ctrl-Tab</kbd> applies.</td></tr>
+<tr><td>Jump to read and unread</td><td data-label="Key"><kbd>Shift-Up</kbd> <kbd>Shift-Down</kbd> <kbd>Shift-PgUp</kbd> <kbd>Shift-PgDn</kbd></td><td data-label="Explanation">Previous or next read or unread directory.</td></tr>
+<tr><td>Read and release</td><td data-label="Key"><kbd>+</kbd> <kbd>=</kbd> <kbd>*</kbd> <kbd>-</kbd> <kbd>_</kbd></td><td data-label="Explanation">Read one level or the whole branch in the background; release a branch from memory.</td></tr>
+<tr><td>Treespec</td><td data-label="Key"><kbd>\</kbd> <kbd>;</kbd> <kbd>Ctrl-\</kbd></td><td data-label="Explanation">Go to a directory by its path (with Linux paths); <kbd>Ctrl-\</kbd> switches between the last two.</td></tr>
+<tr><td>Create, rename, delete a directory</td><td data-label="Key"><kbd>M</kbd> <kbd>R</kbd> <kbd>D</kbd> <kbd>Del</kbd></td><td data-label="Explanation">New directory, new name; <kbd>D</kbd> deletes only an empty directory.</td></tr>
+<tr><td>Prune</td><td data-label="Key"><kbd>Alt-P</kbd></td><td data-label="Explanation">Delete a branch with its contents, confirmed by typing the word <code>prune</code>.</td></tr>
+<tr><td>Graft</td><td data-label="Key"><kbd>Alt-G</kbd></td><td data-label="Explanation">Move a branch to another place, also to another file system.</td></tr>
+<tr><td>Mirror</td><td data-label="Key"><kbd>Alt-M</kbd></td><td data-label="Explanation">Copy the read files of a branch to a target (Older, Diff, Always, neVer); without the synchronisation modes.</td></tr>
+<tr><td>Compare directories</td><td data-label="Key"><kbd>C</kbd> <kbd>Alt-C</kbd></td><td data-label="Explanation">Compare the files of the directory or branch with a second directory and tag the matches (equal, only here, newer, older, size, content).</td></tr>
+<tr><td>Reading at startup and with Enter</td><td data-label="Key"><kbd>Enter</kbd> on <code>+</code></td><td data-label="Explanation">At startup only the first level is read; <kbd>Enter</kbd> on an unread directory reads one level first.</td></tr>
+<tr><td>Re-read as a job</td><td data-label="Key"><kbd>F3</kbd> <kbd>Shift-F3</kbd></td><td data-label="Explanation">Runs in the background and can be cancelled; a directory that cannot be read keeps what was known.</td></tr>
+</tbody>
+</table>
+</div>
+
+<h3>File window</h3>
+<div class="table-wrap">
+<table class="cmds">
+<thead>
+<tr><th scope="col">Function</th><th scope="col">Key</th><th scope="col">Explanation</th></tr>
+</thead>
+<tbody>
+<tr><td>Open a file window</td><td data-label="Key"><kbd>Enter</kbd> <kbd>B</kbd> <kbd>S</kbd> <kbd>G</kbd></td><td data-label="Explanation">Files of the directory, of the branch (Branch), of the drive (Showall) or of all drives (Global).</td></tr>
+<tr><td>Tagged files only (Tags-Only)</td><td data-label="Key"><kbd>Ctrl-Enter</kbd> <kbd>Ctrl-B</kbd> <kbd>Ctrl-S</kbd> <kbd>Ctrl-G</kbd> <kbd>Ctrl-F4</kbd></td><td data-label="Explanation">The same windows, but only with the tagged files.</td></tr>
+<tr><td>Paging and back</td><td data-label="Key"><kbd>Left</kbd> <kbd>Right</kbd> <kbd>Backspace</kbd> <kbd>\</kbd> <kbd>Enter</kbd> <kbd>Esc</kbd></td><td data-label="Explanation">Page by page, to the parent directory, to the directory of the file, back to the tree.</td></tr>
+<tr><td>Sort</td><td data-label="Key"><kbd>Alt-S</kbd></td><td data-label="Explanation">By name, extension, date, size or path, ascending or descending.</td></tr>
+</tbody>
+</table>
+</div>
+
+<h3>Tagging and filtering</h3>
+<div class="table-wrap">
+<table class="cmds">
+<thead>
+<tr><th scope="col">Function</th><th scope="col">Key</th><th scope="col">Explanation</th></tr>
+</thead>
+<tbody>
+<tr><td>Tag and untag</td><td data-label="Key"><kbd>T</kbd> <kbd>U</kbd> <kbd>Ctrl-T</kbd> <kbd>Ctrl-U</kbd></td><td data-label="Explanation">In the tree the matching files of the directory or of the whole tree, in the file window the file or all listed files.</td></tr>
+<tr><td>From here, up to here</td><td data-label="Key"><kbd>Alt-T</kbd> <kbd>Alt-U</kbd> in the file window</td><td data-label="Explanation">In the file window, tag or untag the file and all above or below it.</td></tr>
+<tr><td>Tag a branch</td><td data-label="Key"><kbd>Ctrl-F7</kbd> <kbd>Ctrl-F8</kbd> <kbd>Ctrl-F9</kbd></td><td data-label="Explanation">Tag, untag or invert the matching files of the directory and all below it.</td></tr>
+<tr><td>Invert</td><td data-label="Key"><kbd>I</kbd> <kbd>Ctrl-I</kbd></td><td data-label="Explanation">Invert the tags or the filter.</td></tr>
+<tr><td>File filter</td><td data-label="Key"><kbd>F</kbd> <kbd>Ctrl-F</kbd></td><td data-label="Explanation">Name pattern, size and date (also <code>TODAY</code>); <kbd>Ctrl-F</kbd> switches between the last two filters.</td></tr>
+<tr><td>Suggest a filter from the file</td><td data-label="Key"><kbd>Tab</kbd> <kbd>Shift-Tab</kbd> in the filter line</td><td data-label="Explanation">Cycle through name, name with any extension, extension, size and date of the current file.</td></tr>
+<tr><td>Search tagged files</td><td data-label="Key"><kbd>Ctrl-S</kbd></td><td data-label="Explanation">Search for text, hex or Unicode in the tagged files; files without a match lose their tag.</td></tr>
+<tr><td>Compare filter</td><td data-label="Key"><kbd>Alt-D</kbd></td><td data-label="Explanation">Shorten the list to duplicate names, sizes or contents; instead of <kbd>Alt-F4</kbd>, which the desktop uses.</td></tr>
+</tbody>
+</table>
+</div>
+
+<h3>File commands</h3>
+<div class="table-wrap">
+<table class="cmds">
+<thead>
+<tr><th scope="col">Function</th><th scope="col">Key</th><th scope="col">Explanation</th></tr>
+</thead>
+<tbody>
+<tr><td>Copy</td><td data-label="Key"><kbd>C</kbd> <kbd>Ctrl-C</kbd> <kbd>Alt-C</kbd></td><td data-label="Explanation">The file, or the tagged files, into a directory or with their paths (Full, Current, Relative).</td></tr>
+<tr><td>Move</td><td data-label="Key"><kbd>M</kbd> <kbd>Ctrl-M</kbd> <kbd>Alt-M</kbd></td><td data-label="Explanation">Like Copy, but the source disappears.</td></tr>
+<tr><td>If the target already exists</td><td data-label="Key"><kbd>Y</kbd> <kbd>N</kbd> <kbd>D</kbd> <kbd>O</kbd> <kbd>V</kbd> <kbd>R</kbd></td><td data-label="Explanation">One rule for all: replace, do not replace, if different, only older, never, numbered copy.</td></tr>
+<tr><td>Delete</td><td data-label="Key"><kbd>D</kbd> <kbd>Del</kbd> <kbd>Ctrl-D</kbd> <kbd>Ctrl-Del</kbd></td><td data-label="Explanation">After <kbd>Y</kbd>; with tagged files by default with one question per file.</td></tr>
+<tr><td>Rename</td><td data-label="Key"><kbd>R</kbd> <kbd>Ctrl-R</kbd></td><td data-label="Explanation">Masks with <code>*</code> and <code>?</code>, search and replace, counters and dates in the name.</td></tr>
+<tr><td>Preview and letter case when renaming</td><td data-label="Key"><kbd>F4</kbd> <kbd>Tab</kbd> <kbd>Ctrl-Tab</kbd> in the Rename line</td><td data-label="Explanation">Confirm each name change individually; name or extension in UPPER case, lower case or Capitalised Words.</td></tr>
+<tr><td>Edit</td><td data-label="Key"><kbd>E</kbd> <kbd>Alt-E</kbd> <kbd>Ctrl-E</kbd></td><td data-label="Explanation">With the editor or the second editor; in the tree <kbd>E</kbd> asks for a file name.</td></tr>
+<tr><td>Follow a job</td><td data-label="Key"><kbd>Esc</kbd> <kbd>Q</kbd></td><td data-label="Explanation">During a job the bar follows the file being processed; <kbd>Esc</kbd> cancels between files.</td></tr>
+<tr><td>Pack</td><td data-label="Key"><kbd>F5</kbd> <kbd>Ctrl-F5</kbd></td><td data-label="Explanation">zip, tar, tar.gz, tar.xz, tar.bz2 and 7z; the type follows the extension, <kbd>Tab</kbd> switches it.</td></tr>
+<tr><td>Unpack</td><td data-label="Key"><kbd>Shift-F5</kbd> (also <kbd>Alt-F5</kbd>)</td><td data-label="Explanation">Unpacks the archive into a directory; GNOME and Cinnamon intercept <kbd>Alt-F5</kbd>.</td></tr>
+</tbody>
+</table>
+</div>
+
+<h3>Viewer</h3>
+<div class="table-wrap">
+<table class="cmds">
+<thead>
+<tr><th scope="col">Function</th><th scope="col">Key</th><th scope="col">Explanation</th></tr>
+</thead>
+<tbody>
+<tr><td>View</td><td data-label="Key"><kbd>V</kbd></td><td data-label="Explanation">Internal viewer, read-only; even very large files open at once.</td></tr>
+<tr><td>Moving in the viewer</td><td data-label="Key"><kbd>Up</kbd> <kbd>Down</kbd> <kbd>PgUp</kbd> <kbd>PgDn</kbd> <kbd>Home</kbd> <kbd>End</kbd> <kbd>Left</kbd> <kbd>Right</kbd> <kbd>Ctrl-Left</kbd> <kbd>Ctrl-Right</kbd> <kbd>Ctrl-Home</kbd> <kbd>Ctrl-End</kbd></td><td data-label="Explanation">Line, page, start, end, scroll sideways; numeric keypad <kbd>5</kbd> and <kbd>Shift</kbd> + numeric keypad <kbd>1</kbd>…<kbd>9</kbd> as in the windows, in line mode also <kbd>Ctrl-Up</kbd> <kbd>Ctrl-Down</kbd> <kbd>Ctrl-PgUp</kbd> <kbd>Ctrl-PgDn</kbd>.</td></tr>
+<tr><td>Display modes</td><td data-label="Key"><kbd>A</kbd> <kbd>D</kbd> <kbd>H</kbd> <kbd>J</kbd> <kbd>W</kbd></td><td data-label="Explanation">Alpha, Dump, Hex, Junk and Wrap.</td></tr>
+<tr><td>Search</td><td data-label="Key"><kbd>F</kbd> <kbd>B</kbd> <kbd>/</kbd> <kbd>S</kbd> <kbd>F9</kbd> <kbd>\</kbd> <kbd>+</kbd> <kbd>-</kbd> <kbd>Space</kbd> <kbd>Ctrl-S</kbd> <kbd>F8</kbd></td><td data-label="Explanation">Search text, hex or Unicode forwards and backwards, and search again.</td></tr>
+<tr><td>Jump and bookmarks</td><td data-label="Key"><kbd>O</kbd> <kbd>0</kbd>…<kbd>9</kbd> <kbd>Ctrl-0</kbd>…<kbd>9</kbd> <kbd>Alt-0</kbd>…<kbd>9</kbd></td><td data-label="Explanation">Go to a line or position; set and jump to bookmarks.</td></tr>
+<tr><td>Line mode, mask, ruler, tab width</td><td data-label="Key"><kbd>L</kbd> <kbd>M</kbd> <kbd>R</kbd> <kbd>Tab</kbd></td><td data-label="Explanation">Adjust the viewer's display.</td></tr>
+<tr><td>Copy a line</td><td data-label="Key"><kbd>F4</kbd> <kbd>F5</kbd></td><td data-label="Explanation">In line mode, copy or append the current line to the clipboard.</td></tr>
+<tr><td>Contents of an archive</td><td data-label="Key"><kbd>V</kbd> on an archive</td><td data-label="Explanation">List of the contained files with size, date and name.</td></tr>
+<tr><td>Reload, leave</td><td data-label="Key"><kbd>F3</kbd> <kbd>Esc</kbd> <kbd>Q</kbd></td><td data-label="Explanation">Re-read the file from disk, or close the viewer.</td></tr>
+</tbody>
+</table>
+</div>
+
+<h3>Input lines</h3>
+<div class="table-wrap">
+<table class="cmds">
+<thead>
+<tr><th scope="col">Function</th><th scope="col">Key</th><th scope="col">Explanation</th></tr>
+</thead>
+<tbody>
+<tr><td>Edit the line</td><td data-label="Key"><kbd>Left</kbd> <kbd>Right</kbd> <kbd>Ctrl-Left</kbd> <kbd>Ctrl-Right</kbd> <kbd>Ins</kbd> <kbd>Ctrl-Backspace</kbd></td><td data-label="Explanation">Move by character and by word, overwrite, clear the line.</td></tr>
+<tr><td>History</td><td data-label="Key"><kbd>Up</kbd> <kbd>Down</kbd> <kbd>F3</kbd></td><td data-label="Explanation">History window with tags and bookmarks; <kbd>F3</kbd> fetches the last entry.</td></tr>
+<tr><td>Select a directory</td><td data-label="Key"><kbd>F2</kbd></td><td data-label="Explanation">Browse window: go through the tree and take the path into the line.</td></tr>
+<tr><td>Suggest a target</td><td data-label="Key"><kbd>Tab</kbd> <kbd>Shift-Tab</kbd></td><td data-label="Explanation">In the target line, cycle through current directory, previous target, the other side, the directory of the file.</td></tr>
+</tbody>
+</table>
+</div>
+
+<h2 id="angepasst">Implemented and adapted for Linux</h2>
+<div class="table-wrap">
+<table class="cmds">
+<thead>
+<tr><th scope="col">Function</th><th scope="col">Key</th><th scope="col">Explanation</th></tr>
+</thead>
+<tbody>
+<tr><td>Read a drive</td><td data-label="Key"><kbd>L</kbd></td><td data-label="Explanation">Instead of a drive letter, a directory, a disk, a stick or a share; it becomes a drive of its own.</td></tr>
+<tr><td>Drive list</td><td data-label="Key"><kbd>L</kbd>, then <kbd>Up</kbd></td><td data-label="Explanation">Logged drives, mounted and not yet mounted volumes, shares and the history; <kbd>Enter</kbd> mounts if needed.</td></tr>
+<tr><td>Network shares</td><td data-label="Key"><kbd>L</kbd> with <code>smb://</code> or <code>sftp://</code></td><td data-label="Explanation">Mounting via GIO/GVfs as in the desktop's file manager, without root.</td></tr>
+<tr><td>Switch drive</td><td data-label="Key"><kbd>&lt;</kbd> <kbd>,</kbd> <kbd>&gt;</kbd> <kbd>.</kbd></td><td data-label="Explanation">Previous or next read drive; each keeps its bar and tags.</td></tr>
+<tr><td>Release a drive</td><td data-label="Key"><kbd>Alt-R</kbd></td><td data-label="Explanation">Take a drive out of memory; sticks and shares can also be unmounted on request.</td></tr>
+<tr><td>Mount points</td><td data-label="Key"><kbd>+</kbd> <kbd>*</kbd> <kbd>Enter</kbd> on <code>»</code></td><td data-label="Explanation">Every mount point is the boundary of a drive of its own and opens as such.</td></tr>
+<tr><td>Reading in the background</td><td data-label="Key"><kbd>*</kbd> <kbd>L</kbd>, startup</td><td data-label="Explanation">The window stays usable, other keys work on the previous state; <kbd>Esc</kbd> cancels, what was read stays.</td></tr>
+<tr><td>Reading network drives</td><td data-label="Key"><kbd>+</kbd> <kbd>Enter</kbd> on a share</td><td data-label="Explanation">Shares are read level by level in the background, so that an unresponsive server does not freeze the window.</td></tr>
+<tr><td>Changed mounts</td><td data-label="Key">no key</td><td data-label="Explanation">If something is mounted or unmounted, TZreeWin discards what was read there together with the tags, and reports it.</td></tr>
+<tr><td>Permissions instead of attributes</td><td data-label="Key"><kbd>A</kbd> <kbd>Ctrl-A</kbd>, in the tree also <kbd>Alt-A</kbd></td><td data-label="Explanation">Set permissions in octal (<code>644</code>) or as with <code>chmod</code> (<code>g+w</code>).</td></tr>
+<tr><td>Display formats</td><td data-label="Key"><kbd>Alt-F</kbd></td><td data-label="Explanation">Three single-column formats, one with the permissions as in <code>ls -l</code>.</td></tr>
+<tr><td>Extended statistics</td><td data-label="Key"><kbd>/</kbd> <kbd>?</kbd></td><td data-label="Explanation">File system, mount point, size and free space instead of the Windows values.</td></tr>
+<tr><td>Date filter in local time</td><td data-label="Key"><kbd>F</kbd>, for example <code>=TODAY</code></td><td data-label="Explanation">Dates apply to the local date, as the list shows it; a filter with <code>TODAY</code> follows the new day after midnight.</td></tr>
+<tr><td>Open files</td><td data-label="Key"><kbd>O</kbd> <kbd>Alt-O</kbd> <kbd>Ctrl-O</kbd></td><td data-label="Explanation">With the desktop's application; if there is none, <code>Open with:</code> asks for a command.</td></tr>
+<tr><td>Run a command</td><td data-label="Key"><kbd>X</kbd></td><td data-label="Explanation">Run a command line with <code>/bin/sh</code> in the directory, without a terminal and without the batch parameters of the original.</td></tr>
+<tr><td>Compare two files</td><td data-label="Key"><kbd>J</kbd> <kbd>Ctrl-J</kbd> <kbd>Alt-J</kbd></td><td data-label="Explanation">Instead of a built-in comparison, a compare program is started (meld, kdiff3 …, otherwise <code>diff -u</code> in a terminal).</td></tr>
+<tr><td>Character set in the viewer</td><td data-label="Key"><kbd>C</kbd> <kbd>Shift-C</kbd></td><td data-label="Explanation">UTF-8, Latin-1 and Windows-1252 instead of the Windows and DOS character sets.</td></tr>
+<tr><td>Manual</td><td data-label="Key"><kbd>F1</kbd></td><td data-label="Explanation">The manual as a PDF in the desktop's viewer; Xreader and Evince jump to the matching place.</td></tr>
+<tr><td>Program info</td><td data-label="Key"><kbd>Shift-F1</kbd></td><td data-label="Explanation">Name, version and licence; instead of <kbd>Alt-F1</kbd>, which Cinnamon uses.</td></tr>
+<tr><td>Settings</td><td data-label="Key">no key</td><td data-label="Explanation">Editors, terminal and compare programs in the text file <code>~/.config/tzreewin/config</code> instead of configuration pages.</td></tr>
+<tr><td>Filter with upper and lower case</td><td data-label="Key"><kbd>F2</kbd> in the filter line</td><td data-label="Explanation">The filter distinguishes upper and lower case on request; the choice is saved.</td></tr>
+<tr><td>Date in the filter as YYYY-MM-DD</td><td data-label="Key"><kbd>F</kbd>, for example <code>=2026-12-16</code></td><td data-label="Explanation">Besides the month-day-year notation, also the year first.</td></tr>
+<tr><td>Change date and time</td><td data-label="Key"><kbd>N</kbd> <kbd>Ctrl-N</kbd></td><td data-label="Explanation">Set or shift the modification or access time, or count it up across tagged files.</td></tr>
+<tr><td>Confirmation before starting a program</td><td data-label="Key"><kbd>O</kbd> <kbd>Alt-O</kbd> <kbd>Ctrl-O</kbd></td><td data-label="Explanation">If the file is a program, it only starts after <code>Run &lt;Name&gt;?</code> and <kbd>Y</kbd> (the detection has limits, see <a href="sicherheit.html#grenzen">Safety</a>).</td></tr>
+<tr><td>Unpack tagged archives</td><td data-label="Key"><kbd>Ctrl-Shift-F5</kbd></td><td data-label="Explanation">Unpack all tagged archives of the window into one common directory.</td></tr>
+</tbody>
+</table>
+</div>
+
+<h2 id="neu">New for Linux</h2>
+<p>The original does not have these functions, according to the documents at hand.</p>
+<div class="table-wrap">
+<table class="cmds">
+<thead>
+<tr><th scope="col">Function</th><th scope="col">Key</th><th scope="col">Explanation</th></tr>
+</thead>
+<tbody>
+<tr><td>Command in a terminal</td><td data-label="Key"><kbd>Alt-X</kbd></td><td data-label="Explanation">Run a command line in a terminal that then waits for Enter and shows the exit status.</td></tr>
+<tr><td>Terminal here</td><td data-label="Key"><kbd>Alt-T</kbd> in the tree</td><td data-label="Explanation">Open a terminal in the current directory.</td></tr>
+<tr><td>Hidden files</td><td data-label="Key"><kbd>Ctrl-H</kbd></td><td data-label="Explanation">Show or hide names with a dot at the start; the choice is saved.</td></tr>
+<tr><td>Directory in the file manager</td><td data-label="Key"><kbd>O</kbd> <kbd>Alt-O</kbd> in the tree</td><td data-label="Explanation">Open the directory in the desktop's file manager (Nemo, Nautilus …).</td></tr>
+</tbody>
+</table>
+</div>
+
+<h2 id="nicht-umgesetzt">Not implemented</h2>
+<p>“Deliberately left out” means: it will not come. “Deferred” means: perhaps in a later version.</p>
+<div class="table-wrap">
+<table class="cmds">
+<thead>
+<tr><th scope="col">Function</th><th scope="col">Key</th><th scope="col">Explanation</th></tr>
+</thead>
+<tbody>
+<tr><td>Synchronisation modes of Mirror</td><td data-label="Key"><kbd>F8</kbd> in the Mirror question</td><td data-label="Explanation">Synchronisation in one direction with deleting, and in both directions. Deliberately left out.</td></tr>
+<tr><td>Reading while moving</td><td data-label="Key"><kbd>Ctrl-Left</kbd> <kbd>Ctrl-Right</kbd> <kbd>Ctrl-Backspace</kbd></td><td data-label="Explanation">Read or release directories while moving. Deliberately left out.</td></tr>
+<tr><td>Extras for copying and moving</td><td data-label="Key">no key</td><td data-label="Explanation">Copying under another name (<code>As:</code>), a question per file when replacing, attribute options. Deferred.</td></tr>
+<tr><td>Trash</td><td data-label="Key">no key</td><td data-label="Explanation">Delete, Prune and overwriting are final. Deliberately left out.</td></tr>
+<tr><td>Prune options</td><td data-label="Key"><kbd>Alt-P</kbd></td><td data-label="Explanation">Keep files, delete only empty directories, other confirmation words. Deferred.</td></tr>
+<tr><td>Open an archive as a tree</td><td data-label="Key"><kbd>Alt-F5</kbd> in the original</td><td data-label="Explanation">Go through an archive like a directory and view single files from it. Deferred.</td></tr>
+<tr><td>RAR archives</td><td data-label="Key">no key</td><td data-label="Explanation">The Rust libraries used cannot read RAR; RAR is recognised and rejected. Deferred.</td></tr>
+<tr><td>Editing in the viewer</td><td data-label="Key"><kbd>E</kbd> <kbd>G</kbd> <kbd>X</kbd> in the viewer</td><td data-label="Explanation">Edit, hex editor, gather lines (Gather), automatic scrolling, run. Deferred.</td></tr>
+<tr><td>View tagged files one after another</td><td data-label="Key"><kbd>Ctrl-V</kbd> <kbd>Alt-V</kbd> <kbd>F7</kbd> <kbd>Alt-Z</kbd></td><td data-label="Explanation">View tagged files, second viewer, Autoview. Deferred.</td></tr>
+<tr><td>Extras of the split screen</td><td data-label="Key"><kbd>Shift-F8</kbd> <kbd>Ctrl-F6</kbd></td><td data-label="Explanation">Swap sides, statistics fields, merge tags, separate sorting. Deferred.</td></tr>
+<tr><td>Bookmarks for directories</td><td data-label="Key"><kbd>[</kbd> <kbd>]</kbd> <kbd>Alt-Left</kbd> <kbd>Alt-Right</kbd> <kbd>F11</kbd></td><td data-label="Explanation">Deferred.</td></tr>
+<tr><td>Other commands of the original</td><td data-label="Key"><kbd>P</kbd> <kbd>Y</kbd> <kbd>H</kbd> <kbd>W</kbd> <kbd>Z</kbd> <kbd>F9</kbd> <kbd>F12</kbd> <kbd>Alt-F10</kbd></td><td data-label="Explanation">Print, ZAAP, links, Switch, Zlist, menu, macros, configuration pages. Deferred.</td></tr>
+<tr><td>Other small things</td><td data-label="Key"><kbd>Shift-Esc</kbd> <kbd>Ctrl-Enter</kbd> in the tree</td><td data-label="Explanation">Clear the display of the name search; with <kbd>Ctrl-Enter</kbd> read an unread directory; <kbd>Alt-C</kbd> and <kbd>Alt-M</kbd> for directories. Deferred.</td></tr>
+<tr><td>Relog</td><td data-label="Key"><kbd>Alt-F3</kbd></td><td data-label="Explanation">Deliberately left out; <kbd>Shift-F3</kbd> and <kbd>F3</kbd> cover it.</td></tr>
+<tr><td>More in the viewer</td><td data-label="Key"><kbd>Shift-F2</kbd>…<kbd>F7</kbd> <kbd>Ctrl-F3</kbd> <kbd>Alt-F5</kbd>…<kbd>F9</kbd> in the viewer</td><td data-label="Explanation">Automatic scrolling, automatic reloading, colours and window size. Deferred.</td></tr>
+<tr><td>Batch, Megaview, Goto, Ordinal</td><td data-label="Key"><kbd>Ctrl-B</kbd> <kbd>Alt-B</kbd> <kbd>Alt-G</kbd> <kbd>Alt-\</kbd> in the file window</td><td data-label="Explanation">Deferred.</td></tr>
+<tr><td>Tagging by attributes</td><td data-label="Key"><kbd>Alt-T</kbd> <kbd>Alt-U</kbd> in the file window</td><td data-label="Explanation">The remaining entries of the tagging menus (attributes, name, extension, filter). Deferred.</td></tr>
+<tr><td>Log options</td><td data-label="Key"><kbd>Ctrl-L</kbd> <kbd>Alt-L</kbd></td><td data-label="Explanation">Reading methods, all drives at once, tagging several volumes, free space in the list. Deliberately left out.</td></tr>
+<tr><td>Multi-column display</td><td data-label="Key"><kbd>Alt-F</kbd></td><td data-label="Explanation">The formats with several columns of file names. Deferred.</td></tr>
+<tr><td>Extras when renaming</td><td data-label="Key"><kbd>F5</kbd> in the Rename line</td><td data-label="Explanation">Previous name, name of the volume (<code>%v</code>), rename protection. Deferred.</td></tr>
+<tr><td>Reset the extension column</td><td data-label="Key"><kbd>Shift-Home</kbd></td><td data-label="Explanation">Deferred.</td></tr>
+<tr><td>Extras for colours</td><td data-label="Key">no key</td><td data-label="Explanation">Colours per window and by file type, export. Deferred.</td></tr>
+<tr><td>Extras for the history list</td><td data-label="Key">no key</td><td data-label="Explanation">Searching, filtering and sorting in the History window. Deferred.</td></tr>
+<tr><td>Searching ZIP directories</td><td data-label="Key"><kbd>Ctrl-S</kbd></td><td data-label="Explanation">An archive is searched as bytes on the disk, not its table of contents. Deferred.</td></tr>
+<tr><td>Mouse</td><td data-label="Key">no key</td><td data-label="Explanation">TZreeWin is operated only from the keyboard. Deliberately left out.</td></tr>
+<tr><td>Windows peculiarities</td><td data-label="Key">no key</td><td data-label="Explanation">Drive letters, registry, Windows attributes and links, environment variables in Treespec. Pointless under Linux. Deliberately left out.</td></tr>
+</tbody>
+</table>
+</div>
+</main>
+<footer>
+<p>TZreeWin version 0.11.1 · License: GPL-3.0-or-later · Independent project with no connection to the makers of ZTreeWin and XTGold; neither supported nor authorised by them. · <a href="https://github.com/broedschroed/TZreeWin">Source code on GitHub</a></p>
+</footer>
+</body>
+</html>

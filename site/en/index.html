@@ -1,0 +1,54 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>TZreeWin – a Linux file manager</title>
+<link rel="stylesheet" href="../style.css">
+<link rel="alternate" hreflang="de" href="../index.html">
+<link rel="alternate" hreflang="en" href="index.html">
+</head>
+<body>
+<a class="skip" href="#hauptinhalt">Skip to content</a>
+<header>
+<p class="site-title"><a href="index.html">TZreeWin</a></p>
+<p class="lang"><a href="../index.html" hreflang="de" lang="de">Deutsch</a> | <span aria-current="true">English</span></p>
+<nav aria-label="Main menu">
+<ul>
+<li><a href="index.html" aria-current="page">Home</a></li>
+<li><a href="motivation.html">Motivation/Idea</a></li>
+<li><a href="voraussetzungen.html">Requirements</a></li>
+<li><a href="funktionen.html">Features</a></li>
+<li><a href="sicherheit.html">Safety</a></li>
+<li><a href="umsetzung.html">Implementation</a></li>
+</ul>
+</nav>
+</header>
+<main id="hauptinhalt">
+<h1>TZreeWin – a Linux file manager</h1>
+<p class="lead">A vibe-coded implementation, adapted as far as possible for use on Linux</p>
+<p>TZreeWin is a reimplementation of a tree-based, split-screen file manager for Linux, written in Rust with GTK4. It is operated exclusively from the keyboard: directory tree, file list, copying, moving, filtering and marking can all be reached that way; a mouse is not supported. How the reimplementation came about is described under <a href="umsetzung.html">Implementation</a>.</p>
+
+<figure id="screenshot">
+<img src="../bilder/start.png" width="1100" height="760" alt="The main window of TZreeWin on a blue background: on the left the fully expanded directory tree with the folders Musik, Projekte, Rechnungen, Urlaub, Vorlagen and Zum-Aufräumen, below it the file list with three files, on the right information about the drive and the files, below that five marked files, at the bottom the command lines.">
+<figcaption>Example data</figcaption>
+</figure>
+
+<h2>Package</h2>
+<p class="download"><a href="https://github.com/broedschroed/TZreeWin/releases/tag/v0.11.1">Download the Debian package tzreewin_0.11.1_amd64.deb (GitHub Releases)</a></p>
+
+<h2>Manual</h2>
+<p class="download"><a href="../TZreeWin-Handbuch.pdf">Download the manual (German, PDF, 68 pages)</a></p>
+<p>An English manual is planned.</p>
+
+<h2>Source code</h2>
+<p><a href="https://github.com/broedschroed/TZreeWin">Source code on GitHub</a></p>
+
+<h2>Functional safety</h2>
+<p>A file manager changes and deletes data, so particular attention was paid to safety: the program has undergone a systematic review for possible data loss. The details, the protective measures and the limits are on the page <a href="sicherheit.html">Safety</a>. There is no guarantee; use is at your own risk.</p>
+</main>
+<footer>
+<p>TZreeWin version 0.11.1 · License: GPL-3.0-or-later · Independent project with no connection to the makers of ZTreeWin and XTGold; neither supported nor authorised by them. · <a href="https://github.com/broedschroed/TZreeWin">Source code on GitHub</a></p>
+</footer>
+</body>
+</html>
