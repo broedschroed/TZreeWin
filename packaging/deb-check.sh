@@ -20,7 +20,8 @@ VERSION=$(sed -n '/^\[workspace.package\]/,/^\[/{s/^version *= *"\(.*\)"/\1/p}' 
 DEB=${1:-}
 if [ -z "$DEB" ]; then
     DEB="$ROOT/target/deb/tzreewin_${VERSION}_amd64.deb"
-    [ -f "$DEB" ] || bash packaging/deb.sh >/dev/null 2>&1 || { echo "FAIL: deb.sh failed"; exit 1; }
+    # Always build fresh: an old .deb in target/deb may come from another commit.
+    bash packaging/deb.sh >/dev/null 2>&1 || { echo "FAIL: deb.sh failed"; exit 1; }
 fi
 [ -f "$DEB" ] || { echo "FAIL: $DEB not found"; exit 1; }
 
@@ -158,10 +159,12 @@ fi
 if [ -z "${1:-}" ]; then
     F7=$FAILS
     dpkg-deb -c "$DEB" > "$TMP/list1.txt"
+    SUM1=$(sha256sum < "$DEB")
     bash packaging/deb.sh >/dev/null 2>&1 || fail "second build failed"
     dpkg-deb -c "$DEB" > "$TMP/list2.txt"
     cmp -s "$TMP/list1.txt" "$TMP/list2.txt" || fail "file list or sizes differ between two builds"
-    [ "$FAILS" -eq "$F7" ] && ok "two builds, same file list and sizes"
+    [ "$SUM1" = "$(sha256sum < "$DEB")" ] || fail "sha256 of the two builds differs"
+    [ "$FAILS" -eq "$F7" ] && ok "two builds, same file list, sizes and sha256"
 fi
 
 if [ "$FAILS" -eq 0 ]; then echo "ALL OK"; exit 0; fi
