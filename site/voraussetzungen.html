@@ -23,7 +23,7 @@
 </header>
 <main id="hauptinhalt">
 <h1>Systemvoraussetzungen</h1>
-<p>Es gibt noch keine fertigen Pakete. Der Quelltext folgt; veröffentlicht ist er noch nicht. Bauen lässt sich TZreeWin erst, wenn er vorliegt. Die Befehle unten zeigen den Weg dann.</p>
+<p>Für Ubuntu, Linux Mint und Debian gibt es ein fertiges Paket (siehe unten). Der Quelltext folgt; veröffentlicht ist er noch nicht. Bauen lässt sich TZreeWin erst, wenn er vorliegt. Die Befehle im Abschnitt „Bauen“ zeigen den Weg dann.</p>
 <h2>Betriebssystem</h2>
 <p>TZreeWin läuft unter Linux, auf einem Rechner mit grafischer Oberfläche. Das Fenster ist mit GTK 4 gebaut, das auf X11 und auf Wayland läuft. Ohne grafische Oberfläche, etwa in einem reinen Terminal, startet das Programm nicht.</p>
 <h2>Laufzeit und Bauen</h2>
@@ -35,6 +35,18 @@
 <li><strong>Linux-Kernel:</strong> eine Mindestversion ist nicht festgelegt. Neuere Kerne bringen mehr Schutz: Ab Linux 5.6 (<code>openat2</code>) erkennen Prune und Graft auch einen Bind-Mount, der erst während des Auftrags entsteht, ab Linux 5.8 meldet <code>syncfs</code> Schreibfehler beim Verschieben auf ein anderes Dateisystem.</li>
 <li><strong><code>/proc</code></strong> muss eingehängt sein; sonst lehnen die Dateibefehle jede Datei mit einer Meldung ab.</li>
 </ul>
+<h2 id="paket">Fertiges Paket</h2>
+<p>Das Paket <code>tzreewin_0.11.1_amd64.deb</code> ist für amd64 gebaut und vorgesehen für Ubuntu 24.04 und neuer, Linux Mint 22 und neuer sowie Debian 13 und neuer. Es ist gegen glibc 2.39 gebaut und verlangt deshalb mindestens diese Version; ältere Veröffentlichungen und andere Abkömmlinge von Debian führen es möglicherweise nicht aus. Auf anderen Systemen als den genannten ist das Paket nicht zugesagt. Das Paket wird mit der Veröffentlichung angeboten.</p>
+<p>Installieren (die Datei im aktuellen Verzeichnis, <code>&lt;Version&gt;</code> ist die Versionsnummer im Dateinamen):</p>
+<pre><code>sudo apt install ./tzreewin_&lt;Version&gt;_amd64.deb</code></pre>
+<p>Entfernen:</p>
+<pre><code>sudo apt remove tzreewin</code></pre>
+<p>Dabei bleiben die Dateien des Benutzers liegen: Einstellungen und Verlauf in <code>~/.config/tzreewin/</code>, das abgelegte Handbuch in <code>~/.cache/tzreewin/</code> und eine eventuelle Absturzdatei in <code>~/.local/state/tzreewin/</code>.</p>
+<p>Die Abhängigkeiten des Pakets (Zeile <code>Depends</code>):</p>
+<pre><code>libc6 (&gt;= 2.39), libgcc-s1 (&gt;= 4.2), libglib2.0-0t64 (&gt;= 2.54.0),
+libgraphene-1.0-0 (&gt;= 1.5.4), libgtk-4-1 (&gt;= 4.0.0), libpango-1.0-0 (&gt;= 1.14.0)</code></pre>
+<p>Das Paket enthält das Programm (<code>/usr/bin/tzreewin</code>), einen Menüeintrag, ein Symbol und die Lizenzdatei mit der Liste der eingebauten Bibliotheken. Alle anderen bauen es selbst, wie im nächsten Abschnitt beschrieben; das Paket selbst entsteht mit:</p>
+<pre><code>bash packaging/deb.sh</code></pre>
 <h2>Bauen, starten, installieren, entfernen</h2>
 <p>Im Verzeichnis des Quelltexts:</p>
 <pre><code>cargo run -p tzreewin -- VERZEICHNIS
