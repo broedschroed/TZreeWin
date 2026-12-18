@@ -1,7 +1,7 @@
 #!/bin/sh
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Builds TZreeWin and installs it for the current user:
-#   ~/.local/bin/tzreewin a menu entry and its icon.
+#   ~/.local/bin/tzreewin, a menu entry and its icon.
 set -eu
 cd "$(dirname "$0")/.."
 [ -f "$HOME/.cargo/env" ] && . "$HOME/.cargo/env"

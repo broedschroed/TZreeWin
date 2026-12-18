@@ -19,7 +19,9 @@ export SOURCE_DATE_EPOCH
 # messages carry source paths): remap them, and build in a separate target
 # folder so the flags do not disturb the normal build cache.
 SYSROOT=$(rustc --print sysroot)
-export RUSTFLAGS="${RUSTFLAGS:-} --remap-path-prefix=${CARGO_HOME:-$HOME/.cargo}=/cargo --remap-path-prefix=$SYSROOT=/rustc --remap-path-prefix=$ROOT=/build"
+US=$(printf '\037')   # cargo splits CARGO_ENCODED_RUSTFLAGS on 0x1f, so paths may contain spaces
+unset RUSTFLAGS
+export CARGO_ENCODED_RUSTFLAGS="--remap-path-prefix=${CARGO_HOME:-$HOME/.cargo}=/cargo${US}--remap-path-prefix=$SYSROOT=/rustc${US}--remap-path-prefix=$ROOT=/build"
 export CARGO_TARGET_DIR="$ROOT/target/deb-build"
 cargo build --release --locked -p tzreewin
 
@@ -52,7 +54,8 @@ DATE=$(date -R -u -d "@$SOURCE_DATE_EPOCH")
 } | gzip -9n > "$DOC/changelog.gz"
 chmod 644 "$DOC/changelog.gz"
 
-# Depends from the shared libraries of the binary. dpkg-shlibdeps wants a
+# Depends from the shared libraries (the "Umleitungen"/diversion warnings about
+# ld-linux on usr-merged systems are expected and harmless) of the binary. dpkg-shlibdeps wants a
 # debian/control and debian/substvars in the current directory.
 cat > "$WORK/debian/control" <<CTL
 Source: tzreewin
@@ -69,7 +72,10 @@ CTL
 DEPENDS=$(sed -n 's/^shlibs:Depends=//p' "$WORK/substvars.out")
 [ -n "$DEPENDS" ] || { echo "deb.sh: dpkg-shlibdeps gave no Depends" >&2; exit 1; }
 
-SIZE=$(du -sk --exclude=DEBIAN "$STAGE" | cut -f1)
+# Installed-Size like dpkg-gencontrol: KiB per file rounded up, 1 per directory
+# (independent of the build filesystem).
+SIZE=$(find "$STAGE" -path "$STAGE/DEBIAN" -prune -o -printf '%y %s\n' |
+       awk '$1=="f"{s+=int(($2+1023)/1024)} $1=="d"{s+=1} END{print s}')
 cat > "$STAGE/DEBIAN/control" <<CTL
 Package: tzreewin
 Version: $VERSION
