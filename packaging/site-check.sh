@@ -31,6 +31,11 @@ _tot = re.search(r"\*\*gesamt\*\*\s*\|\s*\*\*(\d+)\*\*\s*\|\s*\*\*(\d+)\*\*", _s
 TESTS = _tot.groups() if _tot else None
 if TESTS is None: errors.append("Testsumme in docs/safety-survey.md nicht gefunden")
 
+# Einzige erlaubte externe Adresse: das eigene Repository (Quelltext, Releases, Issues).
+ALLOWED = re.compile(r"https://github\.com/broedschroed/TZreeWin(?:[/?#][^\s]*)?$")
+
+ALLOWED_ANY = re.compile(r'(?<=href=")https://github\.com/broedschroed/TZreeWin(?=[/?#"])')
+
 class P(HTMLParser):
     def __init__(s):
         super().__init__(convert_charrefs=True)
@@ -47,6 +52,8 @@ class P(HTMLParser):
             for k in ("width", "height"):
                 if not (d.get(k) or "").isdigit(): errors.append(f"{s.name}: <img> ohne {k}")
         if tag == "script": s.script = True
+        if d.get("target") and not (d["target"] == "_self") and "noopener" not in (d.get("rel") or "").lower().split():
+            errors.append(f"{s.name}: Link mit target ohne rel=\"noopener\"")
         if "id" in d:
             if d["id"] in s.ids: errors.append(f"{s.name}: doppelte id {d['id']}")
             s.ids.add(d["id"])
@@ -55,8 +62,9 @@ class P(HTMLParser):
             if k in d and d[k] is not None: s.links.append(d[k])
         for k, v in a:
             if k.lower().startswith("on"): errors.append(f"{s.name}: Ereignis-Attribut {k}")
-            if v and re.match(r"\s*(https?:)?//", v, re.I): errors.append(f"{s.name}: externer Verweis im Attribut {k}: {v}")
-            if v and k in ("href", "src", "action", "poster", "srcset") and re.match(r"\s*[a-z][a-z0-9+.-]*:", v, re.I):
+            ok_ext = bool(v) and k == "href" and tag == "a" and ALLOWED.match(v) is not None
+            if v and not ok_ext and re.match(r"\s*(https?:)?//", v, re.I): errors.append(f"{s.name}: externer Verweis im Attribut {k}: {v}")
+            if v and not ok_ext and k in ("href", "src", "action", "poster", "srcset") and re.match(r"\s*[a-z][a-z0-9+.-]*:", v, re.I):
                 errors.append(f"{s.name}: Verweis mit Schema im Attribut {k}: {v}")
         if tag == "nav":
             s.in_nav = True; s.nav = []
@@ -81,8 +89,10 @@ for f in pages:
     if p.h1 != 1: errors.append(f"{f.name}: {p.h1} <h1> statt 1")
     if p.script or re.search(r"<script", txt, re.I): errors.append(f"{f.name}: <script gefunden")
     plain = re.sub(r"\s+", " ", html.unescape(re.sub(r"<[^>]+>", " ", txt)))
+    # Die erlaubte Repository-Adresse enthält den Benutzernamen; sie ist vom Wortverbot ausgenommen.
+    txt_w = ALLOWED_ANY.sub("", txt)
     for w in FORBIDDEN:
-        if w.lower() in txt.lower() or w.lower() in html.unescape(txt).lower() or w.lower() in plain.lower():
+        if w.lower() in txt_w.lower() or w.lower() in html.unescape(txt_w).lower() or w.lower() in plain.lower():
             errors.append(f"{f.name}: verbotenes Wort '{w}'")
     if re.search(r"/home/(?!beispiel)|/Users/|[A-Za-z]:\\Users", txt):
         errors.append(f"{f.name}: Pfad außerhalb von /home/beispiel")
@@ -127,7 +137,7 @@ for name, (p, txt) in parsed.items():
             errors.append(f"{name}: mailto/tel/@ im Link {l}")
             continue
         if re.match(r"[a-z][a-z0-9+.-]*:", l, re.I):
-            if l.lower().startswith(("http:", "https:")): pass  # schon gemeldet
+            if l.lower().startswith(("http:", "https:")): pass  # erlaubt oder schon gemeldet
             continue
         path, _, frag = l.partition("#")
         target = site / path if path else site / name
