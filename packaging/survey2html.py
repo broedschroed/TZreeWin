@@ -263,6 +263,27 @@ def table_of(md: str):
     return re.findall(r"^\|\s*(\S+)\s*\|\s*\**(\d+)\**\s*\|\s*\**(\d+)\**\s*\|$", md, re.M)
 
 
+# Übersetzte Platzhalter in Backticks (deutsch -> englisch), wie in site-check.sh
+CODE_DE2EN = [("<Einstellungsdatei>", "<settings file>"), ("alt -> neu", "old -> new")]
+
+
+def ticks_de2en(s: str):
+    out = []
+    for t in ticks(s):
+        for d, e in CODE_DE2EN:
+            t = t.replace(d, e)
+        out.append(t)
+    return out
+
+
+def digits(s: str):
+    """Ziffernfolgen im Text ohne Backticks; deutsches Datum 17.12.2026 als 2026-12-17."""
+    s = re.sub(r"`[^`]*`", " ", s)
+    s = re.sub(r"\b(\d{1,2})\.(\d{1,2})\.(\d{4})\b",
+               lambda m: f"{m.group(3)}-{int(m.group(2)):02d}-{int(m.group(1)):02d}", s)
+    return re.findall(r"\d+", s)
+
+
 def compare_surveys(de, en) -> list:
     """Beide Durchsichten: Kennungen, Folge, Fundstellen, Testnamen, Testzahlen, Grenzen, Tabelle."""
     (dg, de_e, de_l, de_md), (eg, en_e, en_l, en_md) = de, en
@@ -279,8 +300,17 @@ def compare_surveys(de, en) -> list:
             errors.append(f"{i}: Testangaben deutsch {a[3]}, englisch {b[3]}")
         if ticks(a[4]) != ticks(b[4]):
             errors.append(f"{i}: Fundstellen/Testnamen weichen ab")
+        if ticks_de2en(a[2]) != ticks(b[2]):
+            errors.append(f"{i}: Angaben in Backticks im Text weichen ab: {ticks(b[2])} statt {ticks_de2en(a[2])}")
+        if digits(a[2]) != digits(b[2]):
+            errors.append(f"{i}: Zahlen im Text weichen ab: {digits(b[2])} statt {digits(a[2])}")
     if len(de_l) != len(en_l):
         errors.append(f"Grenzen: deutsch {len(de_l)}, englisch {len(en_l)}")
+    for k, (a, b) in enumerate(zip(de_l, en_l), 1):
+        if ticks_de2en(a) != ticks(b):
+            errors.append(f"Grenze {k}: Angaben in Backticks weichen ab: {ticks(b)} statt {ticks_de2en(a)}")
+        if digits(a) != digits(b):
+            errors.append(f"Grenze {k}: Zahlen weichen ab: {digits(b)} statt {digits(a)}")
     td = [(c, x, y) for c, x, y in table_of(de_md)]
     te = [(c, x, y) for c, x, y in table_of(en_md)]
     norm = lambda t: [(LANG["de"]["table_total"] if c == LANG["en"]["table_total"] else c, x, y) for c, x, y in t]

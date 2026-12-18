@@ -101,6 +101,9 @@ mutd "Durchsicht: Test als ignoriert markiert" '`busy_app_only_accepts_quit`.' '
 mutd "Durchsicht: Fundstelle geändert" '`tzw-core/src/ops.rs:1348`' '`tzw-core/src/ops.rs:1349`'
 mutd "Durchsicht: Eintrag fehlt" '**K3. Archive listings' 'K3. Archive listings'
 mutd "Durchsicht: Gesamtzahl" '| **total** | **1319** |' '| **total** | **1318** |'
+mutd "Durchsicht: Zahl im Text geändert" 'after every 1000 files or 256 MiB' 'after every 1000 files or 512 MiB'
+mutd "Durchsicht: Backtick-Angabe in einer Grenze geändert" '(system crash, `kill -9`,' '(system crash, `kill -15`,'
+mutd "Durchsicht: deutscher Satz in der englischen Fassung" 'Prevents: endless nesting.' 'Prevents: endless nesting. Das ist nicht der Fall und wird nicht geprüft.'
 mutd "Durchsicht: Grenze fehlt" '- **No trash.** Deleting, Prune and overwriting are final.
 ' ''
 

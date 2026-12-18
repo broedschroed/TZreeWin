@@ -209,7 +209,7 @@ tagged.
 `tzw-core/src/ops.rs:310-325`, `:1264-1267` –
 Test: `cancel_during_a_copy_removes_the_partial_file`, `cancel_mid_run_leaves_a_consistent_state`, `cancelled_job_message_and_tags`.
 
-**B14. Copying with folder structure into the own source branch is
+**B14. Copying with folder structure into its own source branch is
 refused** (comparison of the resolved paths).
 Prevents: endless nesting.
 `tzw-core/src/ops.rs:370-393` –
@@ -429,7 +429,7 @@ not taken for the old one.
 Test: `another_filesystem_at_the_same_mount_point_drops_its_drive`, `a_new_filesystem_of_the_same_kind_at_the_same_place_is_told_apart` (ignored).
 
 **F4. No directory is held in memory twice.** Every mount point is
-a boundary; its content is read only by its own drive,
+a boundary; its content is read only from its own drive,
 linked paths are resolved.
 Prevents: the same path appearing twice and being tagged and
 changed twice. (Hard links and a bind mount whose source is logged as
@@ -438,7 +438,7 @@ another drive do, however, show the same file under two paths.)
 Test: `a_mount_point_is_a_door_whose_content_is_never_read`, `mounts_appearing_and_vanishing_never_put_a_directory_in_two_drives`, `a_symlinked_path_is_no_second_copy`.
 
 **F5. If a mount point changes, everything that was read there is
-discarded, tags included;** a log result during which a mount changed
+discarded, tags included;** a logging result during which a mount changed
 is not taken over.
 `tzw-core/src/tree.rs:647-695` –
 Test: `a_swapped_mount_releases_the_drive_shown_and_says_so`, `a_log_that_ran_while_its_mount_changed_is_discarded`, `a_filesystem_mounted_above_the_drive_drops_what_was_read` (ignored), `a_log_that_read_the_directory_before_a_mount_is_not_installed` (ignored).
@@ -581,7 +581,7 @@ in the absolute `PATH` entries.** This holds for everything TZreeWin
 itself starts: `/bin/sh` for X and Alt-X, terminal, editor,
 comparison program (also `diff` in the terminal), “Open with”, PDF viewer
 and programs started with O. Empty, `.` and relative entries in `PATH`
-are skipped (an entry `~/…` counts in the home folder); a program
+are skipped (an entry `~/…` is taken relative to the home folder); a program
 that would only be found there counts as not
 found (“No such file or directory”). A relative path with `/` (`./x`,
 `bin/x`, `~/x`) in the configuration or in “Open with” is refused:
@@ -589,8 +589,8 @@ found (“No such file or directory”). A relative path with `/` (`./x`,
 program gets a cleaned `PATH` made of the absolute entries (if there are none:
 `/usr/local/bin:/usr/bin:/bin`), also applications started via the
 desktop (GIO).
-Prevents: a program that TZreeWin itself starts coming from the folder
-currently displayed under the same name, also not from a
+Prevents: a program that TZreeWin itself starts being taken from the
+currently displayed folder because it has the same name, not even from a
 command line of X. (Desktop applications are looked up by GLib, see
 “Limits”.)
 `tzw-ui/src/launch.rs:92-178`, `:400-420`, `:624-629`, `tzw-ui/src/gtk/launcher.rs:87-96` –
@@ -759,7 +759,7 @@ What TZreeWin does not protect or does not preserve:
   Xreader or Evince,
   GLib looks up the program of the desktop entry. From GLib 2.76 it searches with the
   cleaned `PATH`; older versions use the `PATH` of TZreeWin
-  itself. A relative entry then counts in the working folder (start directory)
+  itself. A relative entry is then resolved against the working folder (start directory)
   of TZreeWin; if that happens to be the displayed folder, a program
   of the same name can start from there.
 - **After a hard abort** (system crash, `kill -9`,

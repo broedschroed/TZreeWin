@@ -389,6 +389,20 @@ for png in sorted((site / "bilder").glob("*.png")):
 if a.exists() and re.search(rb"/Author\s*[(<]", a.read_bytes()):
     errors.append("PDF enthält /Author")
 
+# Deutsche Reste in der englischen Durchsicht (außerhalb von Backticks und Codeblöcken)
+if _sv_en.exists():
+    _t = re.sub(r"```.*?```", " ", _sv_en.read_text(encoding="utf-8"), flags=re.S)
+    _t = re.sub(r"`[^`]*`", " ", _t)
+    _total = 0
+    for _ln in _t.splitlines():
+        _ws = words(_ln)
+        _um = [w for w in _ws if re.search(r"[äöüß]", w)]
+        if _um: errors.append(f"docs/safety-survey.en.md: deutsches Wort mit Umlaut '{_um[0]}' in '{_ln.strip()[:60]}'")
+        _hit = [w for w in _ws if w in DE_STOP]
+        _total += len(_hit)
+        if any(w in DE_STRICT for w in _hit): errors.append(f"docs/safety-survey.en.md: deutsche Reste in '{_ln.strip()[:60]}'")
+    if _total >= 3: errors.append(f"docs/safety-survey.en.md: {_total} deutsche Stoppwörter")
+
 for e in errors: print("FEHLER:", e)
 if not errors: print(f"site-check: {len(pages)} Seite(n) in Ordnung")
 sys.exit(1 if errors else 0)
