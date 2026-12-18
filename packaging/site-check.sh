@@ -12,8 +12,8 @@ errors = []
 PAGES = ["index.html", "motivation.html", "voraussetzungen.html",
          "funktionen.html", "sicherheit.html", "umsetzung.html"]
 FORMEL = ("Clean-Room nach dem Handbuch, einigen Screenshots und meiner Erfahrung "
-          "als langjähriger Nutzer, ohne verfügbares Programm, ohne Code, Texte oder "
-          "Grafiken des Originals.")
+          "als langjähriger Nutzer, ohne verfügbares Programm, ohne Code oder "
+          "Grafiken des Originals")
 FORBIDDEN = ["Plagiat", "Beobachtung des Verhaltens"]
 # Private Wörter (Name, Benutzername, Adresse) stehen nicht im Repository, sondern in einer
 # nicht versionierten Datei, ein Wort je Zeile.

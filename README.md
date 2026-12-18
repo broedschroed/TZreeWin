@@ -151,7 +151,7 @@ installieren. Das Skript braucht LibreOffice und dessen Python-Anbindung
 
 TZreeWin steht unter der GPL-3.0-or-later (siehe `LICENSE`).
 
-Herkunft: „Clean-Room nach dem Handbuch, einigen Screenshots und meiner Erfahrung als langjähriger Nutzer, ohne verfügbares Programm, ohne Code, Texte oder Grafiken des Originals.“
+Herkunft: „Clean-Room nach dem Handbuch, einigen Screenshots und meiner Erfahrung als langjähriger Nutzer, ohne verfügbares Programm, ohne Code oder Grafiken des Originals“.
 
 Die Hilfedatei `ZTW.HLP` ist nicht Teil des
 Repositorys und darf nicht eingecheckt werden (sie steht in `.gitignore`).
