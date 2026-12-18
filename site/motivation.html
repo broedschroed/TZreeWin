@@ -1,0 +1,47 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Motivation/Idee – TZreeWin</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<a class="skip" href="#hauptinhalt">Zum Inhalt</a>
+<header>
+<p class="site-title"><a href="index.html">TZreeWin</a></p>
+<nav aria-label="Hauptmenü">
+<ul>
+<li><a href="index.html">Start</a></li>
+<li><a href="motivation.html" aria-current="page">Motivation/Idee</a></li>
+<li><a href="voraussetzungen.html">Systemvoraussetzungen</a></li>
+<li><a href="funktionen.html">Funktionsumfang</a></li>
+<li><a href="sicherheit.html">Funktionssicherheit</a></li>
+<li><a href="umsetzung.html">Umsetzung</a></li>
+</ul>
+</nav>
+</header>
+<main id="hauptinhalt">
+<h1>Motivation/Idee</h1>
+<p>Ich habe lange mit XTGold und später mit ZTreeWin gearbeitet und schätze beide sehr. Die Idee, Verzeichnisbaum und Dateiliste ganz über die Tastatur zu bedienen, und die Sorgfalt, mit der ZTreeWin umgesetzt ist, bewundere ich bis heute. Die Tastenkombinationen stecken mir in den Fingern, und ich wollte sie nicht missen.</p>
+<p>Seit einiger Zeit arbeite ich unter Linux. Es gibt dort Nachbauten, die als Konsolenprogramme laufen. Sie kämpfen mit Tastenkombinationen im Terminal und mit einer unsauberen Fenstergröße. ZTreeWin ließe sich zwar unter Wine betreiben, aber ein Windows-Dateimanager passt nicht sinnvoll zu Linux.</p>
+<p>So kam die Entscheidung, den Dateimanager mit Vibe-Coding neu zu bauen. TZreeWin ist ein Nachbau für Linux und eine Verbeugung vor den Entwicklern von ZTreeWin, kein Ersatz und keine Kritik am Original. Ohne ihr wirklich gutes Programm gäbe es dieses nicht, und ich danke ihnen dafür.</p>
+<h2>Ziele</h2>
+<ul>
+<li>Maximal identische Befehle und identisches Verhalten.</li>
+<li>Funktionen aus Windows an Linux anpassen, wo es sinnvoll ist.</li>
+<li>Volle Tastaturunterstützung.</li>
+<li>Maximale Geschwindigkeit.</li>
+<li>Neue Funktionen für Linux.</li>
+<li>Eine Fenstergröße, die sich flüssig und einfach ändern lässt.</li>
+</ul>
+<h2>Technik</h2>
+<p>Den Kern bildet ein Rust-Programm, das Fenster ist mit GTK4 gebaut. TZreeWin läuft deshalb nicht ohne grafische Oberfläche in einem Terminal. Ein anderes Terminal-Frontend auf dem Rust-Kern wäre möglich und willkommen.</p>
+<h2>Abgrenzung</h2>
+<p>ZTreeWin und XTGold sind die Namen der Originale. TZreeWin ist kein Teil davon und hat keine Verbindung zu den Herstellern von ZTreeWin und XTGold; es wird von ihnen weder unterstützt noch autorisiert. Wie TZreeWin entstand, steht unter <a href="umsetzung.html">Umsetzung</a>.</p>
+</main>
+<footer>
+<p>TZreeWin Version 0.11.0 · Lizenz: GPL-3.0-or-later · Unabhängiges Projekt ohne Verbindung zu den Herstellern von ZTreeWin und XTGold; von ihnen weder unterstützt noch autorisiert.</p>
+</footer>
+</body>
+</html>

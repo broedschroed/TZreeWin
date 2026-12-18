@@ -78,8 +78,11 @@ try:
             indexes.getByIndex(i).update()
     # The bookmarks of the source (ctx-...) become named destinations of the
     # PDF, where F1 jumps to; the headings become the bookmarks of the viewer.
+    # A title and a tagged PDF, for the viewer's title bar and screen readers.
+    document.getDocumentProperties().Title = "TZreeWin-Handbuch"
     options = properties(ExportBookmarksToPDFDestination=True,
-                         ExportBookmarks=True)
+                         ExportBookmarks=True, UseTaggedPDF=True,
+                         DisplayPDFDocumentTitle=True)
     document.storeToURL(url(part), properties(
         FilterName="writer_pdf_Export",
         FilterData=uno.Any("[]com.sun.star.beans.PropertyValue", options)))
