@@ -33,7 +33,8 @@ FOOTER_EN = ("TZreeWin version {v} · License: GPL-3.0-or-later · Independent p
 # Stoppwörter zur Erkennung sprachlicher Reste (außerhalb von code, kbd, q, blockquote)
 DE_STOP = {"und", "der", "die", "das", "nicht", "mit", "für", "ist", "ein", "eine",
            "dem", "auf", "von", "wird", "sind", "oder", "bei", "nur", "wie"}
-DE_STRICT = DE_STOP - {"nur", "wie", "bei", "auf", "dem"}  # ein Treffer in einem Textstück genügt
+UMLAUT_OK = {"aufräumen"}  # Beispieldaten (Ordnername Zum-Aufräumen)
+DE_STRICT = (DE_STOP - {"nur", "wie", "bei", "auf", "dem"}) | {"zurückgestellt", "weggelassen", "taste", "erklärung", "funktion"}  # ein Treffer in einem Textstück genügt
 EN_STOP = {"the", "and", "not", "with", "for", "is", "are", "this", "that", "or", "of", "to"}
 # Private Wörter (Name, Benutzername, Adresse) stehen nicht im Repository, sondern in einer
 # nicht versionierten Datei, ein Wort je Zeile.
@@ -97,11 +98,12 @@ class P(HTMLParser):
     def handle_data(s, t):
         if s.in_nav and t.strip(): s.nav.append(("t", t.strip()))
 
-def segments(txt):
+def segments(txt, strip_quotes=True):
     """Textstücke einer Seite ohne code/kbd/q/blockquote, dazu alt-Texte (für die Spracherkennung)."""
     t = re.sub(r"<(code|kbd|q|blockquote|pre)\b.*?</\1>", " ", txt, flags=re.S | re.I)
-    segs = [html.unescape(m) for m in re.findall(r'\balt="([^"]*)"', t)]
-    t = re.sub(r"„[^“]*“|“[^”]*”|&bdquo;.*?&ldquo;", " ", t)  # wörtliche Zitate (z. B. Meldungen des Programms)
+    segs = [html.unescape(m) for m in re.findall(r'\b(?:alt|data-label|title|aria-label)="([^"]*)"', t)]
+    if strip_quotes:
+        t = re.sub(r"„[^“]*“|“[^”]*”|&bdquo;.*?&ldquo;", " ", t)  # wörtliche Zitate (z. B. Meldungen des Programms)
     t = re.sub(r"<head\b.*?</head>", lambda m: " ".join(re.findall(r"<title>(.*?)</title>", m.group(0), re.S)) + "\n", t, flags=re.S)
     segs += [html.unescape(s) for s in re.split(r"<[^>]+>", t)]
     return [s.strip() for s in segs if s.strip()]
@@ -163,10 +165,14 @@ for f in pages:
         ftxt = re.sub(r"\s+", " ", html.unescape(re.sub(r"<[^>]+>", " ", fm.group(0)))).strip() if fm else ""
         if ftxt != want: errors.append(f"{name}: Fußzeile weicht ab: '{ftxt}'")
     # Sprachreste
-    segs = segments(txt)
+    segs = segments(txt, strip_quotes=(lg == "de"))
     if lg == "en":
         total = 0
         for s in segs:
+            for w in words(s):
+                if re.search(r"[äöüß]", w) and w not in UMLAUT_OK:
+                    errors.append(f"{name}: deutsches Wort mit Umlaut '{w}' in '{s[:60]}'")
+                    break
             hit = [w for w in words(s) if w in DE_STOP]
             total += len(hit)
             if hit and any(w in DE_STRICT for w in hit):
@@ -233,7 +239,42 @@ for lg, d in navs.items():
     if len(set(d.values())) > 1:
         errors.append(f"Menü ist nicht in allen {lg}-Seiten identisch: " + ", ".join(sorted(d)))
 
-# Paare Deutsch <-> Englisch
+# Paare Deutsch <-> Englisch: Aufbau, Zahlen, Tasten, Statusangaben und Verweise je Abschnitt und Tabellenzeile
+# (nicht der Fließtext: Übersetzungen dürfen abweichen).
+DE2EN_KEYS = [("Shift-Buchstabe", "Shift-letter"), ("Strg", "Ctrl")]
+STATUS = [("zurückgestellt", "deferred"), ("bewusst weggelassen", "deliberately left out")]
+LABEL = {"Taste": "Key", "Erklärung": "Explanation", "Funktion": "Function"}
+def chunks(txt):
+    m = re.search(r"<main\b.*?</main>", txt, re.S)
+    return re.split(r"(?=<tr>|<h[1-6]\b)", m.group(0) if m else "")
+def facts(chunk, lg):
+    c = re.sub(r"<pre\b.*?</pre>", " ", chunk, flags=re.S)
+    keys = [html.unescape(x[1]) for x in re.findall(r"<(kbd|code)>(.*?)</\1>", c, re.S)]
+    if lg == "de":
+        for d, e in DE2EN_KEYS: keys = [k.replace(d, e) for k in keys]
+    vis = html.unescape(re.sub(r"<[^>]+>", " ", c))
+    nums = re.findall(r"\d+", vis)
+    low = vis.lower()
+    st = [low.count(d if lg == "de" else e) for d, e in STATUS]
+    refs = [r.replace("../", "") for r in re.findall(r'\b(?:href|src)="([^"]*)"', c)]
+    labs = re.findall(r'data-label="([^"]*)"', c)
+    ths = re.findall(r"<th\b[^>]*>(.*?)</th>", c)
+    if lg == "de": labs = [LABEL.get(x, x) for x in labs]
+    ths = [LABEL.get(x, x) if lg == "de" else x for x in ths if x in LABEL or x in LABEL.values()] + [None] * sum(
+        1 for x in ths if x not in LABEL and x not in LABEL.values())
+    return keys, nums, st, refs, labs, ths
+def compare_pair(name, de_txt, en_txt):
+    a, b = chunks(de_txt), chunks(en_txt)
+    if len(a) != len(b):
+        errors.append(f"en/{name}: {len(b)} Abschnitte/Tabellenzeilen statt {len(a)} wie in {name}"); return
+    for i, (x, y) in enumerate(zip(a, b), 1):
+        for what, u, v in zip(("Tasten/Code", "Zahlen", "Statusangaben", "Verweise", "data-label", "Tabellenköpfe"),
+                              facts(x, "de"), facts(y, "en")):
+            if u != v:
+                lead = re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", y)).strip()[:50]
+                errors.append(f"en/{name}: {what} weichen von {name} ab (Abschnitt {i}, '{lead}'): {v} statt {u}")
+
+# Paare
 for name in PAGES:
     de_ok = name in parsed; en_ok = "en/" + name in parsed
     if not de_ok: errors.append(f"deutsche Seite {name} fehlt")
@@ -244,6 +285,7 @@ for name in PAGES:
     a_, b_ = parsed[name][0], parsed["en/" + name][0]
     if a_.headings != b_.headings: errors.append(f"en/{name}: Folge der Überschriftenebenen weicht von {name} ab: {b_.headings} statt {a_.headings}")
     if a_.ids != b_.ids: errors.append(f"en/{name}: id-Menge weicht von {name} ab: {sorted(a_.ids ^ b_.ids)}")
+    compare_pair(name, parsed[name][1], parsed["en/" + name][1])
 for rel in parsed:
     if LANGOF[rel] == "en" and pathlib.PurePosixPath(rel).name not in PAGES:
         errors.append(f"{rel}: englische Seite ohne deutsche Gegenseite / nicht im Menü")

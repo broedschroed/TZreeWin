@@ -44,7 +44,7 @@
 <pre><code>sudo apt install ./tzreewin_&lt;Version&gt;_amd64.deb</code></pre>
 <p>To remove:</p>
 <pre><code>sudo apt remove tzreewin</code></pre>
-<p>The user's files stay in place: settings and history in <code>~/.config/tzreewin/</code>, the stored manual in <code>~/.cache/tzreewin/</code> and any crash file in <code>~/.local/state/tzreewin/</code>.</p>
+<p>Removing it leaves the user's files in place: settings and history in <code>~/.config/tzreewin/</code>, the stored manual in <code>~/.cache/tzreewin/</code> and any crash file in <code>~/.local/state/tzreewin/</code>.</p>
 <p>The package's dependencies (line <code>Depends</code>):</p>
 <pre><code>libc6 (&gt;= 2.39), libgcc-s1 (&gt;= 4.2), libglib2.0-0t64 (&gt;= 2.54.0),
 libgraphene-1.0-0 (&gt;= 1.5.4), libgtk-4-1 (&gt;= 4.0.0), libpango-1.0-0 (&gt;= 1.14.0)</code></pre>
@@ -52,7 +52,7 @@ libgraphene-1.0-0 (&gt;= 1.5.4), libgtk-4-1 (&gt;= 4.0.0), libpango-1.0-0 (&gt;=
 <pre><code>bash packaging/deb.sh</code></pre>
 <h2>Building, running, installing, removing</h2>
 <p>In the source code directory:</p>
-<pre><code>cargo run -p tzreewin -- VERZEICHNIS
+<pre><code>cargo run -p tzreewin -- DIRECTORY
 cargo build --release -p tzreewin
 cargo test --workspace</code></pre>
 <p>For everyday use, <code>packaging/install.sh</code> builds the program, installs it to <code>~/.local/bin/tzreewin</code> and creates a menu entry (the menu entry uses the full path; to start the program from a shell, <code>~/.local/bin</code> must be in the <code>PATH</code>):</p>
@@ -61,7 +61,7 @@ cargo test --workspace</code></pre>
 <pre><code>rm ~/.local/bin/tzreewin ~/.local/share/applications/tzreewin.desktop</code></pre>
 <p>Settings (<code>~/.config/tzreewin/</code>), the manual stored for <kbd>F1</kbd> (<code>~/.cache/tzreewin/</code>) and any crash file (<code>~/.local/state/tzreewin/crash.log</code>) stay in place and can be deleted by hand. Where <code>XDG_CONFIG_HOME</code>, <code>XDG_CACHE_HOME</code>, <code>XDG_STATE_HOME</code> or <code>XDG_DATA_HOME</code> are set, their paths apply instead of those given. The PDF manual is built into the program; rebuilding it from the Writer source (<code>packaging/handbuch.sh</code>) needs LibreOffice and its Python binding (Debian: <code>python3-uno</code>) and is only necessary for those who change the manual.</p>
 <h2>Optional programs</h2>
-<p>Everything here is optional. Which program TZreeWin uses can be set in <code>~/.config/tzreewin/config</code> (keys in the manual, chapter Konfiguration). Programs that TZreeWin starts itself are started only via absolute <code>PATH</code> entries and with the full path; desktop applications are started by GLib (see <a href="sicherheit.html#grenzen">Safety</a>).</p>
+<p>Everything here is optional. Which program TZreeWin uses can be set in <code>~/.config/tzreewin/config</code> (keys in the manual, chapter “Konfiguration” of the German manual). Programs that TZreeWin starts itself are started only via absolute <code>PATH</code> entries and with the full path; desktop applications are started by GLib (see <a href="sicherheit.html#grenzen">Safety</a>).</p>
 <div class="table-wrap">
 <table>
 <thead>
@@ -78,7 +78,7 @@ cargo test --workspace</code></pre>
 </table>
 </div>
 <h2>File systems</h2>
-<p>On vfat, exFAT, CIFS/SMB and FUSE (ntfs-3g, sshfs, exfat-fuse) the file system invents inode numbers; the check “changed since it was read” is weaker there: a different inode number counts as the same file if type, size and modification time match. Also on FUSE targets, moving writes each file to the disk individually instead of all together. Renaming only the upper/lower case on vfat is reported as a conflict and not carried out. After copying to a USB stick, the stick must be unmounted properly. Details and all limits are on the page <a href="sicherheit.html">Safety</a>.</p>
+<p>On vfat, exFAT, CIFS/SMB and FUSE (ntfs-3g, sshfs, exfat-fuse) the file system invents inode numbers; the check “changed since it was read” is weaker there: a different inode number counts as the same file if type, size and modification time match. On FUSE targets, moving also writes each file to the disk individually instead of all together. Changing only the case of a name on vfat is reported as a conflict and not carried out. After copying to a USB stick, the stick must be unmounted properly. Details and all limits are on the page <a href="sicherheit.html">Safety</a>.</p>
 </main>
 <footer>
 <p>TZreeWin version 0.11.1 · License: GPL-3.0-or-later · Independent project with no connection to the makers of ZTreeWin and XTGold; neither supported nor authorised by them. · <a href="https://github.com/broedschroed/TZreeWin">Source code on GitHub</a></p>
