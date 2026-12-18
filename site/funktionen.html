@@ -7,6 +7,7 @@
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
+<a class="skip" href="#hauptinhalt">Zum Inhalt</a>
 <header>
 <p class="site-title"><a href="index.html">TZreeWin</a></p>
 <nav aria-label="Hauptmenü">
@@ -20,17 +21,17 @@
 </ul>
 </nav>
 </header>
-<main>
+<main id="hauptinhalt">
 <h1>Funktionsumfang</h1>
 <p class="lead">Was TZreeWin kann, verglichen mit dem Vorbild ZTreeWin unter Windows.</p>
 <p>Die Funktionen sind in vier Gruppen eingeteilt:</p>
 <ul>
 <li><strong>Umgesetzt wie unter Windows:</strong> gleiche Tasten, gleicher Ablauf wie im Original.</li>
 <li><strong>Umgesetzt und angepasst für Linux:</strong> die Funktion gibt es im Original, unter Linux arbeitet sie anders oder liegt auf einer anderen Taste, etwa Einhängepunkte statt Laufwerksbuchstaben oder Rechte statt Attribute.</li>
-<li><strong>Neu für Linux:</strong> Funktionen, die es nur in TZreeWin gibt.</li>
-<li><strong>Nicht umgesetzt:</strong> Funktionen des Originals, die fehlen, ob bewusst weggelassen oder zurückgestellt.</li>
+<li><strong>Neu für Linux:</strong> Funktionen, die das Original nach den Unterlagen nicht hat.</li>
+<li><strong>Nicht umgesetzt:</strong> Funktionen des Originals oder naheliegende Erwartungen, die fehlen, ob bewusst weggelassen oder zurückgestellt.</li>
 </ul>
-<p>Die Einordnung ist nach bestem Wissen des Autors; das Original liegt nicht vor. Grundlage sind das Handbuch des Originals und die eigenen Aufzeichnungen des Projekts. Alle Einzelheiten stehen im eigenen <a href="TZreeWin-Handbuch.pdf">Handbuch von TZreeWin (PDF)</a>; was TZreeWin zum Schutz der Dateien tut, steht unter <a href="sicherheit.html">Funktionssicherheit</a>.</p>
+<p>Die Einordnung ist nach bestem Wissen des Autors; das Original liegt nicht vor. Zur Entstehung schreibt der Autor: „Clean-Room nach dem Handbuch, einigen Screenshots und meiner Erfahrung als langjähriger Nutzer, ohne verfügbares Programm, ohne Code, Texte oder Grafiken des Originals.“ Grundlage sind das Handbuch des Originals und die eigenen Aufzeichnungen des Projekts. Alle Einzelheiten stehen im eigenen <a href="TZreeWin-Handbuch.pdf">Handbuch von TZreeWin (PDF)</a>; was TZreeWin zum Schutz der Dateien tut, steht unter <a href="sicherheit.html">Funktionssicherheit</a>.</p>
 <p>Tasten sind so geschrieben wie im Handbuch: <kbd>Strg-T</kbd> heißt Strg und T zusammen, <kbd>Up</kbd> und <kbd>Down</kbd> sind die Pfeiltasten. Eine Taste kann in mehreren Gruppen stehen, wenn ein Teil ihrer Funktion wie unter Windows arbeitet und ein anderer angepasst, neu oder nicht umgesetzt ist.</p>
 <p>Auf schmalen Bildschirmen stehen Funktion, Taste und Erklärung untereinander; breite Tabellen lassen sich sonst seitlich rollen.</p>
 
@@ -61,15 +62,15 @@
 <tr><th scope="col">Funktion</th><th scope="col">Taste</th><th scope="col">Erklärung</th></tr>
 </thead>
 <tbody>
-<tr><td>Zeile, Seite, Anfang, Ende</td><td><kbd>Up</kbd> <kbd>Down</kbd> <kbd>Space</kbd> <kbd>PgUp</kbd> <kbd>PgDn</kbd> <kbd>Home</kbd> <kbd>End</kbd></td><td>Den Auswahlbalken bewegen.</td></tr>
-<tr><td>Liste rollen</td><td><kbd>Strg-Up</kbd> <kbd>Strg-Down</kbd> <kbd>Strg-PgUp</kbd> <kbd>Strg-PgDn</kbd></td><td>Die Liste um eine Zeile rollen oder den aktuellen Eintrag an den Fensterrand bringen.</td></tr>
-<tr><td>Mitte und Zehntel</td><td>Ziffernblock <kbd>5</kbd>, <kbd>Shift</kbd> + Ziffernblock <kbd>1</kbd>…<kbd>9</kbd></td><td>Eintrag in die Fenstermitte holen, auf 10 % bis 90 % der Liste springen (NumLock aus).</td></tr>
-<tr><td>Namenssuche</td><td><kbd>Shift-Buchstabe</kbd>, Ziffer, <kbd>|</kbd></td><td>Zum nächsten Eintrag mit diesem Anfang springen; <kbd>|</kbd> fragt nach einem Suchmuster.</td></tr>
-<tr><td>Zuklappen</td><td><kbd>F6</kbd> <kbd>F5</kbd></td><td>Unterverzeichnisse zu- und wieder aufklappen, ohne etwas freizugeben.</td></tr>
-<tr><td>Endungsspalte</td><td><kbd>Shift-Left</kbd> <kbd>Shift-Right</kbd></td><td>Die Spalte, in der die Endungen beginnen, nach links oder rechts verschieben.</td></tr>
-<tr><td>Neu einlesen</td><td><kbd>F3</kbd> <kbd>Shift-F3</kbd></td><td>Verzeichnis samt eingelesenem Zweig bzw. die Liste des Dateifensters neu lesen; <kbd>Shift-F3</kbd> nur das Verzeichnis und seine Unterverzeichnisse. Markierungen bleiben.</td></tr>
-<tr><td>Geteilter Bildschirm</td><td><kbd>F8</kbd> <kbd>Tab</kbd></td><td>Zwei Seiten mit eigenem Verzeichnis, Filter und eigenen Markierungen; <kbd>Tab</kbd> wechselt die Seite.</td></tr>
-<tr><td>Beenden</td><td><kbd>Q</kbd></td><td>Nach Rückfrage mit <kbd>Y</kbd> oder <kbd>Q</kbd>.</td></tr>
+<tr><td>Zeile, Seite, Anfang, Ende</td><td data-label="Taste"><kbd>Up</kbd> <kbd>Down</kbd> <kbd>Space</kbd> <kbd>PgUp</kbd> <kbd>PgDn</kbd> <kbd>Home</kbd> <kbd>End</kbd></td><td data-label="Erklärung">Den Auswahlbalken bewegen.</td></tr>
+<tr><td>Liste rollen</td><td data-label="Taste"><kbd>Strg-Up</kbd> <kbd>Strg-Down</kbd> <kbd>Strg-PgUp</kbd> <kbd>Strg-PgDn</kbd></td><td data-label="Erklärung">Die Liste um eine Zeile rollen oder den aktuellen Eintrag an den Fensterrand bringen.</td></tr>
+<tr><td>Mitte und Zehntel</td><td data-label="Taste">Ziffernblock <kbd>5</kbd>, <kbd>Shift</kbd> + Ziffernblock <kbd>1</kbd>…<kbd>9</kbd></td><td data-label="Erklärung">Eintrag in die Fenstermitte holen, auf 10 % bis 90 % der Liste springen (NumLock aus).</td></tr>
+<tr><td>Namenssuche</td><td data-label="Taste"><kbd>Shift-Buchstabe</kbd>, Ziffer, <kbd>|</kbd></td><td data-label="Erklärung">Zum nächsten Eintrag mit diesem Anfang springen; <kbd>|</kbd> fragt nach einem Suchmuster.</td></tr>
+<tr><td>Zuklappen</td><td data-label="Taste"><kbd>F6</kbd> <kbd>F5</kbd></td><td data-label="Erklärung">Unterverzeichnisse zu- und wieder aufklappen, ohne etwas freizugeben.</td></tr>
+<tr><td>Endungsspalte</td><td data-label="Taste"><kbd>Shift-Left</kbd> <kbd>Shift-Right</kbd></td><td data-label="Erklärung">Die Spalte, in der die Endungen beginnen, nach links oder rechts verschieben.</td></tr>
+<tr><td>Neu einlesen</td><td data-label="Taste"><kbd>F3</kbd> <kbd>Shift-F3</kbd></td><td data-label="Erklärung">Verzeichnis samt eingelesenem Zweig bzw. die Liste des Dateifensters neu lesen; <kbd>Shift-F3</kbd> nur das Verzeichnis und seine Unterverzeichnisse. Markierungen bleiben.</td></tr>
+<tr><td>Geteilter Bildschirm</td><td data-label="Taste"><kbd>F8</kbd> <kbd>Tab</kbd></td><td data-label="Erklärung">Zwei Seiten mit eigenem Verzeichnis, Filter und eigenen Markierungen; <kbd>Tab</kbd> wechselt die Seite.</td></tr>
+<tr><td>Beenden</td><td data-label="Taste"><kbd>Q</kbd></td><td data-label="Erklärung">Nach Rückfrage mit <kbd>Y</kbd> oder <kbd>Q</kbd>.</td></tr>
 </tbody>
 </table>
 </div>
@@ -81,15 +82,15 @@
 <tr><th scope="col">Funktion</th><th scope="col">Taste</th><th scope="col">Erklärung</th></tr>
 </thead>
 <tbody>
-<tr><td>Im Baum bewegen</td><td><kbd>Left</kbd> <kbd>Right</kbd> <kbd>Backspace</kbd> <kbd>Tab</kbd> <kbd>Shift-Tab</kbd> <kbd>Strg-Tab</kbd> <kbd>Strg-Home</kbd> <kbd>Strg-End</kbd></td><td>Übergeordnetes Verzeichnis, nächstes darunter, nächstes, voriges, erstes oder letztes derselben Ebene; im geteilten Bildschirm wechselt <kbd>Tab</kbd> die Seite, dort gilt <kbd>Strg-Tab</kbd>.</td></tr>
-<tr><td>Eingelesene und nicht eingelesene anspringen</td><td><kbd>Shift-Up</kbd> <kbd>Shift-Down</kbd> <kbd>Shift-PgUp</kbd> <kbd>Shift-PgDn</kbd></td><td>Voriges bzw. nächstes eingelesenes oder nicht eingelesenes Verzeichnis.</td></tr>
-<tr><td>Einlesen und freigeben</td><td><kbd>+</kbd> <kbd>=</kbd> <kbd>*</kbd> <kbd>-</kbd> <kbd>_</kbd></td><td>Eine Ebene oder den ganzen Zweig im Hintergrund einlesen; einen Zweig aus dem Speicher freigeben.</td></tr>
-<tr><td>Treespec</td><td><kbd>\</kbd> <kbd>;</kbd> <kbd>Strg-\</kbd></td><td>Ein Verzeichnis über seinen Pfad ansteuern (mit Linux-Pfaden); <kbd>Strg-\</kbd> wechselt zwischen den letzten beiden.</td></tr>
-<tr><td>Verzeichnis anlegen, umbenennen, löschen</td><td><kbd>M</kbd> <kbd>R</kbd> <kbd>D</kbd> <kbd>Del</kbd></td><td>Neues Verzeichnis, neuer Name; <kbd>D</kbd> löscht nur ein leeres Verzeichnis.</td></tr>
-<tr><td>Prune</td><td><kbd>Alt-P</kbd></td><td>Einen Zweig samt Inhalt löschen, bestätigt mit dem getippten Wort <code>prune</code>.</td></tr>
-<tr><td>Graft</td><td><kbd>Alt-G</kbd></td><td>Einen Zweig an eine andere Stelle verschieben, auch auf ein anderes Dateisystem.</td></tr>
-<tr><td>Mirror</td><td><kbd>Alt-M</kbd></td><td>Die eingelesenen Dateien eines Zweigs in ein Ziel kopieren (Older, Diff, Always, neVer); ohne die Abgleich-Modi.</td></tr>
-<tr><td>Verzeichnisse vergleichen</td><td><kbd>C</kbd> <kbd>Alt-C</kbd></td><td>Dateien des Verzeichnisses bzw. Zweigs mit einem zweiten Verzeichnis vergleichen und Treffer markieren (gleich, nur hier, neuer, älter, Größe, Inhalt).</td></tr>
+<tr><td>Im Baum bewegen</td><td data-label="Taste"><kbd>Left</kbd> <kbd>Right</kbd> <kbd>Backspace</kbd> <kbd>Tab</kbd> <kbd>Shift-Tab</kbd> <kbd>Strg-Tab</kbd> <kbd>Strg-Home</kbd> <kbd>Strg-End</kbd></td><td data-label="Erklärung">Übergeordnetes Verzeichnis, nächstes darunter, nächstes, voriges, erstes oder letztes derselben Ebene; im geteilten Bildschirm wechselt <kbd>Tab</kbd> die Seite, dort gilt <kbd>Strg-Tab</kbd>.</td></tr>
+<tr><td>Eingelesene und nicht eingelesene anspringen</td><td data-label="Taste"><kbd>Shift-Up</kbd> <kbd>Shift-Down</kbd> <kbd>Shift-PgUp</kbd> <kbd>Shift-PgDn</kbd></td><td data-label="Erklärung">Voriges bzw. nächstes eingelesenes oder nicht eingelesenes Verzeichnis.</td></tr>
+<tr><td>Einlesen und freigeben</td><td data-label="Taste"><kbd>+</kbd> <kbd>=</kbd> <kbd>*</kbd> <kbd>-</kbd> <kbd>_</kbd></td><td data-label="Erklärung">Eine Ebene oder den ganzen Zweig im Hintergrund einlesen; einen Zweig aus dem Speicher freigeben.</td></tr>
+<tr><td>Treespec</td><td data-label="Taste"><kbd>\</kbd> <kbd>;</kbd> <kbd>Strg-\</kbd></td><td data-label="Erklärung">Ein Verzeichnis über seinen Pfad ansteuern (mit Linux-Pfaden); <kbd>Strg-\</kbd> wechselt zwischen den letzten beiden.</td></tr>
+<tr><td>Verzeichnis anlegen, umbenennen, löschen</td><td data-label="Taste"><kbd>M</kbd> <kbd>R</kbd> <kbd>D</kbd> <kbd>Del</kbd></td><td data-label="Erklärung">Neues Verzeichnis, neuer Name; <kbd>D</kbd> löscht nur ein leeres Verzeichnis.</td></tr>
+<tr><td>Prune</td><td data-label="Taste"><kbd>Alt-P</kbd></td><td data-label="Erklärung">Einen Zweig samt Inhalt löschen, bestätigt mit dem getippten Wort <code>prune</code>.</td></tr>
+<tr><td>Graft</td><td data-label="Taste"><kbd>Alt-G</kbd></td><td data-label="Erklärung">Einen Zweig an eine andere Stelle verschieben, auch auf ein anderes Dateisystem.</td></tr>
+<tr><td>Mirror</td><td data-label="Taste"><kbd>Alt-M</kbd></td><td data-label="Erklärung">Die eingelesenen Dateien eines Zweigs in ein Ziel kopieren (Older, Diff, Always, neVer); ohne die Abgleich-Modi.</td></tr>
+<tr><td>Verzeichnisse vergleichen</td><td data-label="Taste"><kbd>C</kbd> <kbd>Alt-C</kbd></td><td data-label="Erklärung">Dateien des Verzeichnisses bzw. Zweigs mit einem zweiten Verzeichnis vergleichen und Treffer markieren (gleich, nur hier, neuer, älter, Größe, Inhalt).</td></tr>
 </tbody>
 </table>
 </div>
@@ -101,10 +102,10 @@
 <tr><th scope="col">Funktion</th><th scope="col">Taste</th><th scope="col">Erklärung</th></tr>
 </thead>
 <tbody>
-<tr><td>Dateifenster öffnen</td><td><kbd>Enter</kbd> <kbd>B</kbd> <kbd>S</kbd> <kbd>G</kbd></td><td>Dateien des Verzeichnisses, des Zweigs (Branch), des Laufwerks (Showall) oder aller Laufwerke (Global).</td></tr>
-<tr><td>Nur markierte Dateien (Tags-Only)</td><td><kbd>Strg-Enter</kbd> <kbd>Strg-B</kbd> <kbd>Strg-S</kbd> <kbd>Strg-G</kbd> <kbd>Strg-F4</kbd></td><td>Dieselben Fenster, nur mit den markierten Dateien.</td></tr>
-<tr><td>Blättern und zurück</td><td><kbd>Left</kbd> <kbd>Right</kbd> <kbd>Backspace</kbd> <kbd>\</kbd> <kbd>Enter</kbd> <kbd>Esc</kbd></td><td>Seitenweise blättern, zum übergeordneten Verzeichnis, zum Verzeichnis der Datei, zurück zum Baum.</td></tr>
-<tr><td>Sortieren</td><td><kbd>Alt-S</kbd></td><td>Nach Name, Endung, Datum, Größe oder Pfad, auf- oder absteigend.</td></tr>
+<tr><td>Dateifenster öffnen</td><td data-label="Taste"><kbd>Enter</kbd> <kbd>B</kbd> <kbd>S</kbd> <kbd>G</kbd></td><td data-label="Erklärung">Dateien des Verzeichnisses, des Zweigs (Branch), des Laufwerks (Showall) oder aller Laufwerke (Global).</td></tr>
+<tr><td>Nur markierte Dateien (Tags-Only)</td><td data-label="Taste"><kbd>Strg-Enter</kbd> <kbd>Strg-B</kbd> <kbd>Strg-S</kbd> <kbd>Strg-G</kbd> <kbd>Strg-F4</kbd></td><td data-label="Erklärung">Dieselben Fenster, nur mit den markierten Dateien.</td></tr>
+<tr><td>Blättern und zurück</td><td data-label="Taste"><kbd>Left</kbd> <kbd>Right</kbd> <kbd>Backspace</kbd> <kbd>\</kbd> <kbd>Enter</kbd> <kbd>Esc</kbd></td><td data-label="Erklärung">Seitenweise blättern, zum übergeordneten Verzeichnis, zum Verzeichnis der Datei, zurück zum Baum.</td></tr>
+<tr><td>Sortieren</td><td data-label="Taste"><kbd>Alt-S</kbd></td><td data-label="Erklärung">Nach Name, Endung, Datum, Größe oder Pfad, auf- oder absteigend.</td></tr>
 </tbody>
 </table>
 </div>
@@ -116,13 +117,13 @@
 <tr><th scope="col">Funktion</th><th scope="col">Taste</th><th scope="col">Erklärung</th></tr>
 </thead>
 <tbody>
-<tr><td>Markieren und aufheben</td><td><kbd>T</kbd> <kbd>U</kbd> <kbd>Strg-T</kbd> <kbd>Strg-U</kbd></td><td>Im Baum die passenden Dateien des Verzeichnisses bzw. des ganzen Baums, im Dateifenster die Datei bzw. alle gelisteten.</td></tr>
-<tr><td>Ab hier, bis hier</td><td><kbd>Alt-T</kbd> <kbd>Alt-U</kbd> im Dateifenster</td><td>Im Dateifenster die Datei und alle darüber oder darunter markieren bzw. aufheben.</td></tr>
-<tr><td>Zweig markieren</td><td><kbd>Strg-F7</kbd> <kbd>Strg-F8</kbd> <kbd>Strg-F9</kbd></td><td>Passende Dateien des Verzeichnisses und aller darunter markieren, aufheben oder umkehren.</td></tr>
-<tr><td>Umkehren</td><td><kbd>I</kbd> <kbd>Strg-I</kbd></td><td>Markierungen oder den Filter umkehren.</td></tr>
-<tr><td>Dateifilter</td><td><kbd>F</kbd> <kbd>Strg-F</kbd></td><td>Namensmuster, Größe und Datum (auch <code>TODAY</code>); <kbd>Strg-F</kbd> wechselt zwischen den letzten beiden Filtern.</td></tr>
-<tr><td>Filter aus der Datei vorschlagen</td><td><kbd>Tab</kbd> <kbd>Shift-Tab</kbd> in der Filterzeile</td><td>Reihum Name, Name mit beliebiger Endung, Endung, Größe und Datum der aktuellen Datei.</td></tr>
-<tr><td>Markierte Dateien durchsuchen</td><td><kbd>Strg-S</kbd></td><td>Text, Hex oder Unicode in den markierten Dateien suchen; Dateien ohne Treffer verlieren die Markierung.</td></tr>
+<tr><td>Markieren und aufheben</td><td data-label="Taste"><kbd>T</kbd> <kbd>U</kbd> <kbd>Strg-T</kbd> <kbd>Strg-U</kbd></td><td data-label="Erklärung">Im Baum die passenden Dateien des Verzeichnisses bzw. des ganzen Baums, im Dateifenster die Datei bzw. alle gelisteten.</td></tr>
+<tr><td>Ab hier, bis hier</td><td data-label="Taste"><kbd>Alt-T</kbd> <kbd>Alt-U</kbd> im Dateifenster</td><td data-label="Erklärung">Im Dateifenster die Datei und alle darüber oder darunter markieren bzw. aufheben.</td></tr>
+<tr><td>Zweig markieren</td><td data-label="Taste"><kbd>Strg-F7</kbd> <kbd>Strg-F8</kbd> <kbd>Strg-F9</kbd></td><td data-label="Erklärung">Passende Dateien des Verzeichnisses und aller darunter markieren, aufheben oder umkehren.</td></tr>
+<tr><td>Umkehren</td><td data-label="Taste"><kbd>I</kbd> <kbd>Strg-I</kbd></td><td data-label="Erklärung">Markierungen oder den Filter umkehren.</td></tr>
+<tr><td>Dateifilter</td><td data-label="Taste"><kbd>F</kbd> <kbd>Strg-F</kbd></td><td data-label="Erklärung">Namensmuster, Größe und Datum (auch <code>TODAY</code>); <kbd>Strg-F</kbd> wechselt zwischen den letzten beiden Filtern.</td></tr>
+<tr><td>Filter aus der Datei vorschlagen</td><td data-label="Taste"><kbd>Tab</kbd> <kbd>Shift-Tab</kbd> in der Filterzeile</td><td data-label="Erklärung">Reihum Name, Name mit beliebiger Endung, Endung, Größe und Datum der aktuellen Datei.</td></tr>
+<tr><td>Markierte Dateien durchsuchen</td><td data-label="Taste"><kbd>Strg-S</kbd></td><td data-label="Erklärung">Text, Hex oder Unicode in den markierten Dateien suchen; Dateien ohne Treffer verlieren die Markierung.</td></tr>
 </tbody>
 </table>
 </div>
@@ -134,14 +135,14 @@
 <tr><th scope="col">Funktion</th><th scope="col">Taste</th><th scope="col">Erklärung</th></tr>
 </thead>
 <tbody>
-<tr><td>Kopieren</td><td><kbd>C</kbd> <kbd>Strg-C</kbd> <kbd>Alt-C</kbd></td><td>Die Datei, die markierten Dateien in ein Verzeichnis oder mit ihren Pfaden (Full, Current, Relative).</td></tr>
-<tr><td>Verschieben</td><td><kbd>M</kbd> <kbd>Strg-M</kbd> <kbd>Alt-M</kbd></td><td>Wie Kopieren, die Quelle verschwindet.</td></tr>
-<tr><td>Wenn das Ziel schon da ist</td><td><kbd>Y</kbd> <kbd>N</kbd> <kbd>D</kbd> <kbd>O</kbd> <kbd>V</kbd> <kbd>R</kbd></td><td>Eine Regel für alle: ersetzen, nicht ersetzen, bei Unterschied, nur ältere, nie, nummerierte Kopie.</td></tr>
-<tr><td>Löschen</td><td><kbd>D</kbd> <kbd>Del</kbd> <kbd>Strg-D</kbd> <kbd>Strg-Del</kbd></td><td>Nach <kbd>Y</kbd>; bei markierten Dateien in der Vorgabe mit einer Frage je Datei.</td></tr>
-<tr><td>Umbenennen</td><td><kbd>R</kbd> <kbd>Strg-R</kbd></td><td>Masken mit <code>*</code> und <code>?</code>, Suchen und Ersetzen, Zähler und Datumsangaben im Namen.</td></tr>
-<tr><td>Vorschau und Schreibweise beim Umbenennen</td><td><kbd>F4</kbd> <kbd>Tab</kbd> <kbd>Strg-Tab</kbd> in der Rename-Zeile</td><td>Jede Namensänderung einzeln bestätigen; Name bzw. Endung in GROSS, klein oder Wort Groß.</td></tr>
-<tr><td>Bearbeiten</td><td><kbd>E</kbd> <kbd>Alt-E</kbd> <kbd>Strg-E</kbd></td><td>Mit dem Editor oder dem zweiten Editor; im Baum fragt <kbd>E</kbd> nach einem Dateinamen.</td></tr>
-<tr><td>Auftrag verfolgen</td><td><kbd>Esc</kbd> <kbd>Q</kbd></td><td>Während eines Auftrags folgt der Balken der bearbeiteten Datei; <kbd>Esc</kbd> bricht zwischen Dateien ab.</td></tr>
+<tr><td>Kopieren</td><td data-label="Taste"><kbd>C</kbd> <kbd>Strg-C</kbd> <kbd>Alt-C</kbd></td><td data-label="Erklärung">Die Datei, die markierten Dateien in ein Verzeichnis oder mit ihren Pfaden (Full, Current, Relative).</td></tr>
+<tr><td>Verschieben</td><td data-label="Taste"><kbd>M</kbd> <kbd>Strg-M</kbd> <kbd>Alt-M</kbd></td><td data-label="Erklärung">Wie Kopieren, die Quelle verschwindet.</td></tr>
+<tr><td>Wenn das Ziel schon da ist</td><td data-label="Taste"><kbd>Y</kbd> <kbd>N</kbd> <kbd>D</kbd> <kbd>O</kbd> <kbd>V</kbd> <kbd>R</kbd></td><td data-label="Erklärung">Eine Regel für alle: ersetzen, nicht ersetzen, bei Unterschied, nur ältere, nie, nummerierte Kopie.</td></tr>
+<tr><td>Löschen</td><td data-label="Taste"><kbd>D</kbd> <kbd>Del</kbd> <kbd>Strg-D</kbd> <kbd>Strg-Del</kbd></td><td data-label="Erklärung">Nach <kbd>Y</kbd>; bei markierten Dateien in der Vorgabe mit einer Frage je Datei.</td></tr>
+<tr><td>Umbenennen</td><td data-label="Taste"><kbd>R</kbd> <kbd>Strg-R</kbd></td><td data-label="Erklärung">Masken mit <code>*</code> und <code>?</code>, Suchen und Ersetzen, Zähler und Datumsangaben im Namen.</td></tr>
+<tr><td>Vorschau und Schreibweise beim Umbenennen</td><td data-label="Taste"><kbd>F4</kbd> <kbd>Tab</kbd> <kbd>Strg-Tab</kbd> in der Rename-Zeile</td><td data-label="Erklärung">Jede Namensänderung einzeln bestätigen; Name bzw. Endung in GROSS, klein oder Wort Groß.</td></tr>
+<tr><td>Bearbeiten</td><td data-label="Taste"><kbd>E</kbd> <kbd>Alt-E</kbd> <kbd>Strg-E</kbd></td><td data-label="Erklärung">Mit dem Editor oder dem zweiten Editor; im Baum fragt <kbd>E</kbd> nach einem Dateinamen.</td></tr>
+<tr><td>Auftrag verfolgen</td><td data-label="Taste"><kbd>Esc</kbd> <kbd>Q</kbd></td><td data-label="Erklärung">Während eines Auftrags folgt der Balken der bearbeiteten Datei; <kbd>Esc</kbd> bricht zwischen Dateien ab.</td></tr>
 </tbody>
 </table>
 </div>
@@ -153,15 +154,15 @@
 <tr><th scope="col">Funktion</th><th scope="col">Taste</th><th scope="col">Erklärung</th></tr>
 </thead>
 <tbody>
-<tr><td>Ansehen</td><td><kbd>V</kbd></td><td>Interner Betrachter, nur lesend; auch sehr große Dateien öffnen sofort.</td></tr>
-<tr><td>Bewegen im Betrachter</td><td><kbd>Up</kbd> <kbd>Down</kbd> <kbd>PgUp</kbd> <kbd>PgDn</kbd> <kbd>Home</kbd> <kbd>End</kbd> <kbd>Left</kbd> <kbd>Right</kbd> <kbd>Strg-Left</kbd> <kbd>Strg-Right</kbd> <kbd>Strg-Home</kbd> <kbd>Strg-End</kbd></td><td>Zeile, Seite, Anfang, Ende, seitlich rollen; Ziffernblock <kbd>5</kbd> und <kbd>Shift</kbd> + Ziffernblock <kbd>1</kbd>…<kbd>9</kbd> wie in den Fenstern, im Zeilenmodus auch <kbd>Strg-Up</kbd> <kbd>Strg-Down</kbd> <kbd>Strg-PgUp</kbd> <kbd>Strg-PgDn</kbd>.</td></tr>
-<tr><td>Darstellungen</td><td><kbd>A</kbd> <kbd>D</kbd> <kbd>H</kbd> <kbd>J</kbd> <kbd>W</kbd></td><td>Alpha, Dump, Hex, Junk und Wrap.</td></tr>
-<tr><td>Suchen</td><td><kbd>F</kbd> <kbd>B</kbd> <kbd>/</kbd> <kbd>S</kbd> <kbd>F9</kbd> <kbd>\</kbd> <kbd>+</kbd> <kbd>-</kbd> <kbd>Space</kbd> <kbd>Strg-S</kbd> <kbd>F8</kbd></td><td>Text, Hex oder Unicode vorwärts und rückwärts suchen und weitersuchen.</td></tr>
-<tr><td>Springen und Lesezeichen</td><td><kbd>O</kbd> <kbd>0</kbd>…<kbd>9</kbd> <kbd>Strg-0</kbd>…<kbd>9</kbd> <kbd>Alt-0</kbd>…<kbd>9</kbd></td><td>Zeile oder Position ansteuern; Lesezeichen setzen und anspringen.</td></tr>
-<tr><td>Zeilenmodus, Maske, Lineal, Tabweite</td><td><kbd>L</kbd> <kbd>M</kbd> <kbd>R</kbd> <kbd>Tab</kbd></td><td>Anzeige des Betrachters einstellen.</td></tr>
-<tr><td>Zeile kopieren</td><td><kbd>F4</kbd> <kbd>F5</kbd></td><td>Im Zeilenmodus die aktuelle Zeile in die Zwischenablage kopieren bzw. anhängen.</td></tr>
-<tr><td>Inhalt eines Archivs</td><td><kbd>V</kbd> auf einem Archiv</td><td>Liste der enthaltenen Dateien mit Größe, Datum und Name.</td></tr>
-<tr><td>Neu laden, verlassen</td><td><kbd>F3</kbd> <kbd>Esc</kbd> <kbd>Q</kbd></td><td>Die Datei neu von der Platte lesen bzw. den Betrachter schließen.</td></tr>
+<tr><td>Ansehen</td><td data-label="Taste"><kbd>V</kbd></td><td data-label="Erklärung">Interner Betrachter, nur lesend; auch sehr große Dateien öffnen sofort.</td></tr>
+<tr><td>Bewegen im Betrachter</td><td data-label="Taste"><kbd>Up</kbd> <kbd>Down</kbd> <kbd>PgUp</kbd> <kbd>PgDn</kbd> <kbd>Home</kbd> <kbd>End</kbd> <kbd>Left</kbd> <kbd>Right</kbd> <kbd>Strg-Left</kbd> <kbd>Strg-Right</kbd> <kbd>Strg-Home</kbd> <kbd>Strg-End</kbd></td><td data-label="Erklärung">Zeile, Seite, Anfang, Ende, seitlich rollen; Ziffernblock <kbd>5</kbd> und <kbd>Shift</kbd> + Ziffernblock <kbd>1</kbd>…<kbd>9</kbd> wie in den Fenstern, im Zeilenmodus auch <kbd>Strg-Up</kbd> <kbd>Strg-Down</kbd> <kbd>Strg-PgUp</kbd> <kbd>Strg-PgDn</kbd>.</td></tr>
+<tr><td>Darstellungen</td><td data-label="Taste"><kbd>A</kbd> <kbd>D</kbd> <kbd>H</kbd> <kbd>J</kbd> <kbd>W</kbd></td><td data-label="Erklärung">Alpha, Dump, Hex, Junk und Wrap.</td></tr>
+<tr><td>Suchen</td><td data-label="Taste"><kbd>F</kbd> <kbd>B</kbd> <kbd>/</kbd> <kbd>S</kbd> <kbd>F9</kbd> <kbd>\</kbd> <kbd>+</kbd> <kbd>-</kbd> <kbd>Space</kbd> <kbd>Strg-S</kbd> <kbd>F8</kbd></td><td data-label="Erklärung">Text, Hex oder Unicode vorwärts und rückwärts suchen und weitersuchen.</td></tr>
+<tr><td>Springen und Lesezeichen</td><td data-label="Taste"><kbd>O</kbd> <kbd>0</kbd>…<kbd>9</kbd> <kbd>Strg-0</kbd>…<kbd>9</kbd> <kbd>Alt-0</kbd>…<kbd>9</kbd></td><td data-label="Erklärung">Zeile oder Position ansteuern; Lesezeichen setzen und anspringen.</td></tr>
+<tr><td>Zeilenmodus, Maske, Lineal, Tabweite</td><td data-label="Taste"><kbd>L</kbd> <kbd>M</kbd> <kbd>R</kbd> <kbd>Tab</kbd></td><td data-label="Erklärung">Anzeige des Betrachters einstellen.</td></tr>
+<tr><td>Zeile kopieren</td><td data-label="Taste"><kbd>F4</kbd> <kbd>F5</kbd></td><td data-label="Erklärung">Im Zeilenmodus die aktuelle Zeile in die Zwischenablage kopieren bzw. anhängen.</td></tr>
+<tr><td>Inhalt eines Archivs</td><td data-label="Taste"><kbd>V</kbd> auf einem Archiv</td><td data-label="Erklärung">Liste der enthaltenen Dateien mit Größe, Datum und Name.</td></tr>
+<tr><td>Neu laden, verlassen</td><td data-label="Taste"><kbd>F3</kbd> <kbd>Esc</kbd> <kbd>Q</kbd></td><td data-label="Erklärung">Die Datei neu von der Platte lesen bzw. den Betrachter schließen.</td></tr>
 </tbody>
 </table>
 </div>
@@ -173,10 +174,10 @@
 <tr><th scope="col">Funktion</th><th scope="col">Taste</th><th scope="col">Erklärung</th></tr>
 </thead>
 <tbody>
-<tr><td>Zeile bearbeiten</td><td><kbd>Left</kbd> <kbd>Right</kbd> <kbd>Strg-Left</kbd> <kbd>Strg-Right</kbd> <kbd>Ins</kbd> <kbd>Strg-Backspace</kbd></td><td>Zeichen- und wortweise bewegen, überschreiben, Zeile leeren.</td></tr>
-<tr><td>Verlauf</td><td><kbd>Up</kbd> <kbd>Down</kbd> <kbd>F3</kbd></td><td>History-Fenster mit Markierungen und Lesezeichen; <kbd>F3</kbd> holt den letzten Eintrag.</td></tr>
-<tr><td>Verzeichnis auswählen</td><td><kbd>F2</kbd></td><td>Browse-Fenster: den Baum durchgehen und den Pfad in die Zeile übernehmen.</td></tr>
-<tr><td>Ziel vorschlagen</td><td><kbd>Tab</kbd> <kbd>Shift-Tab</kbd></td><td>In der Zielzeile reihum aktuelles Verzeichnis, voriges Ziel, die andere Seite, das Verzeichnis der Datei.</td></tr>
+<tr><td>Zeile bearbeiten</td><td data-label="Taste"><kbd>Left</kbd> <kbd>Right</kbd> <kbd>Strg-Left</kbd> <kbd>Strg-Right</kbd> <kbd>Ins</kbd> <kbd>Strg-Backspace</kbd></td><td data-label="Erklärung">Zeichen- und wortweise bewegen, überschreiben, Zeile leeren.</td></tr>
+<tr><td>Verlauf</td><td data-label="Taste"><kbd>Up</kbd> <kbd>Down</kbd> <kbd>F3</kbd></td><td data-label="Erklärung">History-Fenster mit Markierungen und Lesezeichen; <kbd>F3</kbd> holt den letzten Eintrag.</td></tr>
+<tr><td>Verzeichnis auswählen</td><td data-label="Taste"><kbd>F2</kbd></td><td data-label="Erklärung">Browse-Fenster: den Baum durchgehen und den Pfad in die Zeile übernehmen.</td></tr>
+<tr><td>Ziel vorschlagen</td><td data-label="Taste"><kbd>Tab</kbd> <kbd>Shift-Tab</kbd></td><td data-label="Erklärung">In der Zielzeile reihum aktuelles Verzeichnis, voriges Ziel, die andere Seite, das Verzeichnis der Datei.</td></tr>
 </tbody>
 </table>
 </div>
@@ -188,53 +189,53 @@
 <tr><th scope="col">Funktion</th><th scope="col">Taste</th><th scope="col">Erklärung</th></tr>
 </thead>
 <tbody>
-<tr><td>Laufwerk einlesen</td><td><kbd>L</kbd></td><td>Statt eines Laufwerksbuchstabens ein Verzeichnis, eine Platte, ein Stick oder eine Freigabe; es wird ein eigenes Laufwerk.</td></tr>
-<tr><td>Laufwerksliste</td><td><kbd>L</kbd>, dann <kbd>Up</kbd></td><td>Eingelesene Laufwerke, eingehängte und noch nicht eingehängte Datenträger, Freigaben und der Verlauf; <kbd>Enter</kbd> hängt bei Bedarf ein.</td></tr>
-<tr><td>Netzwerkfreigaben</td><td><kbd>L</kbd> mit <code>smb://</code> oder <code>sftp://</code></td><td>Einhängen über GIO/GVfs wie im Dateimanager des Desktops, ohne root.</td></tr>
-<tr><td>Laufwerk wechseln</td><td><kbd>&lt;</kbd> <kbd>,</kbd> <kbd>&gt;</kbd> <kbd>.</kbd></td><td>Voriges bzw. nächstes eingelesenes Laufwerk; jedes behält Balken und Markierungen.</td></tr>
-<tr><td>Laufwerk freigeben</td><td><kbd>Alt-R</kbd></td><td>Laufwerk aus dem Speicher nehmen; Sticks und Freigaben auf Wunsch auch aushängen.</td></tr>
-<tr><td>Einhängepunkte</td><td><kbd>+</kbd> <kbd>*</kbd> <kbd>Enter</kbd> auf <code>»</code></td><td>Jeder Einhängepunkt ist die Grenze zu einem eigenen Laufwerk und öffnet sich als solches.</td></tr>
-<tr><td>Einlesen im Hintergrund</td><td><kbd>*</kbd> <kbd>L</kbd>, Start</td><td>Das Fenster bleibt bedienbar, andere Tasten arbeiten auf dem bisherigen Stand; <kbd>Esc</kbd> bricht ab, Gelesenes bleibt.</td></tr>
-<tr><td>Einlesen beim Start und mit Enter</td><td><kbd>Enter</kbd> auf <code>+</code></td><td>Beim Start wird nur die erste Ebene gelesen; <kbd>Enter</kbd> auf ein nicht eingelesenes Verzeichnis liest erst eine Ebene.</td></tr>
-<tr><td>Neu einlesen als Auftrag</td><td><kbd>F3</kbd> <kbd>Shift-F3</kbd></td><td>Läuft im Hintergrund und lässt sich abbrechen; ein Verzeichnis, das sich nicht lesen lässt, behält, was bekannt war.</td></tr>
-<tr><td>Netzlaufwerke einlesen</td><td><kbd>+</kbd> <kbd>Enter</kbd> auf einer Freigabe</td><td>Freigaben werden Ebene für Ebene im Hintergrund gelesen, damit ein stummer Server das Fenster nicht anhält.</td></tr>
-<tr><td>Geänderte Einhängungen</td><td>keine Taste</td><td>Wird etwas ein- oder ausgehängt, verwirft TZreeWin das dort Gelesene samt Markierungen und meldet es.</td></tr>
-<tr><td>Rechte statt Attribute</td><td><kbd>A</kbd> <kbd>Strg-A</kbd>, im Baum auch <kbd>Alt-A</kbd></td><td>Rechte oktal (<code>644</code>) oder wie bei <code>chmod</code> (<code>g+w</code>) setzen.</td></tr>
-<tr><td>Anzeigeformate</td><td><kbd>Alt-F</kbd></td><td>Drei einspaltige Formate, eines mit den Rechten wie bei <code>ls -l</code>.</td></tr>
-<tr><td>Erweiterte Statistik</td><td><kbd>/</kbd> <kbd>?</kbd></td><td>Dateisystem, Einhängepunkt, Größe und freier Platz statt der Windows-Werte.</td></tr>
-<tr><td>Datumsfilter in Ortszeit</td><td><kbd>F</kbd>, etwa <code>=TODAY</code></td><td>Datumsangaben gelten für das Ortsdatum, wie die Liste es zeigt; ein Filter mit <code>TODAY</code> folgt nach Mitternacht dem neuen Tag.</td></tr>
-<tr><td>Dateien öffnen</td><td><kbd>O</kbd> <kbd>Alt-O</kbd> <kbd>Strg-O</kbd></td><td>Mit der Anwendung des Desktops; gibt es keine, fragt <code>Open with:</code> nach einem Befehl.</td></tr>
-<tr><td>Befehl ausführen</td><td><kbd>X</kbd></td><td>Eine Befehlszeile mit <code>/bin/sh</code> im Verzeichnis ausführen, ohne Terminal und ohne die Batch-Parameter des Originals.</td></tr>
-<tr><td>Zwei Dateien vergleichen</td><td><kbd>J</kbd> <kbd>Strg-J</kbd> <kbd>Alt-J</kbd></td><td>Statt eines eingebauten Vergleichs startet ein Vergleichsprogramm (meld, kdiff3 …, sonst <code>diff -u</code> im Terminal).</td></tr>
-<tr><td>Vergleichsfilter</td><td><kbd>Alt-D</kbd></td><td>Liste auf doppelte Namen, Größen oder Inhalte kürzen; statt <kbd>Alt-F4</kbd>, das der Desktop belegt.</td></tr>
-<tr><td>Packen</td><td><kbd>F5</kbd> <kbd>Strg-F5</kbd></td><td>zip, tar, tar.gz, tar.xz, tar.bz2 und 7z; die Art folgt der Endung, <kbd>Tab</kbd> wechselt sie.</td></tr>
-<tr><td>Entpacken</td><td><kbd>Shift-F5</kbd> (auch <kbd>Alt-F5</kbd>)</td><td>Entpackt das Archiv in ein Verzeichnis; <kbd>Alt-F5</kbd> fangen GNOME und Cinnamon ab.</td></tr>
-<tr><td>Zeichensatz im Betrachter</td><td><kbd>C</kbd> <kbd>Shift-C</kbd></td><td>UTF-8, Latin-1 und Windows-1252 statt der Windows- und DOS-Zeichensätze.</td></tr>
-<tr><td>Handbuch</td><td><kbd>F1</kbd></td><td>Das Handbuch als PDF im Betrachter des Desktops; Xreader und Evince springen an die passende Stelle.</td></tr>
-<tr><td>Programminfo</td><td><kbd>Shift-F1</kbd></td><td>Name, Version und Lizenz; statt <kbd>Alt-F1</kbd>, das Cinnamon belegt.</td></tr>
-<tr><td>Farben</td><td><kbd>Strg-F10</kbd></td><td>Farbbildschirm für alle Bereiche; statt über <kbd>Alt-F10</kbd>, das Cinnamon belegt.</td></tr>
-<tr><td>Einstellungen</td><td>keine Taste</td><td>Editoren, Terminal und Vergleichsprogramme in der Textdatei <code>~/.config/tzreewin/config</code> statt Konfigurationsseiten.</td></tr>
+<tr><td>Laufwerk einlesen</td><td data-label="Taste"><kbd>L</kbd></td><td data-label="Erklärung">Statt eines Laufwerksbuchstabens ein Verzeichnis, eine Platte, ein Stick oder eine Freigabe; es wird ein eigenes Laufwerk.</td></tr>
+<tr><td>Laufwerksliste</td><td data-label="Taste"><kbd>L</kbd>, dann <kbd>Up</kbd></td><td data-label="Erklärung">Eingelesene Laufwerke, eingehängte und noch nicht eingehängte Datenträger, Freigaben und der Verlauf; <kbd>Enter</kbd> hängt bei Bedarf ein.</td></tr>
+<tr><td>Netzwerkfreigaben</td><td data-label="Taste"><kbd>L</kbd> mit <code>smb://</code> oder <code>sftp://</code></td><td data-label="Erklärung">Einhängen über GIO/GVfs wie im Dateimanager des Desktops, ohne root.</td></tr>
+<tr><td>Laufwerk wechseln</td><td data-label="Taste"><kbd>&lt;</kbd> <kbd>,</kbd> <kbd>&gt;</kbd> <kbd>.</kbd></td><td data-label="Erklärung">Voriges bzw. nächstes eingelesenes Laufwerk; jedes behält Balken und Markierungen.</td></tr>
+<tr><td>Laufwerk freigeben</td><td data-label="Taste"><kbd>Alt-R</kbd></td><td data-label="Erklärung">Laufwerk aus dem Speicher nehmen; Sticks und Freigaben auf Wunsch auch aushängen.</td></tr>
+<tr><td>Einhängepunkte</td><td data-label="Taste"><kbd>+</kbd> <kbd>*</kbd> <kbd>Enter</kbd> auf <code>»</code></td><td data-label="Erklärung">Jeder Einhängepunkt ist die Grenze zu einem eigenen Laufwerk und öffnet sich als solches.</td></tr>
+<tr><td>Einlesen im Hintergrund</td><td data-label="Taste"><kbd>*</kbd> <kbd>L</kbd>, Start</td><td data-label="Erklärung">Das Fenster bleibt bedienbar, andere Tasten arbeiten auf dem bisherigen Stand; <kbd>Esc</kbd> bricht ab, Gelesenes bleibt.</td></tr>
+<tr><td>Einlesen beim Start und mit Enter</td><td data-label="Taste"><kbd>Enter</kbd> auf <code>+</code></td><td data-label="Erklärung">Beim Start wird nur die erste Ebene gelesen; <kbd>Enter</kbd> auf ein nicht eingelesenes Verzeichnis liest erst eine Ebene.</td></tr>
+<tr><td>Neu einlesen als Auftrag</td><td data-label="Taste"><kbd>F3</kbd> <kbd>Shift-F3</kbd></td><td data-label="Erklärung">Läuft im Hintergrund und lässt sich abbrechen; ein Verzeichnis, das sich nicht lesen lässt, behält, was bekannt war.</td></tr>
+<tr><td>Netzlaufwerke einlesen</td><td data-label="Taste"><kbd>+</kbd> <kbd>Enter</kbd> auf einer Freigabe</td><td data-label="Erklärung">Freigaben werden Ebene für Ebene im Hintergrund gelesen, damit ein stummer Server das Fenster nicht anhält.</td></tr>
+<tr><td>Geänderte Einhängungen</td><td data-label="Taste">keine Taste</td><td data-label="Erklärung">Wird etwas ein- oder ausgehängt, verwirft TZreeWin das dort Gelesene samt Markierungen und meldet es.</td></tr>
+<tr><td>Rechte statt Attribute</td><td data-label="Taste"><kbd>A</kbd> <kbd>Strg-A</kbd>, im Baum auch <kbd>Alt-A</kbd></td><td data-label="Erklärung">Rechte oktal (<code>644</code>) oder wie bei <code>chmod</code> (<code>g+w</code>) setzen.</td></tr>
+<tr><td>Anzeigeformate</td><td data-label="Taste"><kbd>Alt-F</kbd></td><td data-label="Erklärung">Drei einspaltige Formate, eines mit den Rechten wie bei <code>ls -l</code>.</td></tr>
+<tr><td>Erweiterte Statistik</td><td data-label="Taste"><kbd>/</kbd> <kbd>?</kbd></td><td data-label="Erklärung">Dateisystem, Einhängepunkt, Größe und freier Platz statt der Windows-Werte.</td></tr>
+<tr><td>Datumsfilter in Ortszeit</td><td data-label="Taste"><kbd>F</kbd>, etwa <code>=TODAY</code></td><td data-label="Erklärung">Datumsangaben gelten für das Ortsdatum, wie die Liste es zeigt; ein Filter mit <code>TODAY</code> folgt nach Mitternacht dem neuen Tag.</td></tr>
+<tr><td>Dateien öffnen</td><td data-label="Taste"><kbd>O</kbd> <kbd>Alt-O</kbd> <kbd>Strg-O</kbd></td><td data-label="Erklärung">Mit der Anwendung des Desktops; gibt es keine, fragt <code>Open with:</code> nach einem Befehl.</td></tr>
+<tr><td>Befehl ausführen</td><td data-label="Taste"><kbd>X</kbd></td><td data-label="Erklärung">Eine Befehlszeile mit <code>/bin/sh</code> im Verzeichnis ausführen, ohne Terminal und ohne die Batch-Parameter des Originals.</td></tr>
+<tr><td>Zwei Dateien vergleichen</td><td data-label="Taste"><kbd>J</kbd> <kbd>Strg-J</kbd> <kbd>Alt-J</kbd></td><td data-label="Erklärung">Statt eines eingebauten Vergleichs startet ein Vergleichsprogramm (meld, kdiff3 …, sonst <code>diff -u</code> im Terminal).</td></tr>
+<tr><td>Vergleichsfilter</td><td data-label="Taste"><kbd>Alt-D</kbd></td><td data-label="Erklärung">Liste auf doppelte Namen, Größen oder Inhalte kürzen; statt <kbd>Alt-F4</kbd>, das der Desktop belegt.</td></tr>
+<tr><td>Packen</td><td data-label="Taste"><kbd>F5</kbd> <kbd>Strg-F5</kbd></td><td data-label="Erklärung">zip, tar, tar.gz, tar.xz, tar.bz2 und 7z; die Art folgt der Endung, <kbd>Tab</kbd> wechselt sie.</td></tr>
+<tr><td>Entpacken</td><td data-label="Taste"><kbd>Shift-F5</kbd> (auch <kbd>Alt-F5</kbd>)</td><td data-label="Erklärung">Entpackt das Archiv in ein Verzeichnis; <kbd>Alt-F5</kbd> fangen GNOME und Cinnamon ab.</td></tr>
+<tr><td>Zeichensatz im Betrachter</td><td data-label="Taste"><kbd>C</kbd> <kbd>Shift-C</kbd></td><td data-label="Erklärung">UTF-8, Latin-1 und Windows-1252 statt der Windows- und DOS-Zeichensätze.</td></tr>
+<tr><td>Handbuch</td><td data-label="Taste"><kbd>F1</kbd></td><td data-label="Erklärung">Das Handbuch als PDF im Betrachter des Desktops; Xreader und Evince springen an die passende Stelle.</td></tr>
+<tr><td>Programminfo</td><td data-label="Taste"><kbd>Shift-F1</kbd></td><td data-label="Erklärung">Name, Version und Lizenz; statt <kbd>Alt-F1</kbd>, das Cinnamon belegt.</td></tr>
+<tr><td>Farben</td><td data-label="Taste"><kbd>Strg-F10</kbd></td><td data-label="Erklärung">Farbbildschirm für alle Bereiche; statt über <kbd>Alt-F10</kbd>, das Cinnamon belegt.</td></tr>
+<tr><td>Einstellungen</td><td data-label="Taste">keine Taste</td><td data-label="Erklärung">Editoren, Terminal und Vergleichsprogramme in der Textdatei <code>~/.config/tzreewin/config</code> statt Konfigurationsseiten.</td></tr>
 </tbody>
 </table>
 </div>
 
 <h2 id="neu">Neu für Linux</h2>
-<p>Diese Funktionen gibt es nur in TZreeWin.</p>
+<p>Diese Funktionen hat das Original nach den vorliegenden Unterlagen nicht.</p>
 <div class="table-wrap">
 <table class="cmds">
 <thead>
 <tr><th scope="col">Funktion</th><th scope="col">Taste</th><th scope="col">Erklärung</th></tr>
 </thead>
 <tbody>
-<tr><td>Befehl im Terminal</td><td><kbd>Alt-X</kbd></td><td>Eine Befehlszeile in einem Terminal ausführen, das danach auf Enter wartet und den Exit-Status zeigt.</td></tr>
-<tr><td>Terminal hier</td><td><kbd>Alt-T</kbd> im Baum</td><td>Ein Terminal im aktuellen Verzeichnis öffnen.</td></tr>
-<tr><td>Versteckte Dateien</td><td><kbd>Strg-H</kbd></td><td>Namen mit Punkt am Anfang zeigen oder ausblenden; die Wahl bleibt gespeichert.</td></tr>
-<tr><td>Verzeichnis im Dateimanager</td><td><kbd>O</kbd> <kbd>Alt-O</kbd> im Baum</td><td>Das Verzeichnis im Dateimanager des Desktops öffnen (Nemo, Nautilus …).</td></tr>
-<tr><td>Filter mit Groß- und Kleinschreibung</td><td><kbd>F2</kbd> in der Filterzeile</td><td>Der Filter unterscheidet auf Wunsch Groß- und Kleinschreibung; die Wahl bleibt gespeichert.</td></tr>
-<tr><td>Datum im Filter als JJJJ-MM-TT</td><td><kbd>F</kbd>, etwa <code>=2026-12-16</code></td><td>Neben der Schreibweise Monat-Tag-Jahr auch das Jahr vorn.</td></tr>
-<tr><td>Datum und Uhrzeit ändern</td><td><kbd>N</kbd> <kbd>Strg-N</kbd></td><td>Änderungs- oder Zugriffszeit setzen, verschieben oder für markierte Dateien hochzählen.</td></tr>
-<tr><td>Rückfrage vor Programmstart</td><td><kbd>O</kbd> <kbd>Strg-O</kbd></td><td>Ist die Datei ein Programm, startet es erst nach <code>Run &lt;Name&gt;?</code> und <kbd>Y</kbd>.</td></tr>
-<tr><td>Markierte Archive entpacken</td><td><kbd>Strg-Shift-F5</kbd></td><td>Alle markierten Archive des Fensters in ein gemeinsames Verzeichnis entpacken.</td></tr>
+<tr><td>Befehl im Terminal</td><td data-label="Taste"><kbd>Alt-X</kbd></td><td data-label="Erklärung">Eine Befehlszeile in einem Terminal ausführen, das danach auf Enter wartet und den Exit-Status zeigt.</td></tr>
+<tr><td>Terminal hier</td><td data-label="Taste"><kbd>Alt-T</kbd> im Baum</td><td data-label="Erklärung">Ein Terminal im aktuellen Verzeichnis öffnen.</td></tr>
+<tr><td>Versteckte Dateien</td><td data-label="Taste"><kbd>Strg-H</kbd></td><td data-label="Erklärung">Namen mit Punkt am Anfang zeigen oder ausblenden; die Wahl bleibt gespeichert.</td></tr>
+<tr><td>Verzeichnis im Dateimanager</td><td data-label="Taste"><kbd>O</kbd> <kbd>Alt-O</kbd> im Baum</td><td data-label="Erklärung">Das Verzeichnis im Dateimanager des Desktops öffnen (Nemo, Nautilus …).</td></tr>
+<tr><td>Filter mit Groß- und Kleinschreibung</td><td data-label="Taste"><kbd>F2</kbd> in der Filterzeile</td><td data-label="Erklärung">Der Filter unterscheidet auf Wunsch Groß- und Kleinschreibung; die Wahl bleibt gespeichert.</td></tr>
+<tr><td>Datum im Filter als JJJJ-MM-TT</td><td data-label="Taste"><kbd>F</kbd>, etwa <code>=2026-12-16</code></td><td data-label="Erklärung">Neben der Schreibweise Monat-Tag-Jahr auch das Jahr vorn.</td></tr>
+<tr><td>Datum und Uhrzeit ändern</td><td data-label="Taste"><kbd>N</kbd> <kbd>Strg-N</kbd></td><td data-label="Erklärung">Änderungs- oder Zugriffszeit setzen, verschieben oder für markierte Dateien hochzählen.</td></tr>
+<tr><td>Rückfrage vor Programmstart</td><td data-label="Taste"><kbd>O</kbd> <kbd>Alt-O</kbd> <kbd>Strg-O</kbd></td><td data-label="Erklärung">Ist die Datei ein Programm, startet es erst nach <code>Run &lt;Name&gt;?</code> und <kbd>Y</kbd> (die Erkennung hat Grenzen, siehe <a href="sicherheit.html#grenzen">Funktionssicherheit</a>).</td></tr>
+<tr><td>Markierte Archive entpacken</td><td data-label="Taste"><kbd>Strg-Shift-F5</kbd></td><td data-label="Erklärung">Alle markierten Archive des Fensters in ein gemeinsames Verzeichnis entpacken.</td></tr>
 </tbody>
 </table>
 </div>
@@ -247,38 +248,38 @@
 <tr><th scope="col">Funktion</th><th scope="col">Taste</th><th scope="col">Erklärung</th></tr>
 </thead>
 <tbody>
-<tr><td>Abgleich-Modi von Mirror</td><td><kbd>F8</kbd> in der Mirror-Frage</td><td>Abgleich in eine Richtung mit Löschen und in beide Richtungen. Bewusst weggelassen.</td></tr>
-<tr><td>Einlesen beim Bewegen</td><td><kbd>Strg-Left</kbd> <kbd>Strg-Right</kbd> <kbd>Strg-Backspace</kbd></td><td>Verzeichnisse beim Bewegen einlesen bzw. freigeben. Bewusst weggelassen.</td></tr>
-<tr><td>Extras beim Kopieren und Verschieben</td><td>keine Taste</td><td>Kopieren unter anderem Namen (<code>As:</code>), Frage je Datei beim Ersetzen, Attribut-Optionen. Bewusst weggelassen.</td></tr>
-<tr><td>Papierkorb</td><td>keine Taste</td><td>Löschen, Prune und Überschreiben sind endgültig.</td></tr>
-<tr><td>Prune-Optionen</td><td><kbd>Alt-P</kbd></td><td>Dateien behalten, nur leere Verzeichnisse löschen, andere Bestätigungswörter. Zurückgestellt.</td></tr>
-<tr><td>Archiv als Baum öffnen</td><td><kbd>Alt-F5</kbd> im Original</td><td>Ein Archiv wie ein Verzeichnis durchgehen und einzelne Dateien daraus ansehen. Zurückgestellt.</td></tr>
-<tr><td>RAR-Archive</td><td>keine Taste</td><td>Es gibt keine freie Bibliothek dafür; RAR wird erkannt und abgelehnt.</td></tr>
-<tr><td>Bearbeiten im Betrachter</td><td><kbd>E</kbd> <kbd>G</kbd> <kbd>X</kbd> im Betrachter</td><td>Bearbeiten, Hex-Editor, Zeilen sammeln (Gather), automatisches Rollen, Ausführen. Zurückgestellt.</td></tr>
-<tr><td>Markierte Dateien nacheinander ansehen</td><td><kbd>Strg-V</kbd> <kbd>Alt-V</kbd> <kbd>F7</kbd> <kbd>Alt-Z</kbd></td><td>Ansehen markierter Dateien, zweiter Betrachter, Autoview. Zurückgestellt.</td></tr>
-<tr><td>Extras des geteilten Bildschirms</td><td><kbd>Shift-F8</kbd> <kbd>Strg-F6</kbd></td><td>Seiten tauschen, Statistik-Felder, Markierungen zusammenführen, getrennte Sortierung. Zurückgestellt.</td></tr>
-<tr><td>Lesezeichen für Verzeichnisse</td><td><kbd>[</kbd> <kbd>]</kbd> <kbd>Alt-Left</kbd> <kbd>Alt-Right</kbd> <kbd>F11</kbd></td><td>Zurückgestellt.</td></tr>
-<tr><td>Weitere Befehle des Originals</td><td><kbd>P</kbd> <kbd>Y</kbd> <kbd>H</kbd> <kbd>W</kbd> <kbd>Z</kbd> <kbd>F9</kbd> <kbd>F12</kbd> <kbd>Alt-F10</kbd></td><td>Drucken, ZAAP, Verknüpfungen, Switch, Zlist, Menü, Makros, Konfigurationsseiten. Zurückgestellt.</td></tr>
-<tr><td>Weitere Kleinigkeiten</td><td><kbd>Shift-Esc</kbd> <kbd>Strg-Enter</kbd> im Baum</td><td>Anzeige der Namenssuche löschen; mit <kbd>Strg-Enter</kbd> ein nicht eingelesenes Verzeichnis einlesen; <kbd>Alt-C</kbd> und <kbd>Alt-M</kbd> für Verzeichnisse. Zurückgestellt.</td></tr>
-<tr><td>Relog</td><td><kbd>Alt-F3</kbd></td><td>Bewusst weggelassen; <kbd>Shift-F3</kbd> und <kbd>F3</kbd> decken es ab.</td></tr>
-<tr><td>Weiteres im Betrachter</td><td><kbd>Shift-F2</kbd>…<kbd>F7</kbd> <kbd>Strg-F3</kbd> <kbd>Alt-F5</kbd>…<kbd>F9</kbd> im Betrachter</td><td>Automatisches Rollen, automatisches Neuladen, Farben und Fenstergröße. Zurückgestellt.</td></tr>
-<tr><td>Batch, Megaview, Goto, Ordinal</td><td><kbd>Strg-B</kbd> <kbd>Alt-B</kbd> <kbd>Alt-G</kbd> <kbd>Alt-\</kbd> im Dateifenster</td><td>Zurückgestellt.</td></tr>
-<tr><td>Markieren nach Attributen</td><td><kbd>Alt-T</kbd> <kbd>Alt-U</kbd> im Dateifenster</td><td>Die übrigen Einträge der Markier-Menüs (Attribute, Name, Endung, Filter). Zurückgestellt.</td></tr>
-<tr><td>Log-Optionen</td><td><kbd>Strg-L</kbd> <kbd>Alt-L</kbd></td><td>Einlese-Methoden, alle Laufwerke auf einmal, mehrere Datenträger markieren, freier Platz in der Liste. Zurückgestellt.</td></tr>
-<tr><td>Mehrspaltige Anzeige</td><td><kbd>Alt-F</kbd></td><td>Die Formate mit mehreren Spalten von Dateinamen. Zurückgestellt.</td></tr>
-<tr><td>Extras beim Umbenennen</td><td><kbd>F5</kbd> in der Rename-Zeile</td><td>Voriger Name, Name des Datenträgers (<code>%v</code>), Umbenennungsschutz. Zurückgestellt.</td></tr>
-<tr><td>Endungsspalte zurücksetzen</td><td><kbd>Shift-Home</kbd></td><td>Zurückgestellt.</td></tr>
-<tr><td>Extras der Farben</td><td>keine Taste</td><td>Farben je Fenster und nach Dateiart, Export. Zurückgestellt.</td></tr>
-<tr><td>Extras der Verlaufsliste</td><td>keine Taste</td><td>Suchen, Filtern und Sortieren im History-Fenster. Zurückgestellt.</td></tr>
-<tr><td>ZIP-Verzeichnisse durchsuchen</td><td><kbd>Strg-S</kbd></td><td>Ein Archiv wird als Bytes auf der Platte durchsucht, nicht sein Inhaltsverzeichnis.</td></tr>
-<tr><td>Maus</td><td>keine Taste</td><td>TZreeWin wird nur über die Tastatur bedient.</td></tr>
-<tr><td>Windows-Eigenheiten</td><td>keine Taste</td><td>Laufwerksbuchstaben, Registry, Windows-Attribute und -Verknüpfungen, Umgebungsvariablen in Treespec. Ohne Sinn unter Linux.</td></tr>
+<tr><td>Abgleich-Modi von Mirror</td><td data-label="Taste"><kbd>F8</kbd> in der Mirror-Frage</td><td data-label="Erklärung">Abgleich in eine Richtung mit Löschen und in beide Richtungen. Bewusst weggelassen.</td></tr>
+<tr><td>Einlesen beim Bewegen</td><td data-label="Taste"><kbd>Strg-Left</kbd> <kbd>Strg-Right</kbd> <kbd>Strg-Backspace</kbd></td><td data-label="Erklärung">Verzeichnisse beim Bewegen einlesen bzw. freigeben. Bewusst weggelassen.</td></tr>
+<tr><td>Extras beim Kopieren und Verschieben</td><td data-label="Taste">keine Taste</td><td data-label="Erklärung">Kopieren unter anderem Namen (<code>As:</code>), Frage je Datei beim Ersetzen, Attribut-Optionen. Bewusst weggelassen.</td></tr>
+<tr><td>Papierkorb</td><td data-label="Taste">keine Taste</td><td data-label="Erklärung">Löschen, Prune und Überschreiben sind endgültig. Bewusst weggelassen.</td></tr>
+<tr><td>Prune-Optionen</td><td data-label="Taste"><kbd>Alt-P</kbd></td><td data-label="Erklärung">Dateien behalten, nur leere Verzeichnisse löschen, andere Bestätigungswörter. Zurückgestellt.</td></tr>
+<tr><td>Archiv als Baum öffnen</td><td data-label="Taste"><kbd>Alt-F5</kbd> im Original</td><td data-label="Erklärung">Ein Archiv wie ein Verzeichnis durchgehen und einzelne Dateien daraus ansehen. Zurückgestellt.</td></tr>
+<tr><td>RAR-Archive</td><td data-label="Taste">keine Taste</td><td data-label="Erklärung">Die verwendeten Rust-Bibliotheken lesen kein RAR; RAR wird erkannt und abgelehnt. Zurückgestellt.</td></tr>
+<tr><td>Bearbeiten im Betrachter</td><td data-label="Taste"><kbd>E</kbd> <kbd>G</kbd> <kbd>X</kbd> im Betrachter</td><td data-label="Erklärung">Bearbeiten, Hex-Editor, Zeilen sammeln (Gather), automatisches Rollen, Ausführen. Zurückgestellt.</td></tr>
+<tr><td>Markierte Dateien nacheinander ansehen</td><td data-label="Taste"><kbd>Strg-V</kbd> <kbd>Alt-V</kbd> <kbd>F7</kbd> <kbd>Alt-Z</kbd></td><td data-label="Erklärung">Ansehen markierter Dateien, zweiter Betrachter, Autoview. Zurückgestellt.</td></tr>
+<tr><td>Extras des geteilten Bildschirms</td><td data-label="Taste"><kbd>Shift-F8</kbd> <kbd>Strg-F6</kbd></td><td data-label="Erklärung">Seiten tauschen, Statistik-Felder, Markierungen zusammenführen, getrennte Sortierung. Zurückgestellt.</td></tr>
+<tr><td>Lesezeichen für Verzeichnisse</td><td data-label="Taste"><kbd>[</kbd> <kbd>]</kbd> <kbd>Alt-Left</kbd> <kbd>Alt-Right</kbd> <kbd>F11</kbd></td><td data-label="Erklärung">Zurückgestellt.</td></tr>
+<tr><td>Weitere Befehle des Originals</td><td data-label="Taste"><kbd>P</kbd> <kbd>Y</kbd> <kbd>H</kbd> <kbd>W</kbd> <kbd>Z</kbd> <kbd>F9</kbd> <kbd>F12</kbd> <kbd>Alt-F10</kbd></td><td data-label="Erklärung">Drucken, ZAAP, Verknüpfungen, Switch, Zlist, Menü, Makros, Konfigurationsseiten. Zurückgestellt.</td></tr>
+<tr><td>Weitere Kleinigkeiten</td><td data-label="Taste"><kbd>Shift-Esc</kbd> <kbd>Strg-Enter</kbd> im Baum</td><td data-label="Erklärung">Anzeige der Namenssuche löschen; mit <kbd>Strg-Enter</kbd> ein nicht eingelesenes Verzeichnis einlesen; <kbd>Alt-C</kbd> und <kbd>Alt-M</kbd> für Verzeichnisse. Zurückgestellt.</td></tr>
+<tr><td>Relog</td><td data-label="Taste"><kbd>Alt-F3</kbd></td><td data-label="Erklärung">Bewusst weggelassen; <kbd>Shift-F3</kbd> und <kbd>F3</kbd> decken es ab.</td></tr>
+<tr><td>Weiteres im Betrachter</td><td data-label="Taste"><kbd>Shift-F2</kbd>…<kbd>F7</kbd> <kbd>Strg-F3</kbd> <kbd>Alt-F5</kbd>…<kbd>F9</kbd> im Betrachter</td><td data-label="Erklärung">Automatisches Rollen, automatisches Neuladen, Farben und Fenstergröße. Zurückgestellt.</td></tr>
+<tr><td>Batch, Megaview, Goto, Ordinal</td><td data-label="Taste"><kbd>Strg-B</kbd> <kbd>Alt-B</kbd> <kbd>Alt-G</kbd> <kbd>Alt-\</kbd> im Dateifenster</td><td data-label="Erklärung">Zurückgestellt.</td></tr>
+<tr><td>Markieren nach Attributen</td><td data-label="Taste"><kbd>Alt-T</kbd> <kbd>Alt-U</kbd> im Dateifenster</td><td data-label="Erklärung">Die übrigen Einträge der Markier-Menüs (Attribute, Name, Endung, Filter). Zurückgestellt.</td></tr>
+<tr><td>Log-Optionen</td><td data-label="Taste"><kbd>Strg-L</kbd> <kbd>Alt-L</kbd></td><td data-label="Erklärung">Einlese-Methoden, alle Laufwerke auf einmal, mehrere Datenträger markieren, freier Platz in der Liste. Zurückgestellt.</td></tr>
+<tr><td>Mehrspaltige Anzeige</td><td data-label="Taste"><kbd>Alt-F</kbd></td><td data-label="Erklärung">Die Formate mit mehreren Spalten von Dateinamen. Zurückgestellt.</td></tr>
+<tr><td>Extras beim Umbenennen</td><td data-label="Taste"><kbd>F5</kbd> in der Rename-Zeile</td><td data-label="Erklärung">Voriger Name, Name des Datenträgers (<code>%v</code>), Umbenennungsschutz. Zurückgestellt.</td></tr>
+<tr><td>Endungsspalte zurücksetzen</td><td data-label="Taste"><kbd>Shift-Home</kbd></td><td data-label="Erklärung">Zurückgestellt.</td></tr>
+<tr><td>Extras der Farben</td><td data-label="Taste">keine Taste</td><td data-label="Erklärung">Farben je Fenster und nach Dateiart, Export. Zurückgestellt.</td></tr>
+<tr><td>Extras der Verlaufsliste</td><td data-label="Taste">keine Taste</td><td data-label="Erklärung">Suchen, Filtern und Sortieren im History-Fenster. Zurückgestellt.</td></tr>
+<tr><td>ZIP-Verzeichnisse durchsuchen</td><td data-label="Taste"><kbd>Strg-S</kbd></td><td data-label="Erklärung">Ein Archiv wird als Bytes auf der Platte durchsucht, nicht sein Inhaltsverzeichnis. Zurückgestellt.</td></tr>
+<tr><td>Maus</td><td data-label="Taste">keine Taste</td><td data-label="Erklärung">TZreeWin wird nur über die Tastatur bedient. Bewusst weggelassen.</td></tr>
+<tr><td>Windows-Eigenheiten</td><td data-label="Taste">keine Taste</td><td data-label="Erklärung">Laufwerksbuchstaben, Registry, Windows-Attribute und -Verknüpfungen, Umgebungsvariablen in Treespec. Ohne Sinn unter Linux. Bewusst weggelassen.</td></tr>
 </tbody>
 </table>
 </div>
 </main>
 <footer>
-<p>TZreeWin Version 0.11.0 · Lizenz: GPL-3.0-or-later</p>
+<p>TZreeWin Version 0.11.0 · Lizenz: GPL-3.0-or-later · Unabhängiges Projekt ohne Verbindung zu den Herstellern von ZTreeWin und XTGold; von ihnen weder unterstützt noch autorisiert.</p>
 </footer>
 </body>
 </html>

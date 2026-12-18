@@ -61,6 +61,7 @@ header .site-title a { color: var(--fg); text-decoration: none; }
   table.cmds tr { border: 1px solid var(--line); border-radius: .4rem; margin: 0 0 .6rem; padding: .3rem .5rem; }
   table.cmds td { border: 0; padding: .15rem 0; }
   table.cmds td:first-child { font-weight: 600; }
+  table.cmds td[data-label]::before { content: attr(data-label) ": "; color: var(--muted); font-size: .9em; }
   table.cmds kbd { white-space: normal; }
 }
 ol.safety { list-style: none; margin: 0 0 1rem; padding: 0; }
@@ -72,7 +73,10 @@ ol.safety > li:first-child { border-top: 0; }
 .toc-groups { columns: 2 18rem; }
 .limits > li { margin-bottom: .6rem; }
 @media print {
-  nav { display: none; }
+  nav, .skip { display: none; }
+  .table-wrap { overflow: visible; }
+  kbd { white-space: normal; }
+  footer { border: 0; }
   ol.safety > li { break-inside: avoid; }
 }
 ol.safety > li:target { background: var(--panel); }
@@ -81,3 +85,5 @@ h1, h2, h3 { hyphens: auto; }
 @media (max-width: 22rem) {
   h1 { font-size: 1.35rem; }
 }
+.skip { position: absolute; left: -999px; top: 0; background: var(--bg); color: var(--fg); padding: .4rem .7rem; border: 2px solid var(--focus); z-index: 10; }
+.skip:focus { left: .5rem; top: .5rem; }

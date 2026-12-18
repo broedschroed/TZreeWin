@@ -15,6 +15,20 @@ FORMEL = ("Clean-Room nach dem Handbuch, einigen Screenshots und meiner Erfahrun
           "als langjähriger Nutzer, ohne verfügbares Programm, ohne Code, Texte oder "
           "Grafiken des Originals.")
 FORBIDDEN = ["Plagiat", "Beobachtung des Verhaltens"]
+# Private Wörter (Name, Benutzername, Adresse) stehen nicht im Repository, sondern in einer
+# nicht versionierten Datei, ein Wort je Zeile.
+_priv = root / ".superpowers" / "site-forbidden.txt"
+if _priv.exists():
+    FORBIDDEN += [w.strip() for w in _priv.read_text(encoding="utf-8").splitlines() if w.strip()]
+else:
+    print("HINWEIS: .superpowers/site-forbidden.txt fehlt; private Wörter werden nicht geprüft")
+_cargo = re.search(r'^version\s*=\s*"([^"]+)"', (root / "Cargo.toml").read_text(encoding="utf-8"), re.M)
+VERSION = _cargo.group(1) if _cargo else None
+if VERSION is None: errors.append("Version in Cargo.toml nicht gefunden")
+_sv = (root / "docs/safety-survey.md").read_text(encoding="utf-8")
+_tot = re.search(r"\*\*gesamt\*\*\s*\|\s*\*\*(\d+)\*\*\s*\|\s*\*\*(\d+)\*\*", _sv)
+TESTS = _tot.groups() if _tot else None
+if TESTS is None: errors.append("Testsumme in docs/safety-survey.md nicht gefunden")
 
 class P(HTMLParser):
     def __init__(s):
@@ -39,7 +53,10 @@ class P(HTMLParser):
         for k in ("href", "src"):
             if k in d and d[k] is not None: s.links.append(d[k])
         for k, v in a:
+            if k.lower().startswith("on"): errors.append(f"{s.name}: Ereignis-Attribut {k}")
             if v and re.match(r"\s*(https?:)?//", v, re.I): errors.append(f"{s.name}: externer Verweis im Attribut {k}: {v}")
+            if v and k in ("href", "src", "action", "poster", "srcset") and re.match(r"\s*[a-z][a-z0-9+.-]*:", v, re.I):
+                errors.append(f"{s.name}: Verweis mit Schema im Attribut {k}: {v}")
         if tag == "nav":
             s.in_nav = True; s.nav = []
         if s.in_nav and tag == "a":
@@ -62,12 +79,32 @@ for f in pages:
     if not p.viewport: errors.append(f"{f.name}: meta viewport fehlt")
     if p.h1 != 1: errors.append(f"{f.name}: {p.h1} <h1> statt 1")
     if p.script or re.search(r"<script", txt, re.I): errors.append(f"{f.name}: <script gefunden")
+    plain = re.sub(r"\s+", " ", html.unescape(re.sub(r"<[^>]+>", " ", txt)))
     for w in FORBIDDEN:
-        plain = html.unescape(re.sub(r"<[^>]+>", "", txt)).lower()
-        if w.lower() in txt.lower() or w.lower() in html.unescape(txt).lower() or w.lower() in plain:
+        if w.lower() in txt.lower() or w.lower() in html.unescape(txt).lower() or w.lower() in plain.lower():
             errors.append(f"{f.name}: verbotenes Wort '{w}'")
-    if "Clean-Room" in txt and FORMEL not in re.sub(r"\s+", " ", re.sub(r"<[^>]+>", "", txt)):
+    if re.search(r"/home/(?!beispiel)|/Users/|[A-Za-z]:\\Users", txt):
+        errors.append(f"{f.name}: Pfad außerhalb von /home/beispiel")
+    if re.search(r"[\w.+-]+\s*(@|\(at\)|\[at\]| at )\s*[\w-]+\.[a-z]{2,}", plain, re.I):
+        errors.append(f"{f.name}: sieht nach einer E-Mail-Adresse aus")
+    if re.search(r"wine.{0,80}beobacht|beobacht.{0,80}wine", plain, re.I):
+        print(f"WARNUNG: {f.name}: Wine zusammen mit Beobachtung/Verhalten; Herkunft prüfen")
+    plain1 = plain.replace(" ,", ",").replace(" .", ".")
+    formel_da = FORMEL in plain1.replace("  ", " ")
+    if re.search(r"Clean.?Room", plain, re.I) and not formel_da:
         errors.append(f"{f.name}: Herkunftsformel fehlt oder weicht ab")
+    if re.search(r"Original|Clean.?Room|Herkunft", plain, re.I) and not formel_da \
+            and not re.search(r'href="umsetzung\.html', txt):
+        errors.append(f"{f.name}: erwähnt Original/Herkunft ohne Formel und ohne Link auf umsetzung.html")
+    for v in re.findall(r"TZreeWin Version\s+(\d+\.\d+\.\d+)", plain):
+        if VERSION and v != VERSION: errors.append(f"{f.name}: Version {v} statt {VERSION} (Cargo.toml)")
+    if TESTS:
+        for n in re.findall(r"(\d{3,})\s+Tests\b", plain):
+            if n != TESTS[0]: errors.append(f"{f.name}: Testzahl {n} statt {TESTS[0]} (Durchsicht)")
+    if f.name == "sicherheit.html" and TESTS:
+        m1 = re.search(r"(\d{3,})\s+Tests\b", plain); m2 = re.search(r"(\d+)\s+Tests laufen nur auf Anfrage", plain)
+        if not m1 or m1.group(1) != TESTS[0]: errors.append(f"{f.name}: Testzahl {m1 and m1.group(1)} statt {TESTS[0]} (Durchsicht)")
+        if not m2 or m2.group(1) != TESTS[1]: errors.append(f"{f.name}: Zahl der selten laufenden Tests {m2 and m2.group(1)} statt {TESTS[1]}")
     m = re.search(r"<nav\b.*?</nav>", txt, re.S)
     if not m: errors.append(f"{f.name}: <nav> fehlt")
     else:
@@ -104,7 +141,9 @@ for name, (p, txt) in parsed.items():
 
 for css in site.glob("*.css"):
     c = css.read_text(encoding="utf-8")
-    if re.search(r"https?://|@import", c): errors.append(f"{css.name}: externer Verweis oder @import")
+    if re.search(r"https?://|@import|url\(\s*['\"]?//", c, re.I): errors.append(f"{css.name}: externer Verweis oder @import")
+    for w in FORBIDDEN:
+        if w.lower() in c.lower(): errors.append(f"{css.name}: verbotenes Wort '{w}'")
     for u in re.findall(r"url\(\s*['\"]?([^)'\"]+)", c):
         if not u.startswith("data:") and not (site / u).exists():
             errors.append(f"{css.name}: url({u}) zeigt ins Leere")
@@ -132,6 +171,15 @@ if sp.exists():
                         str(sp), str(root / "docs/safety-survey.md")], capture_output=True, text=True)
     if r.returncode != 0:
         errors.append("sicherheit.html weicht von docs/safety-survey.md ab: " + (r.stderr or r.stdout).strip())
+
+for png in sorted((site / "bilder").glob("*.png")):
+    raw = png.read_bytes(); i = 8; kinds = []
+    while i + 8 <= len(raw):
+        ln = int.from_bytes(raw[i:i+4], "big"); kinds.append(raw[i+4:i+8].decode("latin1")); i += 12 + ln
+    bad = [k for k in kinds if k in ("tEXt", "iTXt", "zTXt", "eXIf", "tIME")]
+    if bad: errors.append(f"bilder/{png.name}: Metadaten-Chunks {bad}")
+if a.exists() and re.search(rb"/Author\s*[(<]", a.read_bytes()):
+    errors.append("PDF enthält /Author")
 
 for e in errors: print("FEHLER:", e)
 if not errors: print(f"site-check: {len(pages)} Seite(n) in Ordnung")

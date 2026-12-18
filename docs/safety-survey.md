@@ -66,9 +66,9 @@ Verhindert: halb geschriebene Dateien durch Beenden.
 `tzw-core/src/app/prompt.rs:490`, `tzw-ui/src/session.rs:642-664` –
 Test: `q_quits_after_confirmation`, `quit_cancels_a_running_job`, `closing_the_window_during_an_operation_waits_for_it`.
 
-**A8. Während eines Auftrags gelten nur Esc und Q.**
+**A8. Während eines Auftrags gelten nur Esc, Q und F1.**
 Verhindert: neue Befehle auf einen Baum, der gerade geändert wird.
-`tzw-core/src/app/fileops.rs:831-845` – Test: `busy_app_only_accepts_quit`.
+`tzw-core/src/app/fileops.rs:831-845`, `tzw-core/src/app/mod.rs:926-937` (F1 öffnet nur das Handbuch) – Test: `busy_app_only_accepts_quit`.
 
 **A9. Ein Fehler bei einer Datei bricht die übrigen nicht ab;** was nicht
 erledigt wurde, bleibt markiert und wird gemeldet.

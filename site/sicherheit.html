@@ -7,6 +7,7 @@
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
+<a class="skip" href="#hauptinhalt">Zum Inhalt</a>
 <header>
 <p class="site-title"><a href="index.html">TZreeWin</a></p>
 <nav aria-label="Hauptmenü">
@@ -20,7 +21,7 @@
 </ul>
 </nav>
 </header>
-<main>
+<main id="hauptinhalt">
 <h1>Funktionssicherheit</h1>
 <p class="lead">Was TZreeWin tut, damit beim Kopieren, Verschieben, Löschen, Umbenennen, Entpacken und Starten von Programmen keine Daten verloren gehen – und wo die Grenzen liegen.</p>
 
@@ -114,7 +115,7 @@
 <li id="a5"><span class="sid">A5</span> <strong>Das Ersetzen-Menü ersetzt im Zweifel nichts.</strong> Enter bedeutet „nein“: Vorhandene Ziele bleiben, die Dateien bleiben markiert und werden als Konflikt gezählt. <span class="why">Schützt vor: Überschreiben durch bloßes Enter.</span> <span class="tests">1 Test.</span></li>
 <li id="a6"><span class="sid">A6</span> <strong>Ein fehlendes Ziel wird nur nach Rückfrage angelegt</strong> („Make new path?“). <span class="why">Schützt vor: Kopien in einen falsch getippten, neu entstehenden Ordner.</span> <span class="tests">2 Tests.</span></li>
 <li id="a7"><span class="sid">A7</span> <strong>Beenden nur nach Rückfrage; laufende Aufträge werden sauber abgebrochen.</strong> <kbd>Q</kbd> oder das Schließen des Fensters bricht einen laufenden Auftrag ab; die aktuelle Datei wird noch fertig gestellt bzw. ihre Teilkopie entfernt, erst dann endet das Programm. <span class="why">Schützt vor: halb geschriebenen Dateien durch Beenden.</span> <span class="tests">3 Tests.</span></li>
-<li id="a8"><span class="sid">A8</span> <strong>Während ein Auftrag läuft, gelten nur <kbd>Esc</kbd> und <kbd>Q</kbd>.</strong> <span class="why">Schützt vor: neuen Befehlen auf einen Baum, der gerade geändert wird.</span> <span class="tests">1 Test.</span></li>
+<li id="a8"><span class="sid">A8</span> <strong>Während ein Auftrag läuft, gelten nur <kbd>Esc</kbd>, <kbd>Q</kbd> und <kbd>F1</kbd>.</strong> <span class="why">Schützt vor: neuen Befehlen auf einen Baum, der gerade geändert wird.</span> <span class="tests">1 Test.</span></li>
 <li id="a9"><span class="sid">A9</span> <strong>Ein Fehler bei einer Datei bricht die übrigen nicht ab;</strong> was nicht erledigt wurde, bleibt markiert und wird gemeldet. <span class="why">Schützt vor: einem unklaren Zustand nach Teilfehlern.</span> <span class="tests">3 Tests.</span></li>
 <li id="a10"><span class="sid">A10</span> <strong>Interne Fehler beenden das Programm nicht.</strong> Ein Programmfehler beim Tastendruck, beim Abfragen eines laufenden Auftrags oder beim Zeichnen wird abgefangen; Betrachter und Rückfrage werden geschlossen, der Baum wird neu eingelesen. Bricht ein Auftrag intern ab, wird der Baum ebenfalls neu eingelesen. <span class="why">Schützt vor: Weiterarbeiten auf einem inkonsistenten Zustand.</span> <span class="tests">3 Tests.</span></li>
 <li id="a11"><span class="sid">A11</span> <strong>Der Datumsfilter rechnet in Ortszeit, und nach Mitternacht wirkt keine Taste auf die Liste von gestern.</strong> Datumsangaben im Filter (<code>=2026-12-16</code>, <code>TODAY</code>, <code>TODAY-n</code>) vergleichen das Datum in der Ortszeit des Rechners, für jede Datei mit ihrer eigenen Sommer- oder Winterzeit – also dasselbe Datum, das die Dateiliste zeigt. Ein Filter mit <code>TODAY</code> folgt dem Tageswechsel: Die Uhr der Oberfläche prüft jede Sekunde, ob sich das Datum geändert hat (nicht während eines Auftrags oder einer offenen Rückfrage), liest die Liste neu und meldet „New day: TODAY in the filter is now …“. Kommt der Tageswechsel erst mit einem Tastendruck zur Geltung, wird jede Taste außer reinen Cursor- und Blätterbewegungen verworfen (kein Markieren, kein Dateibefehl auf der alten Liste); erst der nächste Druck wirkt auf die neue Liste. <span class="why">Schützt davor, dass Befehle für markierte Dateien (<a href="#a3">A3</a>) auf Dateien wirken, die der Filter gar nicht zeigen will, oder auf die Liste eines vergangenen Tages.</span> <span class="tests">8 Tests.</span></li>
@@ -320,7 +321,7 @@
 <p>Auch eine sorgfältige Durchsicht kann etwas übersehen. Was in der Liste nicht steht, ist nicht geschützt, und für Tests gilt: Sie zeigen, dass die geprüften Fälle funktionieren, nicht, dass es keine Fehler gibt.</p>
 </main>
 <footer>
-<p>TZreeWin Version 0.11.0 · Lizenz: GPL-3.0-or-later</p>
+<p>TZreeWin Version 0.11.0 · Lizenz: GPL-3.0-or-later · Unabhängiges Projekt ohne Verbindung zu den Herstellern von ZTreeWin und XTGold; von ihnen weder unterstützt noch autorisiert.</p>
 </footer>
 </body>
 </html>

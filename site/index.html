@@ -7,6 +7,7 @@
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
+<a class="skip" href="#hauptinhalt">Zum Inhalt</a>
 <header>
 <p class="site-title"><a href="index.html">TZreeWin</a></p>
 <nav aria-label="Hauptmenü">
@@ -20,10 +21,10 @@
 </ul>
 </nav>
 </header>
-<main>
+<main id="hauptinhalt">
 <h1>TZreeWin – ein Linux-Filemanager</h1>
 <p class="lead">Eine vibe-gecodete Implementierung, maximal angepasst für die Nutzung unter Linux</p>
-<p>TZreeWin ist ein Nachbau eines Zwei-Fenster-Baumdateimanagers für Linux, geschrieben in Rust mit GTK4. Die Bedienung geschieht vollständig über die Tastatur: Verzeichnisbaum, Dateiliste, Kopieren, Verschieben, Filtern und Markieren lassen sich ohne Maus erreichen.</p>
+<p>TZreeWin ist ein Nachbau eines Baum-Dateimanagers mit geteiltem Bildschirm für Linux, geschrieben in Rust mit GTK4. Die Bedienung geschieht ausschließlich über die Tastatur: Verzeichnisbaum, Dateiliste, Kopieren, Verschieben, Filtern und Markieren sind so erreichbar; eine Maus wird nicht unterstützt. Wie der Nachbau entstand, steht unter <a href="umsetzung.html">Umsetzung</a>.</p>
 
 <figure id="screenshot">
 <img src="bilder/start.png" width="1100" height="760" alt="Das Hauptfenster von TZreeWin auf blauem Grund: links der vollständig aufgeklappte Verzeichnisbaum mit den Ordnern Musik, Projekte, Rechnungen, Urlaub, Vorlagen und Zum-Aufräumen, darunter die Dateiliste mit drei Dateien, rechts Angaben zum Laufwerk und zu den Dateien, darunter fünf markierte Dateien, unten die Befehlszeilen.">
@@ -37,10 +38,10 @@
 <p>Der Quelltext folgt.</p>
 
 <h2>Funktionssicherheit</h2>
-<p>Ein Dateimanager verändert und löscht Daten, deshalb wurde auf Sicherheit besonders geachtet: Das Programm wurde einer systematischen Durchsicht auf mögliche Datenverluste unterzogen. Die Einzelheiten, die Schutzmaßnahmen und die Grenzen stehen auf der Seite <a href="sicherheit.html">Funktionssicherheit</a>.</p>
+<p>Ein Dateimanager verändert und löscht Daten, deshalb wurde auf Sicherheit besonders geachtet: Das Programm wurde einer systematischen Durchsicht auf mögliche Datenverluste unterzogen. Die Einzelheiten, die Schutzmaßnahmen und die Grenzen stehen auf der Seite <a href="sicherheit.html">Funktionssicherheit</a>. Eine Garantie gibt es nicht; die Nutzung geschieht auf eigenes Risiko.</p>
 </main>
 <footer>
-<p>TZreeWin Version 0.11.0 · Lizenz: GPL-3.0-or-later</p>
+<p>TZreeWin Version 0.11.0 · Lizenz: GPL-3.0-or-later · Unabhängiges Projekt ohne Verbindung zu den Herstellern von ZTreeWin und XTGold; von ihnen weder unterstützt noch autorisiert.</p>
 </footer>
 </body>
 </html>
