@@ -50,6 +50,13 @@ _sv = (root / "docs/safety-survey.md").read_text(encoding="utf-8")
 _tot = re.search(r"\*\*gesamt\*\*\s*\|\s*\*\*(\d+)\*\*\s*\|\s*\*\*(\d+)\*\*", _sv)
 TESTS = _tot.groups() if _tot else None
 if TESTS is None: errors.append("Testsumme in docs/safety-survey.md nicht gefunden")
+_sv_en = root / "docs/safety-survey.en.md"
+if _sv_en.exists():
+    _tot_en = re.search(r"\*\*total\*\*\s*\|\s*\*\*(\d+)\*\*\s*\|\s*\*\*(\d+)\*\*", _sv_en.read_text(encoding="utf-8"))
+    if not _tot_en or _tot_en.groups() != TESTS:
+        errors.append(f"Testsumme in docs/safety-survey.en.md {_tot_en and _tot_en.groups()} statt {TESTS} (deutsche Durchsicht)")
+elif not ALLOW_MISSING_EN:
+    errors.append("docs/safety-survey.en.md fehlt")
 
 # Einzige erlaubte externe Adresse: das eigene Repository (Quelltext, Releases, Issues).
 ALLOWED = re.compile(r"https://github\.com/broedschroed/TZreeWin(?:[/?#][^\s]*)?$")
@@ -187,8 +194,11 @@ for f in pages:
     if TESTS:
         for n in re.findall(r"(\d{3,})\s+" + ("Tests" if lg == "de" else "tests") + r"\b", plain):
             if n != TESTS[0]: errors.append(f"{name}: Testzahl {n} statt {TESTS[0]} (Durchsicht)")
-    if name == "sicherheit.html" and TESTS:
-        m1 = re.search(r"(\d{3,})\s+Tests\b", plain); m2 = re.search(r"(\d+)\s+Tests laufen nur auf Anfrage", plain)
+    if pathlib.PurePosixPath(name).name == "sicherheit.html" and TESTS:
+        if lg == "de":
+            m1 = re.search(r"(\d{3,})\s+Tests\b", plain); m2 = re.search(r"(\d+)\s+Tests laufen nur auf Anfrage", plain)
+        else:
+            m1 = re.search(r"(\d{3,})\s+tests passed\b", plain); m2 = re.search(r"(\d+)\s+tests run only on request", plain)
         if not m1 or m1.group(1) != TESTS[0]: errors.append(f"{name}: Testzahl {m1 and m1.group(1)} statt {TESTS[0]} (Durchsicht)")
         if not m2 or m2.group(1) != TESTS[1]: errors.append(f"{name}: Zahl der selten laufenden Tests {m2 and m2.group(1)} statt {TESTS[1]}")
     # PDF-Link auf englischen Seiten: Sprache angeben
@@ -242,6 +252,8 @@ for lg, d in navs.items():
 # Paare Deutsch <-> Englisch: Aufbau, Zahlen, Tasten, Statusangaben und Verweise je Abschnitt und Tabellenzeile
 # (nicht der Fließtext: Übersetzungen dürfen abweichen).
 DE2EN_KEYS = [("Shift-Buchstabe", "Shift-letter"), ("Strg", "Ctrl")]
+# Platzhalter in <code>, die übersetzt werden (keine Programmausgaben)
+DE2EN_CODE = [("<Einstellungsdatei>", "<settings file>"), ("alt -> neu", "old -> new")]
 STATUS = [("zurückgestellt", "deferred"), ("bewusst weggelassen", "deliberately left out")]
 LABEL = {"Taste": "Key", "Erklärung": "Explanation", "Funktion": "Function"}
 def chunks(txt):
@@ -251,24 +263,27 @@ def facts(chunk, lg):
     c = re.sub(r"<pre\b.*?</pre>", " ", chunk, flags=re.S)
     keys = [html.unescape(x[1]) for x in re.findall(r"<(kbd|code)>(.*?)</\1>", c, re.S)]
     if lg == "de":
-        for d, e in DE2EN_KEYS: keys = [k.replace(d, e) for k in keys]
+        for d, e in DE2EN_KEYS + DE2EN_CODE: keys = [k.replace(d, e) for k in keys]
     vis = html.unescape(re.sub(r"<[^>]+>", " ", c))
+    if lg == "de":  # deutsches Datum 17.12.2026 = englisch 2026-12-17
+        vis = re.sub(r"\b(\d{1,2})\.(\d{1,2})\.(\d{4})\b", lambda m: f"{m.group(3)}-{int(m.group(2)):02d}-{int(m.group(1)):02d}", vis)
     nums = re.findall(r"\d+", vis)
     low = vis.lower()
     st = [low.count(d if lg == "de" else e) for d, e in STATUS]
     refs = [r.replace("../", "") for r in re.findall(r'\b(?:href|src)="([^"]*)"', c)]
     labs = re.findall(r'data-label="([^"]*)"', c)
     ths = re.findall(r"<th\b[^>]*>(.*?)</th>", c)
+    lis = len(re.findall(r"<li\b", c))  # Zahl der Listeneinträge (keine Grenze, kein Punkt darf fehlen)
     if lg == "de": labs = [LABEL.get(x, x) for x in labs]
     ths = [LABEL.get(x, x) if lg == "de" else x for x in ths if x in LABEL or x in LABEL.values()] + [None] * sum(
         1 for x in ths if x not in LABEL and x not in LABEL.values())
-    return keys, nums, st, refs, labs, ths
+    return keys, nums, st, refs, labs, ths, lis
 def compare_pair(name, de_txt, en_txt):
     a, b = chunks(de_txt), chunks(en_txt)
     if len(a) != len(b):
         errors.append(f"en/{name}: {len(b)} Abschnitte/Tabellenzeilen statt {len(a)} wie in {name}"); return
     for i, (x, y) in enumerate(zip(a, b), 1):
-        for what, u, v in zip(("Tasten/Code", "Zahlen", "Statusangaben", "Verweise", "data-label", "Tabellenköpfe"),
+        for what, u, v in zip(("Tasten/Code", "Zahlen", "Statusangaben", "Verweise", "data-label", "Tabellenköpfe", "Listeneinträge"),
                               facts(x, "de"), facts(y, "en")):
             if u != v:
                 lead = re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", y)).strip()[:50]
@@ -341,12 +356,29 @@ if a.exists():
         for m in re.finditer(r"(\d+)\s+" + ("pages" if LANGOF[name] == "en" else "Seiten"), txt):
             if int(m.group(1)) != n: errors.append(f"{name}: '{m.group(0)}' stimmt nicht mit PDF ({n} Seiten)")
 
-sp = site / "sicherheit.html"
-if sp.exists():
+sp = site / "sicherheit.html"; sp_en = site / "en" / "sicherheit.html"
+SURVEY_N = 92
+for rel in ("sicherheit.html", "en/sicherheit.html"):
+    if rel in parsed:
+        ids = re.findall(r'<li id="([a-k]\d+)">', parsed[rel][1])
+        if len(ids) != SURVEY_N or len(set(ids)) != SURVEY_N:
+            errors.append(f"{rel}: {len(ids)} Schutzmaßnahmen statt {SURVEY_N}")
+if "sicherheit.html" in parsed and "en/sicherheit.html" in parsed:
+    da = re.findall(r'<li id="([a-k]\d+)">.*?<span class="tests">(\d*)', parsed["sicherheit.html"][1])
+    ea = re.findall(r'<li id="([a-k]\d+)">.*?<span class="tests">(\d*)', parsed["en/sicherheit.html"][1])
+    if da != ea: errors.append("en/sicherheit.html: Kennungen, Reihenfolge oder Testzahlen weichen von sicherheit.html ab")
+if sp.exists() and sp_en.exists():
+    # beide Seiten gegen ihre Durchsicht und beide Durchsichten gegeneinander
+    r = subprocess.run([sys.executable, "-I", str(root / "packaging/survey2html.py"), "--check"],
+                       capture_output=True, text=True)
+    if r.returncode != 0:
+        errors.append("Sicherheitsseiten/Durchsichten weichen ab: " + (r.stderr or r.stdout).strip())
+elif sp.exists():
     r = subprocess.run([sys.executable, "-I", str(root / "packaging/survey2html.py"), "--check",
                         str(sp), str(root / "docs/safety-survey.md")], capture_output=True, text=True)
     if r.returncode != 0:
         errors.append("sicherheit.html weicht von docs/safety-survey.md ab: " + (r.stderr or r.stdout).strip())
+    if not ALLOW_MISSING_EN: errors.append("en/sicherheit.html fehlt")
 
 for png in sorted((site / "bilder").glob("*.png")):
     raw = png.read_bytes(); i = 8; kinds = []

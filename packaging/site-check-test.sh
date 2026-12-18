@@ -6,7 +6,7 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 T="$(mktemp -d)"; trap 'rm -rf "$T"' EXIT
 mkdir -p "$T/docs/handbuch"
 cp -r "$ROOT/packaging" "$ROOT/site" "$T/"; cp "$ROOT/Cargo.toml" "$T/"
-cp "$ROOT/docs/safety-survey.md" "$T/docs/"; cp "$ROOT/docs/handbuch/TZreeWin-Handbuch.pdf" "$T/docs/handbuch/"
+cp "$ROOT/docs/safety-survey.md" "$ROOT/docs/safety-survey.en.md" "$T/docs/"; cp "$ROOT/docs/handbuch/TZreeWin-Handbuch.pdf" "$T/docs/handbuch/"
 [ -d "$ROOT/.superpowers" ] && cp -r "$ROOT/.superpowers" "$T/"
 cp -r "$T/site" "$T/site.orig"
 R=https://github.com/broedschroed/TZreeWin
@@ -73,10 +73,44 @@ mutf "Einschränkung entfernt (Zahl der Zeilen)" en/funktionen.html '<h3>Viewer<
 mutf "PDF-Link ohne (German)" en/index.html '(German, PDF' '(PDF'
 mutf "englische Reste auf deutscher Seite" motivation.html '<h2>Ziele</h2>' '<p>The goals and the rest are not clear and not final.</p><h2>Ziele</h2>'
 mutf "deutsche Seite fehlt Umschalter" motivation.html '<p class="lang">' '<p class="x">'
+# Sicherheitsseite englisch
+mutf "englischer Eintrag mit anderer Testzahl" en/sicherheit.html '<span class="tests">2 tests.</span></li>
+<li id="a2">' '<span class="tests">3 tests.</span></li>
+<li id="a2">'
+mutf "englischer Eintrag fehlt" en/sicherheit.html '<li id="k3">' '<li id="k4">'
+mutf "englischer Eintrag ohne auf-Anfrage-Angabe" en/sicherheit.html '9 tests, of which 1 with' '9 tests, with'
+mutf "englische Gesamtzahl der Tests" en/sicherheit.html '1319 tests passed' '1318 tests passed'
+mutf "englische Zahl der Tests auf Anfrage" en/sicherheit.html '13 tests run only on request' '12 tests run only on request'
+mutf "englische Grenze mit anderer Kernversion" en/sicherheit.html 'Before Linux 5.8, the collected' 'Before Linux 5.9, the collected'
+mutf "englischer Anker grenzen fehlt" en/sicherheit.html '<h2 id="grenzen">' '<h2 id="limits">'
+mutf "englische Grenze fehlt" en/sicherheit.html '<li><strong>No trash.</strong> Deleting, Prune and overwriting are final.</li>' ''
+mutf "englisches Datum weicht ab" en/sicherheit.html 'all passed on 2026-12-17' 'all passed on 2026-12-18'
+# Englische Durchsicht weicht von der deutschen ab
+mutd() {
+  reset; cp "$ROOT/docs/safety-survey.en.md" "$T/docs/safety-survey.en.md"
+  python3 -I - "$T/docs/safety-survey.en.md" "$2" "$3" <<'PY2'
+import sys
+p, old, new = sys.argv[1:4]; t = open(p, encoding="utf-8").read()
+assert old in t, old; open(p, "w", encoding="utf-8").write(t.replace(old, new, 1))
+PY2
+  if run; then echo "FEHLER: '$1' wurde nicht abgelehnt"; fail=1; else echo "ok: '$1' abgelehnt"; fi
+  cp "$ROOT/docs/safety-survey.en.md" "$T/docs/safety-survey.en.md"
+}
+mutd "Durchsicht: Testname geändert" '`delete_needs_a_confirmation`' '`delete_needs_confirmation`'
+mutd "Durchsicht: Test als ignoriert markiert" '`busy_app_only_accepts_quit`.' '`busy_app_only_accepts_quit` (ignored).'
+mutd "Durchsicht: Fundstelle geändert" '`tzw-core/src/ops.rs:1348`' '`tzw-core/src/ops.rs:1349`'
+mutd "Durchsicht: Eintrag fehlt" '**K3. Archive listings' 'K3. Archive listings'
+mutd "Durchsicht: Gesamtzahl" '| **total** | **1319** |' '| **total** | **1318** |'
+mutd "Durchsicht: Grenze fehlt" '- **No trash.** Deleting, Prune and overwriting are final.
+' ''
+
 # englische Seite ohne deutsche Gegenseite
 reset; cp "$T/site/en/index.html" "$T/site/en/zusatz.html"
 if run; then echo "FEHLER: 'englische Seite ohne Gegenseite' wurde nicht abgelehnt"; fail=1; else echo "ok: 'englische Seite ohne Gegenseite' abgelehnt"; fi
-# ohne --allow-missing-en müssen die noch fehlenden englischen Seiten abgelehnt werden
+# ohne --allow-missing-en muss eine fehlende englische Seite abgelehnt werden
+# (alle sechs englischen Seiten gibt es jetzt; die Probe entfernt eine)
 reset
+if ! bash "$T/packaging/site-check.sh" >/dev/null 2>&1; then echo "FEHLER: vollständige Seiten ohne Option abgelehnt"; fail=1; else echo "ok: vollständige Seiten ohne Option angenommen"; fi
+rm "$T/site/en/sicherheit.html"
 if bash "$T/packaging/site-check.sh" >/dev/null 2>&1; then echo "FEHLER: fehlende englische Seiten ohne Option nicht abgelehnt"; fail=1; else echo "ok: fehlende englische Seiten ohne Option abgelehnt"; fi
 exit $fail
