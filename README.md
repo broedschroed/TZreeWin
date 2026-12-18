@@ -5,7 +5,8 @@ tastaturgesteuerter, baumbasierter Dateimanager mit Split-Screen, geschrieben
 in Rust mit GTK 4. Er soll sich wie das Original verhalten (das Handbuch ist
 die Spezifikation), ist aber kein Teil davon.
 
-**Status:** v0.11.0. Neu gegenüber v0.10.1: ein PDF-Handbuch im Programm
+**Status:** v0.11.1. Neu gegenüber v0.11.0: die Projektwebseite im Ordner `site/`
+(`site/index.html` öffnen). Neu in v0.11.0 gegenüber v0.10.1: ein PDF-Handbuch im Programm
 (`F1` öffnet es an der Stelle, die zur Ansicht oder zum aktiven Befehl passt),
 Verschieben löscht die Quelle erst, wenn die Kopie auf dem Datenträger liegt,
 Dateibefehle wirken nur auf Dateien, die eingelesen wurden, der Datumsfilter
