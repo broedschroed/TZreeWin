@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-3.0-or-later
 """Überführt die Sicherheitsdurchsicht docs/safety-survey.md in ein HTML-Fragment.
 
 Aufruf:  python3 packaging/survey2html.py [docs/safety-survey.md] > fragment.html

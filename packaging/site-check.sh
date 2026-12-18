@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: GPL-3.0-or-later
 # Prüft die Projektwebseite in site/. Exit 0 = in Ordnung.
 set -u
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
