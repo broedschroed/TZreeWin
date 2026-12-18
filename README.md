@@ -8,6 +8,9 @@ Herstellern von ZTreeWin weder unterstützt noch autorisiert. Entstanden ist er
 langjähriger Nutzer, ohne verfügbares Programm, ohne Code oder Grafiken des
 Originals“.
 
+Projektwebseite: https://broedschroed.github.io/TZreeWin/  
+Debian-Paket: [Releases](https://github.com/broedschroed/TZreeWin/releases)
+
 **Status:** v0.11.1. Die Änderungen je Version stehen in `CHANGELOG.md`.
 
 ## Was er kann
