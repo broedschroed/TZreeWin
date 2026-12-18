@@ -1,0 +1,61 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Implementation – TZreeWin</title>
+<link rel="stylesheet" href="../style.css">
+<link rel="alternate" hreflang="de" href="../umsetzung.html">
+<link rel="alternate" hreflang="en" href="umsetzung.html">
+</head>
+<body>
+<a class="skip" href="#hauptinhalt">Skip to content</a>
+<header>
+<p class="site-title"><a href="index.html">TZreeWin</a></p>
+<p class="lang"><a href="../umsetzung.html" hreflang="de" lang="de">Deutsch</a> | <span aria-current="true">English</span></p>
+<nav aria-label="Main menu">
+<ul>
+<li><a href="index.html">Home</a></li>
+<li><a href="motivation.html">Motivation/Idea</a></li>
+<li><a href="voraussetzungen.html">Requirements</a></li>
+<li><a href="funktionen.html">Features</a></li>
+<li><a href="sicherheit.html">Safety</a></li>
+<li><a href="umsetzung.html" aria-current="page">Implementation</a></li>
+</ul>
+</nav>
+</header>
+<main id="hauptinhalt">
+<h1>Implementation</h1>
+<p>On how it came about, the author writes: “Clean-room implementation based on the manual, a few screenshots and my own experience as a long-time user, without access to the program and without code or graphics of the original.”</p>
+<h2>Preparation</h2>
+<ol>
+<li>A description of the individual commands, taken from the manual of the original and prepared by the author.</li>
+<li>Available screenshots of some views.</li>
+<li>A start prompt.</li>
+<li>Claude Code with Superpowers: agentic, specification-driven development.</li>
+</ol>
+<h2>Version 0.1.0</h2>
+<ol start="5">
+<li>Claude writes the specification, the author reviews it, including the technology decision.</li>
+<li>Claude writes the plan, the author reviews it.</li>
+<li>Claude subagents implement and test; Claude does the final test.</li>
+<li>User test by the author.</li>
+</ol>
+<h2>Further versions</h2>
+<p>Every further version goes through a loop:</p>
+<ol type="a">
+<li>Specification.</li>
+<li>Plan.</li>
+<li>Implementation by agents for larger sections, directly by Claude for smaller ones.</li>
+<li>User test.</li>
+</ol>
+<h2>How the work was actually done</h2>
+<p>After each task, a fresh agent independently checks the result. The safety review and the manual were cross-read against the code by review agents in several rounds. More on this is on the page <a href="sicherheit.html">Safety</a>.</p>
+<h2>Honestly speaking</h2>
+<p>The author is an application developer and has the role of redesign architect here. Most of the code was written by Claude.</p>
+</main>
+<footer>
+<p>TZreeWin version 0.11.1 · License: GPL-3.0-or-later · Independent project with no connection to the makers of ZTreeWin and XTGold; neither supported nor authorised by them. · <a href="https://github.com/broedschroed/TZreeWin">Source code on GitHub</a></p>
+</footer>
+</body>
+</html>

@@ -1,0 +1,87 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Requirements – TZreeWin</title>
+<link rel="stylesheet" href="../style.css">
+<link rel="alternate" hreflang="de" href="../voraussetzungen.html">
+<link rel="alternate" hreflang="en" href="voraussetzungen.html">
+</head>
+<body>
+<a class="skip" href="#hauptinhalt">Skip to content</a>
+<header>
+<p class="site-title"><a href="index.html">TZreeWin</a></p>
+<p class="lang"><a href="../voraussetzungen.html" hreflang="de" lang="de">Deutsch</a> | <span aria-current="true">English</span></p>
+<nav aria-label="Main menu">
+<ul>
+<li><a href="index.html">Home</a></li>
+<li><a href="motivation.html">Motivation/Idea</a></li>
+<li><a href="voraussetzungen.html" aria-current="page">Requirements</a></li>
+<li><a href="funktionen.html">Features</a></li>
+<li><a href="sicherheit.html">Safety</a></li>
+<li><a href="umsetzung.html">Implementation</a></li>
+</ul>
+</nav>
+</header>
+<main id="hauptinhalt">
+<h1>Requirements</h1>
+<p>A ready-made package exists for Ubuntu, Linux Mint and Debian (see below). The source code is <a href="https://github.com/broedschroed/TZreeWin">on GitHub</a>; the commands in the section “Building, running, installing, removing” show the way.</p>
+<h2>Operating system</h2>
+<p>TZreeWin runs on Linux, on a computer with a graphical interface. The window is built with GTK 4, which runs on X11 and on Wayland. Without a graphical interface, for example in a plain terminal, the program does not start.</p>
+<h2>Runtime and building</h2>
+<ul>
+<li><strong>At runtime</strong> the GTK 4 libraries without <code>-dev</code> are sufficient (Debian: <code>libgtk-4-1</code>; the built program depends on GTK 4, GLib, Pango and Cairo with their dependencies, checked with <code>ldd</code>).</li>
+<li><strong>GTK 4</strong> with GLib, Pango and Cairo. The Rust binding (gtk4 0.9) does not enable any functions that only newer GTK 4 versions provide; formally it requires GTK 4.0 and GLib 2.56. It was built with GTK 4.14, GLib 2.80, Pango 1.52 and Cairo 1.18; other versions have not been tried. Before GLib 2.76, GLib looks for the program of a desktop entry using TZreeWin's own <code>PATH</code>, which weakens the protection when starting programs.</li>
+<li><strong>Rust toolchain</strong> (via rustup), edition 2021. No minimum version is set in the project; the dependency sevenz-rust2 0.28 requires Rust 1.93, which is the highest requirement among the dependencies. It was built with Rust 1.100.</li>
+<li><strong>Build packages</strong> (Debian and derivatives): <code>libgtk-4-dev libglib2.0-dev libpango1.0-dev libcairo2-dev</code>, plus a C compiler as linker and <code>pkg-config</code> (<code>build-essential pkg-config</code>).</li>
+<li><strong>Linux kernel:</strong> no minimum version is set. Newer kernels give more protection: from Linux 5.6 (<code>openat2</code>) Prune and Graft also detect a bind mount that only appears during the job, and from Linux 5.8 <code>syncfs</code> reports write errors when moving to another file system.</li>
+<li><strong><code>/proc</code></strong> must be mounted; otherwise the file commands reject every file with a message.</li>
+</ul>
+<h2 id="paket">Ready-made package</h2>
+<p>The package <code>tzreewin_0.11.1_amd64.deb</code> is built for amd64 and intended for Ubuntu 24.04 and newer, Linux Mint 22 and newer, and Debian 13 and newer. It is built against glibc 2.39 and therefore requires at least that version; older releases and other Debian derivatives may not run it. On systems other than those named, the package is not guaranteed. The package is available under <a href="https://github.com/broedschroed/TZreeWin/releases/tag/v0.11.1">Releases on GitHub</a>; the checksum (SHA-256) in the release notes should be compared with the downloaded file before installing (<code>sha256sum</code>).</p>
+<p>To install (the file is in the current directory, <code>&lt;Version&gt;</code> is the version number in the file name):</p>
+<pre><code>sudo apt install ./tzreewin_&lt;Version&gt;_amd64.deb</code></pre>
+<p>To remove:</p>
+<pre><code>sudo apt remove tzreewin</code></pre>
+<p>The user's files stay in place: settings and history in <code>~/.config/tzreewin/</code>, the stored manual in <code>~/.cache/tzreewin/</code> and any crash file in <code>~/.local/state/tzreewin/</code>.</p>
+<p>The package's dependencies (line <code>Depends</code>):</p>
+<pre><code>libc6 (&gt;= 2.39), libgcc-s1 (&gt;= 4.2), libglib2.0-0t64 (&gt;= 2.54.0),
+libgraphene-1.0-0 (&gt;= 1.5.4), libgtk-4-1 (&gt;= 4.0.0), libpango-1.0-0 (&gt;= 1.14.0)</code></pre>
+<p>The package contains the program (<code>/usr/bin/tzreewin</code>), a menu entry, an icon and the licence file with the list of built-in libraries. Everyone else builds it themselves, as described in the next section; the package itself is built with:</p>
+<pre><code>bash packaging/deb.sh</code></pre>
+<h2>Building, running, installing, removing</h2>
+<p>In the source code directory:</p>
+<pre><code>cargo run -p tzreewin -- VERZEICHNIS
+cargo build --release -p tzreewin
+cargo test --workspace</code></pre>
+<p>For everyday use, <code>packaging/install.sh</code> builds the program, installs it to <code>~/.local/bin/tzreewin</code> and creates a menu entry (the menu entry uses the full path; to start the program from a shell, <code>~/.local/bin</code> must be in the <code>PATH</code>):</p>
+<pre><code>sh packaging/install.sh</code></pre>
+<p>To remove it, delete the two files:</p>
+<pre><code>rm ~/.local/bin/tzreewin ~/.local/share/applications/tzreewin.desktop</code></pre>
+<p>Settings (<code>~/.config/tzreewin/</code>), the manual stored for <kbd>F1</kbd> (<code>~/.cache/tzreewin/</code>) and any crash file (<code>~/.local/state/tzreewin/crash.log</code>) stay in place and can be deleted by hand. Where <code>XDG_CONFIG_HOME</code>, <code>XDG_CACHE_HOME</code>, <code>XDG_STATE_HOME</code> or <code>XDG_DATA_HOME</code> are set, their paths apply instead of those given. The PDF manual is built into the program; rebuilding it from the Writer source (<code>packaging/handbuch.sh</code>) needs LibreOffice and its Python binding (Debian: <code>python3-uno</code>) and is only necessary for those who change the manual.</p>
+<h2>Optional programs</h2>
+<p>Everything here is optional. Which program TZreeWin uses can be set in <code>~/.config/tzreewin/config</code> (keys in the manual, chapter Konfiguration). Programs that TZreeWin starts itself are started only via absolute <code>PATH</code> entries and with the full path; desktop applications are started by GLib (see <a href="sicherheit.html#grenzen">Safety</a>).</p>
+<div class="table-wrap">
+<table>
+<thead>
+<tr><th scope="col">Program</th><th scope="col">Purpose</th><th scope="col">Without it</th></tr>
+</thead>
+<tbody>
+<tr><td>PDF viewer, preferably Xreader or Evince</td><td><kbd>F1</kbd> opens the manual at the place that matches the view or the command.</td><td>With another viewer the manual opens without jumping to a place. Without any viewer, TZreeWin reports <code>No PDF viewer</code> and gives the location of the file.</td></tr>
+<tr><td>Text editor (keys <code>editor</code>, <code>alt_editor</code>)</td><td><kbd>E</kbd> edits files.</td><td>Without a setting, TZreeWin uses the desktop's default text editor; if there is none, a message appears.</td></tr>
+<tr><td>Terminal (key <code>terminal</code>)</td><td><kbd>Alt-T</kbd> and <kbd>Alt-X</kbd>; also for <kbd>J</kbd> when there is no compare program.</td><td>TZreeWin looks for <code>terminal</code>, <code>$TERMINAL</code>, the desktop's setting, then x-terminal-emulator, gnome-terminal, konsole, xfce4-terminal, mate-terminal, alacritty, kitty and xterm. If none is found, a message appears; <kbd>X</kbd> needs no terminal.</td></tr>
+<tr><td>Compare program (keys <code>compare</code>, <code>alt_compare</code>)</td><td><kbd>J</kbd>, <kbd>Ctrl-J</kbd>, <kbd>Alt-J</kbd> compare two files.</td><td>Without a setting, meld, kdiff3, kompare or diffuse is used (the first one present), otherwise <code>diff -u</code> runs in a terminal.</td></tr>
+<tr><td>Desktop applications (GIO)</td><td><kbd>O</kbd> opens files with the desktop's application; a program (executable file, script ...) only starts after the question <code>Run &lt;Name&gt;?</code> and <kbd>Y</kbd> (the detection has limits, see <a href="sicherheit.html#grenzen">Safety</a>).</td><td>Without a suitable application, TZreeWin asks for a command with <code>Open with:</code>, to which the file name is appended (without a shell; a relative program path containing <code>/</code> is rejected).</td></tr>
+<tr><td><code>unshare</code> (util-linux)</td><td>For developers only: the ten rarely run tests with real mount points (<code>unshare -rm cargo test -p tzw-core --test dirops_mount -- --ignored</code>).</td><td>The tests do not run; the program itself does not need it.</td></tr>
+</tbody>
+</table>
+</div>
+<h2>File systems</h2>
+<p>On vfat, exFAT, CIFS/SMB and FUSE (ntfs-3g, sshfs, exfat-fuse) the file system invents inode numbers; the check “changed since it was read” is weaker there: a different inode number counts as the same file if type, size and modification time match. Also on FUSE targets, moving writes each file to the disk individually instead of all together. Renaming only the upper/lower case on vfat is reported as a conflict and not carried out. After copying to a USB stick, the stick must be unmounted properly. Details and all limits are on the page <a href="sicherheit.html">Safety</a>.</p>
+</main>
+<footer>
+<p>TZreeWin version 0.11.1 · License: GPL-3.0-or-later · Independent project with no connection to the makers of ZTreeWin and XTGold; neither supported nor authorised by them. · <a href="https://github.com/broedschroed/TZreeWin">Source code on GitHub</a></p>
+</footer>
+</body>
+</html>
