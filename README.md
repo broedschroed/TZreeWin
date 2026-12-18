@@ -71,7 +71,7 @@ Die ausführliche Liste steht im Handbuch (Kapitel „Grenzen“) und auf der Se
 „Funktionssicherheit“ der Webseite. Kurz:
 
 - Es gibt keinen Papierkorb; Löschen ist endgültig.
-- RAR-Archive werden nicht unterstützt (keine freie RAR-Bibliothek). Archive
+- RAR-Archive werden nicht unterstützt (die verwendeten Rust-Bibliotheken lesen kein RAR). Archive
   werden entpackt, nicht als Baum geöffnet; Mitglieder lassen sich nicht aus der
   Liste ansehen. Links und Spezialdateien in Archiven werden übersprungen.
 - Der Betrachter ist nur lesend (kein Bearbeiten, Hex-Editor, Gather, Autoview);
