@@ -30,6 +30,10 @@ class P(HTMLParser):
         if tag == "html" and d.get("lang") == "de": s.lang = True
         if tag == "meta" and d.get("name") == "viewport": s.viewport = True
         if tag == "h1": s.h1 += 1
+        if tag == "img":
+            if not (d.get("alt") or "").strip(): errors.append(f"{s.name}: <img> ohne alt-Text")
+            for k in ("width", "height"):
+                if not (d.get(k) or "").isdigit(): errors.append(f"{s.name}: <img> ohne {k}")
         if tag == "script": s.script = True
         if "id" in d:
             if d["id"] in s.ids: errors.append(f"{s.name}: doppelte id {d['id']}")

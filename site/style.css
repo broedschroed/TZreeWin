@@ -76,3 +76,4 @@ ol.safety > li:first-child { border-top: 0; }
   ol.safety > li { break-inside: avoid; }
 }
 ol.safety > li:target { background: var(--panel); }
+figcaption { font-size: .9rem; opacity: .8; margin-top: .3rem; }
