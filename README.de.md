@@ -46,7 +46,8 @@ cargo test --workspace
 
 Für den Alltag installiert `packaging/install.sh` das Programm nach
 `~/.local/bin/tzreewin` und legt einen Menüeintrag an. Zum Entfernen die
-beiden Dateien löschen (`~/.local/share/applications/tzreewin.desktop`).
+beiden Dateien löschen, `~/.local/bin/tzreewin` und
+`~/.local/share/applications/tzreewin.desktop`.
 
 Für Ubuntu 24.04 und neuer, Linux Mint 22 und neuer und Debian 13 und neuer
 (amd64) entsteht mit `bash packaging/deb.sh` ein Paket
@@ -62,7 +63,7 @@ Für Ubuntu 24.04 und neuer, Linux Mint 22 und neuer und Debian 13 und neuer
   `docs/handbuch/TZreeWin-Handbuch.fodt` (LibreOffice Writer); nach Änderungen
   `packaging/handbuch.sh` ausführen (braucht LibreOffice und `python3-uno`).
   Einstellungen (`~/.config/tzreewin/config`, `colors`) stehen im Kapitel
-  „Konfiguration“. Ein englisches Handbuch ist geplant.
+  „Konfiguration“. Ein englisches Handbuch ist geplant; das jetzige ist nur deutsch.
 - `docs/keymap-v1.md`: alle Tasten und ihr Stand.
 - `docs/safety-survey.md`: alle Schutzmaßnahmen mit Fundstelle und Test, und
   ihre Grenzen.

@@ -45,7 +45,8 @@ cargo test --workspace
 
 For everyday use, `packaging/install.sh` installs the program to
 `~/.local/bin/tzreewin` and creates a menu entry. To remove it, delete the
-two files (`~/.local/share/applications/tzreewin.desktop`).
+two files, `~/.local/bin/tzreewin` and
+`~/.local/share/applications/tzreewin.desktop`.
 
 For Ubuntu 24.04 and newer, Linux Mint 22 and newer and Debian 13 and newer
 (amd64), `bash packaging/deb.sh` builds a package
@@ -62,9 +63,8 @@ For Ubuntu 24.04 and newer, Linux Mint 22 and newer and Debian 13 and newer
   `docs/handbuch/TZreeWin-Handbuch.fodt` (LibreOffice Writer); after changes,
   run `packaging/handbuch.sh` (needs LibreOffice and `python3-uno`).
   Settings (`~/.config/tzreewin/config`, `colors`) are described in the
-  chapter "Konfiguration" (Configuration). An English manual is planned. The
-  manual is currently available in German only
-  (docs/handbuch/TZreeWin-Handbuch.pdf; F1 in the program opens it).
+  chapter "Konfiguration" (Configuration). An English manual is planned; the
+  current one is German only.
 - `docs/keymap-v1.md`: all keys and their status.
 - `docs/safety-survey.en.md`: all protective measures with location and test,
   and their limits.
@@ -74,7 +74,7 @@ For Ubuntu 24.04 and newer, Linux Mint 22 and newer and Debian 13 and newer
 
 ## Known gaps
 
-The detailed list is in the manual (chapter "Grenzen", Limits) and on the
+The detailed list is in the manual (chapter "Grenzen" (Limits)) and on the
 "Functional safety" page of the website. In short:
 
 - There is no recycle bin; deleting is final.
