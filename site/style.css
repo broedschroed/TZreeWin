@@ -87,3 +87,7 @@ h1, h2, h3 { hyphens: auto; }
 }
 .skip { position: absolute; left: -999px; top: 0; background: var(--bg); color: var(--fg); padding: .4rem .7rem; border: 2px solid var(--focus); z-index: 10; }
 .skip:focus { left: .5rem; top: .5rem; }
+header { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; column-gap: 1rem; }
+header nav { flex-basis: 100%; }
+header .lang { margin: 0 0 .5rem; font-size: .95rem; }
+header .lang [aria-current="true"] { font-weight: 700; }
