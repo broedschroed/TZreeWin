@@ -1,7 +1,6 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Prüft die Projektwebseite in site/ (Deutsch) und site/en/ (Englisch). Exit 0 = in Ordnung.
-# Option --allow-missing-en: fehlende englische Seiten sind erlaubt (nur während des Aufbaus).
 set -u
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 exec python3 -I - "$ROOT" "$@" <<'PY'
@@ -11,7 +10,6 @@ from html.parser import HTMLParser
 root = pathlib.Path(sys.argv[1])
 site = root / "site"
 errors = []
-ALLOW_MISSING_EN = "--allow-missing-en" in sys.argv[2:]
 PAGES = ["index.html", "motivation.html", "voraussetzungen.html",
          "funktionen.html", "sicherheit.html", "umsetzung.html"]
 FORMEL = ("Clean-Room nach dem Handbuch, einigen Screenshots und meiner Erfahrung "
@@ -55,7 +53,7 @@ if _sv_en.exists():
     _tot_en = re.search(r"\*\*total\*\*\s*\|\s*\*\*(\d+)\*\*\s*\|\s*\*\*(\d+)\*\*", _sv_en.read_text(encoding="utf-8"))
     if not _tot_en or _tot_en.groups() != TESTS:
         errors.append(f"Testsumme in docs/safety-survey.en.md {_tot_en and _tot_en.groups()} statt {TESTS} (deutsche Durchsicht)")
-elif not ALLOW_MISSING_EN:
+else:
     errors.append("docs/safety-survey.en.md fehlt")
 
 # Einzige erlaubte externe Adresse: das eigene Repository (Quelltext, Releases, Issues).
@@ -294,7 +292,7 @@ for name in PAGES:
     de_ok = name in parsed; en_ok = "en/" + name in parsed
     if not de_ok: errors.append(f"deutsche Seite {name} fehlt")
     if not en_ok:
-        if not ALLOW_MISSING_EN: errors.append(f"englische Seite en/{name} fehlt")
+        errors.append(f"englische Seite en/{name} fehlt")
         continue
     if not de_ok: continue
     a_, b_ = parsed[name][0], parsed["en/" + name][0]
@@ -321,7 +319,6 @@ for name, (p, txt) in parsed.items():
         except ValueError:
             errors.append(f"{name}: Link {l} verlässt site/"); continue
         if path and not target.exists():
-            if ALLOW_MISSING_EN and trel.startswith("en/") and trel[3:] in PAGES: continue
             errors.append(f"{name}: Link auf fehlende Datei {l}")
             continue
         if frag:
@@ -378,7 +375,7 @@ elif sp.exists():
                         str(sp), str(root / "docs/safety-survey.md")], capture_output=True, text=True)
     if r.returncode != 0:
         errors.append("sicherheit.html weicht von docs/safety-survey.md ab: " + (r.stderr or r.stdout).strip())
-    if not ALLOW_MISSING_EN: errors.append("en/sicherheit.html fehlt")
+    errors.append("en/sicherheit.html fehlt")
 
 for png in sorted((site / "bilder").glob("*.png")):
     raw = png.read_bytes(); i = 8; kinds = []

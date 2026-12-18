@@ -1,0 +1,125 @@
+# Änderungen
+
+English version: [CHANGELOG.md](CHANGELOG.md)
+
+Was in welcher Version neu ist, die neueste zuerst. Die Einträge bis v0.7.0
+sind aus dem Verlauf der Versionsverwaltung zusammengefasst.
+
+## v0.11.1 (2026-12-18)
+
+- Die Projektwebseite im Ordner `site/` (`site/index.html` öffnen).
+- Ein Debian-Paket (`bash packaging/deb.sh`) mit Symbol, Menüeintrag und der
+  Liste der eingebauten Bibliotheken samt Lizenzen.
+
+## v0.11.0 (2026-12-17)
+
+- Ein PDF-Handbuch im Programm: `F1` öffnet es an der Stelle, die zur Ansicht
+  oder zum aktiven Befehl passt.
+- Verschieben löscht die Quelle erst, wenn die Kopie auf dem Datenträger liegt.
+- Dateibefehle wirken nur auf Dateien, die eingelesen wurden.
+- Der Datumsfilter rechnet in Ortszeit; ein Filter mit `TODAY` folgt dem
+  Tageswechsel.
+- `O` fragt vor dem Start von Programmen nach; Programme starten mit
+  absolutem Pfad.
+- `N` (New date) steht in den Menüzeilen.
+
+## v0.10.1 (2026-12-16)
+
+- Statusmeldungen stehen unten im Statistikfeld, die erste Menüzeile bleibt
+  sichtbar (in kleinen Fenstern, im geteilten Bildschirm und in
+  Vollbild-Ansichten wie bisher in der Menüzeile).
+
+## v0.10.0 (2026-12-16)
+
+- Verzeichnisse und Zweige vergleichen (`C`, `Alt-C`); Treffer werden getaggt.
+- Duplikate in Zweig-, Showall- und Global-Fenstern filtern (`Alt-D`).
+- Zwei Dateien in einem externen Programm vergleichen (`J`, `Strg-J`,
+  `Alt-J`; Konfiguration `compare`, `alt_compare`).
+
+## v0.9.1 (2026-12-15)
+
+- Die Einzelfragen beim Löschen und bei der Umbenennen-Vorschau bewegen die
+  Markierung mit und zeigen die Antworten in der Dateiliste (Ja: Alarmfarbe,
+  Nein: wie ungetaggt).
+
+## v0.9.0 (2026-12-15)
+
+- Einzelabfrage beim Löschen getaggter Dateien (`Strg-D`, mit `F4`
+  abschaltbar).
+- Vorschau beim Umbenennen (`F4`).
+- Groß-/Kleinschreibung im Umbenennen-Prompt (`Tab`, `Strg-Tab`).
+- Neues Datum für Dateien und Verzeichnisse (`N`, `Strg-N`).
+- Dateimanager im markierten Verzeichnis (`O`).
+
+## v0.8.2 (2026-12-15)
+
+- Befehle ausführen (`X`, `Alt-X`).
+- Terminal im markierten Verzeichnis (`Alt-T`).
+- Entpacken mit `Shift-F5`.
+
+## v0.8.1 (2026-12-15)
+
+- Zweig taggen (`Strg-F7`, `Strg-F8`, `Strg-F9`).
+- Filtervorschläge per `Tab`.
+- Suche in getaggten Dateien (`Strg-S`).
+- Mitwandernde Markierung bei Dateiaktionen; keine leeren Dateifenster.
+- Zeichensatz im Viewer (`C`).
+
+## v0.8.0 (2026-12-14)
+
+(Der Stand ist im Verlauf als Commit „version 0.8.0“ markiert, nicht als Tag.)
+
+- Fenster startet mit 110x40 Zeichen.
+- `F5` und `F6` klappen den Baum zu und auf.
+- Sprünge zu eingelesenen und nicht eingelesenen Verzeichnissen, Tasten zum
+  Scrollen und Zentrieren.
+- Endungen in einer eigenen Spalte, verschiebbar mit `Shift-Links` und
+  `Shift-Rechts`.
+- Erweiterte Statistik.
+
+## v0.7.0 (2026-12-14)
+
+- Farben je Bereich, einstellbar auf dem Farbbildschirm (`Strg-F10`).
+
+## v0.6.0 (2026-12-14)
+
+- `F2` in der Filterzeile beachtet die Schreibung.
+- History-Fenster mit Markierungen und Lesezeichen.
+- Umbenennen mit Nummerierung, Datum und Uhrzeit, Verzeichnisnamen und
+  Ketten.
+- `F1` öffnet ein PDF-Handbuch (zunächst als Gerüst), `Shift-F1` zeigt
+  Version und Lizenz.
+
+## v0.5.0 (2026-12-13)
+
+- Laufwerksliste, Ein- und Aushängen über GIO, Netzwerkfreigaben als
+  Laufwerke.
+- `L` im Browse-Fenster auf Einhängepunkten, weniger blockierendes Lesen auf
+  Freigaben.
+
+## v0.4.0 (2026-12-13)
+
+- Mehrere Laufwerke mit lokalen Pfaden, Einhängepunkte als Grenzen.
+
+## v0.3.0 (2026-12-13)
+
+- `F3` und `Shift-F3` lesen Verzeichnisse neu ein, die Tags bleiben.
+- `Strg-H` blendet Punktdateien ein und aus.
+- `Alt-F`: Anzeigeformate und Dateiattribute in den Fenstern.
+- Attribute ändern mit `A`, `Strg-A` und `Alt-A`.
+- `F2` wählt das Verzeichnis einer Eingabezeile im Browse-Fenster.
+
+## v0.2.0 (2026-12-13)
+
+- Dateien öffnen und bearbeiten.
+- Verzeichnisse anlegen, umbenennen und löschen.
+- Zweig löschen (Prune, `Alt-P`), Zweig verschieben (Graft, `Alt-G`),
+  Zweig spiegeln (Mirror, `Alt-M`).
+
+## v0.1.0 (2026-12-13)
+
+Erste Version: eingelesener Verzeichnisbaum, Filter, Taggen, Datei- und
+Verzeichnisfenster, Kopieren, Verschieben, Löschen und Umbenennen getaggter
+Dateien, Statistiken, Eingabezeilen mit History, interner Viewer, geteilter
+Bildschirm, Archive (Packen und Entpacken), GTK-4-Fenster mit Rasteranzeige,
+Treespec, Eingabe-Verläufe über Neustarts.

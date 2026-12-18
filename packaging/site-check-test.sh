@@ -11,8 +11,7 @@ cp "$ROOT/docs/safety-survey.md" "$ROOT/docs/safety-survey.en.md" "$T/docs/"; cp
 cp -r "$T/site" "$T/site.orig"
 R=https://github.com/broedschroed/TZreeWin
 fail=0
-# --allow-missing-en ist vorläufig (Aufbau der englischen Seiten); Task 4 entfernt die Option.
-run() { bash "$T/packaging/site-check.sh" --allow-missing-en >/dev/null 2>&1; }
+run() { bash "$T/packaging/site-check.sh" >/dev/null 2>&1; }
 reset() { rm -rf "$T/site"; cp -r "$T/site.orig" "$T/site"; }
 run || { echo "FEHLER: unveränderte Seite wird abgelehnt"; fail=1; }
 
@@ -110,10 +109,8 @@ mutd "Durchsicht: Grenze fehlt" '- **No trash.** Deleting, Prune and overwriting
 # englische Seite ohne deutsche Gegenseite
 reset; cp "$T/site/en/index.html" "$T/site/en/zusatz.html"
 if run; then echo "FEHLER: 'englische Seite ohne Gegenseite' wurde nicht abgelehnt"; fail=1; else echo "ok: 'englische Seite ohne Gegenseite' abgelehnt"; fi
-# ohne --allow-missing-en muss eine fehlende englische Seite abgelehnt werden
-# (alle sechs englischen Seiten gibt es jetzt; die Probe entfernt eine)
+# eine fehlende englische Seite muss abgelehnt werden
 reset
-if ! bash "$T/packaging/site-check.sh" >/dev/null 2>&1; then echo "FEHLER: vollständige Seiten ohne Option abgelehnt"; fail=1; else echo "ok: vollständige Seiten ohne Option angenommen"; fi
 rm "$T/site/en/sicherheit.html"
-if bash "$T/packaging/site-check.sh" >/dev/null 2>&1; then echo "FEHLER: fehlende englische Seiten ohne Option nicht abgelehnt"; fail=1; else echo "ok: fehlende englische Seiten ohne Option abgelehnt"; fi
+if run; then echo "FEHLER: fehlende englische Seite nicht abgelehnt"; fail=1; else echo "ok: fehlende englische Seite abgelehnt"; fi
 exit $fail

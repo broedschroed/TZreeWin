@@ -1,123 +1,123 @@
-# Änderungen
+# Changes
 
-Was in welcher Version neu ist, die neueste zuerst. Die Einträge bis v0.7.0
-sind aus dem Verlauf der Versionsverwaltung zusammengefasst.
+Deutsche Fassung: [CHANGELOG.de.md](CHANGELOG.de.md)
+
+What is new in which version, newest first. The entries up to v0.7.0 are
+summarised from the version-control history.
 
 ## v0.11.1 (2026-12-18)
 
-- Die Projektwebseite im Ordner `site/` (`site/index.html` öffnen).
-- Ein Debian-Paket (`bash packaging/deb.sh`) mit Symbol, Menüeintrag und der
-  Liste der eingebauten Bibliotheken samt Lizenzen.
+- The project website in the `site/` folder (open `site/index.html`).
+- A Debian package (`bash packaging/deb.sh`) with icon, menu entry and the
+  list of built-in libraries with their licences.
 
 ## v0.11.0 (2026-12-17)
 
-- Ein PDF-Handbuch im Programm: `F1` öffnet es an der Stelle, die zur Ansicht
-  oder zum aktiven Befehl passt.
-- Verschieben löscht die Quelle erst, wenn die Kopie auf dem Datenträger liegt.
-- Dateibefehle wirken nur auf Dateien, die eingelesen wurden.
-- Der Datumsfilter rechnet in Ortszeit; ein Filter mit `TODAY` folgt dem
-  Tageswechsel.
-- `O` fragt vor dem Start von Programmen nach; Programme starten mit
-  absolutem Pfad.
-- `N` (New date) steht in den Menüzeilen.
+- A PDF manual in the program: `F1` opens it at the place that matches the
+  view or the active command.
+- Moving deletes the source only once the copy is on the storage device.
+- File commands act only on files that have been read in.
+- The date filter works in local time; a filter with `TODAY` follows the
+  change of day.
+- `O` asks before starting programs; programs are started with an absolute
+  path.
+- `N` (New date) appears in the menu lines.
 
 ## v0.10.1 (2026-12-16)
 
-- Statusmeldungen stehen unten im Statistikfeld, die erste Menüzeile bleibt
-  sichtbar (in kleinen Fenstern, im geteilten Bildschirm und in
-  Vollbild-Ansichten wie bisher in der Menüzeile).
+- Status messages appear at the bottom in the statistics field, and the first
+  menu line stays visible (in small windows, in split screen and in
+  full-screen views they appear in the menu line as before).
 
 ## v0.10.0 (2026-12-16)
 
-- Verzeichnisse und Zweige vergleichen (`C`, `Alt-C`); Treffer werden getaggt.
-- Duplikate in Zweig-, Showall- und Global-Fenstern filtern (`Alt-D`).
-- Zwei Dateien in einem externen Programm vergleichen (`J`, `Strg-J`,
-  `Alt-J`; Konfiguration `compare`, `alt_compare`).
+- Compare directories and branches (`C`, `Alt-C`); matches are tagged.
+- Filter duplicates in Branch, Showall and Global windows (`Alt-D`).
+- Compare two files in an external program (`J`, `Ctrl-J`, `Alt-J`;
+  configuration `compare`, `alt_compare`).
 
 ## v0.9.1 (2026-12-15)
 
-- Die Einzelfragen beim Löschen und bei der Umbenennen-Vorschau bewegen die
-  Markierung mit und zeigen die Antworten in der Dateiliste (Ja: Alarmfarbe,
-  Nein: wie ungetaggt).
+- The single questions when deleting and in the rename preview move the
+  highlight along and show the answers in the file list (Yes: alarm colour,
+  No: as untagged).
 
 ## v0.9.0 (2026-12-15)
 
-- Einzelabfrage beim Löschen getaggter Dateien (`Strg-D`, mit `F4`
-  abschaltbar).
-- Vorschau beim Umbenennen (`F4`).
-- Groß-/Kleinschreibung im Umbenennen-Prompt (`Tab`, `Strg-Tab`).
-- Neues Datum für Dateien und Verzeichnisse (`N`, `Strg-N`).
-- Dateimanager im markierten Verzeichnis (`O`).
+- Single question when deleting tagged files (`Ctrl-D`, can be switched off
+  with `F4`).
+- Preview when renaming (`F4`).
+- Upper/lower case in the rename prompt (`Tab`, `Ctrl-Tab`).
+- New date for files and directories (`N`, `Ctrl-N`).
+- File manager in the highlighted directory (`O`).
 
 ## v0.8.2 (2026-12-15)
 
-- Befehle ausführen (`X`, `Alt-X`).
-- Terminal im markierten Verzeichnis (`Alt-T`).
-- Entpacken mit `Shift-F5`.
+- Run commands (`X`, `Alt-X`).
+- Terminal in the highlighted directory (`Alt-T`).
+- Unpack with `Shift-F5`.
 
 ## v0.8.1 (2026-12-15)
 
-- Zweig taggen (`Strg-F7`, `Strg-F8`, `Strg-F9`).
-- Filtervorschläge per `Tab`.
-- Suche in getaggten Dateien (`Strg-S`).
-- Mitwandernde Markierung bei Dateiaktionen; keine leeren Dateifenster.
-- Zeichensatz im Viewer (`C`).
+- Tag a branch (`Ctrl-F7`, `Ctrl-F8`, `Ctrl-F9`).
+- Filter suggestions with `Tab`.
+- Search in tagged files (`Ctrl-S`).
+- The highlight moves along with file actions; no empty file windows.
+- Character set in the viewer (`C`).
 
 ## v0.8.0 (2026-12-14)
 
-(Der Stand ist im Verlauf als Commit „version 0.8.0“ markiert, nicht als Tag.)
+(In the history this state is marked as the commit "version 0.8.0", not as a
+tag.)
 
-- Fenster startet mit 110x40 Zeichen.
-- `F5` und `F6` klappen den Baum zu und auf.
-- Sprünge zu eingelesenen und nicht eingelesenen Verzeichnissen, Tasten zum
-  Scrollen und Zentrieren.
-- Endungen in einer eigenen Spalte, verschiebbar mit `Shift-Links` und
-  `Shift-Rechts`.
-- Erweiterte Statistik.
+- The window starts at 110x40 characters.
+- `F5` and `F6` collapse and expand the tree.
+- Jumps to directories that have and have not been read in, keys for
+  scrolling and centring.
+- Extensions in a column of their own, movable with `Shift-Left` and
+  `Shift-Right`.
+- Extended statistics.
 
 ## v0.7.0 (2026-12-14)
 
-- Farben je Bereich, einstellbar auf dem Farbbildschirm (`Strg-F10`).
+- Colours per area, adjustable on the colour screen (`Ctrl-F10`).
 
 ## v0.6.0 (2026-12-14)
 
-- `F2` in der Filterzeile beachtet die Schreibung.
-- History-Fenster mit Markierungen und Lesezeichen.
-- Umbenennen mit Nummerierung, Datum und Uhrzeit, Verzeichnisnamen und
-  Ketten.
-- `F1` öffnet ein PDF-Handbuch (zunächst als Gerüst), `Shift-F1` zeigt
-  Version und Lizenz.
+- `F2` in the filter line respects letter case.
+- History window with marks and bookmarks.
+- Rename with numbering, date and time, directory names and chains.
+- `F1` opens a PDF manual (at first as a skeleton), `Shift-F1` shows version
+  and licence.
 
 ## v0.5.0 (2026-12-13)
 
-- Laufwerksliste, Ein- und Aushängen über GIO, Netzwerkfreigaben als
-  Laufwerke.
-- `L` im Browse-Fenster auf Einhängepunkten, weniger blockierendes Lesen auf
-  Freigaben.
+- Drive list, mounting and unmounting via GIO, network shares as drives.
+- `L` in the Browse window on mount points, less blocking reading on shares.
 
 ## v0.4.0 (2026-12-13)
 
-- Mehrere Laufwerke mit lokalen Pfaden, Einhängepunkte als Grenzen.
+- Several drives with local paths, mount points as boundaries.
 
 ## v0.3.0 (2026-12-13)
 
-- `F3` und `Shift-F3` lesen Verzeichnisse neu ein, die Tags bleiben.
-- `Strg-H` blendet Punktdateien ein und aus.
-- `Alt-F`: Anzeigeformate und Dateiattribute in den Fenstern.
-- Attribute ändern mit `A`, `Strg-A` und `Alt-A`.
-- `F2` wählt das Verzeichnis einer Eingabezeile im Browse-Fenster.
+- `F3` and `Shift-F3` re-read directories, the tags are kept.
+- `Ctrl-H` shows and hides dot files.
+- `Alt-F`: display formats and file attributes in the windows.
+- Change attributes with `A`, `Ctrl-A` and `Alt-A`.
+- `F2` selects the directory of an input line in the Browse window.
 
 ## v0.2.0 (2026-12-13)
 
-- Dateien öffnen und bearbeiten.
-- Verzeichnisse anlegen, umbenennen und löschen.
-- Zweig löschen (Prune, `Alt-P`), Zweig verschieben (Graft, `Alt-G`),
-  Zweig spiegeln (Mirror, `Alt-M`).
+- Open and edit files.
+- Create, rename and delete directories.
+- Delete a branch (Prune, `Alt-P`), move a branch (Graft, `Alt-G`), mirror a
+  branch (Mirror, `Alt-M`).
 
 ## v0.1.0 (2026-12-13)
 
-Erste Version: eingelesener Verzeichnisbaum, Filter, Taggen, Datei- und
-Verzeichnisfenster, Kopieren, Verschieben, Löschen und Umbenennen getaggter
-Dateien, Statistiken, Eingabezeilen mit History, interner Viewer, geteilter
-Bildschirm, Archive (Packen und Entpacken), GTK-4-Fenster mit Rasteranzeige,
-Treespec, Eingabe-Verläufe über Neustarts.
+First version: directory tree that is read in, filter, tagging, file and
+directory windows, copying, moving, deleting and renaming of tagged files,
+statistics, input lines with history, internal viewer, split screen, archives
+(packing and unpacking), GTK 4 window with grid display, tree spec, input
+histories across restarts.
