@@ -51,6 +51,12 @@ Für den Alltag installiert `packaging/install.sh` das Programm nach
 `~/.local/bin/tzreewin` und legt einen Menüeintrag an. Zum Entfernen die
 beiden Dateien löschen (`~/.local/share/applications/tzreewin.desktop`).
 
+Für Ubuntu 24.04 und neuer, Linux Mint 22 und neuer und Debian 13 und neuer
+(amd64) entsteht mit `bash packaging/deb.sh` ein Paket
+`target/deb/tzreewin_<Version>_amd64.deb`; installiert wird es mit
+`sudo apt install ./tzreewin_<Version>_amd64.deb`, entfernt mit
+`sudo apt remove tzreewin`. Auf anderen Systemen baut man selbst (siehe oben).
+
 ## Editor
 
 `E` öffnet den Standard-Texteditor des Desktops. Andere Programme stehen in
