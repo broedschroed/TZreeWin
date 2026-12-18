@@ -139,7 +139,7 @@ def render(groups, entries, limits) -> str:
             if count == 0:
                 tests = "Kein eigener Test."
             else:
-                tests = f"Tests: {count}" + (f", davon {ignored} nur auf Anfrage" if ignored else "") + "."
+                tests = f"{count} Test" + ("s" if count != 1 else "") + (f", davon {ignored} nur auf Anfrage" if ignored else "") + "."
                 if no_test:
                     tests += " Ein Teil ist ohne eigenen Test."
                 if partial:

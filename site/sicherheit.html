@@ -32,8 +32,8 @@
 <h2 id="grundsaetze">Die Grundsätze in Kürze</h2>
 <p>Einzelheiten und Einschränkungen stehen in der Liste und unter <a href="#grenzen">Grenzen</a>.</p>
 <ul>
-<li>Beim Verschieben durch Kopieren wird die Quelle erst entfernt, wenn die Kopie vollständig ist und auf der Platte steht (<a href="#b5">B5</a>; vor Linux 5.8 mit einer Einschränkung, siehe <a href="#grenzen">Grenzen</a>).</li>
-<li>Befehle wirken nur auf das, was eingelesen ist: Befehle für markierte Dateien nur auf angezeigte Dateien, und Löschen, Verschieben und Umbenennen lassen eine Datei liegen, die sich seit dem Einlesen erkennbar geändert hat (<a href="#a3">A3</a>, <a href="#b17">B17</a>). Hat sich vor Beginn eines schreibenden Auftrags an seinen Quellen oder seinem Ziel ein Einhängepunkt geändert, tut der Auftrag nichts (<a href="#f2">F2</a>). Prune und Graft wirken dagegen auf den ganzen Zweig, wie er auf der Platte liegt; was die Prüfung nicht erkennt, steht unter <a href="#grenzen">Grenzen</a>.</li>
+<li>Beim Verschieben durch Kopieren wird die Quelle erst entfernt, wenn die Kopie vollständig ist (an der Größe geprüft) und auf der Platte steht (<a href="#b5">B5</a>; vor Linux 5.8 mit einer Einschränkung, siehe <a href="#grenzen">Grenzen</a>).</li>
+<li>Befehle für markierte Dateien wirken nur auf angezeigte Dateien, und Löschen, Verschieben und Umbenennen lassen eine Datei liegen, die sich seit dem Einlesen erkennbar geändert hat (<a href="#a3">A3</a>, <a href="#b17">B17</a>). Hat sich vor Beginn eines schreibenden Auftrags an seinen Quellen oder seinem Ziel ein Einhängepunkt geändert, tut der Auftrag nichts (<a href="#f2">F2</a>). Prune und Graft wirken dagegen auf den ganzen Zweig, wie er auf der Platte liegt; was die Prüfung nicht erkennt, steht unter <a href="#grenzen">Grenzen</a>.</li>
 <li>Vor dem Löschen kommt eine Rückfrage: Dateien nur mit <kbd>Y</kbd>, ein ganzer Zweig nur mit dem getippten Wort <code>prune</code> (<a href="#a1">A1</a>, <a href="#e7">E7</a>).</li>
 <li>Kopieren, Verschieben, Umbenennen und Entpacken überschreiben nichts, außer eine gewählte Ersetzen-Regel erlaubt es (<a href="#b1">B1</a>, <a href="#d1">D1</a>, <a href="#h4">H4</a>; Ausnahme bei Ordnern ohne „umbenennen ohne Ersetzen“: <a href="#e4">E4</a>).</li>
 <li>Programme, die TZreeWin selbst startet, laufen nur mit ihrem absoluten Pfad; beim Öffnen, Bearbeiten und Vergleichen liest keine Shell die Dateinamen (<a href="#i1">I1</a>, <a href="#i3">I3</a>; Anwendungen des Desktops startet GLib, siehe <a href="#grenzen">Grenzen</a>).</li>
@@ -94,7 +94,7 @@
 <p><strong>Einige Begriffe:</strong></p>
 <ul>
 <li><strong>Einlesen:</strong> TZreeWin liest Verzeichnisse ein und zeigt deren Stand an. „Eingelesen“ heißt: so, wie die Anzeige es kennt.</li>
-<li><strong>Gerät und Inode:</strong> die Nummern, an denen Linux eine Datei erkennt, unabhängig von ihrem Namen. Gleicher Name heißt nicht gleiche Datei.</li>
+<li><strong>Gerät und Inode:</strong> die Nummern, an denen Linux eine Datei erkennt, unabhängig von ihrem Namen (auf vfat, exFAT, CIFS/SMB und FUSE erfindet das Dateisystem die Inode-Nummer, dort ist sie nicht verlässlich, siehe <a href="#grenzen">Grenzen</a>). Gleicher Name heißt nicht gleiche Datei.</li>
 <li><strong>In einem Schritt (atomar):</strong> ohne Zwischenzustand, den ein anderes Programm sehen oder stören könnte.</li>
 <li><strong>„Umbenennen ohne Ersetzen“:</strong> eine Funktion von Linux (<code>renameat2</code> mit <code>RENAME_NOREPLACE</code>), die einen Namen in einem Schritt vergibt und scheitert, wenn er schon existiert. Nicht jedes Dateisystem kann sie.</li>
 <li><strong>Auf die Platte schreiben:</strong> Linux hält geschriebene Daten zunächst im Speicher. Erst ein eigener Schritt (<code>fsync</code> für eine Datei, <code>syncfs</code> für ein ganzes Dateisystem) sorgt dafür, dass sie auf dem Datenträger stehen.</li>
