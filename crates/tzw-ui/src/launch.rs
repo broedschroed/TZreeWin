@@ -674,6 +674,12 @@ pub fn editor_file_arg(file: &Path) -> OsString {
     }
 }
 
+/// The message after a console editor in the window ended with exit status
+/// `code` (none for 0).
+pub fn editor_end_message(code: i32) -> Option<String> {
+    (code != 0).then(|| format!("Editor ended with status {code}"))
+}
+
 /// E / Alt-E with a console editor in the window.
 fn embedded_edit(
     launcher: &mut dyn Launcher,

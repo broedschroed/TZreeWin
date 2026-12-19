@@ -15,8 +15,8 @@ use tzw_core::app::{App, Effect, LaunchKind, LaunchRequest};
 use tzw_core::keys::{Key, KeyCode, Mods};
 use tzw_core::tree::{log_dir, CancelToken, LogOptions, Tree};
 use tzw_ui::launch::{
-    editor_file_arg, editor_kind, jump_args, resolve_internal_editor, split_command, Config,
-    EditorKind, EmbeddedError, LaunchError, Launcher,
+    editor_end_message, editor_file_arg, editor_kind, jump_args, resolve_internal_editor,
+    split_command, Config, EditorKind, EmbeddedError, LaunchError, Launcher,
 };
 use tzw_ui::render::RenderCtx;
 use tzw_ui::session::Session;
@@ -1146,6 +1146,25 @@ fn e_with_internal_runs_the_editor_in_the_window() {
         ]
     );
     assert_eq!(s.app().message(), None);
+}
+
+#[test]
+fn the_end_of_the_embedded_editor_shows_the_file_and_its_status() {
+    let t = tempfile::tempdir().unwrap();
+    let p = file(t.path(), "a.txt", "x", 0o644);
+    let (mut s, _) = session_embedded(t.path(), "editor = internal", (None, None), &["nano"], true);
+    ch(&mut s, 'e');
+    fs::write(&p, "edited").unwrap();
+    assert!(s.editor_ended(editor_end_message(0)));
+    let root = s.app().tree().root();
+    assert_eq!(s.app().tree().files(root)[0].size, 6);
+    assert_eq!(s.app().message(), None);
+    assert!(s.editor_ended(editor_end_message(3)));
+    assert_eq!(s.app().message(), Some("Editor ended with status 3"));
+    assert_eq!(
+        editor_end_message(130).as_deref(),
+        Some("Editor ended with status 130")
+    );
 }
 
 #[test]

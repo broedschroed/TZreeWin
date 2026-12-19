@@ -9,6 +9,15 @@
 //! menu bar and shows no mnemonics; no application accelerators are
 //! registered. Input methods are not used (dead keys are ignored).
 //!
+//! The window's child is a [`gtk4::Stack`]: the grid page with the
+//! [`TermView`] and, with the feature `embedded-editor`, an editor page with
+//! a VTE terminal while a console editor runs ([`editor`]). As long as the
+//! editor page is up the key controller lets every key through to the
+//! terminal (no TZreeWin key, F1 included, fires); when the editor ends the
+//! grid is shown and focused again, the edited files are read again and a
+//! status other than 0 is shown. Closing the window then sends the editor
+//! SIGHUP and closes.
+//!
 //! Timers on the main loop: every 50 ms [`Session::poll`] picks up log and
 //! file operation progress and results, continues pending viewer work
 //! (and closes the window when a quit
@@ -29,6 +38,8 @@
 //! ([`crate::crash::install_panic_hook`]) records each panic on stderr and
 //! in the crash log.
 
+#[cfg(feature = "embedded-editor")]
+mod editor;
 mod keymap;
 mod launcher;
 mod term;
@@ -47,6 +58,9 @@ use tzw_core::localtime::Zone;
 
 pub use keymap::{held_after, translate, translate_key};
 pub use term::TermView;
+
+#[cfg(feature = "embedded-editor")]
+use editor::{EditorHost, GRID_PAGE};
 
 use crate::launch::Config;
 use crate::paint::window_title;
@@ -130,7 +144,6 @@ fn build_window(gapp: &gtk4::Application, app: App, cfg: RunConfig) {
     if let Some(file) = cfg.manual_file.clone() {
         session.set_manual_file(file);
     }
-    session.set_launcher(Box::new(launcher::DesktopLauncher));
     if let Some(file) = &cfg.config_file {
         session.set_config(Config::load(file));
     }
@@ -139,15 +152,23 @@ fn build_window(gapp: &gtk4::Application, app: App, cfg: RunConfig) {
     update_clock(&mut ctx.borrow_mut());
 
     let view = TermView::new(&cfg.font);
+    let stack = gtk4::Stack::new();
+    stack.add_named(&view, Some(GRID_PAGE));
+    stack.set_visible_child_name(GRID_PAGE);
+    let editor = EditorHost::new(&stack, &view);
+    session
+        .borrow_mut()
+        .set_launcher(Box::new(launcher::DesktopLauncher::new(&editor)));
     {
         let session = session.clone();
         let ctx = ctx.clone();
+        let editor = editor.clone();
         // Never unwinds: a render panic resets the App and, if it
         // persists, draws a one-line error (Session::render_guarded).
         view.set_source(Box::new(move |cols, rows| {
-            session
-                .borrow_mut()
-                .render_guarded(cols, rows, &ctx.borrow())
+            let mut session = session.borrow_mut();
+            editor.set_colors(session.text_style());
+            session.render_guarded(cols, rows, &ctx.borrow())
         }));
     }
 
@@ -159,8 +180,26 @@ fn build_window(gapp: &gtk4::Application, app: App, cfg: RunConfig) {
         .default_height((START_ROWS as f64 * ch).ceil() as i32)
         .show_menubar(false)
         .mnemonics_visible(false)
-        .child(&view)
+        .child(&stack)
         .build();
+    {
+        // The editor has ended: show what it changed, and its status.
+        let session = Rc::downgrade(&session);
+        let window = window.downgrade();
+        let view = view.downgrade();
+        editor.set_on_end(move |message| {
+            let (Some(session), Some(window), Some(view)) =
+                (session.upgrade(), window.upgrade(), view.upgrade())
+            else {
+                return;
+            };
+            if let Ok(mut s) = session.try_borrow_mut() {
+                s.editor_ended(message);
+            }
+            update_title(&window, &session.borrow());
+            view.queue_draw();
+        });
+    }
 
     session
         .borrow_mut()
@@ -176,7 +215,12 @@ fn build_window(gapp: &gtk4::Application, app: App, cfg: RunConfig) {
         let view = view.clone();
         let window = window.clone();
         let ctx = ctx.clone();
+        let editor = editor.clone();
         keys.connect_key_pressed(move |_, keyval, _code, state| {
+            // Every key belongs to the console editor while it runs.
+            if editor.is_editing() {
+                return glib::Propagation::Proceed;
+            }
             set_held(&ctx, &view, held_after(keyval, true, state));
             let Some(key) = translate(keyval, state) else {
                 return glib::Propagation::Stop;
@@ -233,8 +277,12 @@ fn build_window(gapp: &gtk4::Application, app: App, cfg: RunConfig) {
         // Never cut a file operation off in the middle of a file.
         let session = session.clone();
         let view = view.clone();
+        let editor = editor.clone();
         window.connect_close_request(move |_| {
             if session.borrow_mut().request_close() {
+                // A console editor still running gets SIGHUP (nano saves
+                // a changed buffer to NAME.save, vim keeps its swap file).
+                editor.hang_up();
                 glib::Propagation::Proceed
             } else {
                 view.queue_draw();
@@ -324,6 +372,28 @@ fn build_window(gapp: &gtk4::Application, app: App, cfg: RunConfig) {
         session.borrow_mut().start_initial_log();
     }
     window.present();
+}
+
+/// Name of the grid page of the window's stack.
+#[cfg(not(feature = "embedded-editor"))]
+const GRID_PAGE: &str = "grid";
+
+/// Without the feature `embedded-editor`: no editor page, nothing runs.
+#[cfg(not(feature = "embedded-editor"))]
+#[derive(Clone)]
+struct EditorHost;
+
+#[cfg(not(feature = "embedded-editor"))]
+impl EditorHost {
+    fn new(_stack: &gtk4::Stack, _view: &TermView) -> EditorHost {
+        EditorHost
+    }
+    fn set_on_end(&self, _f: impl Fn(Option<String>) + 'static) {}
+    fn set_colors(&self, _style: crate::grid::Style) {}
+    fn is_editing(&self) -> bool {
+        false
+    }
+    fn hang_up(&self) {}
 }
 
 /// Switches the bottom lines to the menu of the held modifier.
