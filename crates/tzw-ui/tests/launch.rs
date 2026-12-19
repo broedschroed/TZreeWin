@@ -11,12 +11,12 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
-use tzw_core::app::{App, Effect};
+use tzw_core::app::{App, Effect, LaunchKind, LaunchRequest};
 use tzw_core::keys::{Key, KeyCode, Mods};
 use tzw_core::tree::{log_dir, CancelToken, LogOptions, Tree};
 use tzw_ui::launch::{
-    editor_kind, jump_args, resolve_internal_editor, split_command, Config, EditorKind,
-    EmbeddedError, LaunchError, Launcher,
+    editor_file_arg, editor_kind, jump_args, resolve_internal_editor, split_command, Config,
+    EditorKind, EmbeddedError, LaunchError, Launcher,
 };
 use tzw_ui::render::RenderCtx;
 use tzw_ui::session::Session;
@@ -1236,6 +1236,78 @@ fn without_internal_nothing_uses_the_embedded_editor() {
         os("ed"),
         vec![os("-w"), p.into_os_string()],
         t.path().to_path_buf(),
+    );
+    assert_eq!(*calls.borrow(), [want]);
+}
+
+#[test]
+fn relative_names_that_look_like_options_get_a_dot_slash() {
+    let f = |s: &str| editor_file_arg(Path::new(s));
+    assert_eq!(f("-x"), os("./-x"));
+    assert_eq!(f("+5"), os("./+5"));
+    assert_eq!(f("/a/-x"), os("/a/-x"));
+    assert_eq!(f("/a/+x"), os("/a/+x"));
+    assert_eq!(f("./-x"), os("./-x"));
+    assert_eq!(f("sub/-x"), os("sub/-x"));
+    assert_eq!(f("a b"), os("a b"));
+}
+
+#[test]
+fn alt_e_falls_back_to_an_internal_editor() {
+    let t = tempfile::tempdir().unwrap();
+    let a = file(t.path(), "a.txt", "x", 0o644);
+    let (mut s, calls) =
+        session_embedded(t.path(), "editor = internal", (None, None), &["nano"], true);
+    alt(&mut s, 'e');
+    let want = Call::Embedded(
+        vec![os("/usr/bin/nano"), a.into_os_string()],
+        t.path().to_path_buf(),
+    );
+    assert_eq!(*calls.borrow(), [want]);
+}
+
+#[test]
+fn internal_with_extra_words_is_explained() {
+    let t = tempfile::tempdir().unwrap();
+    file(t.path(), "a.txt", "x", 0o644);
+    let (mut s, calls) = session_embedded(
+        t.path(),
+        "editor = internal -x",
+        (None, None),
+        &["nano"],
+        true,
+    );
+    ch(&mut s, 'e');
+    assert!(calls.borrow().is_empty());
+    assert_eq!(s.app().message(), Some("Use editor = internal:NAME ARGS"));
+}
+
+#[test]
+fn tagged_files_in_different_folders_run_in_the_first_ones_folder() {
+    let t = tempfile::tempdir().unwrap();
+    fs::create_dir(t.path().join("sub")).unwrap();
+    let a = file(t.path(), "sub/a.txt", "x", 0o644);
+    let b = file(t.path(), "b.txt", "x", 0o644);
+    let (mut s, calls) = session_embedded(t.path(), "", (None, None), &["nano"], true);
+    let _ = &mut s;
+    let mut l = Fake {
+        calls: calls.clone(),
+        unknown: "zzz",
+        viewer: None,
+        programs: vec![("nano", PathBuf::from("/usr/bin/nano"))],
+        env: (None, None),
+        embedded: true,
+    };
+    let config = Config::parse("editor = internal");
+    let req = LaunchRequest {
+        kind: LaunchKind::Edit,
+        files: vec![a.clone(), b.clone()],
+    };
+    let out = tzw_ui::launch::run(&mut l, &config, &req);
+    assert_eq!(out.message, None);
+    let want = Call::Embedded(
+        vec![os("/usr/bin/nano"), a.into_os_string(), b.into_os_string()],
+        t.path().join("sub"),
     );
     assert_eq!(*calls.borrow(), [want]);
 }

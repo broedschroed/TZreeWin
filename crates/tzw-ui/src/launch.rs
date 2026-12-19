@@ -663,6 +663,17 @@ fn dir_of(file: &Path) -> &Path {
     file.parent().unwrap_or(Path::new("/"))
 }
 
+/// `file` as an argument for a console editor: a relative name starting
+/// with `-` or `+` (option, `+LINE`) gets a `./` prefix; others are kept.
+pub fn editor_file_arg(file: &Path) -> OsString {
+    let bytes = file.as_os_str().as_bytes();
+    if !file.is_absolute() && matches!(bytes.first(), Some(b'-' | b'+')) {
+        Path::new(".").join(file).into_os_string()
+    } else {
+        file.as_os_str().to_os_string()
+    }
+}
+
 /// E / Alt-E with a console editor in the window.
 fn embedded_edit(
     launcher: &mut dyn Launcher,
@@ -678,14 +689,7 @@ fn embedded_edit(
     };
     let dir = dir_of(files.first()?).to_path_buf();
     let mut argv: Vec<OsString> = command.iter().map(OsString::from).collect();
-    argv.extend(files.iter().map(|f| {
-        // A relative name starting with `-` must not look like an option.
-        if f.is_absolute() || !f.as_os_str().as_bytes().starts_with(b"-") {
-            f.clone().into_os_string()
-        } else {
-            Path::new(".").join(f).into_os_string()
-        }
-    }));
+    argv.extend(files.iter().map(|f| editor_file_arg(f)));
     match launcher.embedded(argv, &dir) {
         Ok(()) => None,
         Err(EmbeddedError::Unsupported) => Some("This build has no embedded editor".into()),
@@ -819,6 +823,10 @@ pub fn run(launcher: &mut dyn Launcher, config: &Config, req: &LaunchRequest) ->
         LaunchKind::Edit => config.editor.as_ref(),
         LaunchKind::AltEdit => config.alt_editor.as_ref().or(config.editor.as_ref()),
     };
+    if editor.is_some_and(|c| c.len() > 1 && c[0] == "internal") {
+        outcome.message = Some("Use editor = internal:NAME ARGS".into());
+        return outcome;
+    }
     match editor_kind(editor.map(Vec::as_slice)) {
         EditorKind::Internal(spec) => {
             outcome.message = embedded_edit(launcher, spec.as_deref(), files);
