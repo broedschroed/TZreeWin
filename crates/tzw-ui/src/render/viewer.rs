@@ -24,6 +24,15 @@ use crate::grid::{char_width, keep_end, str_width, Grid, Palette};
 pub const VIEW_MIN_COLS: usize = 20;
 pub const VIEW_MIN_ROWS: usize = 6;
 
+/// The menu line while the hex editor is open (manual 3.8.6).
+const EDIT_MENU: &[Item] = &[
+    ("Tab", " area"),
+    ("Enter", " save"),
+    ("F8", " undo"),
+    ("Esc", " cancel"),
+    ("PgUp/PgDn", " save+page"),
+];
+
 const VIEW_MENU: &[Item] = &[
     ("A", "lpha"),
     ("B", "ackward"),
@@ -88,6 +97,9 @@ pub(super) fn draw(g: &mut Grid, pal: &Palette, v: &Viewer) {
                 continue;
             }
             let style = match cell.hit {
+                _ if cell.edit.cursor => pal.hit,
+                _ if cell.edit.mirror => pal.error,
+                _ if cell.edit.changed => other_style,
                 Hit::Current if cursor => pal.error,
                 Hit::Current => hit_style,
                 Hit::Other => other_style,
@@ -200,8 +212,10 @@ fn menus(g: &mut Grid, pal: &Palette, v: &Viewer, page_end: usize) {
         return;
     }
 
+    let editing = v.edit_info();
     let pos_w = str_width(&pos);
-    let room1 = if pos_w + 12 <= cols {
+    // While editing the offset is in the second line instead.
+    let room1 = if editing.is_none() && pos_w + 12 <= cols {
         g.put_str(r1, cols - pos_w, pos_w, &pos, pal.normal);
         cols - pos_w - 1
     } else {
@@ -215,6 +229,9 @@ fn menus(g: &mut Grid, pal: &Palette, v: &Viewer, page_end: usize) {
         Some(m) => {
             g.put_str(r1, 0, room1, &m, pal.error);
         }
+        None if editing.is_some() => {
+            draw_menu_line(g, pal, r1, room1, "EDIT", EDIT_MENU);
+        }
         None => {
             draw_menu_line(g, pal, r1, room1, "VIEW", VIEW_MENU);
         }
@@ -227,6 +244,21 @@ fn menus(g: &mut Grid, pal: &Palette, v: &Viewer, page_end: usize) {
     } else {
         cols
     };
+    if let Some(info) = editing {
+        let text = format!(
+            "Offset {:0digits$X}  Byte {:02X}  Char {}  Dec {}  Changed {}",
+            info.offset, info.byte, info.ch, info.byte, info.changed
+        );
+        g.put_str(r2, 0, room2, "BYTE", pal.title);
+        g.put_str(
+            r2,
+            10.min(room2),
+            room2.saturating_sub(10),
+            &text,
+            pal.normal,
+        );
+        return;
+    }
     let st = v.search_state();
     let esc: &'static str = match (&st.spec, st.forward) {
         (Some(_), true) => " ↓",

@@ -268,3 +268,146 @@ fn rendering_only_reads_the_viewer() {
     // The line number is not known yet: a placeholder.
     assert!(row(&g1, 1).contains("┤Line ?├"), "{}", row(&g1, 1));
 }
+
+/// Hex mode with the editor open on 40 bytes `00..40` (offsets as values).
+fn editing() -> (tempfile::TempDir, App) {
+    let data: Vec<u8> = (0x30..0x58).collect();
+    let (t, mut app, _) = viewing(&data);
+    press(&mut app, &[Key::char('h'), Key::char('e')]);
+    assert!(app.viewer().unwrap().is_editing());
+    (t, app)
+}
+
+fn typed(app: &mut App, s: &str) {
+    for c in s.chars() {
+        app.handle_key(Key::char(c));
+    }
+}
+
+#[test]
+fn hex_editor_cursor_is_marked_in_both_areas() {
+    for (cols, rows) in [(80, 24), (110, 40)] {
+        let (_t, mut app) = editing();
+        let pal = default_palette();
+        let g = draw(&mut app, cols, rows);
+        // High digit of the first byte "30" at columns 11, 12; character at 61.
+        assert_eq!(g.cell(2, 11).bg, pal.hit.bg, "{cols}x{rows} cursor digit");
+        assert_eq!(g.cell(2, 11).ch, '3');
+        assert_ne!(g.cell(2, 12).bg, pal.hit.bg, "low digit not marked");
+        assert_eq!(g.cell(2, 61).ch, '0');
+        assert_eq!(g.cell(2, 61).fg, pal.error.fg, "mirror character");
+        // One digit typed: the cursor is on the low digit, the byte changed.
+        typed(&mut app, "A");
+        let g = draw(&mut app, cols, rows);
+        assert_eq!(g.cell(2, 11).ch, 'A');
+        assert_eq!(g.cell(2, 12).bg, pal.hit.bg, "low digit is the cursor");
+        assert_ne!(g.cell(2, 11).bg, pal.hit.bg);
+        assert_eq!(g.cell(2, 11).fg, pal.other_hit.fg, "changed digit");
+    }
+}
+
+#[test]
+fn hex_editor_text_area_cursor_and_mirror() {
+    let (_t, mut app) = editing();
+    let pal = default_palette();
+    press(&mut app, &[Key::plain(KeyCode::Tab), Key::char('z')]);
+    let g = draw(&mut app, 80, 24);
+    // 'z' replaced the first byte: character cursor moved on to column 62.
+    assert_eq!(g.cell(2, 61).ch, 'z');
+    assert_eq!(g.cell(2, 61).fg, pal.other_hit.fg, "changed character");
+    assert_eq!(g.cell(2, 62).bg, pal.hit.bg, "text cursor");
+    // The mirror is the two digits of the second byte "31".
+    assert_eq!(g.cell(2, 11).ch, '7', "7A written to the first byte");
+    assert_eq!(g.cell(2, 14).ch, '3');
+    assert_eq!(g.cell(2, 14).fg, pal.error.fg);
+    assert_eq!(g.cell(2, 15).ch, '1');
+    assert_eq!(g.cell(2, 15).fg, pal.error.fg);
+}
+
+#[test]
+fn hex_editor_marks_every_changed_byte_and_counts_them() {
+    let (_t, mut app) = editing();
+    let pal = default_palette();
+    typed(&mut app, "ffee");
+    // Re-typing the original value is no change.
+    typed(&mut app, "32");
+    let g = draw(&mut app, 80, 24);
+    for c in [11, 12, 14, 15] {
+        assert_eq!(g.cell(2, c).fg, pal.other_hit.fg, "digit column {c}");
+    }
+    assert_eq!(g.cell(2, 17).fg, pal.normal.fg, "unchanged byte");
+    assert!(row(&g, 23).contains("Changed 2"), "{}", row(&g, 23));
+}
+
+#[test]
+fn hex_editor_menu_line_and_info_field() {
+    for (cols, rows) in [(80, 24), (110, 40)] {
+        let (_t, mut app) = editing();
+        typed(&mut app, "a");
+        let g = draw(&mut app, cols, rows);
+        let m = row(&g, rows - 2);
+        assert!(
+            m.starts_with(
+                "EDIT      Tab area  Enter save  F8 undo  Esc cancel  PgUp/PgDn save+page"
+            ),
+            "{m}"
+        );
+        assert!(m.trim_end().chars().count() <= 80);
+        let i = row(&g, rows - 1);
+        assert!(
+            i.starts_with("BYTE      Offset 00000000  Byte A0  Char "),
+            "{i}"
+        );
+        assert!(i.contains("Dec 160"), "{i}");
+        assert!(i.contains("Changed 1"), "{i}");
+        assert!(i.ends_with("HEX  UTF-8"), "{i}");
+    }
+}
+
+#[test]
+fn hex_editor_info_follows_the_cursor() {
+    let (_t, mut app) = editing();
+    press(
+        &mut app,
+        &[Key::plain(KeyCode::Down), Key::plain(KeyCode::Right)],
+    );
+    let g = draw(&mut app, 80, 24);
+    let i = row(&g, 23);
+    assert!(
+        i.starts_with("BYTE      Offset 00000011  Byte 41  Char A  Dec 65  Changed 0"),
+        "{i}"
+    );
+}
+
+#[test]
+fn hex_editor_messages_replace_the_menu_line() {
+    let (_t, mut app) = editing();
+    typed(&mut app, "ab");
+    app.handle_key(Key::plain(KeyCode::F(8)));
+    let g = draw(&mut app, 80, 24);
+    assert!(row(&g, 22).starts_with("Changes undone"), "{}", row(&g, 22));
+    press(&mut app, &[Key::plain(KeyCode::Esc)]);
+    let g = draw(&mut app, 80, 24);
+    assert!(row(&g, 22).starts_with("VIEW "), "{}", row(&g, 22));
+    assert!(row(&g, 22).ends_with("%"));
+    assert!(row(&g, 23).starts_with("COMMANDS"));
+    let pal = default_palette();
+    assert_ne!(g.cell(2, 11).bg, pal.hit.bg, "no cursor outside the editor");
+}
+
+#[test]
+fn hex_editor_scrolls_left_to_keep_the_cursor_visible() {
+    let (_t, mut app) = editing();
+    let pal = default_palette();
+    app.handle_key(Key::plain(KeyCode::Tab));
+    // Last byte of the page: the character area lies far to the right.
+    app.handle_key(Key::plain(KeyCode::End));
+    let g = draw(&mut app, 40, 10);
+    let v = app.viewer().unwrap();
+    let (r, c) = v.edit_cursor_cell().unwrap();
+    assert!(v.left() > 0, "the row was scrolled");
+    let x = 1 + c - v.left();
+    assert!(x < 39, "inside the frame");
+    assert_eq!(g.cell(2 + r, x).bg, pal.hit.bg);
+    assert!(row(&g, 8).starts_with("EDIT"), "{}", row(&g, 8));
+}
