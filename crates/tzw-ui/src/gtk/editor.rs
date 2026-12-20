@@ -33,7 +33,8 @@ use gtk4::{glib, pango};
 use vte4::prelude::*;
 
 use super::term::{rgba, TermView};
-use crate::grid::Style;
+use crate::colors::CHOICES;
+use crate::grid::{Color, Style};
 use crate::launch::{child_path, editor_end_message, EmbeddedError};
 
 /// Name of the grid page of the stack.
@@ -102,8 +103,9 @@ impl EditorHost {
     pub fn hang_up(&self) {
         let pid = self.inner.running.borrow().as_ref().and_then(|r| r.pid);
         if let Some(pid) = pid {
-            // SAFETY: kill(2) takes plain integers; the pid is our child,
-            // not reaped yet (its exit would have cleared `running`).
+            // SAFETY: kill(2) takes plain integers. The pid is our child,
+            // not reaped yet: `child-exited` (VTE reaps first) clears it at
+            // once, before anything else runs on the main loop.
             unsafe {
                 libc::kill(pid.0, libc::SIGHUP);
             }
@@ -143,6 +145,13 @@ impl EditorHost {
         {
             let host = self.clone();
             terminal.connect_child_exited(move |_, status| {
+                // VTE has reaped the child: its pid may be reused from now
+                // on, so `hang_up` must not use it any more.
+                if let Some(r) = host.inner.running.borrow_mut().as_mut() {
+                    if r.serial == serial {
+                        r.pid = None;
+                    }
+                }
                 host.finish(serial, editor_end_message(exit_code(status)));
             });
         }
@@ -178,10 +187,13 @@ impl EditorHost {
         let terminal = vte4::Terminal::new();
         terminal.set_font(Some(&self.inner.font));
         let style = self.inner.colors.get();
-        terminal.set_colors(Some(&rgba(style.fg)), Some(&rgba(style.bg)), &[]);
+        let palette = palette(style.fg, style.bg).map(rgba);
+        let palette: Vec<&gtk4::gdk::RGBA> = palette.iter().collect();
+        terminal.set_colors(Some(&rgba(style.fg)), Some(&rgba(style.bg)), &palette);
         terminal.set_scrollback_lines(0);
         terminal.set_hexpand(true);
         terminal.set_vexpand(true);
+        terminal.add_controller(clipboard_keys(&terminal));
         terminal
     }
 
@@ -209,6 +221,105 @@ impl EditorHost {
             }
         });
     }
+}
+
+/// Ctrl-Shift-V pastes the clipboard, Ctrl-Shift-C copies the selection
+/// (VTE itself only knows Shift-Insert, Ctrl-Shift-Insert and the middle
+/// button). Other keys go on to the terminal.
+fn clipboard_keys(terminal: &vte4::Terminal) -> gtk4::EventControllerKey {
+    use gtk4::gdk::{Key, ModifierType as M};
+    let keys = gtk4::EventControllerKey::new();
+    keys.set_propagation_phase(gtk4::PropagationPhase::Capture);
+    let weak = terminal.downgrade();
+    keys.connect_key_pressed(move |_, key, _, state| {
+        let mods = state & (M::CONTROL_MASK | M::SHIFT_MASK | M::ALT_MASK | M::SUPER_MASK);
+        let Some(t) = weak.upgrade() else {
+            return glib::Propagation::Proceed;
+        };
+        if mods != (M::CONTROL_MASK | M::SHIFT_MASK) {
+            return glib::Propagation::Proceed;
+        }
+        match key.to_lower() {
+            Key::v => {
+                t.paste_clipboard();
+                glib::Propagation::Stop
+            }
+            Key::c => {
+                if t.has_selection() {
+                    t.copy_clipboard_format(vte4::Format::Text);
+                }
+                glib::Propagation::Stop
+            }
+            _ => glib::Propagation::Proceed,
+        }
+    });
+    keys
+}
+
+/// Least contrast (WCAG ratio) of a palette color against the background.
+const MIN_CONTRAST: f64 = 2.0;
+
+/// The 16 ANSI colors from the scheme's own colors ([`CHOICES`], the CGA
+/// set), in ANSI order. A color too close to the background `bg` (blue on
+/// the delivered dark blue) is replaced by its bright twin, or by the text
+/// color `fg` if that is no better. Black (0) stays: programs use it as a
+/// background.
+pub(super) fn palette(fg: Color, bg: Color) -> [Color; 16] {
+    let c = |name: &str| {
+        CHOICES
+            .iter()
+            .find(|(n, _)| *n == name)
+            .map(|&(_, c)| c)
+            .unwrap_or(fg)
+    };
+    let base = [
+        c("Black"),
+        c("Red"),
+        c("Green"),
+        c("Brown"),
+        c("Blue"),
+        c("Magenta"),
+        c("Cyan"),
+        c("Light gray"),
+        c("Dark gray"),
+        c("Bright red"),
+        c("Bright green"),
+        c("Yellow"),
+        c("Bright blue"),
+        c("Bright magenta"),
+        c("Bright cyan"),
+        c("White"),
+    ];
+    let mut out = base;
+    for (i, slot) in out.iter_mut().enumerate().skip(1) {
+        if contrast(base[i], bg) >= MIN_CONTRAST {
+            continue;
+        }
+        let twin = base[i ^ 8];
+        *slot = if contrast(twin, bg) >= MIN_CONTRAST {
+            twin
+        } else {
+            fg
+        };
+    }
+    out
+}
+
+/// WCAG contrast ratio of two colors (1 to 21).
+fn contrast(a: Color, b: Color) -> f64 {
+    let lum = |c: Color| {
+        let ch = |v: u8| {
+            let v = f64::from(v) / 255.0;
+            if v <= 0.039_28 {
+                v / 12.92
+            } else {
+                ((v + 0.055) / 1.055).powf(2.4)
+            }
+        };
+        0.2126 * ch(c.r) + 0.7152 * ch(c.g) + 0.0722 * ch(c.b)
+    };
+    let (x, y) = (lum(a), lum(b));
+    (x.max(y) + 0.05) / (x.min(y) + 0.05)
 }
 
 fn c_string(s: &OsStr) -> Result<CString, EmbeddedError> {
@@ -278,6 +389,9 @@ fn spawn(
             dir.as_ptr(),
             argv.as_mut_ptr(),
             env.as_mut_ptr(),
+            // VTE puts the child into a systemd user scope of its own
+            // (vte-spawn-*.scope), as in GNOME Terminal; kept: harmless, and
+            // the SIGHUP / pty hangup reaches it there too.
             glib::SpawnFlags::DEFAULT.into_glib(),
             None,
             std::ptr::null_mut(),
@@ -293,6 +407,36 @@ fn spawn(
 #[cfg(test)]
 mod tests {
     use super::exit_code;
+
+    #[test]
+    fn palette_is_readable_on_the_background() {
+        use super::{contrast, palette, MIN_CONTRAST};
+        use crate::grid::Color;
+        let navy = Color::rgb(0x00, 0x00, 0x80);
+        let off_white = Color::rgb(0xe6, 0xe6, 0xe6);
+        let p = palette(off_white, navy);
+        assert_eq!(
+            p[4],
+            Color::rgb(0x55, 0x55, 0xff),
+            "blue becomes bright blue"
+        );
+        assert_eq!(p[2], Color::rgb(0x00, 0xaa, 0x00), "green stays");
+        assert_eq!(p[0], Color::rgb(0, 0, 0), "black stays");
+        for (i, &c) in p.iter().enumerate().skip(1) {
+            assert!(contrast(c, navy) >= MIN_CONTRAST, "{i}: {c:?}");
+        }
+        let white = Color::rgb(0xff, 0xff, 0xff);
+        let p = palette(Color::rgb(0, 0, 0), white);
+        assert_eq!(
+            p[15],
+            Color::rgb(0xaa, 0xaa, 0xaa),
+            "white becomes its twin"
+        );
+        assert_eq!(p[11], Color::rgb(0xaa, 0x55, 0x00), "yellow becomes brown");
+        for (i, &c) in p.iter().enumerate().skip(1) {
+            assert!(contrast(c, white) >= MIN_CONTRAST, "{i}: {c:?}");
+        }
+    }
 
     #[test]
     fn wait_status_gives_the_exit_code() {

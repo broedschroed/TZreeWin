@@ -193,10 +193,10 @@ fn build_window(gapp: &gtk4::Application, app: App, cfg: RunConfig) {
             else {
                 return;
             };
-            if let Ok(mut s) = session.try_borrow_mut() {
-                s.editor_ended(message);
-            }
-            update_title(&window, &session.borrow());
+            // Runs on an idle callback, never inside a session borrow.
+            let mut s = session.borrow_mut();
+            s.editor_ended(message);
+            update_title(&window, &s);
             view.queue_draw();
         });
     }
