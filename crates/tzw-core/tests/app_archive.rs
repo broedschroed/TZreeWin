@@ -11,7 +11,6 @@ use std::path::{Path, PathBuf};
 
 use tzw_core::app::{run_request, App, Effect, OpRequest, PromptKind, STALE_MSG};
 use tzw_core::keys::{Key, KeyCode, Mods};
-use tzw_core::ops::Conflict;
 use tzw_core::tree::{log_dir, CancelToken, LogOptions, Tree};
 use tzw_core::viewer::Mode;
 
@@ -354,64 +353,6 @@ fn alt_f5_on_a_non_archive_opens_the_viewer() {
     );
     assert!(app.prompt().is_none());
     assert!(start_op(&fx).is_none());
-}
-
-#[test]
-fn unpack_job_refreshes_the_destination_and_keeps_tags() {
-    let (t, mut app) = setup(true);
-    // Tag b.txt (in the destination, the root) and pack.zip; T moves
-    // down, so the highlight ends on pack.zip.
-    press(&mut app, "Down t t");
-    assert!(is_tagged(&app, "b.txt") && is_tagged(&app, "pack.zip"));
-    let unpack = |app: &App, conflict| OpRequest::Unpack {
-        items: vec![app.visible_files()[2]],
-        archives: vec![t.path().join("pack.zip")],
-        dest: t.path().to_path_buf(),
-        conflict,
-    };
-    let req = unpack(&app, Conflict::Ask);
-    run_job(&mut app, &req);
-    assert_eq!(app.message(), Some("2 extracted"));
-    let names = listed(&app);
-    assert!(names.contains(&"in.txt".to_string()), "{names:?}");
-    assert!(is_tagged(&app, "b.txt"), "unrelated tag kept");
-    assert!(!is_tagged(&app, "pack.zip"), "extracted archive untagged");
-    let root = app.tree().root();
-    let d = app
-        .tree()
-        .children(root)
-        .iter()
-        .copied()
-        .find(|d| app.tree().dir_name(*d) == "d")
-        .expect("new directory in the tree");
-    assert_eq!(app.tree().files(d)[0].name, "e.txt");
-    assert_eq!(
-        fs::read_to_string(t.path().join("in.txt")).unwrap(),
-        "inside"
-    );
-
-    // Again with Ask: conflicts, nothing replaced.
-    fs::write(t.path().join("in.txt"), "mine").unwrap();
-    let r = app
-        .visible_files()
-        .iter()
-        .position(|r| app.tree().files(r.dir)[r.idx].name == "pack.zip")
-        .unwrap();
-    let req = OpRequest::Unpack {
-        items: vec![app.visible_files()[r]],
-        archives: vec![t.path().join("pack.zip")],
-        dest: t.path().to_path_buf(),
-        conflict: Conflict::Ask,
-    };
-    run_job(&mut app, &req);
-    assert!(
-        app.message()
-            .unwrap()
-            .starts_with("0 extracted, 2 conflicts"),
-        "{:?}",
-        app.message()
-    );
-    assert_eq!(fs::read_to_string(t.path().join("in.txt")).unwrap(), "mine");
 }
 
 #[test]

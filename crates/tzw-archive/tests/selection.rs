@@ -516,3 +516,50 @@ fn a_cancel_while_checking_writes_nothing() {
     assert!(ArchiveError::is_cancelled(&e));
     assert!(contents(&s.dest()).is_empty());
 }
+
+/// The archive is replaced between the check of the names and the
+/// extraction (after the last `Checking` report): the extraction stops
+/// as corrupt and nothing is written outside the destination.
+#[test]
+fn an_archive_changed_between_the_passes_is_refused() {
+    let swaps: [Vec<Vec<u8>>; 2] = [
+        vec![file("a", "a"), file("../b", "evil")],
+        vec![file("a", "a"), tar_member(b"b", b'2', b"", b"/etc/passwd")],
+    ];
+    for (i, swap) in swaps.into_iter().enumerate() {
+        let s = Scratch::new();
+        let a = s.archive("t.tar", &tar_of(&[file("a", "a"), file("b", "b")]));
+        let swapped = tar_of(&swap);
+        let mut checked = 0;
+        let e = extract_picks(
+            &a,
+            &[pick("", "")],
+            &s.dest(),
+            &ExtractOptions::default(),
+            &NoCancel,
+            &mut |p| {
+                if p.step == Step::Checking {
+                    checked += 1;
+                    if checked == 2 {
+                        fs::write(&a, &swapped).unwrap();
+                    }
+                }
+            },
+        )
+        .unwrap_err();
+        assert!(
+            matches!(ArchiveError::of(&e), Some(ArchiveError::Corrupt(_))),
+            "{i}: {e}"
+        );
+        assert!(e.to_string().contains("changed"), "{i}: {e}");
+        let outside = contents(s.tmp.path());
+        let names: Vec<&String> = outside.keys().collect();
+        assert!(
+            names
+                .iter()
+                .all(|k| *k == "dest" || *k == "t.tar" || k.starts_with("dest/")),
+            "{i}: {names:?}"
+        );
+        assert!(fs::symlink_metadata(s.dest().join("b")).is_err(), "{i}");
+    }
+}

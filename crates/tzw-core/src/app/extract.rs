@@ -45,6 +45,7 @@
 //! running a program included); that copy stays until the archive is left
 //! or the program ends. A failed or stopped extraction removes it at once.
 
+use std::collections::{HashMap, HashSet};
 use std::ffi::{OsStr, OsString};
 use std::fs;
 use std::os::unix::ffi::OsStrExt;
@@ -98,7 +99,13 @@ pub struct ExtractPlan {
     pub purpose: ExtractPurpose,
     /// Most bytes to write (V, O); `None`: the free space of `dest`.
     pub max_bytes: Option<u64>,
+    /// Tagged members left out because an earlier one has the same
+    /// target (Ctrl-C of files with one name): reported as skipped.
+    pub same_name: Vec<PathBuf>,
 }
+
+/// Why [`ExtractPlan::same_name`] members are skipped.
+pub const SAME_NAME: &str = "another tagged file has its name";
 
 /// A private copy of a member (V, O): its directory goes on drop.
 #[derive(Debug)]
@@ -116,14 +123,19 @@ impl Drop for MemberCopy {
 }
 
 /// `name` without its archive extension (`.tar.gz`, `.zip`, ...); with
-/// `.d` appended if it has none (it must not be the archive's own name).
+/// `.d` appended if it has none (it must not be the archive's own name)
+/// or nothing usable is left (`..zip`).
 pub(super) fn archive_stem(name: &OsStr) -> OsString {
     let b = name.as_bytes();
     let lower = b.to_ascii_lowercase();
     for (suffix, _) in super::archive::SUFFIXES {
         let s = suffix.as_bytes();
         if lower.ends_with(s) && b.len() > s.len() {
-            return OsStr::from_bytes(&b[..b.len() - s.len()]).to_os_string();
+            let stem = &b[..b.len() - s.len()];
+            if stem != b"." && stem != b".." {
+                return OsStr::from_bytes(stem).to_os_string();
+            }
+            break;
         }
     }
     let mut out = name.to_os_string();
@@ -417,16 +429,80 @@ impl App {
                 })
                 .collect(),
         };
+        // One target, one member: the first tagged file keeps the name.
+        let mut seen: HashSet<PathBuf> = HashSet::new();
+        let mut same_name = Vec::new();
+        let picks: Vec<Pick> = (picks.into_iter())
+            .filter(|p| {
+                let first = seen.insert(p.target.clone());
+                if !first {
+                    same_name.push(p.member.clone());
+                }
+                first
+            })
+            .collect();
+        // Current: the first level must be (or become) a directory.
+        if let DestLayout::KeepCurrent(base) = d.layout {
+            let top = d.dest.join(first_level(self, base));
+            if fs::symlink_metadata(&top).is_ok_and(|m| !m.is_dir()) {
+                let msg = format!(
+                    "Cannot extract: {} exists and is not a directory",
+                    top.display()
+                );
+                return self.fail_op(msg);
+            }
+        }
+        if let Some(over) = self.target_over_archive(&archive, &d.dest, &picks) {
+            let msg = format!("Cannot extract {} over the archive itself", over.display());
+            return self.fail_op(msg);
+        }
         let plan = ExtractPlan {
             archive,
-            files: (!branch).then_some(picks.len()),
+            files: (!branch).then_some(picks.len() + same_name.len()),
             picks,
             dest: d.dest,
             conflict,
             purpose: ExtractPurpose::Copy,
             max_bytes: None,
+            same_name,
         };
         vec![Effect::StartOp(OpRequest::Extract(plan))]
+    }
+
+    /// The member whose destination would be the open archive itself
+    /// (same device and inode, so links are caught too), if any.
+    fn target_over_archive(&self, archive: &Path, dest: &Path, picks: &[Pick]) -> Option<PathBuf> {
+        use std::os::unix::fs::MetadataExt;
+        let a = fs::metadata(archive).ok()?;
+        let is_archive = |p: &Path| {
+            fs::symlink_metadata(p).is_ok_and(|m| m.dev() == a.dev() && m.ino() == a.ino())
+        };
+        // Nothing on another device can be it.
+        if fs::metadata(dest).is_ok_and(|m| m.dev() != a.dev()) {
+            return None;
+        }
+        let exact: HashMap<&Path, &Path> = (picks.iter())
+            .map(|p| (p.member.as_path(), p.target.as_path()))
+            .collect();
+        for dir in self.tree.attached_dirs() {
+            for idx in 0..self.tree.files(dir).len() {
+                let r = crate::view::FileRef { dir, idx };
+                let Some(m) = crate::archive_tree::file_member_path(&self.tree, r) else {
+                    continue;
+                };
+                let target = match exact.get(m.as_path()) {
+                    Some(t) => Some(t.to_path_buf()),
+                    None => picks.iter().find_map(|p| {
+                        let below = m.strip_prefix(&p.member).ok()?;
+                        (!below.as_os_str().is_empty()).then(|| p.target.join(below))
+                    }),
+                };
+                if target.is_some_and(|t| is_archive(&dest.join(t))) {
+                    return Some(m);
+                }
+            }
+        }
+        None
     }
 
     // -- V and O -----------------------------------------------------------------
@@ -492,6 +568,7 @@ impl App {
             files: Some(1),
             purpose,
             max_bytes: Some(MEMBER_CAP.min(limit)),
+            same_name: Vec::new(),
         };
         self.set_pending_copy(copy);
         vec![Effect::StartOp(OpRequest::Extract(plan))]
@@ -624,7 +701,7 @@ pub(super) fn run_extract(
         &opts,
         cancel,
         &mut |p| match p.step {
-            Step::Checking | Step::Unselected => {
+            Step::Checking | Step::Unselected | Step::Made => {
                 passed += 1;
                 if passed == 1 || passed.is_multiple_of(PROGRESS_EVERY) {
                     let what = if p.step == Step::Checking {
@@ -667,6 +744,10 @@ pub(super) fn run_extract(
             report.done = rep.files.len();
             report.skipped = rep.skipped.len();
             report.note_skips(rep.skipped.iter().map(|(_, why)| why.as_str()));
+            if !plan.same_name.is_empty() {
+                report.skipped += plan.same_name.len();
+                (report.skip_reasons).push((SAME_NAME.into(), plan.same_name.len()));
+            }
             // Unsafe names can only be part of a branch.
             if rep.unsafe_names > 0 && plan.files.is_none() {
                 report.skipped += rep.unsafe_names;
@@ -722,5 +803,8 @@ mod tests {
         assert_eq!(archive_stem(OsStr::new("x.tgz")), "x");
         assert_eq!(archive_stem(OsStr::new("data")), "data.d");
         assert_eq!(archive_stem(OsStr::new(".zip")), ".zip.d");
+        assert_eq!(archive_stem(OsStr::new("..zip")), "..zip.d");
+        assert_eq!(archive_stem(OsStr::new("...zip")), "...zip.d");
+        assert_eq!(archive_stem(OsStr::new("....zip")), "...");
     }
 }

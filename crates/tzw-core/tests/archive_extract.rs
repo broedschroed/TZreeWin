@@ -735,6 +735,7 @@ fn no_space_left_writes_no_partial_file() {
         purpose: ExtractPurpose::Copy,
         // Fewer bytes than the member has: as if the disk were full.
         max_bytes: Some(3),
+        same_name: Vec::new(),
     };
     let mut tree = logged(t.path());
     let report = run_request(
@@ -954,5 +955,246 @@ fn members_over_the_size_cap_are_not_copied() {
         assert!(fx.iter().all(|e| !matches!(e, Effect::StartOp(_))));
         let msg = app.message().unwrap();
         assert!(msg.contains("larger than 256 MiB"), "{msg}");
+    }
+}
+
+// -- review fixes --------------------------------------------------------------------
+
+/// An archive with `members` (name, data), open in its Directory Window.
+fn open_with(members: &[(&str, &[u8])]) -> (tempfile::TempDir, App) {
+    let t = tempfile::tempdir().unwrap();
+    let src = tempfile::tempdir().unwrap();
+    let mut pairs = Vec::new();
+    for (n, data) in members {
+        let p = src.path().join(n);
+        fs::create_dir_all(p.parent().unwrap()).unwrap();
+        fs::write(&p, data).unwrap();
+        pairs.push((p, PathBuf::from(n)));
+    }
+    fs::create_dir(t.path().join("dst")).unwrap();
+    let out = t.path().join("pack.zip");
+    tzw_archive::create(Format::Zip, &out, &pairs, &tzw_archive::NoCancel).unwrap();
+    let mut app = App::new(logged(t.path()));
+    press(&mut app, "Enter");
+    select(&mut app, "pack.zip");
+    press(&mut app, "S-F5");
+    assert!(app.in_archive());
+    (t, app)
+}
+
+#[test]
+fn a_nested_archive_stays_a_read_only_member_in_every_mode() {
+    let inner = tempfile::tempdir().unwrap();
+    let zip = make_archive(inner.path(), "inner.zip", Format::Zip);
+    let (t, mut app) = open_with(&[("inner.zip", &fs::read(zip).unwrap())]);
+    press(&mut app, "Enter");
+    let fx = press(&mut app, "v");
+    let (plan, _) = run(&mut app, &fx);
+    let shown = t.path().join("pack.zip/inner.zip");
+    let v = app.viewer().unwrap();
+    assert!(v.is_member());
+    assert_eq!(v.shown_path(), shown);
+    // H: the archive file itself in Hex mode, still the member.
+    press(&mut app, "h");
+    let v = app.viewer().unwrap();
+    assert!(v.is_member());
+    assert_eq!(v.shown_path(), shown);
+    press(&mut app, "e");
+    let v = app.viewer().unwrap();
+    assert!(!v.is_editing());
+    let msg = v.message().unwrap_or_default().to_string();
+    assert!(msg.contains("member of an archive"), "{msg}");
+    press(&mut app, "Esc");
+    assert!(app.viewer().is_none());
+    assert!(!plan.dest.exists());
+}
+
+#[test]
+fn current_into_a_file_of_the_first_levels_name_is_refused_before_the_job() {
+    let (t, mut app) = setup();
+    fs::write(t.path().join("dst/pack"), "a file").unwrap();
+    press(&mut app, "c");
+    set_line(&mut app, "dst");
+    press(&mut app, "Enter");
+    let fx = press(&mut app, "y");
+    assert!(
+        fx.iter().all(|e| !matches!(e, Effect::StartOp(_))),
+        "{fx:?}"
+    );
+    assert!(fx.contains(&Effect::Beep));
+    let msg = app.message().unwrap();
+    assert!(msg.contains("exists and is not a directory"), "{msg}");
+    assert_eq!(fs::read(t.path().join("dst/pack")).unwrap(), b"a file");
+}
+
+#[test]
+fn a_member_never_replaces_the_open_archive() {
+    let (t, mut app) = open_with(&[("pack.zip", b"not the archive"), ("x", b"x")]);
+    let before = fs::read(t.path().join("pack.zip")).unwrap();
+    // C on the member, into the archive's directory, Y at "File exists".
+    press(&mut app, "Enter");
+    select(&mut app, "pack.zip");
+    press(&mut app, "c");
+    set_line(&mut app, &t.path().display().to_string());
+    press(&mut app, "Enter");
+    assert_eq!(kind(&app), Some(PromptKind::FileExists));
+    let fx = press(&mut app, "y");
+    assert!(
+        fx.iter().all(|e| !matches!(e, Effect::StartOp(_))),
+        "{fx:?}"
+    );
+    let msg = app.message().unwrap();
+    assert!(msg.contains("over the archive itself"), "{msg}");
+    // Relative from the top: the branch holds it too.
+    press(&mut app, "Esc A-c");
+    set_line(&mut app, &t.path().display().to_string());
+    press(&mut app, "Enter r");
+    let fx = press(&mut app, "y");
+    assert!(
+        fx.iter().all(|e| !matches!(e, Effect::StartOp(_))),
+        "{fx:?}"
+    );
+    assert!(app.message().unwrap().contains("over the archive itself"));
+    assert_eq!(fs::read(t.path().join("pack.zip")).unwrap(), before);
+    assert!(app.in_archive());
+}
+
+#[test]
+fn tagged_files_of_one_name_are_extracted_once_and_reported() {
+    let (t, mut app) = open_with(&[("p/f", b"first"), ("q/f", b"second")]);
+    press(&mut app, "b C-t C-c");
+    set_line(&mut app, "dst");
+    press(&mut app, "Enter");
+    let fx = press(&mut app, "y");
+    let (plan, _) = run(&mut app, &fx);
+    assert_eq!(plan.picks.len(), 1);
+    assert_eq!(plan.same_name, [PathBuf::from("q/f")]);
+    assert_eq!(fs::read(t.path().join("dst/f")).unwrap(), b"first");
+    let msg = app.message().unwrap();
+    assert!(
+        msg.starts_with("1 extracted, 1 skipped (1 another tagged file has its name)"),
+        "{msg}"
+    );
+    // The skipped one keeps its tag, the extracted one lost it.
+    let tagged: Vec<PathBuf> = (app.visible_files().iter())
+        .filter(|r| app.tree().is_tagged(&app.tree().files(r.dir)[r.idx]))
+        .map(|r| app.archive_member(*r).unwrap())
+        .collect();
+    assert_eq!(tagged, [PathBuf::from("q/f")]);
+}
+
+#[test]
+fn an_extraction_that_stops_counts_only_files() {
+    let t = tempfile::tempdir().unwrap();
+    let archive = t.path().join("d.tar");
+    let bytes = tar_of(&[
+        tar_member(b"d/", b'5', b"", b""),
+        tar_member(b"d/a", b'0', b"aaaa", b""),
+        tar_member(b"d/b", b'0', b"bbbbbbbbbb", b""),
+    ]);
+    fs::write(&archive, bytes).unwrap();
+    let dest = t.path().join("out");
+    let plan = ExtractPlan {
+        archive,
+        picks: vec![Pick {
+            member: "".into(),
+            target: "".into(),
+        }],
+        dest: dest.clone(),
+        conflict: Conflict::Ask,
+        files: None,
+        purpose: ExtractPurpose::Copy,
+        max_bytes: Some(6),
+        same_name: Vec::new(),
+    };
+    let mut tree = logged(t.path());
+    let report = run_request(
+        &mut tree,
+        &OpRequest::Extract(plan),
+        &CancelToken::default(),
+        &mut |_| {},
+    );
+    assert!(!report.failed.is_empty(), "{report:?}");
+    // d/a was written; the directory d is not a file extracted.
+    assert_eq!(report.done, 1, "{report:?}");
+    assert_eq!(fs::read(dest.join("d/a")).unwrap(), b"aaaa");
+}
+
+/// Extraction into a directory of the real tree: its tags stay, the new
+/// files are listed after leaving the archive.
+#[test]
+fn the_destination_is_read_again_keeping_its_tags() {
+    let t = tempfile::tempdir().unwrap();
+    let p = t.path();
+    fs::write(p.join("a.txt"), "aaa").unwrap();
+    fs::write(p.join("b.txt"), "bbb").unwrap();
+    make_archive(p, "pack.zip", Format::Zip);
+    let mut app = App::new(logged(p));
+    press(&mut app, "Enter");
+    select(&mut app, "b.txt");
+    press(&mut app, "t");
+    select(&mut app, "pack.zip");
+    press(&mut app, "S-F5 A-c");
+    set_line(&mut app, &p.display().to_string());
+    press(&mut app, "Enter r");
+    let fx = press(&mut app, "Enter");
+    run(&mut app, &fx);
+    assert!(
+        app.message().unwrap().starts_with("6 extracted"),
+        "{:?}",
+        app.message()
+    );
+    press(&mut app, "Esc");
+    assert!(!app.in_archive());
+    assert!(is_tagged(&app, "b.txt"));
+    assert!(!is_tagged(&app, "a.txt"));
+    assert!(app
+        .visible_files()
+        .iter()
+        .any(|r| app.tree().files(r.dir)[r.idx].name == "in.txt"));
+    let real = app.tree();
+    let d = real.find_dir(&p.join("d")).expect("the new directory");
+    assert!(real.files(d).iter().any(|f| f.name == "e.txt"));
+    // Again: everything exists, nothing replaced, the conflicts said.
+    fs::write(p.join("in.txt"), "mine").unwrap();
+    press(&mut app, "S-F5 A-c");
+    set_line(&mut app, &p.display().to_string());
+    press(&mut app, "Enter r");
+    let fx = press(&mut app, "Enter");
+    run(&mut app, &fx);
+    let msg = app.message().unwrap();
+    assert!(msg.starts_with("0 extracted, 6 conflicts"), "{msg}");
+    assert_eq!(fs::read(p.join("in.txt")).unwrap(), b"mine");
+}
+
+/// Every member gets a Start and an End event under its archive path;
+/// the checking notes only an End.
+#[test]
+fn extraction_sends_a_pair_per_member() {
+    let (t, mut app) = setup();
+    press(&mut app, "c");
+    set_line(&mut app, "dst");
+    press(&mut app, "Enter");
+    let fx = press(&mut app, "Enter");
+    let req = OpRequest::Extract(extract(&fx));
+    let mut tree = app.take_tree_for_job(&req);
+    let mut events = Vec::new();
+    let report = run_request(&mut tree, &req, &CancelToken::default(), &mut |p| {
+        events.push((p.path.clone(), p.phase));
+    });
+    app.finish_job(tree, &report, false);
+    let archive = t.path().join("pack.zip");
+    let members: Vec<&(PathBuf, tzw_core::ops::Phase)> = events
+        .iter()
+        .filter(|(p, _)| p.starts_with(&archive))
+        .collect();
+    assert_eq!(members.len(), 2 * MEMBERS.len(), "{events:?}");
+    for pair in members.chunks(2) {
+        assert_eq!(pair[0].0, pair[1].0);
+        assert_eq!(pair[0].1, tzw_core::ops::Phase::Start);
+        assert!(matches!(pair[1].1, tzw_core::ops::Phase::End { .. }));
+    }
+    for (_, phase) in events.iter().filter(|(p, _)| !p.starts_with(&archive)) {
+        assert!(matches!(phase, tzw_core::ops::Phase::End { untag: false }));
     }
 }

@@ -17,8 +17,8 @@
 //!   "Into itself" is decided by device and inode, so a link to a source
 //!   is caught too.
 //! - Shift-F5 / Alt-F5 / Alt-Shift-F5 open the highlighted archive as a
-//!   tree: see `archive_session`. [`OpRequest::Unpack`] is the extraction
-//!   job (`run_unpack`).
+//!   tree: see `archive_session`; extraction is done from there (see
+//!   `extract`).
 //! - V on an archive (manual 3.8.7): the viewer shows a generated listing
 //!   from a private temporary file; A, D, H, J or W switch to the archive
 //!   file itself in that mode. The temporary file and its directory are
@@ -42,12 +42,12 @@ use std::fmt::Write as _;
 use std::fs;
 use std::io::Write as _;
 use std::os::unix::ffi::OsStrExt;
-use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt};
+use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use tzw_archive::{ArchiveEntry, CreateOptions, EntryKind, ExtractOptions, Format};
+use tzw_archive::{ArchiveEntry, CreateOptions, EntryKind, Format};
 
 use super::fileops::{is_char, plural};
 use super::prompt::is;
@@ -384,8 +384,16 @@ impl App {
             'w' => Mode::Wrap,
             _ => return None,
         };
+        // A member of an open archive stays one (read-only, its archive
+        // path shown) in every mode.
+        let member = (self.viewer.as_ref())
+            .filter(|v| v.is_member())
+            .map(|v| v.shown_path().to_path_buf());
         match Viewer::open(&archive) {
             Ok(mut v) => {
+                if let Some(p) = member {
+                    v.set_member(p, false);
+                }
                 if let Some(old) = self.viewer.take() {
                     v.set_search_state(old.search_state().clone());
                 }
@@ -418,20 +426,51 @@ static LISTING_SEQ: AtomicU32 = AtomicU32::new(0);
 /// temporary directory), made exclusively: for the archive listing of V
 /// and the copies of archive members.
 pub(super) fn private_dir() -> std::io::Result<PathBuf> {
-    let base = std::env::var_os("XDG_RUNTIME_DIR")
-        .map(PathBuf::from)
-        .filter(|p| p.is_absolute() && p.is_dir())
-        .unwrap_or_else(std::env::temp_dir);
+    let runtime = std::env::var_os("XDG_RUNTIME_DIR").map(PathBuf::from);
+    private_dir_from(runtime.as_deref(), &std::env::temp_dir())
+}
+
+/// [`private_dir`] with the runtime directory `runtime` and the
+/// temporary directory `temp`.
+fn private_dir_from(runtime: Option<&Path>, temp: &Path) -> std::io::Result<PathBuf> {
+    let runtime = runtime.filter(|p| p.is_absolute() && p.is_dir());
+    match runtime {
+        Some(base) => match private_dir_in(base) {
+            // A runtime directory that cannot be written to: the
+            // temporary directory instead.
+            Err(e)
+                if matches!(
+                    e.kind(),
+                    std::io::ErrorKind::PermissionDenied | std::io::ErrorKind::ReadOnlyFilesystem
+                ) =>
+            {
+                private_dir_in(temp)
+            }
+            r => r,
+        },
+        None => private_dir_in(temp),
+    }
+}
+
+/// [`private_dir`] in `base`: made exclusively with mode 0700 (a name
+/// that exists, even as a link, is never used).
+pub(super) fn private_dir_in(base: &Path) -> std::io::Result<PathBuf> {
     let pid = std::process::id();
-    loop {
+    for _ in 0..10_000 {
         let n = LISTING_SEQ.fetch_add(1, Ordering::Relaxed);
         let d = base.join(format!("tzreewin-{pid}-{n}"));
         match fs::DirBuilder::new().mode(0o700).create(&d) {
-            Ok(()) => return Ok(d),
-            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists && n < 10_000 => {}
+            Ok(()) => {
+                // The umask may have taken bits away, never added any;
+                // make it exactly 0700.
+                fs::set_permissions(&d, fs::Permissions::from_mode(0o700))?;
+                return Ok(d);
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
             Err(e) => return Err(e),
         }
     }
+    Err(std::io::Error::from(std::io::ErrorKind::AlreadyExists))
 }
 
 impl Listing {
@@ -623,7 +662,7 @@ fn listing_text_within(path: &Path, format: Format, limit: Duration) -> String {
 
 // -- running the jobs ---------------------------------------------------------
 
-/// Runs [`OpRequest::Pack`] / [`OpRequest::Unpack`] (see
+/// Runs [`OpRequest::Pack`] (see
 /// [`super::run_request`]).
 pub(super) fn run_archive(
     tree: &mut Tree,
@@ -641,12 +680,6 @@ pub(super) fn run_archive(
         } => run_pack(
             tree, items, sources, out, *format, *overwrite, cancel, progress,
         ),
-        OpRequest::Unpack {
-            items,
-            archives,
-            dest,
-            conflict,
-        } => run_unpack(tree, items, archives, dest, *conflict, cancel, progress),
         _ => OpReport::default(),
     }
 }
@@ -735,95 +768,6 @@ fn run_pack(
             },
         });
     }
-    report
-}
-
-fn run_unpack(
-    tree: &mut Tree,
-    items: &[FileRef],
-    archives: &[PathBuf],
-    dest: &Path,
-    conflict: Conflict,
-    cancel: &CancelToken,
-    progress: &mut dyn FnMut(OpProgress),
-) -> OpReport {
-    let mut report = OpReport::default();
-    if !dest.is_dir() {
-        if let Err(e) = fs::create_dir_all(dest) {
-            report.failed.push((dest.to_path_buf(), e));
-            return report;
-        }
-    }
-    let opts = ExtractOptions {
-        conflict: to_archive_conflict(conflict),
-        ..ExtractOptions::default()
-    };
-    let mut tops: Vec<PathBuf> = Vec::new();
-    let mut seen_tops: HashSet<PathBuf> = HashSet::new();
-    let mut entries_before = 0usize;
-    for (r, archive) in items.iter().zip(archives) {
-        if cancel.is_cancelled() {
-            break;
-        }
-        let mut seen = 0usize;
-        let mut untag = false;
-        let mut report_phase = |done, path, phase| {
-            progress(OpProgress {
-                done,
-                total: 0,
-                path,
-                phase,
-            })
-        };
-        report_phase(entries_before, archive.clone(), Phase::Start);
-        let res = tzw_archive::extract_with(archive, None, dest, &opts, cancel, &mut |p| {
-            seen = p.entries as usize;
-            // A member, not a source file: only the count and the name.
-            report_phase(
-                entries_before + seen,
-                archive.join(&p.path),
-                Phase::End { untag: false },
-            );
-        });
-        entries_before += seen;
-        match res {
-            Ok(rep) => {
-                let clean = rep.failed.is_empty() && rep.conflicts.is_empty();
-                report.done += rep.files.len();
-                report.skipped += rep.skipped.len();
-                report.note_skips(rep.skipped.iter().map(|(_, why)| why.as_str()));
-                report.conflicts.extend(
-                    rep.conflicts
-                        .iter()
-                        .map(|p| (archive.join(p), dest.join(p))),
-                );
-                report
-                    .failed
-                    .extend(rep.failed.into_iter().map(|(p, e)| (dest.join(p), e)));
-                for t in rep.top_level {
-                    if seen_tops.insert(t.clone()) {
-                        tops.push(t);
-                    }
-                }
-                untag = clean;
-                if clean {
-                    if let Some((dir, name)) = entry_at(tree, *r, archive) {
-                        untag_entry(tree, dir, &name);
-                    }
-                }
-            }
-            Err(e) => {
-                if !cancel.is_cancelled() {
-                    report.failed.push((archive.clone(), e));
-                }
-                // Top-level names are unknown after an error: refresh the
-                // whole destination below.
-                tops.push(PathBuf::from("*"));
-            }
-        }
-        report_phase(entries_before, archive.clone(), Phase::End { untag });
-    }
-    refresh_dest(tree, dest, &tops);
     report
 }
 
@@ -976,5 +920,39 @@ mod tests {
             s.contains("(TAR.GZ, 0 entries)") || s.contains("(TAR.GZ, 1 entries)"),
             "{s}"
         );
+    }
+}
+
+#[cfg(test)]
+mod private_dir_tests {
+    use super::*;
+
+    #[test]
+    fn private_directories_are_0700_and_fall_back_to_the_temp_dir() {
+        let t = tempfile::tempdir().unwrap();
+        let (run, temp) = (t.path().join("run"), t.path().join("tmp"));
+        fs::create_dir(&run).unwrap();
+        fs::create_dir(&temp).unwrap();
+        let d = private_dir_from(Some(&run), &temp).unwrap();
+        assert!(d.starts_with(&run));
+        assert_eq!(
+            fs::metadata(&d).unwrap().permissions().mode() & 0o7777,
+            0o700
+        );
+        // Unset, relative or missing: the temporary directory.
+        for r in [None, Some(Path::new("rel")), Some(&*t.path().join("gone"))] {
+            assert!(private_dir_from(r, &temp).unwrap().starts_with(&temp));
+        }
+        // A runtime directory that cannot be written to (unless root).
+        fs::set_permissions(&run, fs::Permissions::from_mode(0o500)).unwrap();
+        if fs::write(run.join("probe"), "").is_err() {
+            let d = private_dir_from(Some(&run), &temp).unwrap();
+            assert!(d.starts_with(&temp), "{d:?}");
+            assert_eq!(
+                fs::metadata(&d).unwrap().permissions().mode() & 0o7777,
+                0o700
+            );
+        }
+        fs::set_permissions(&run, fs::Permissions::from_mode(0o700)).unwrap();
     }
 }

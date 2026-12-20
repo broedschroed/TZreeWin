@@ -159,14 +159,6 @@ pub enum OpRequest {
         spec: SearchSpec,
         scope: SearchScope,
     },
-    /// Extract `archives` (the files of `items`) into `dest` (created if
-    /// missing).
-    Unpack {
-        items: Vec<FileRef>,
-        archives: Vec<PathBuf>,
-        dest: PathBuf,
-        conflict: Conflict,
-    },
     /// Tag the files that match a second directory (see
     /// [`crate::compare::run`]).
     Compare(ComparePlan),
@@ -189,7 +181,7 @@ impl OpRequest {
             },
             OpRequest::Rename { .. } => "renamed",
             OpRequest::Pack { .. } => "archived",
-            OpRequest::Unpack { .. } | OpRequest::Extract(_) => "extracted",
+            OpRequest::Extract(_) => "extracted",
             OpRequest::Refresh(_) => "refreshed",
             OpRequest::Chmod(_) => "changed",
             OpRequest::Date(_) => "dated",
@@ -216,7 +208,7 @@ impl OpRequest {
             },
             OpRequest::Rename { .. } => "Renaming",
             OpRequest::Pack { .. } => "Archiving",
-            OpRequest::Unpack { .. } | OpRequest::Extract(_) => "Extracting",
+            OpRequest::Extract(_) => "Extracting",
             OpRequest::Refresh(_) => "Refreshing",
             OpRequest::Chmod(_) => "Changing",
             OpRequest::Date(_) => "Setting dates",
@@ -259,16 +251,6 @@ impl OpRequest {
                 out.extend(sources.iter().map(|(f, _)| f.clone()));
                 out.push(archive.clone());
             }
-            OpRequest::Unpack {
-                items,
-                archives,
-                dest,
-                ..
-            } => {
-                out.extend(items.iter().filter_map(dir_of));
-                out.extend(archives.iter().cloned());
-                out.push(dest.clone());
-            }
             OpRequest::Dir(op) => {
                 if (op.dir.0 as usize) < tree.dir_count() {
                     out.push(tree.path(op.dir));
@@ -308,7 +290,7 @@ impl OpRequest {
         match self {
             OpRequest::Files(p) => p.items.len(),
             OpRequest::Rename { items, .. } | OpRequest::Search { items, .. } => items.len(),
-            OpRequest::Pack { items, .. } | OpRequest::Unpack { items, .. } => items.len(),
+            OpRequest::Pack { items, .. } => items.len(),
             OpRequest::Dir(_) | OpRequest::Refresh(_) => 1,
             OpRequest::Chmod(plan) => plan.targets.len(),
             OpRequest::Date(plan) => plan.targets.len(),
@@ -365,9 +347,7 @@ pub fn run_request(
             let name = |i, n: &OsStr| spec.name_of(i, n);
             rename_numbered(tree, items, name, cancel, &env, progress)
         }
-        OpRequest::Pack { .. } | OpRequest::Unpack { .. } => {
-            super::archive::run_archive(tree, req, cancel, progress)
-        }
+        OpRequest::Pack { .. } => super::archive::run_archive(tree, req, cancel, progress),
         OpRequest::Dir(op) => crate::dirops::run(tree, op, cancel, progress),
         OpRequest::Refresh(plan) => crate::refresh::run(tree, plan, cancel, progress),
         OpRequest::Chmod(plan) => crate::chmod::run(tree, plan, cancel, progress),

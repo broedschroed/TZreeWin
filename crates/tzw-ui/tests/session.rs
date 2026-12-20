@@ -9,7 +9,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use tzw_core::app::{App, Effect};
-use tzw_core::keys::{Key, KeyCode, Window};
+use tzw_core::keys::{Key, KeyCode, Mods, Window};
 use tzw_core::tree::{log_dir, CancelToken, LogOptions, Tree};
 use tzw_ui::session::{Logger, Session};
 
@@ -768,36 +768,49 @@ fn archive_and_extract_run_through_the_session() {
     assert!(root_names(&s).contains(&"ab.zip".to_string()));
     assert!(tagged_names(&s).is_empty());
 
-    // Highlight ab.zip (a.txt, ab.zip, b.txt), extract it into dst.
+    // Highlight ab.zip (a.txt, ab.zip, b.txt), open it (Shift-F5) and
+    // extract all of it into dst (C at its top, Relative with Alt-C).
     s.handle_key(Key::plain(KeyCode::Down));
-    let req = OpRequest::Unpack {
-        items: vec![s.app().cursor().file.unwrap()],
-        archives: vec![tmp.path().join("ab.zip")],
-        dest: tmp.path().join("dst"),
-        conflict: tzw_core::ops::Conflict::Ask,
-    };
-    assert!(s.start_op(req));
+    s.handle_key(Key::new(
+        KeyCode::F(5),
+        Mods {
+            shift: true,
+            ..Mods::default()
+        },
+    ));
+    assert!(s.app().in_archive());
+    s.handle_key(Key::alt(KeyCode::Char('c')));
+    set_line(&mut s, &tmp.path().join("dst").display().to_string());
+    s.handle_key(Key::plain(KeyCode::Enter));
+    s.handle_key(Key::char('r'));
+    s.handle_key(Key::plain(KeyCode::Enter));
     wait_idle(&mut s);
     assert_eq!(message(&s), "2 extracted");
+    assert!(s.app().in_archive());
     assert_eq!(
         fs::read_to_string(tmp.path().join("dst/b.txt")).unwrap(),
         "b"
     );
-    let dst = s.app().tree().find_dir(&tmp.path().join("dst")).unwrap();
-    assert_eq!(s.app().tree().files(dst).len(), 2);
+    let real = s.app().real_tree();
+    let dst = real.find_dir(&tmp.path().join("dst")).unwrap();
+    assert_eq!(real.files(dst).len(), 2);
 }
 
 #[test]
 fn extraction_progress_shows_the_member_count_and_esc_cancels() {
     let (_tmp, mut s) = op_fixture();
     let started = Arc::new(AtomicBool::new(false));
-    let req = OpRequest::Unpack {
-        items: vec![s.app().visible_files()[0]],
-        archives: vec!["/x/a.zip".into()],
+    let req = OpRequest::Extract(tzw_core::app::ExtractPlan {
+        archive: "/x/a.zip".into(),
+        picks: Vec::new(),
         dest: "/x/dst".into(),
         conflict: tzw_core::ops::Conflict::Ask,
-    };
-    // Extraction reports `total: 0` (members are not known in advance).
+        files: None,
+        purpose: tzw_core::app::ExtractPurpose::Copy,
+        max_bytes: None,
+        same_name: Vec::new(),
+    });
+    // A branch reports `total: 0` (members are not known in advance).
     assert!(s.start_op_with(req, blocking_runner(7, 0, started.clone())));
     wait_for(&mut s, |_| started.load(Ordering::SeqCst));
     wait_for(&mut s, |s| {

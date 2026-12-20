@@ -480,9 +480,10 @@ pub enum Step {
     /// selected, has an unsafe name that is skipped, or is replaced by a
     /// later member of the same name.
     Unselected,
-    /// Extraction: a selected member that was written (a file) or made (a
-    /// directory).
+    /// Extraction: a selected file member that was written.
     Extracted,
+    /// Extraction: a selected directory member that was made or entered.
+    Made,
     /// Extraction: a selected member that was not written (skipped,
     /// conflict or failure; the report says which).
     NotExtracted,
@@ -1012,11 +1013,12 @@ pub fn extract_picks(
                         // The destination itself (a branch's top, relative).
                     }
                     Decision::Take(target) => {
-                        let before = sink.report.files.len() + sink.report.dirs.len();
+                        let (files, dirs) = (sink.report.files.len(), sink.report.dirs.len());
                         sink.member(&target, rel, m, data, cancel)?;
-                        let after = sink.report.files.len() + sink.report.dirs.len();
-                        step = if after > before {
+                        step = if sink.report.files.len() > files {
                             Step::Extracted
+                        } else if sink.report.dirs.len() > dirs {
+                            Step::Made
                         } else {
                             Step::NotExtracted
                         };
