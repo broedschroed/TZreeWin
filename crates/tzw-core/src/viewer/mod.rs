@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! The internal viewer (manual 3.8): a read-only view of one file in the
-//! Alpha, Dump, Hex, Junk or Wrap mode, with navigation, bookmarks and
-//! searching. GUI-free; the renderer reads [`Viewer::rows`] and the App
+//! The internal viewer (manual 3.8): a view of one file in the Alpha,
+//! Dump, Hex, Junk or Wrap mode, with navigation, bookmarks and searching,
+//! and a hex editor that replaces bytes in place (`hexedit`, 3.8.6). GUI-free; the renderer reads [`Viewer::rows`] and the App
 //! passes keys to [`Viewer::handle_key`].
 //!
 //! The file is memory mapped (`source`), never read or split into lines
@@ -17,6 +17,7 @@
 //! it, Esc only stops it.
 
 mod charset;
+mod hexedit;
 mod index;
 mod keys;
 mod layout;
@@ -29,6 +30,7 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 pub use charset::Charset;
+pub use hexedit::{CellEdit, EditArea, EditInfo, HexEdit, SaveHooks};
 use index::LineIndex;
 use layout::Params;
 pub(crate) use search::{step_forward, Step};
@@ -108,6 +110,8 @@ pub enum Hit {
 pub struct ViewCell {
     pub ch: char,
     pub hit: Hit,
+    /// Hex editor marks (all false outside the editor).
+    pub edit: CellEdit,
 }
 
 /// A displayed row.
@@ -227,6 +231,9 @@ pub struct Viewer {
     pending: Option<Pending>,
     message: Option<String>,
     prompt: Option<ViewerPrompt>,
+    /// The hex editor, while it is open (see `hexedit`).
+    edit: Option<HexEdit>,
+    save_hooks: SaveHooks,
 }
 
 impl std::fmt::Debug for Viewer {
@@ -267,6 +274,8 @@ impl Viewer {
             pending: None,
             message: None,
             prompt: None,
+            edit: None,
+            save_hooks: SaveHooks::default(),
         };
         v.mode = v.detect_mode();
         v.prev_mode = v.mode;
@@ -535,6 +544,11 @@ impl Viewer {
         }
         self.width = w;
         self.height = h;
+        if self.edit.is_some() {
+            // The page being edited stays where it is.
+            self.fix_edit_cursor();
+            return;
+        }
         let top = self.align(self.top);
         self.top = self.clamp_top(top);
         if !self.mode_scrolls_horizontally() {
@@ -596,10 +610,20 @@ impl Viewer {
             _ => Vec::new(),
         };
         let current = self.search.hit;
+        let editing = self.edit.is_some() && self.mode == Mode::Hex;
         starts
             .iter()
             .map(|&start| {
-                let mut cells = layout::cells(&self.src, &p, start);
+                let mut cells = if editing {
+                    self.edit_cells(start)
+                } else {
+                    layout::cells(&self.src, &p, start)
+                };
+                let mut marks = if editing {
+                    self.edit_marks(&cells, start)
+                } else {
+                    Vec::new()
+                };
                 if let Some(limit) = col_limit {
                     let mut col = 0;
                     let keep = cells
@@ -610,10 +634,12 @@ impl Viewer {
                         })
                         .unwrap_or(cells.len());
                     cells.truncate(keep);
+                    marks.truncate(keep);
                 }
                 let cells = cells
                     .into_iter()
-                    .map(|(ch, off)| {
+                    .enumerate()
+                    .map(|(i, (ch, off))| {
                         let hit = if off == layout::NO_OFFSET {
                             Hit::None
                         } else if current.is_some_and(|(a, b)| off >= a && off < b) {
@@ -623,7 +649,8 @@ impl Viewer {
                         } else {
                             Hit::None
                         };
-                        ViewCell { ch, hit }
+                        let edit = marks.get(i).copied().unwrap_or_default();
+                        ViewCell { ch, hit, edit }
                     })
                     .collect();
                 ViewRow {

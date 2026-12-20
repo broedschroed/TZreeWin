@@ -87,13 +87,14 @@
 <li><strong>Network:</strong> Some read accesses to shares still run in the user interface thread and can hang if a server no longer responds. Whether a share is busy is detected by the system only for open files, not for a program whose current folder lies there.</li>
 <li><strong>Date:</strong> Fractions of a second are lost when the time is set via the input line; in the repeated hour at the end of daylight saving time the other point in time can be chosen; a time that the file system cannot store is truncated by the kernel without an error message.</li>
 <li><strong>Renaming that changes only upper/lower case</strong> on a file system without this distinction (vfat) is reported as a conflict and not carried out.</li>
+<li><strong>Hex editor:</strong> Saving changes a file under all its names (hard links); the other names show the old time in the tree until they are read again. Unsaved changes are lost without a question when the window is closed. Changes on rows that are no longer visible after the window became smaller are saved all the same. A short moment remains between the last check (reading back the bytes to be replaced) and the writing; what another program writes into the file in that moment is not noticed, and at the edited positions it is overwritten. There is no undo after saving.</li>
 <li><strong>The viewer</strong> catches truncated files with a signal handler (unsafe code in the sense of Rust, <code>unsafe</code>); a file that is replaced by renaming while it is being viewed goes unnoticed.</li>
 <li><strong>Tests with real mount points</strong> (10 tests) do not run automatically; they need a user namespace (see <a href="#tests">Tests</a>). The other cases with mount points are tested with simulated mount lists.</li>
 <li><strong>A review can miss something.</strong> The list below was produced by reviewing every place in the code that creates, changes, deletes or unpacks files or starts programs. What is not listed there is not protected.</li>
 </ul>
 
 <h2 id="liste">All protections</h2>
-<p>The following 92 protections in eleven groups come from a review of every place in the code that creates, changes, deletes or unpacks files or starts programs. Each entry was checked against the code. What is not listed here is not protected; what is only partly protected is listed under <a href="#grenzen">Limits</a>. Each entry states how many automated tests demonstrate it. Messages of the program are given as TZreeWin shows them (in English).</p>
+<p>The following 93 protections in eleven groups come from a review of every place in the code that creates, changes, deletes or unpacks files or starts programs. Each entry was checked against the code. What is not listed here is not protected; what is only partly protected is listed under <a href="#grenzen">Limits</a>. Each entry states how many automated tests demonstrate it. Messages of the program are given as TZreeWin shows them (in English).</p>
 <div class="box">
 <p><strong>Some terms:</strong></p>
 <ul>
@@ -252,11 +253,12 @@
 <section id="gruppe-j">
 <h3>J. Reading and displaying</h3>
 <ol class="safety" role="list">
-<li id="j1"><span class="sid">J1</span> <strong>The viewer changes nothing;</strong> FIFOs do not block it, and a file that another program truncates while it is being viewed leads to a message instead of a crash. <span class="tests">3 tests.</span></li>
+<li id="j1"><span class="sid">J1</span> <strong>The viewer changes nothing, except in the hex editor (<a href="#j6">J6</a>);</strong> FIFOs do not block it, and a file that another program truncates while it is being viewed leads to a message instead of a crash. <span class="tests">3 tests.</span></li>
 <li id="j2"><span class="sid">J2</span> <strong>Logging follows no links to folders</strong> (they appear as entries); <kbd>F3</kbd> (read again) does not read through a folder that has become a link in the meantime. <span class="tests">2 tests.</span></li>
 <li id="j3"><span class="sid">J3</span> <strong>An unreadable folder loses nothing:</strong> files, tags and subfolders that were known remain, the error is reported. <span class="tests">2 tests.</span></li>
 <li id="j4"><span class="sid">J4</span> <strong>Searching in tagged files and content comparison open only without blocking;</strong> FIFOs and devices are left out. <span class="tests">2 tests.</span></li>
 <li id="j5"><span class="sid">J5</span> <strong>Comparing (<kbd>C</kbd>, <kbd>Alt-C</kbd>) only sets tags, it removes none;</strong> a cancelled comparison tags nothing. <span class="tests">1 test that tags remain; that a cancelled comparison tags nothing: no dedicated test.</span></li>
+<li id="j6"><span class="sid">J6</span> <strong>The hex editor writes only the changed bytes, and only into the file that was read.</strong> <kbd>E</kbd> in Hex mode overwrites bytes in place; the size never changes. Before writing, the path must still name the file that was read (device, inode, type, size and modification time of the open read handle). The write handle is opened through an <code>O_PATH</code> handle (so no FIFO or device is opened), its state is compared with that of the read handle, and the bytes to be replaced are read back and compared. Only each run of changed bytes is written (nothing is created or truncated), then <code>fsync</code>. An archive listing, an empty, replaced or changed file and anything that is not a regular file are refused; the changes stay in the editor (“Not saved: …”). <span class="tests">7 tests.</span></li>
 </ol>
 </section>
 

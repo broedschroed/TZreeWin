@@ -164,7 +164,7 @@
 <tr><th scope="col">Function</th><th scope="col">Key</th><th scope="col">Explanation</th></tr>
 </thead>
 <tbody>
-<tr><td>View</td><td data-label="Key"><kbd>V</kbd></td><td data-label="Explanation">Internal viewer, read-only; even very large files open at once.</td></tr>
+<tr><td>View</td><td data-label="Key"><kbd>V</kbd></td><td data-label="Explanation">Internal viewer; even very large files open at once. It changes nothing except in the hex editor.</td></tr>
 <tr><td>Moving in the viewer</td><td data-label="Key"><kbd>Up</kbd> <kbd>Down</kbd> <kbd>PgUp</kbd> <kbd>PgDn</kbd> <kbd>Home</kbd> <kbd>End</kbd> <kbd>Left</kbd> <kbd>Right</kbd> <kbd>Ctrl-Left</kbd> <kbd>Ctrl-Right</kbd> <kbd>Ctrl-Home</kbd> <kbd>Ctrl-End</kbd></td><td data-label="Explanation">Line, page, start, end, scroll sideways; numeric keypad <kbd>5</kbd> and <kbd>Shift</kbd> + numeric keypad <kbd>1</kbd>…<kbd>9</kbd> as in the windows, in line mode also <kbd>Ctrl-Up</kbd> <kbd>Ctrl-Down</kbd> <kbd>Ctrl-PgUp</kbd> <kbd>Ctrl-PgDn</kbd>.</td></tr>
 <tr><td>Display modes</td><td data-label="Key"><kbd>A</kbd> <kbd>D</kbd> <kbd>H</kbd> <kbd>J</kbd> <kbd>W</kbd></td><td data-label="Explanation">Alpha, Dump, Hex, Junk and Wrap.</td></tr>
 <tr><td>Search</td><td data-label="Key"><kbd>F</kbd> <kbd>B</kbd> <kbd>/</kbd> <kbd>S</kbd> <kbd>F9</kbd> <kbd>\</kbd> <kbd>+</kbd> <kbd>-</kbd> <kbd>Space</kbd> <kbd>Ctrl-S</kbd> <kbd>F8</kbd></td><td data-label="Explanation">Search text, hex or Unicode forwards and backwards, and search again.</td></tr>
@@ -172,6 +172,7 @@
 <tr><td>Line mode, mask, ruler, tab width</td><td data-label="Key"><kbd>L</kbd> <kbd>M</kbd> <kbd>R</kbd> <kbd>Tab</kbd></td><td data-label="Explanation">Adjust the viewer's display.</td></tr>
 <tr><td>Copy a line</td><td data-label="Key"><kbd>F4</kbd> <kbd>F5</kbd></td><td data-label="Explanation">In line mode, copy or append the current line to the clipboard.</td></tr>
 <tr><td>Contents of an archive</td><td data-label="Key"><kbd>V</kbd> on an archive</td><td data-label="Explanation">List of the contained files with size, date and name.</td></tr>
+<tr><td>Hex editor</td><td data-label="Key"><kbd>E</kbd> in Hex mode, then <kbd>Tab</kbd> <kbd>Enter</kbd> <kbd>PgUp</kbd> <kbd>PgDn</kbd> <kbd>F8</kbd> <kbd>Esc</kbd></td><td data-label="Explanation">Overwrite bytes of the visible page, in the hex or the text area (<kbd>Tab</kbd> switches); nothing is inserted or deleted, the size stays. <kbd>Enter</kbd> saves, <kbd>PgUp</kbd> and <kbd>PgDn</kbd> save and turn the page, <kbd>F8</kbd> undoes all changes, <kbd>Esc</kbd> discards them. Written only if the file is still the one that was read; saving changes a hard-linked file under all its names.</td></tr>
 <tr><td>Reload, leave</td><td data-label="Key"><kbd>F3</kbd> <kbd>Esc</kbd> <kbd>Q</kbd></td><td data-label="Explanation">Re-read the file from disk, or close the viewer.</td></tr>
 </tbody>
 </table>
@@ -259,7 +260,7 @@
 <tr><td>Prune options</td><td data-label="Key"><kbd>Alt-P</kbd></td><td data-label="Explanation">Keep files, delete only empty directories, other confirmation words. Deferred.</td></tr>
 <tr><td>Open an archive as a tree</td><td data-label="Key"><kbd>Alt-F5</kbd> in the original</td><td data-label="Explanation">Go through an archive like a directory and view single files from it. Deferred.</td></tr>
 <tr><td>RAR archives</td><td data-label="Key">no key</td><td data-label="Explanation">The Rust libraries used cannot read RAR; RAR is recognised and rejected. Deferred.</td></tr>
-<tr><td>Editing in the viewer</td><td data-label="Key"><kbd>E</kbd> <kbd>G</kbd> <kbd>X</kbd> in the viewer</td><td data-label="Explanation">Edit, hex editor, gather lines (Gather), automatic scrolling, run. Deferred.</td></tr>
+<tr><td>Editing in the viewer</td><td data-label="Key"><kbd>E</kbd> <kbd>G</kbd> <kbd>X</kbd> in the viewer</td><td data-label="Explanation">Start the configured editor for the viewed file (<kbd>E</kbd> and <kbd>Alt-E</kbd> outside Hex mode), gather lines (Gather), automatic scrolling, run. Deferred.</td></tr>
 <tr><td>View tagged files one after another</td><td data-label="Key"><kbd>Ctrl-V</kbd> <kbd>Alt-V</kbd> <kbd>F7</kbd> <kbd>Alt-Z</kbd></td><td data-label="Explanation">View tagged files, second viewer, Autoview. Deferred.</td></tr>
 <tr><td>Extras of the split screen</td><td data-label="Key"><kbd>Shift-F8</kbd> <kbd>Ctrl-F6</kbd></td><td data-label="Explanation">Swap sides, statistics fields, merge tags, separate sorting. Deferred.</td></tr>
 <tr><td>Bookmarks for directories</td><td data-label="Key"><kbd>[</kbd> <kbd>]</kbd> <kbd>Alt-Left</kbd> <kbd>Alt-Right</kbd> <kbd>F11</kbd></td><td data-label="Explanation">Deferred.</td></tr>

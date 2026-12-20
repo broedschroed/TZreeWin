@@ -87,13 +87,14 @@
 <li><strong>Netzwerk:</strong> Einige Lesezugriffe auf Freigaben laufen noch im Bedienfaden und können bei einem Server, der nicht mehr antwortet, hängen. Ob eine Freigabe belegt ist, erkennt das System nur bei offenen Dateien, nicht bei einem Programm, dessen aktueller Ordner dort liegt.</li>
 <li><strong>Datum:</strong> Sekundenbruchteile gehen beim Setzen über die Eingabezeile verloren; in der doppelten Stunde am Ende der Sommerzeit kann der andere Zeitpunkt gewählt werden; eine Zeit, die das Dateisystem nicht speichern kann, kürzt der Kern ohne Fehlermeldung.</li>
 <li><strong>Umbenennen nur der Groß-/Kleinschreibung</strong> auf einem Dateisystem ohne diese Unterscheidung (vfat) wird als Konflikt gemeldet und nicht ausgeführt.</li>
+<li><strong>Hex-Editor:</strong> Das Speichern ändert eine Datei unter allen ihren Namen (harte Verknüpfungen); die anderen Namen zeigen im Verzeichnisbaum bis zum Neulesen die alte Zeit. Nicht gespeicherte Änderungen gehen beim Schließen des Fensters ohne Rückfrage verloren. Änderungen auf Zeilen, die nach einer Verkleinerung des Fensters nicht mehr sichtbar sind, werden trotzdem gespeichert. Zwischen der letzten Prüfung (dem Zurücklesen der zu ersetzenden Bytes) und dem Schreiben bleibt ein kurzer Moment; was ein anderes Programm genau dann in die Datei schreibt, wird nicht bemerkt und an den geänderten Stellen überschrieben. Nach dem Speichern gibt es kein Rückgängigmachen.</li>
 <li><strong>Der Betrachter</strong> fängt gekürzte Dateien mit einem Signal-Handler ab (unsicherer Code im Sinne von Rust, <code>unsafe</code>); eine Datei, die während des Ansehens durch Umbenennen ersetzt wird, bemerkt er nicht.</li>
 <li><strong>Tests mit echten Einhängepunkten</strong> (10 Tests) laufen nicht automatisch; sie brauchen einen Benutzer-Namensraum (siehe <a href="#tests">Tests</a>). Die übrigen Fälle mit Einhängepunkten sind mit nachgebildeten Mount-Listen getestet.</li>
 <li><strong>Eine Durchsicht kann etwas übersehen.</strong> Die Liste unten entstand durch Durchsicht aller Stellen im Code, die Dateien anlegen, ändern, löschen, entpacken oder Programme starten. Was dort nicht steht, ist nicht geschützt.</li>
 </ul>
 
 <h2 id="liste">Alle Schutzmaßnahmen</h2>
-<p>Die folgenden 92 Schutzmaßnahmen in elf Gruppen stammen aus einer Durchsicht aller Stellen im Code, die Dateien anlegen, ändern, löschen, entpacken oder Programme starten. Jeder Eintrag wurde am Code geprüft. Was hier nicht steht, ist nicht geschützt; was nur teilweise geschützt ist, steht unter <a href="#grenzen">Grenzen</a>. Bei jedem Eintrag steht, wie viele automatische Tests ihn belegen. Meldungen des Programms stehen so da, wie TZreeWin sie zeigt (englisch).</p>
+<p>Die folgenden 93 Schutzmaßnahmen in elf Gruppen stammen aus einer Durchsicht aller Stellen im Code, die Dateien anlegen, ändern, löschen, entpacken oder Programme starten. Jeder Eintrag wurde am Code geprüft. Was hier nicht steht, ist nicht geschützt; was nur teilweise geschützt ist, steht unter <a href="#grenzen">Grenzen</a>. Bei jedem Eintrag steht, wie viele automatische Tests ihn belegen. Meldungen des Programms stehen so da, wie TZreeWin sie zeigt (englisch).</p>
 <div class="box">
 <p><strong>Einige Begriffe:</strong></p>
 <ul>
@@ -252,11 +253,12 @@
 <section id="gruppe-j">
 <h3>J. Lesen und Anzeigen</h3>
 <ol class="safety" role="list">
-<li id="j1"><span class="sid">J1</span> <strong>Der Betrachter ändert nichts;</strong> FIFOs blockieren ihn nicht, und eine Datei, die ein anderes Programm während des Ansehens kürzt, führt zu einer Meldung statt zum Absturz. <span class="tests">3 Tests.</span></li>
+<li id="j1"><span class="sid">J1</span> <strong>Der Betrachter ändert nichts, außer im Hex-Editor (<a href="#j6">J6</a>);</strong> FIFOs blockieren ihn nicht, und eine Datei, die ein anderes Programm während des Ansehens kürzt, führt zu einer Meldung statt zum Absturz. <span class="tests">3 Tests.</span></li>
 <li id="j2"><span class="sid">J2</span> <strong>Einlesen folgt keinen Links auf Ordner</strong> (sie erscheinen als Einträge); <kbd>F3</kbd> (neu einlesen) liest nicht durch einen Ordner, der inzwischen ein Link ist. <span class="tests">2 Tests.</span></li>
 <li id="j3"><span class="sid">J3</span> <strong>Ein nicht lesbarer Ordner verliert nichts:</strong> Dateien, Markierungen und Unterordner, die bekannt waren, bleiben, der Fehler wird gemeldet. <span class="tests">2 Tests.</span></li>
 <li id="j4"><span class="sid">J4</span> <strong>Suchen in markierten Dateien und Inhaltsvergleich öffnen nur ohne Blockieren;</strong> FIFOs und Geräte werden ausgelassen. <span class="tests">2 Tests.</span></li>
 <li id="j5"><span class="sid">J5</span> <strong>Vergleichen (<kbd>C</kbd>, <kbd>Alt-C</kbd>) setzt nur Markierungen, nimmt keine weg;</strong> ein abgebrochener Vergleich markiert nichts. <span class="tests">1 Test dafür, dass Markierungen bleiben; dass ein abgebrochener Vergleich nichts markiert: kein eigener Test.</span></li>
+<li id="j6"><span class="sid">J6</span> <strong>Der Hex-Editor schreibt nur die geänderten Bytes und nur in die Datei, die gelesen wurde.</strong> <kbd>E</kbd> im Modus Hex überschreibt Bytes an Ort und Stelle; die Größe ändert sich nie. Vor dem Schreiben muss der Pfad noch dieselbe Datei nennen, die gelesen wurde (Gerät, Inode, Art, Größe und Änderungszeit des offenen Lesezugriffs). Der Schreibzugriff wird über einen <code>O_PATH</code>-Zugriff geöffnet (so wird keine FIFO und kein Gerät geöffnet), sein Zustand wird mit dem des Lesezugriffs verglichen, und die zu ersetzenden Bytes werden zurückgelesen und verglichen. Geschrieben wird nur jede Folge geänderter Bytes (nichts wird angelegt oder gekürzt), danach <code>fsync</code>. Eine Archivliste, eine leere, ersetzte oder geänderte Datei und alles, was keine gewöhnliche Datei ist, werden abgelehnt; die Änderungen bleiben im Editor („Not saved: …“). <span class="tests">7 Tests.</span></li>
 </ol>
 </section>
 

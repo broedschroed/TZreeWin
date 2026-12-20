@@ -12,6 +12,14 @@ sind aus dem Verlauf der Versionsverwaltung zusammengefasst.
   nano, vim, vi oder den Editor aus `$VISUAL`/`$EDITOR` im ganzen Fenster;
   danach ist die Dateiliste wieder da und die bearbeiteten Dateien sind neu
   eingelesen. Die Vorgabe (Editor des Desktops) bleibt unverändert.
+- Ein Hex-Editor im Betrachter: `E` im Modus Hex bearbeitet die sichtbare
+  Seite an Ort und Stelle (Bytes überschreiben, nie einfügen oder löschen; die
+  Größe ändert sich nicht). `Tab` wechselt zwischen Hex- und Textbereich,
+  `Enter` speichert, `PgUp`/`PgDn` speichern und blättern, `F8` macht
+  rückgängig, `Esc` verwirft. Gespeichert werden nur die geänderten Bytes, und
+  nur wenn die Datei noch die gelesene ist; sonst wird nichts geschrieben, und
+  die Änderungen bleiben im Editor. Das Speichern ändert alle harten
+  Verknüpfungen einer Datei. Siehe Handbuch (Kapitel Betrachter).
 - Das Paket braucht jetzt `libvte-2.91-gtk4-0`; zum Bauen braucht man
   `libvte-2.91-gtk4-dev` (Cargo-Funktion `embedded-editor`, standardmäßig an;
   `cargo build --no-default-features` baut ohne sie).

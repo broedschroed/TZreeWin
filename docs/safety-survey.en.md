@@ -164,7 +164,7 @@ Prevents: loss of the source on read, write or space errors, also on an
 error that only occurs when the cache is written back, or on a power
 failure or removal of the medium right after the move; loss of a file
 that another program changed while it was being copied.
-`tzw-core/src/ops.rs:420-430`, `:551-555`, `:636-700`, `:755-778`, `:1091-1132`, `:1358-1364`, `tzw-core/src/durable.rs:86-121`, `:133-146`, `:237-312`, `tzw-ui/src/session.rs:199-205` –
+`tzw-core/src/ops.rs:420-430`, `:551-555`, `:636-700`, `:755-778`, `:1091-1132`, `:1358-1364`, `tzw-core/src/durable.rs:86-132`, `:144-157`, `:248-323`, `tzw-ui/src/session.rs:199-205` –
 Test: `move_across_filesystems_keeps_the_source_when_the_copy_fails`, `move_across_filesystems_keeps_the_source_on_a_short_copy`, `move_across_filesystems_falls_back_to_copy_and_delete`, `move_across_filesystems_flushes_once_before_removing_the_sources`, `a_failed_flush_keeps_every_waiting_source_and_removes_new_copies`, `a_failed_flush_over_a_replaced_file_keeps_the_copy_and_says_so`, `the_flush_comes_when_the_batch_is_full`, `each_destination_file_system_is_flushed_once_and_fails_alone`, `a_waiting_source_that_changed_is_kept`, `a_fuse_destination_is_flushed_file_by_file_with_fsync`, `a_failed_fsync_on_fuse_keeps_the_source`, `a_copying_move_on_one_file_system_removes_each_source_at_once`, `without_directory_fsync_the_file_system_is_synced`, `a_cancelled_cross_device_move_still_finishes_the_copied_files`, `hard_links_moved_in_one_batch_are_all_removed_after_the_flush`, `a_move_shows_when_it_writes_to_the_disk`.
 
 **B6. A file is never copied or moved onto itself.**
@@ -243,7 +243,7 @@ not refuse; it copies the file as it is now. What TZreeWin itself has
 renamed, moved or re-dated counts as logged.
 Prevents: deleting or moving a file that another program has newly
 created or rewritten under the same name after logging.
-`tzw-core/src/durable.rs:108-121`, `:133-163`, `:215-223`, `tzw-core/src/ops.rs:953-961`, `:994-997`, `tzw-core/src/rename.rs:579-587` –
+`tzw-core/src/durable.rs:108-132`, `:144-174`, `:226-234`, `tzw-core/src/ops.rs:953-961`, `:994-997`, `tzw-core/src/rename.rs:579-587` –
 Test: `a_replaced_file_is_neither_deleted_nor_moved_nor_renamed`, `a_rewritten_file_is_not_deleted`, `copy_takes_a_rewritten_file_as_it_is_now`, `unchanged_files_next_to_a_changed_one_are_still_handled`, `a_move_by_copy_checks_the_listing_too`, `a_file_replaced_before_the_per_file_answer_is_kept_and_stays_tagged`, `a_file_renamed_by_the_program_can_then_be_deleted`, `a_file_dated_by_the_program_can_then_be_moved`, `a_new_date_on_one_hard_link_updates_the_other_listed_name`, `a_listing_with_whole_second_times_still_matches`.
 
 ## C. Deleting files
@@ -532,7 +532,7 @@ Test: `free_space_headroom`, `inode_budget_is_kept`, `size_cap_stops_a_bomb_with
 at most 2 million entries, archive listings in the viewer with 2 s, 100 000
 entries and 16 MiB; no buffer is sized according to a size field from the
 archive.
-`tzw-archive/src/lib.rs:86-107`, `tzw-core/src/app/archive.rs:555-680` –
+`tzw-archive/src/lib.rs:86-107`, `tzw-core/src/app/archive.rs:559-684` –
 Test: `listing_caps_entries_and_counts_the_rest`, `listing_caps_bytes`, `listing_deadline_applies_inside_a_huge_member`, `sevenz_listing_header_is_bounded`, `real_caps_are_the_reviewed_ones`.
 
 **H8. Damaged archives result in an error message, not a crash;
@@ -632,10 +632,10 @@ Test: `a_program_runs_only_after_y`, `several_programs_are_one_question_with_the
 
 ## J. Reading and displaying
 
-**J1. The viewer changes nothing;** FIFOs do not block it, and a
+**J1. The viewer changes nothing, except in the hex editor (J6);** FIFOs do not block it, and a
 file that another program truncates while it is being viewed leads to a
 message instead of a crash.
-`tzw-core/src/viewer/source.rs:1-40`, `:196-205` –
+`tzw-core/src/viewer/source.rs:1-40`, `:308-317` –
 Test: `fifo_is_refused_without_blocking`, `file_truncated_underneath_does_not_crash`, `opening_more_maps_than_protected_slots_is_refused`.
 
 **J2. Logging follows no links to folders** (they appear as
@@ -650,12 +650,27 @@ Test: `f3_keeps_what_it_knows_of_a_directory_that_cannot_be_listed`, `a_log_resu
 
 **J4. Searching in tagged files and content comparison open only without
 blocking;** FIFOs and devices are left out.
-`tzw-core/src/viewer/source.rs:196-205`, `tzw-core/src/compare.rs:270-276` –
+`tzw-core/src/viewer/source.rs:308-317`, `tzw-core/src/compare.rs:270-276` –
 Test: `fifo_and_missing_files_are_unreadable_not_blocking`, `content_with_zero_byte_files_leaves_out_fifos`.
 
 **J5. Comparing (C, Alt-C) only sets tags, it removes none;** a
 cancelled comparison tags nothing.
 `tzw-core/src/compare.rs:397-471` – Test: `existing_tags_stay`; that a cancelled comparison tags nothing: no test.
+
+**J6. The hex editor writes only the changed bytes, and only into the file
+that was read.** `E` in Hex mode overwrites bytes in place; the size never
+changes. Before writing, the path must still name the file that was read
+(device, inode, type, size and modification time of the open read handle).
+The write handle is opened through an `O_PATH` handle (so no FIFO or device
+is opened), its state is compared with that of the read handle, and the bytes
+to be replaced are read back and compared. Only each run of changed bytes is
+written (nothing is created or truncated), then `fsync`. An archive listing,
+an empty, replaced or changed file and anything that is not a regular file
+are refused; the changes stay in the editor (“Not saved: …”).
+Prevents: writing into a different, replaced or meanwhile changed file, and
+growing or shortening the file.
+`tzw-core/src/viewer/hexedit.rs:336-362`, `:610-722`, `tzw-core/src/viewer/source.rs:156-214`, `:319-345` –
+Test: `a_file_replaced_by_rename_is_refused_and_the_changes_kept`, `a_file_swapped_in_after_the_check_is_refused`, `a_fifo_swapped_in_after_the_check_is_not_opened`, `a_rewrite_at_the_edited_offset_with_the_time_restored_is_refused`, `only_the_runs_of_changed_bytes_are_written`, `a_failed_flush_is_not_reported_as_success`, `an_archive_listing_is_not_editable`.
 
 ## K. The program's own files
 
@@ -672,9 +687,9 @@ keeps its own).
 
 **K3. Archive listings for the viewer lie in a private temporary
 folder (0700, file 0600) and are removed on closing.**
-`tzw-core/src/app/archive.rs:468-518` – Test: `closing_the_listing_removes_the_temporary_file`.
+`tzw-core/src/app/archive.rs:472-522` – Test: `closing_the_listing_removes_the_temporary_file`.
 
-In total: 92 protections in 11 groups.
+In total: 93 protections in 11 groups.
 
 ## Limits
 
@@ -787,6 +802,14 @@ What TZreeWin does not protect or does not preserve:
   is truncated by the kernel without an error message.
 - **Renaming that changes only upper/lower case** on a file system without
   that distinction (vfat) is reported as a conflict and not carried out.
+- **Hex editor:** Saving changes a file under all its names (hard links);
+  the other names show the old time in the tree until they are read again.
+  Unsaved changes are lost without a question when the window is closed.
+  Changes on rows that are no longer visible after the window became smaller
+  are saved all the same. A short moment remains between the last check
+  (reading back the bytes to be replaced) and the writing; what another
+  program writes into the file in that moment is not noticed, and at the
+  edited positions it is overwritten. There is no undo after saving.
 - **The viewer** catches truncated files with a signal handler
   (unsafe code, `unsafe`); a file that is replaced by
   renaming while it is being viewed goes unnoticed.

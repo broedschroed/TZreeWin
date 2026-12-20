@@ -476,3 +476,81 @@ fn deferred_commands_beep_with_a_message() {
     }
     assert_eq!(*app.window(), Window::Viewer);
 }
+
+#[test]
+fn the_hex_editor_keeps_the_viewer_open_and_f1_works() {
+    let (_t, mut app, path) = viewing();
+    press(&mut app, "h e");
+    assert!(app.viewer().unwrap().is_editing());
+    // F1 opens the manual and changes nothing that is open.
+    let fx = press(&mut app, "F1");
+    assert!(matches!(fx.as_slice(), [Effect::OpenManual(_)]), "{fx:?}");
+    assert!(app.viewer().unwrap().is_editing());
+    // Q is no hex digit, Esc leaves only the editor.
+    press(&mut app, "q 4 1 Esc");
+    assert_eq!(*app.window(), Window::Viewer);
+    assert!(!app.viewer().unwrap().is_editing());
+    assert_eq!(app.viewer().unwrap().message(), Some("Changes discarded"));
+    // Enter saves; the tree lists the file as it is now.
+    let listed = |app: &App| {
+        let t = app.tree();
+        let d = t.find_dir(path.parent().unwrap()).unwrap();
+        let e = t.files(d).iter().find(|f| f.name == "a.txt").unwrap();
+        e.mtime
+    };
+    let old = std::time::SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(1_000_000);
+    fs::File::options()
+        .write(true)
+        .open(&path)
+        .unwrap()
+        .set_modified(old)
+        .unwrap();
+    app.viewer_mut().unwrap().reload().unwrap();
+    press(&mut app, "e 4 C Enter");
+    assert_eq!(app.viewer().unwrap().message(), Some("1 byte written"));
+    assert_eq!(fs::read(&path).unwrap()[0], 0x4C);
+    let now = fs::metadata(&path).unwrap().modified().unwrap();
+    assert_ne!(now, old);
+    assert_eq!(listed(&app), now);
+    press(&mut app, "Esc");
+    assert!(app.viewer().is_none());
+}
+
+/// Writes one byte, then fails.
+fn write_one_then_fail(f: &fs::File, buf: &[u8], off: u64) -> std::io::Result<usize> {
+    use std::os::unix::fs::FileExt;
+    if off > 0 {
+        return Err(std::io::Error::from_raw_os_error(libc::ENOSPC));
+    }
+    f.write_at(&buf[..1], off)
+}
+
+#[test]
+fn a_partial_hex_save_still_updates_the_tree() {
+    let (_t, mut app, path) = viewing();
+    let old = std::time::SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(1_000_000);
+    fs::File::options()
+        .write(true)
+        .open(&path)
+        .unwrap()
+        .set_modified(old)
+        .unwrap();
+    app.refresh_paths(std::slice::from_ref(&path));
+    let v = app.viewer_mut().unwrap();
+    v.reload().unwrap();
+    v.set_save_hooks(tzw_core::viewer::SaveHooks {
+        write_at: write_one_then_fail,
+        ..Default::default()
+    });
+    let fx = press(&mut app, "h e 4 1 4 2 Enter");
+    assert!(fx.contains(&Effect::Beep));
+    let v = app.viewer().unwrap();
+    assert!(v.is_editing());
+    assert!(v.message().unwrap().contains("1 of 2 bytes written"));
+    let now = fs::metadata(&path).unwrap().modified().unwrap();
+    assert_ne!(now, old);
+    let t = app.tree();
+    let d = t.find_dir(path.parent().unwrap()).unwrap();
+    let e = t.files(d).iter().find(|f| f.name == "a.txt").unwrap();
+    assert_eq!(e.mtime, now, "the tree lists the file as it is now");
+}

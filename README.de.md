@@ -25,8 +25,8 @@ Debian-Paket: [Releases](https://github.com/broedschroed/TZreeWin/releases)
 - Verzeichnisse anlegen, umbenennen, löschen, Zweige löschen (Prune),
   verschieben (Graft) und spiegeln (Mirror).
 - Verzeichnisse, Zweige und Dateien vergleichen, Duplikate finden.
-- Archive packen und entpacken, interner Betrachter (UTF-8, Latin-1,
-  Windows-1252), Befehle und Programme starten, Laufwerke und Netzwerkziele
+- Archive packen und entpacken, interner Betrachter mit Hex-Editor
+  (UTF-8, Latin-1, Windows-1252), Befehle und Programme starten, Laufwerke und Netzwerkziele
   ein- und aushängen, Farben einstellen (`Strg-F10`).
 - Sicherheit: Löschen nur nach Rückfrage, Verschieben löscht die Quelle erst,
   wenn die Kopie auf dem Datenträger liegt, Dateibefehle wirken nur auf Dateien,
@@ -89,7 +89,8 @@ Die ausführliche Liste steht im Handbuch (Kapitel „Grenzen“) und auf der Se
 - RAR-Archive werden nicht unterstützt (die verwendeten Rust-Bibliotheken lesen kein RAR). Archive
   werden entpackt, nicht als Baum geöffnet; Mitglieder lassen sich nicht aus der
   Liste ansehen. Links und Spezialdateien in Archiven werden übersprungen.
-- Der Betrachter ist nur lesend (kein Bearbeiten, Hex-Editor, Gather, Autoview);
+- Der Betrachter ist nur lesend, außer im Hex-Editor (kein Bearbeiten mit einem
+  Editor, Gather, Autoview);
   `Strg-V` (getaggte Dateien ansehen) fehlt.
 - Es fehlen unter anderem die Sync-Modi von Mirror, „As:“ beim Kopieren,
   Verzeichnis-Lesezeichen (`F11`), einige Split-Screen-Optionen und beim

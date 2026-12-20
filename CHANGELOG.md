@@ -12,6 +12,13 @@ summarised from the version-control history.
   nano, vim, vi or the editor from `$VISUAL`/`$EDITOR` in the whole window;
   afterwards the file list is back and the edited files are read in again.
   The default (desktop editor) is unchanged.
+- A hex editor in the viewer: `E` in Hex mode edits the visible page in
+  place (typing over bytes, never inserting or removing; the size does not
+  change). `Tab` switches between the hex and the text area, `Enter` saves,
+  `PgUp`/`PgDn` save and turn the page, `F8` undoes, `Esc` discards. Saving
+  writes only the changed bytes, and only if the file is still the one that
+  was read; otherwise nothing is written and the changes stay in the editor.
+  Saving changes all hard links of a file. See the manual (viewer chapter).
 - The package now needs `libvte-2.91-gtk4-0`; building needs
   `libvte-2.91-gtk4-dev` (Cargo feature `embedded-editor`, on by default;
   `cargo build --no-default-features` builds without it).

@@ -18,11 +18,37 @@
 use tzw_core::viewer::{Hit, Mode, Viewer};
 
 use super::menu::{draw_input_line, draw_menu_line, Item};
-use crate::grid::{char_width, keep_end, str_width, Grid, Palette};
+use crate::grid::{char_width, keep_end, str_width, Grid, Palette, Style};
 
 /// Smallest viewer screen; smaller sizes show only a message.
 pub const VIEW_MIN_COLS: usize = 20;
 pub const VIEW_MIN_ROWS: usize = 6;
+
+/// The menu line while the hex editor is open (manual 3.8.6).
+const EDIT_MENU: &[Item] = &[
+    ("Tab", " area"),
+    ("Enter", " save"),
+    ("F8", " undo"),
+    ("Esc", " cancel"),
+    ("PgUp/PgDn", " save+page"),
+];
+
+/// The first menu line in Hex mode: Edit (the hex editor, only there).
+const VIEW_MENU_HEX: &[Item] = &[
+    ("A", "lpha"),
+    ("B", "ackward"),
+    ("D", "ump"),
+    ("E", "dit"),
+    ("F", "ind"),
+    ("H", "ex"),
+    ("J", "unk"),
+    ("L", "ine"),
+    ("M", "ask"),
+    ("O", "ffset"),
+    ("Q", "uit"),
+    ("R", "uler"),
+    ("W", "rap"),
+];
 
 const VIEW_MENU: &[Item] = &[
     ("A", "lpha"),
@@ -87,7 +113,16 @@ pub(super) fn draw(g: &mut Grid, pal: &Palette, v: &Viewer) {
             if cw == 0 {
                 continue;
             }
-            let style = match cell.hit {
+            // Search marks are stale while editing (disk bytes): not drawn.
+            let hit = if v.is_editing() { Hit::None } else { cell.hit };
+            let style = match hit {
+                _ if cell.edit.cursor => pal.hit,
+                _ if cell.edit.mirror => Style {
+                    fg: pal.error.fg,
+                    bg: pal.view.bg,
+                    bold: true,
+                },
+                _ if cell.edit.changed => other_style,
                 Hit::Current if cursor => pal.error,
                 Hit::Current => hit_style,
                 Hit::Other => other_style,
@@ -200,8 +235,10 @@ fn menus(g: &mut Grid, pal: &Palette, v: &Viewer, page_end: usize) {
         return;
     }
 
+    let editing = v.edit_info();
     let pos_w = str_width(&pos);
-    let room1 = if pos_w + 12 <= cols {
+    // While editing the offset is in the second line instead.
+    let room1 = if editing.is_none() && pos_w + 12 <= cols {
         g.put_str(r1, cols - pos_w, pos_w, &pos, pal.normal);
         cols - pos_w - 1
     } else {
@@ -215,8 +252,16 @@ fn menus(g: &mut Grid, pal: &Palette, v: &Viewer, page_end: usize) {
         Some(m) => {
             g.put_str(r1, 0, room1, &m, pal.error);
         }
+        None if editing.is_some() => {
+            draw_menu_line(g, pal, r1, room1, "EDIT", EDIT_MENU);
+        }
         None => {
-            draw_menu_line(g, pal, r1, room1, "VIEW", VIEW_MENU);
+            let items = if v.mode() == Mode::Hex {
+                VIEW_MENU_HEX
+            } else {
+                VIEW_MENU
+            };
+            draw_menu_line(g, pal, r1, room1, "VIEW", items);
         }
     }
 
@@ -227,6 +272,37 @@ fn menus(g: &mut Grid, pal: &Palette, v: &Viewer, page_end: usize) {
     } else {
         cols
     };
+    if let Some(info) = editing {
+        // Whole fields only, in this priority; what does not fit is left out.
+        let fields = [
+            format!("Offset {:0digits$X}", info.offset),
+            format!("Byte {:02X}", info.byte),
+            format!("Changed {}", info.changed),
+            format!("Char {}", info.ch),
+            format!("Dec {}", info.byte),
+        ];
+        let avail = room2.saturating_sub(10);
+        let mut keep = 0;
+        let mut used = 0;
+        for f in &fields {
+            let w = str_width(f) + if keep > 0 { 2 } else { 0 };
+            if used + w > avail {
+                break;
+            }
+            used += w;
+            keep += 1;
+        }
+        g.put_str(r2, 0, room2, "BYTE", pal.title);
+        // Shown in the order Offset Byte Char Dec Changed.
+        let order = [0, 1, 3, 4, 2];
+        let text: Vec<&str> = order
+            .iter()
+            .filter(|&&i| i < keep)
+            .map(|&i| fields[i].as_str())
+            .collect();
+        g.put_str(r2, 10.min(room2), avail, &text.join("  "), pal.normal);
+        return;
+    }
     let st = v.search_state();
     let esc: &'static str = match (&st.spec, st.forward) {
         (Some(_), true) => " ↓",
