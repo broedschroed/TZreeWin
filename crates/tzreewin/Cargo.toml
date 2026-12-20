@@ -14,5 +14,5 @@ tzw-ui = { path = "../tzw-ui", default-features = false, features = ["gtk"] }
 
 [features]
 default = ["embedded-editor"]
-# Console editor inside the window (needs VTE for GTK 4, >= 0.76).
+# Console editor inside the window (needs VTE for GTK 4, >= 0.65, tested with 0.76).
 embedded-editor = ["tzw-ui/embedded-editor"]

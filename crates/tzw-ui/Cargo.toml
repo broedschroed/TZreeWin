@@ -7,7 +7,7 @@ license.workspace = true
 [features]
 default = ["gtk", "embedded-editor"]
 gtk = ["dep:gtk4"]
-# Console editor (nano, vim, ...) inside the window (VTE >= 0.76).
+# Console editor (nano, vim, ...) inside the window (VTE >= 0.65, tested with 0.76).
 embedded-editor = ["gtk", "dep:vte4"]
 
 [dependencies]
