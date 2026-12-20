@@ -5,8 +5,13 @@ English version: [CHANGELOG.md](CHANGELOG.md)
 Was in welcher Version neu ist, die neueste zuerst. Die Einträge bis v0.7.0
 sind aus dem Verlauf der Versionsverwaltung zusammengefasst.
 
-## Nicht veröffentlicht
+## v0.12.0 (2026-12-20)
 
+- Ein eingebauter Konsoleneditor: Mit `editor = internal` oder
+  `internal:NAME ARGS` (auch `alt_editor`) öffnen `E`, `Alt-E` und `Strg-E`
+  nano, vim, vi oder den Editor aus `$VISUAL`/`$EDITOR` im ganzen Fenster;
+  danach ist die Dateiliste wieder da und die bearbeiteten Dateien sind neu
+  eingelesen. Die Vorgabe (Editor des Desktops) bleibt unverändert.
 - Ein Hex-Editor im Betrachter: `E` im Modus Hex bearbeitet die sichtbare
   Seite an Ort und Stelle (Bytes überschreiben, nie einfügen oder löschen; die
   Größe ändert sich nicht). `Tab` wechselt zwischen Hex- und Textbereich,
@@ -15,14 +20,6 @@ sind aus dem Verlauf der Versionsverwaltung zusammengefasst.
   nur wenn die Datei noch die gelesene ist; sonst wird nichts geschrieben, und
   die Änderungen bleiben im Editor. Das Speichern ändert alle harten
   Verknüpfungen einer Datei. Siehe Handbuch (Kapitel Betrachter).
-
-## v0.12.0 (2026-12-20)
-
-- Ein eingebauter Konsoleneditor: Mit `editor = internal` oder
-  `internal:NAME ARGS` (auch `alt_editor`) öffnen `E`, `Alt-E` und `Strg-E`
-  nano, vim, vi oder den Editor aus `$VISUAL`/`$EDITOR` im ganzen Fenster;
-  danach ist die Dateiliste wieder da und die bearbeiteten Dateien sind neu
-  eingelesen. Die Vorgabe (Editor des Desktops) bleibt unverändert.
 - Das Paket braucht jetzt `libvte-2.91-gtk4-0`; zum Bauen braucht man
   `libvte-2.91-gtk4-dev` (Cargo-Funktion `embedded-editor`, standardmäßig an;
   `cargo build --no-default-features` baut ohne sie).

@@ -308,7 +308,6 @@ starts binary files (NUL bytes or many control characters in the first
 | F1 | The manual | extras |
 | Alt-F5 / Alt-F6 / Alt-F7 / Alt-F8 / Alt-F9 | Foreground / background colour, maximize, window width / height cycle | later |
 
-
 ### Hex editor (manual 3.8.6)
 
 `E` in Hex mode edits the visible page in place: bytes are replaced, never

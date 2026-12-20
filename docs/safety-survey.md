@@ -162,7 +162,7 @@ bei einem Fehler, der erst beim Zurückschreiben aus dem Cache auftritt,
 oder bei Stromausfall bzw. Abziehen des Datenträgers direkt nach dem
 Verschieben; Verlust einer Datei, die ein anderes Programm während des
 Kopierens geändert hat.
-`tzw-core/src/ops.rs:420-430`, `:551-555`, `:636-700`, `:755-778`, `:1091-1132`, `:1358-1364`, `tzw-core/src/durable.rs:86-121`, `:133-146`, `:237-312`, `tzw-ui/src/session.rs:199-205` –
+`tzw-core/src/ops.rs:420-430`, `:551-555`, `:636-700`, `:755-778`, `:1091-1132`, `:1358-1364`, `tzw-core/src/durable.rs:86-132`, `:144-157`, `:248-323`, `tzw-ui/src/session.rs:199-205` –
 Test: `move_across_filesystems_keeps_the_source_when_the_copy_fails`, `move_across_filesystems_keeps_the_source_on_a_short_copy`, `move_across_filesystems_falls_back_to_copy_and_delete`, `move_across_filesystems_flushes_once_before_removing_the_sources`, `a_failed_flush_keeps_every_waiting_source_and_removes_new_copies`, `a_failed_flush_over_a_replaced_file_keeps_the_copy_and_says_so`, `the_flush_comes_when_the_batch_is_full`, `each_destination_file_system_is_flushed_once_and_fails_alone`, `a_waiting_source_that_changed_is_kept`, `a_fuse_destination_is_flushed_file_by_file_with_fsync`, `a_failed_fsync_on_fuse_keeps_the_source`, `a_copying_move_on_one_file_system_removes_each_source_at_once`, `without_directory_fsync_the_file_system_is_synced`, `a_cancelled_cross_device_move_still_finishes_the_copied_files`, `hard_links_moved_in_one_batch_are_all_removed_after_the_flush`, `a_move_shows_when_it_writes_to_the_disk`.
 
 **B6. Eine Datei wird nie auf sich selbst kopiert oder verschoben.**
@@ -243,7 +243,7 @@ umbenannt, verschoben oder neu datiert hat, gilt als eingelesen.
 Verhindert: dass eine Datei gelöscht oder verschoben wird, die ein anderes
 Programm nach dem Einlesen unter demselben Namen neu angelegt oder
 umgeschrieben hat.
-`tzw-core/src/durable.rs:108-121`, `:133-163`, `:215-223`, `tzw-core/src/ops.rs:953-961`, `:994-997`, `tzw-core/src/rename.rs:579-587` –
+`tzw-core/src/durable.rs:108-132`, `:144-174`, `:226-234`, `tzw-core/src/ops.rs:953-961`, `:994-997`, `tzw-core/src/rename.rs:579-587` –
 Test: `a_replaced_file_is_neither_deleted_nor_moved_nor_renamed`, `a_rewritten_file_is_not_deleted`, `copy_takes_a_rewritten_file_as_it_is_now`, `unchanged_files_next_to_a_changed_one_are_still_handled`, `a_move_by_copy_checks_the_listing_too`, `a_file_replaced_before_the_per_file_answer_is_kept_and_stays_tagged`, `a_file_renamed_by_the_program_can_then_be_deleted`, `a_file_dated_by_the_program_can_then_be_moved`, `a_new_date_on_one_hard_link_updates_the_other_listed_name`, `a_listing_with_whole_second_times_still_matches`.
 
 ## C. Löschen von Dateien
@@ -531,7 +531,7 @@ Test: `free_space_headroom`, `inode_budget_is_kept`, `size_cap_stops_a_bomb_with
 höchstens 2 Mio. Einträge, Archivlisten im Betrachter mit 2 s, 100 000
 Einträgen und 16 MiB; kein Puffer wird nach einer Größenangabe aus dem
 Archiv bemessen.
-`tzw-archive/src/lib.rs:86-107`, `tzw-core/src/app/archive.rs:555-680` –
+`tzw-archive/src/lib.rs:86-107`, `tzw-core/src/app/archive.rs:559-684` –
 Test: `listing_caps_entries_and_counts_the_rest`, `listing_caps_bytes`, `listing_deadline_applies_inside_a_huge_member`, `sevenz_listing_header_is_bounded`, `real_caps_are_the_reviewed_ones`.
 
 **H8. Beschädigte Archive ergeben eine Fehlermeldung, keinen Absturz;
@@ -634,7 +634,7 @@ Test: `a_program_runs_only_after_y`, `several_programs_are_one_question_with_the
 **J1. Der Betrachter ändert nichts, außer im Hex-Editor (J6);** FIFOs blockieren ihn nicht, und eine
 Datei, die ein anderes Programm während des Ansehens kürzt, führt zu einer
 Meldung statt zum Absturz.
-`tzw-core/src/viewer/source.rs:1-40`, `:308-318` –
+`tzw-core/src/viewer/source.rs:1-40`, `:308-317` –
 Test: `fifo_is_refused_without_blocking`, `file_truncated_underneath_does_not_crash`, `opening_more_maps_than_protected_slots_is_refused`.
 
 **J2. Einlesen folgt keinen Links auf Ordner** (sie erscheinen als
@@ -649,7 +649,7 @@ Test: `f3_keeps_what_it_knows_of_a_directory_that_cannot_be_listed`, `a_log_resu
 
 **J4. Suchen in markierten Dateien und Inhaltsvergleich öffnen nur ohne
 Blockieren;** FIFOs und Geräte werden ausgelassen.
-`tzw-core/src/viewer/source.rs:308-318`, `tzw-core/src/compare.rs:270-276` –
+`tzw-core/src/viewer/source.rs:308-317`, `tzw-core/src/compare.rs:270-276` –
 Test: `fifo_and_missing_files_are_unreadable_not_blocking`, `content_with_zero_byte_files_leaves_out_fifos`.
 
 **J5. Vergleichen (C, Alt-C) setzt nur Markierungen, nimmt keine weg;** ein
@@ -668,9 +668,9 @@ Bytes (nichts wird angelegt oder gekürzt), danach `fsync`. Eine Archivliste,
 eine leere, ersetzte oder geänderte Datei und alles, was keine gewöhnliche
 Datei ist, werden abgelehnt; die Änderungen bleiben im Editor
 („Not saved: …“).
-Prevents: Schreiben in eine andere, ersetzte oder inzwischen geänderte Datei,
+Verhindert: Schreiben in eine andere, ersetzte oder inzwischen geänderte Datei,
 ein Wachsen oder Kürzen der Datei.
-`tzw-core/src/viewer/hexedit.rs:337-364`, `:610-722`, `tzw-core/src/viewer/source.rs:158-219`, `:320-345` –
+`tzw-core/src/viewer/hexedit.rs:336-362`, `:610-722`, `tzw-core/src/viewer/source.rs:156-214`, `:319-345` –
 Test: `a_file_replaced_by_rename_is_refused_and_the_changes_kept`, `a_file_swapped_in_after_the_check_is_refused`, `a_fifo_swapped_in_after_the_check_is_not_opened`, `a_rewrite_at_the_edited_offset_with_the_time_restored_is_refused`, `only_the_runs_of_changed_bytes_are_written`, `a_failed_flush_is_not_reported_as_success`, `an_archive_listing_is_not_editable`.
 
 ## K. Eigene Dateien des Programms
@@ -688,7 +688,7 @@ behält ihre).
 
 **K3. Archivlisten für den Betrachter liegen in einem privaten temporären
 Ordner (0700, Datei 0600) und werden beim Schließen entfernt.**
-`tzw-core/src/app/archive.rs:468-518` – Test: `closing_the_listing_removes_the_temporary_file`.
+`tzw-core/src/app/archive.rs:472-522` – Test: `closing_the_listing_removes_the_temporary_file`.
 
 Zusammen: 93 Schutzmaßnahmen in 11 Gruppen.
 
@@ -805,12 +805,13 @@ Was TZreeWin nicht schützt oder nicht erhält:
   Unterscheidung (vfat) wird als Konflikt gemeldet und nicht ausgeführt.
 - **Hex-Editor:** Das Speichern ändert eine Datei unter allen ihren Namen
   (harte Verknüpfungen); die anderen Namen zeigen im Verzeichnisbaum bis zum
-  Neulesen die alte Größe und Zeit. Nicht gespeicherte Änderungen gehen beim
-  Schließen des Fensters ohne Rückfrage verloren. Änderungen auf Zeilen, die
-  nach einer Verkleinerung des Fensters nicht mehr sichtbar sind, werden
-  trotzdem gespeichert. Zwischen der letzten Prüfung und dem Schreiben bleibt
-  ein kurzer Moment; ein Programm, das genau dann dieselben Bytes ändert,
-  wird nur am Zurücklesen der Bytes erkannt. Nach dem Speichern gibt es kein
+  Neulesen die alte Zeit. Nicht gespeicherte Änderungen gehen beim Schließen
+  des Fensters ohne Rückfrage verloren. Änderungen auf Zeilen, die nach
+  einer Verkleinerung des Fensters nicht mehr sichtbar sind, werden trotzdem
+  gespeichert. Zwischen der letzten Prüfung (dem Zurücklesen der zu
+  ersetzenden Bytes) und dem Schreiben bleibt ein kurzer Moment; was ein
+  anderes Programm genau dann in die Datei schreibt, wird nicht bemerkt und
+  an den geänderten Stellen überschrieben. Nach dem Speichern gibt es kein
   Rückgängigmachen.
 - **Der Betrachter** fängt gekürzte Dateien mit einem Signal-Handler ab
   (unsicherer Code, `unsafe`); eine Datei, die während des Ansehens durch
