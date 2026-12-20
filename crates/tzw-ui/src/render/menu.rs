@@ -72,7 +72,7 @@ const FILE_MENU: [&[Item]; 2] = [
     ],
     &[
         ("Enter/Esc", " dirs"),
-        ("S-F5", " extract"),
+        ("S-F5", " archive"),
         ("\\", " treespec"),
         ("|", " spell"),
         ("F3", " refresh"),
@@ -156,11 +156,101 @@ const FILE_ALT: [&[Item]; 2] = [
         ("X", " execute in terminal"),
     ],
     &[
-        ("F5", " extract"),
+        ("F5", " open archive"),
         ("F", "ile display"),
         ("D", "uplicates (compare filter)"),
         ("J", " compare (alt)"),
     ],
+];
+
+// Inside an archive: only what works there. Nothing is listed that the
+// archive refuses ("Not available inside an archive").
+const ARC_DIR: [&[Item]; 2] = [
+    &[
+        ("Enter", " files"),
+        ("B", "ranch"),
+        ("S", "howall"),
+        ("G", "lobal"),
+        ("C", " extract"),
+        ("F", "ilter"),
+        ("I", "nvert"),
+        ("T", "ag"),
+        ("U", "ntag"),
+        ("Q", "uit"),
+    ],
+    &[
+        ("Esc", " leave archive"),
+        ("|", " spell"),
+        ("F3", " refresh"),
+        ("/", " statistics"),
+    ],
+];
+
+const ARC_FILE: [&[Item]; 2] = [
+    &[
+        ("C", " extract"),
+        ("V", "iew"),
+        ("O", "pen"),
+        ("F", "ilter"),
+        ("I", "nvert"),
+        ("T", "ag"),
+        ("U", "ntag"),
+        ("Q", "uit"),
+    ],
+    &[
+        ("Esc", " dirs"),
+        ("|", " spell"),
+        ("F3", " refresh"),
+        ("/", " statistics"),
+    ],
+];
+
+const ARC_DIR_CTRL: [&[Item]; 2] = [
+    &[
+        ("B/S/G", " tagged"),
+        ("F", " last filter"),
+        ("H", "idden"),
+        ("I", "nvert all"),
+        ("T/U", " all"),
+    ],
+    &[
+        ("Enter", " tags-only"),
+        ("F7/F8/F9", " tag/untag/invert branch"),
+        ("Tab/Home/End", " level"),
+    ],
+];
+
+const ARC_DIR_ALT: [&[Item]; 2] = [
+    &[
+        ("C", " extract with paths"),
+        ("F", "ile display"),
+        ("S", "ort"),
+    ],
+    &[],
+];
+
+const ARC_FILE_CTRL: [&[Item]; 2] = [
+    &[
+        ("C", " extract tagged"),
+        ("T/U", " all"),
+        ("H", "idden"),
+        ("F", " last"),
+        ("I", "nvert"),
+        ("Enter", " tags-only"),
+    ],
+    &[],
+];
+
+const ARC_FILE_ALT: [&[Item]; 2] = [
+    &[
+        ("C", " extract with paths"),
+        ("O", "pen"),
+        ("S", "ort"),
+        ("T", "ag"),
+        ("U", "ntag"),
+        ("F", "ile display"),
+    ],
+    &[],
 ];
 
 /// Width of the menu titles (`DIR`, `FILE`, `COMMANDS`).
@@ -289,13 +379,24 @@ impl Renderer<'_> {
             return;
         }
         let file = matches!(self.app.window(), Window::File(_));
-        let (title1, menu) = match (self.ctx.held, file) {
-            (None, false) => ("DIR", DIR_MENU),
-            (None, true) => ("FILE", FILE_MENU),
-            (Some(Held::Ctrl), false) => ("CTRL DIR", DIR_CTRL),
-            (Some(Held::Ctrl), true) => ("CTRL FILE", FILE_CTRL),
-            (Some(Held::Alt), false) => ("ALT DIR", DIR_ALT),
-            (Some(Held::Alt), true) => ("ALT FILE", FILE_ALT),
+        let (title1, menu) = if self.app.in_archive() {
+            match (self.ctx.held, file) {
+                (None, false) => ("ARCHIVE", ARC_DIR),
+                (None, true) => ("ARCHIVE", ARC_FILE),
+                (Some(Held::Ctrl), false) => ("CTRL ARC", ARC_DIR_CTRL),
+                (Some(Held::Ctrl), true) => ("CTRL ARC", ARC_FILE_CTRL),
+                (Some(Held::Alt), false) => ("ALT ARC", ARC_DIR_ALT),
+                (Some(Held::Alt), true) => ("ALT ARC", ARC_FILE_ALT),
+            }
+        } else {
+            match (self.ctx.held, file) {
+                (None, false) => ("DIR", DIR_MENU),
+                (None, true) => ("FILE", FILE_MENU),
+                (Some(Held::Ctrl), false) => ("CTRL DIR", DIR_CTRL),
+                (Some(Held::Ctrl), true) => ("CTRL FILE", FILE_CTRL),
+                (Some(Held::Alt), false) => ("ALT DIR", DIR_ALT),
+                (Some(Held::Alt), true) => ("ALT FILE", FILE_ALT),
+            }
         };
         // A held modifier's menu goes before a status message.
         // A message that fits in the statistics panel stays out of the menu.

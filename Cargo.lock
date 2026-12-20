@@ -985,6 +985,7 @@ dependencies = [
  "gtk4",
  "libc",
  "tempfile",
+ "tzw-archive",
  "tzw-core",
  "vte4",
 ]

@@ -18,3 +18,4 @@ vte4 = { version = "0.8", optional = true }
 
 [dev-dependencies]
 tempfile = "3"
+tzw-archive = { path = "../tzw-archive" }
