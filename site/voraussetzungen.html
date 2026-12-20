@@ -39,7 +39,7 @@
 <li><strong><code>/proc</code></strong> muss eingehängt sein; sonst lehnen die Dateibefehle jede Datei mit einer Meldung ab.</li>
 </ul>
 <h2 id="paket">Fertiges Paket</h2>
-<p>Das Paket <code>tzreewin_0.12.0_amd64.deb</code> ist für amd64 gebaut und vorgesehen für Ubuntu 24.04 und neuer, Linux Mint 22 und neuer sowie Debian 13 und neuer. Es ist gegen glibc 2.39 gebaut und verlangt deshalb mindestens diese Version; ältere Veröffentlichungen und andere Abkömmlinge von Debian führen es möglicherweise nicht aus. Auf anderen Systemen als den genannten ist das Paket nicht zugesagt. Das Paket steht bei den <a href="https://github.com/broedschroed/TZreeWin/releases/tag/v0.12.0">Releases auf GitHub</a>; die Prüfsumme (SHA-256) in den Release-Hinweisen sollte vor dem Installieren mit der heruntergeladenen Datei verglichen werden (<code>sha256sum</code>).</p>
+<p>Das Paket <code>tzreewin_0.13.0_amd64.deb</code> ist für amd64 gebaut und vorgesehen für Ubuntu 24.04 und neuer, Linux Mint 22 und neuer sowie Debian 13 und neuer. Es ist gegen glibc 2.39 gebaut und verlangt deshalb mindestens diese Version; ältere Veröffentlichungen und andere Abkömmlinge von Debian führen es möglicherweise nicht aus. Auf anderen Systemen als den genannten ist das Paket nicht zugesagt. Das Paket steht bei den <a href="https://github.com/broedschroed/TZreeWin/releases/tag/v0.13.0">Releases auf GitHub</a>; die Prüfsumme (SHA-256) in den Release-Hinweisen sollte vor dem Installieren mit der heruntergeladenen Datei verglichen werden (<code>sha256sum</code>).</p>
 <p>Installieren (die Datei im aktuellen Verzeichnis, <code>&lt;Version&gt;</code> ist die Versionsnummer im Dateinamen):</p>
 <pre><code>sudo apt install ./tzreewin_&lt;Version&gt;_amd64.deb</code></pre>
 <p>Entfernen:</p>
@@ -81,7 +81,7 @@ cargo test --workspace</code></pre>
 <p>Auf vfat, exFAT, CIFS/SMB und FUSE (ntfs-3g, sshfs, exfat-fuse) erfindet das Dateisystem Inode-Nummern; die Prüfung „seit dem Einlesen geändert“ ist dort schwächer: eine andere Inode-Nummer gilt als dieselbe Datei, wenn Art, Größe und Änderungszeit stimmen. Außerdem auf FUSE-Zielen schreibt das Verschieben jede Datei einzeln auf den Datenträger statt gesammelt. Das Umbenennen nur der Groß-/Kleinschreibung auf vfat wird als Konflikt gemeldet und nicht ausgeführt. Nach dem Kopieren auf einen USB-Stick muss der Stick ordentlich ausgehängt werden. Einzelheiten und alle Grenzen stehen auf der Seite <a href="sicherheit.html">Funktionssicherheit</a>.</p>
 </main>
 <footer>
-<p>TZreeWin Version 0.12.0 · Lizenz: GPL-3.0-or-later · Unabhängiges Projekt ohne Verbindung zu den Herstellern von ZTreeWin und XTGold; von ihnen weder unterstützt noch autorisiert. · <a href="https://github.com/broedschroed/TZreeWin">Quelltext auf GitHub</a></p>
+<p>TZreeWin Version 0.13.0 · Lizenz: GPL-3.0-or-later · Unabhängiges Projekt ohne Verbindung zu den Herstellern von ZTreeWin und XTGold; von ihnen weder unterstützt noch autorisiert. · <a href="https://github.com/broedschroed/TZreeWin">Quelltext auf GitHub</a></p>
 </footer>
 </body>
 </html>

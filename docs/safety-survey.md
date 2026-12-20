@@ -1,6 +1,6 @@
 # Schutzmaßnahmen von TZreeWin – Bestandsaufnahme
 
-Stand: 20.12.2026, Version 0.12.0 mit dem noch nicht veröffentlichten
+Stand: 21.12.2026, Version 0.13.0 mit dem
 Archivbaum.
 
 Diese Liste ist die Quelle für den Abschnitt „Funktionssicherheit“ der
@@ -948,7 +948,7 @@ Was TZreeWin nicht schützt oder nicht erhält:
 
 ## Testzahlen
 
-Ergebnis von `cargo test --workspace` am 20.12.2026 (alle bestanden):
+Ergebnis von `cargo test --workspace` am 21.12.2026 (alle bestanden):
 
 | Crate | bestanden | ignoriert |
 |---|---:|---:|

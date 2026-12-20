@@ -1,6 +1,6 @@
 # TZreeWin protections – inventory
 
-As of: 2026-12-20, version 0.12.0 with the archive tree, not yet released.
+As of: 2026-12-21, version 0.13.0 with the archive tree.
 
 English version of `docs/safety-survey.md`. The German file is the source of
 truth; both files must be kept in step (same ids, order, file references,
@@ -937,7 +937,7 @@ What TZreeWin does not protect or does not preserve:
 
 ## Test counts
 
-Result of `cargo test --workspace` on 2026-12-20 (all passed):
+Result of `cargo test --workspace` on 2026-12-21 (all passed):
 
 | Crate | passed | ignored |
 |---|---:|---:|

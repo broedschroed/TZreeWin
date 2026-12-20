@@ -5,7 +5,7 @@ English version: [CHANGELOG.md](CHANGELOG.md)
 Was in welcher Version neu ist, die neueste zuerst. Die Einträge bis v0.7.0
 sind aus dem Verlauf der Versionsverwaltung zusammengefasst.
 
-## Nicht veröffentlicht
+## v0.13.0 (2026-12-21)
 
 - Archive öffnen sich als Baum: `Shift-F5` (auch `Alt-F5`, `Alt-Shift-F5`)
   auf einem Archiv (zip, tar, tar.gz, tar.xz, tar.bz2, 7z) zeigt es wie einen
