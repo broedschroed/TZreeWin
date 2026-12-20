@@ -413,6 +413,7 @@ fn allowed(c: &Command) -> bool {
             | DisplayFormat
             | ExtColumn(_)
             | Quit
+            | Statistics
             | Refresh(_)
     )
 }
@@ -744,10 +745,10 @@ fn listing_limits_make_the_tree_incomplete() {
     };
     let at = archive_tree::read(&p, &lim).unwrap();
     assert_eq!(at.members, 3);
-    assert_eq!(at.incomplete.as_deref(), Some("more than 3 members"));
+    assert_eq!(at.incomplete.as_deref(), Some("more than 3 entries"));
     assert!(at
         .summary()
-        .contains("listing incomplete: more than 3 members"));
+        .contains("listing incomplete: more than 3 entries"));
 
     let lim = Limits {
         max_name_bytes: 10,
@@ -775,4 +776,61 @@ fn listing_limits_make_the_tree_incomplete() {
             time: Duration::from_secs(2),
         }
     );
+}
+
+/// A small archive of deep names cannot make millions of directories:
+/// directories count against the entry limit (review I1).
+#[test]
+fn deep_names_are_bounded_by_the_entry_limit() {
+    let t = tempfile::tempdir().unwrap();
+    let mut members = Vec::new();
+    for i in 0..200 {
+        let name = format!("{i:05}/{}f", "x/".repeat(126));
+        members.push(tar_member(b"././@LongLink", b'L', name.as_bytes(), b""));
+        members.push(tar_member(b"short", b'0', b"", b""));
+    }
+    let p = t.path().join("deep.tar");
+    fs::write(&p, tar_of(&members)).unwrap();
+    let lim = Limits {
+        max_entries: 1000,
+        ..Limits::default()
+    };
+    let at = archive_tree::read(&p, &lim).unwrap();
+    assert!(at.tree.dir_count() <= 1000 + 128, "{}", at.tree.dir_count());
+    assert_eq!(at.incomplete.as_deref(), Some("more than 1000 entries"));
+    assert!(at.members < 20, "{}", at.members);
+}
+
+/// The Extended Statistics window works on the archive; Esc closes it,
+/// the next Esc leaves the archive (review I2).
+#[test]
+fn statistics_window_in_the_archive() {
+    let (_t, mut app) = setup();
+    press(&mut app, "S-F5 /");
+    assert_ne!(app.message(), Some(NOT_IN_ARCHIVE));
+    assert_eq!(app.statistics_drive(), Some(app.tree().root()));
+    press(&mut app, "Esc");
+    assert!(app.statistics_drive().is_none());
+    assert!(app.in_archive());
+    press(&mut app, "Esc");
+    assert!(!app.in_archive());
+    // Leaving closes an open window too.
+    press(&mut app, "S-F5 /");
+    assert!(app.leave_archive());
+    assert!(app.statistics_drive().is_none());
+}
+
+/// Ctrl-H inside the archive is the user's preference and carries over;
+/// filter changes inside stay there (review M4, M8).
+#[test]
+fn ctrl_h_carries_over_and_the_filter_does_not() {
+    let (_t, mut app) = setup();
+    assert!(app.tree().show_hidden());
+    press(&mut app, "S-F5 C-h f C-Backspace");
+    typed(&mut app, "*.dat");
+    press(&mut app, "Enter Esc");
+    assert!(!app.in_archive());
+    assert!(!app.tree().show_hidden());
+    assert!(!app.hidden_preference());
+    assert_eq!(listed(&app), ["a.txt", "b.txt", "pack.zip"]);
 }

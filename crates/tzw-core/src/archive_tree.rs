@@ -30,9 +30,10 @@
 //! - **Unsafe names** (absolute, drive prefix, `..`, NUL, over 4096 bytes
 //!   or 128 levels) are left out and counted.
 //! - **Duplicates** (the same normalized path twice, e.g. `x` and `./x`,
-//!   or a member appended again to a TAR): one entry, with the data of the
-//!   *last* member (what an extraction replacing existing files leaves);
-//!   counted.
+//!   or a member appended again to a TAR): one entry, with the data and
+//!   kind of the *last* member; counted. Ruling (TAR semantics): the last
+//!   member wins in the display *and* in extraction, so an extraction must
+//!   take only the last member of a path.
 //! - **A file and a directory of the same name** (`a/b` a file, `a/b/c`
 //!   below a directory `a/b`, in either order): the directory wins, the
 //!   file is left out and counted. Both cannot exist on disk anyway.
@@ -40,7 +41,9 @@
 //!   (as on a Linux file system).
 //!
 //! # Limits
-//! Listing stops after `LIST_MAX_ENTRIES` members (100,000),
+//! Listing stops after `LIST_MAX_ENTRIES` (100,000) members or directories
+//! made (whichever comes first, so a few deep names cannot make millions
+//! of directories),
 //! `LIST_MAX_NAME_BYTES` of names (16 MiB) or `LIST_TIME` (2 s, checked
 //! on every read of the archive, inside a member too); the tree then holds
 //! what was read and [`ArchiveTree::incomplete`] says why.
@@ -179,8 +182,13 @@ pub fn read(path: &Path, limits: &Limits) -> io::Result<ArchiveTree> {
     let mut name_bytes = 0usize;
     let mut stop: Option<String> = None;
     let res = tzw_archive::for_each_member(path, &deadline, &mut |m| {
-        if b.members >= limits.max_entries {
-            stop = Some(format!("more than {} members", limits.max_entries));
+        if deadline() {
+            return Err(tzw_archive::ArchiveError::Cancelled.into());
+        }
+        // Directories count too: one deep member makes up to 127 of
+        // them, so the tree holds at most max_entries + 128 directories.
+        if b.members >= limits.max_entries || b.dirs.len() >= limits.max_entries {
+            stop = Some(format!("more than {} entries", limits.max_entries));
             return Ok(Flow::Stop);
         }
         name_bytes = name_bytes.saturating_add(m.name.len());
@@ -217,7 +225,8 @@ struct Builder {
     unsafe_names: usize,
     duplicates: usize,
     collisions: usize,
-    encrypted: HashSet<PathBuf>,
+    /// Encrypted files by (directory, name); paths are made at the end.
+    encrypted: HashSet<(usize, OsString)>,
 }
 
 impl Builder {
@@ -250,9 +259,9 @@ impl Builder {
             d = self.dir(d, n, None);
         }
         if m.kind == EntryKind::Dir {
-            self.dir(d, last, Some(S_IFDIR | m.mode.unwrap_or(0o755)));
+            self.dir(d, last, Some(S_IFDIR | (m.mode.unwrap_or(0o755) & 0o7777)));
         } else {
-            self.file(d, last, m, rel.clone());
+            self.file(d, last, m);
         }
     }
 
@@ -268,6 +277,7 @@ impl Builder {
         }
         if let Some(fi) = self.file_index.remove(&key) {
             self.files[parent][fi] = None;
+            self.encrypted.remove(&key);
             self.collisions += 1;
         }
         let i = self.dirs.len();
@@ -282,7 +292,7 @@ impl Builder {
         i
     }
 
-    fn file(&mut self, d: usize, name: &OsStr, m: &Member, rel: PathBuf) {
+    fn file(&mut self, d: usize, name: &OsStr, m: &Member) {
         let key = (d, name.to_os_string());
         if self.dir_index.contains_key(&key) {
             self.collisions += 1;
@@ -307,9 +317,9 @@ impl Builder {
             tags: 0,
         };
         if m.encrypted {
-            self.encrypted.insert(rel);
+            self.encrypted.insert(key.clone());
         } else {
-            self.encrypted.remove(&rel);
+            self.encrypted.remove(&key);
         }
         match self.file_index.get(&key) {
             Some(&fi) => {
@@ -323,7 +333,21 @@ impl Builder {
         }
     }
 
+    /// The member path of entry `name` of directory `d`.
+    fn rel_of(&self, d: usize, name: &OsStr) -> PathBuf {
+        let mut parts = vec![name];
+        let mut cur = d;
+        while let Some(p) = self.dirs[cur].parent {
+            parts.push(self.dirs[cur].name.as_os_str());
+            cur = p;
+        }
+        parts.into_iter().rev().collect()
+    }
+
     fn finish(mut self, path: &Path, format: Format, incomplete: Option<String>) -> ArchiveTree {
+        let encrypted = (self.encrypted.iter())
+            .map(|(d, n)| self.rel_of(*d, n))
+            .collect();
         for (dir, files) in self.dirs.iter_mut().zip(self.files) {
             dir.files = files.into_iter().flatten().collect();
         }
@@ -335,7 +359,7 @@ impl Builder {
             duplicates: self.duplicates,
             collisions: self.collisions,
             incomplete,
-            encrypted: self.encrypted,
+            encrypted,
         }
     }
 }
@@ -442,6 +466,16 @@ mod tests {
             );
             assert_eq!(at.collisions, 1);
         }
+    }
+
+    #[test]
+    fn an_encrypted_file_replaced_by_a_directory_is_not_encrypted() {
+        let mut enc = member(b"a/b", EntryKind::File);
+        enc.encrypted = true;
+        let mut other = member(b"x/y", EntryKind::File);
+        other.encrypted = true;
+        let at = build(&[enc, member(b"a/b/c", EntryKind::File), other]);
+        assert_eq!(at.encrypted, HashSet::from([PathBuf::from("x/y")]));
     }
 
     #[test]

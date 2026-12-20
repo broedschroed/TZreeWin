@@ -36,6 +36,12 @@
 //! (keeping tags and the place). Esc in the Directory Window leaves the
 //! archive (it has no other meaning there; in a File Window Esc still
 //! closes the window first).
+//!
+//! # Settings
+//! Ctrl-H inside the archive is the user's (persisted) preference and
+//! carries over to the real tree on leaving. Filter, sort and display
+//! format start as those of the real pane but changes made inside the
+//! archive stay there: the real pane comes back as it was.
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -78,9 +84,9 @@ pub(crate) struct ArchiveSession {
     dest: PathBuf,
     /// The hidden-files preference when the archive was opened.
     hidden_preference: bool,
-    /// The archive's entry in the real tree (directory and name), to
-    /// highlight it again on leaving even if a log changed the list.
-    entry: Option<(DirId, std::ffi::OsString)>,
+    /// The archive's full path in the real tree, to highlight it again on
+    /// leaving even if a log changed the list or renumbered directories.
+    entry: PathBuf,
     parked: Parked,
 }
 
@@ -120,15 +126,17 @@ pub(super) fn allowed_in_archive(c: &Command) -> bool {
         // What is shown and how.
         Filter | PreviousFilter | SortMenu | ToggleHidden | DisplayFormat | ExtColumn(_) => true,
         Quit => true,
+        // The Extended Statistics window reads the tree only.
+        Statistics => true,
         // F3 / Shift-F3 read the archive again (see `archive_command`).
         Refresh(_) => true,
         // Reading or writing the disk, running programs, other trees.
         View | SearchTagged | Open(_) | Edit(_) | AltEdit | EditName(_) | Execute(_)
         | TerminalHere | OpenDir | CompareFiles(_) | LogBranch | Expand | Release | Log
-        | PrevDrive | NextDrive | ReleaseDrive | Statistics | Treespec | PreviousTreespec
-        | Copy(_) | Move(_) | Delete(_) | Rename(_) | MakeDir | DirRename | DirDelete | Prune
-        | Graft | Mirror | Compare(_) | CompareFilter | Attributes(_) | DirAttributes
-        | NewDate(_) | Split | SwitchSide | Pack(_) | OpenArchive => false,
+        | PrevDrive | NextDrive | ReleaseDrive | Treespec | PreviousTreespec | Copy(_)
+        | Move(_) | Delete(_) | Rename(_) | MakeDir | DirRename | DirDelete | Prune | Graft
+        | Mirror | Compare(_) | CompareFilter | Attributes(_) | DirAttributes | NewDate(_)
+        | Split | SwitchSide | Pack(_) | OpenArchive => false,
     }
 }
 
@@ -250,19 +258,13 @@ impl App {
             Some((_, containing)) => containing,
             None => self.tree.path(r.dir),
         };
-        let entry = Some((r.dir, self.tree.files(r.dir)[r.idx].name.clone()));
+        let entry = path.clone();
         self.enter_archive(path, at, dest, entry);
         redraw()
     }
 
     /// Shows `at` instead of the real tree, which is parked.
-    fn enter_archive(
-        &mut self,
-        path: PathBuf,
-        mut at: ArchiveTree,
-        dest: PathBuf,
-        entry: Option<(DirId, std::ffi::OsString)>,
-    ) {
+    fn enter_archive(&mut self, path: PathBuf, mut at: ArchiveTree, dest: PathBuf, entry: PathBuf) {
         self.close_prompt();
         let message = at.summary();
         at.tree.set_show_hidden(self.tree.show_hidden());
@@ -313,6 +315,7 @@ impl App {
         }
         // Whatever was open belongs to the archive's tree.
         self.close_prompt();
+        self.close_statistics();
         self.op_draft = None;
         self.drop_ask();
         let Some(mut s) = self.archive.take() else {
@@ -320,7 +323,7 @@ impl App {
         };
         self.swap_parked(&mut s.parked);
         let changed_preference = s.hidden_preference != self.hidden_preference;
-        let entry = s.entry.take();
+        let entry = std::mem::take(&mut s.entry);
         drop(s);
         self.fix_pane_dir();
         if changed_preference {
@@ -330,12 +333,14 @@ impl App {
         }
         self.refresh();
         // The archive's entry again (a log meanwhile may have moved it).
-        if let Some((dir, name)) = entry {
+        if let Window::File(_) = self.pane.window {
             let tree = &self.tree;
             let found = (self.pane.files.iter()).position(|r| {
-                r.dir == dir && tree.files(r.dir).get(r.idx).is_some_and(|f| f.name == name)
+                (r.dir.0 as usize) < tree.dir_count()
+                    && (tree.files(r.dir).get(r.idx))
+                        .is_some_and(|f| tree.path(r.dir).join(&f.name) == entry)
             });
-            if let (Some(i), Window::File(_)) = (found, self.pane.window) {
+            if let Some(i) = found {
                 self.pane.file_row = i;
                 self.ensure_visible();
             }

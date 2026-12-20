@@ -1083,7 +1083,10 @@ impl Session {
                 return vec![Effect::Redraw];
             }
         }
+        // Inside an archive Esc in the Directory Window leaves it; a log
+        // or mount of the disk can be stopped after that.
         let esc_is_free = *self.app.window() == Window::Dir
+            && !self.app.in_archive()
             && self.app.prompt().is_none()
             && self.app.browse().is_none()
             && self.app.statistics_drive().is_none();
