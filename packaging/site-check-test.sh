@@ -78,12 +78,12 @@ mutf "englischer Eintrag mit anderer Testzahl" en/sicherheit.html '<span class="
 <li id="a2">'
 mutf "englischer Eintrag fehlt" en/sicherheit.html '<li id="k3">' '<li id="k4">'
 mutf "englischer Eintrag ohne auf-Anfrage-Angabe" en/sicherheit.html '9 tests, of which 1 with' '9 tests, with'
-mutf "englische Gesamtzahl der Tests" en/sicherheit.html '1319 tests passed' '1318 tests passed'
+mutf "englische Gesamtzahl der Tests" en/sicherheit.html '1469 tests passed' '1468 tests passed'
 mutf "englische Zahl der Tests auf Anfrage" en/sicherheit.html '13 tests run only on request' '12 tests run only on request'
 mutf "englische Grenze mit anderer Kernversion" en/sicherheit.html 'Before Linux 5.8, the collected' 'Before Linux 5.9, the collected'
 mutf "englischer Anker grenzen fehlt" en/sicherheit.html '<h2 id="grenzen">' '<h2 id="limits">'
 mutf "englische Grenze fehlt" en/sicherheit.html '<li><strong>No trash.</strong> Deleting, Prune and overwriting are final.</li>' ''
-mutf "englisches Datum weicht ab" en/sicherheit.html 'all passed on 2026-12-17' 'all passed on 2026-12-18'
+mutf "englisches Datum weicht ab" en/sicherheit.html 'all passed on 2026-12-20' 'all passed on 2026-12-18'
 # Englische Durchsicht weicht von der deutschen ab
 mutd() {
   reset; cp "$ROOT/docs/safety-survey.en.md" "$T/docs/safety-survey.en.md"
@@ -99,7 +99,7 @@ mutd "Durchsicht: Testname geändert" '`delete_needs_a_confirmation`' '`delete_n
 mutd "Durchsicht: Test als ignoriert markiert" '`busy_app_only_accepts_quit`.' '`busy_app_only_accepts_quit` (ignored).'
 mutd "Durchsicht: Fundstelle geändert" '`tzw-core/src/ops.rs:1348`' '`tzw-core/src/ops.rs:1349`'
 mutd "Durchsicht: Eintrag fehlt" '**K3. Archive listings' 'K3. Archive listings'
-mutd "Durchsicht: Gesamtzahl" '| **total** | **1319** |' '| **total** | **1318** |'
+mutd "Durchsicht: Gesamtzahl" '| **total** | **1469** |' '| **total** | **1468** |'
 mutd "Durchsicht: Zahl im Text geändert" 'after every 1000 files or 256 MiB' 'after every 1000 files or 512 MiB'
 mutd "Durchsicht: Backtick-Angabe in einer Grenze geändert" '(system crash, `kill -9`,' '(system crash, `kill -15`,'
 mutd "Durchsicht: deutscher Satz in der englischen Fassung" 'Prevents: endless nesting.' 'Prevents: endless nesting. Das ist nicht der Fall und wird nicht geprüft.'

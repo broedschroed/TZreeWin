@@ -5,6 +5,27 @@ English version: [CHANGELOG.md](CHANGELOG.md)
 Was in welcher Version neu ist, die neueste zuerst. Die Einträge bis v0.7.0
 sind aus dem Verlauf der Versionsverwaltung zusammengefasst.
 
+## Nicht veröffentlicht
+
+- Archive öffnen sich als Baum: `Shift-F5` (auch `Alt-F5`, `Alt-Shift-F5`)
+  auf einem Archiv (zip, tar, tar.gz, tar.xz, tar.bz2, 7z) zeigt es wie einen
+  Verzeichnisbaum in allen Fenstern, mit Markieren, Filter, Sortieren und
+  Statistik. `Esc` verlässt es. Es gelten nur die Befehle, die in einem Archiv
+  sinnvoll sind; alles andere antwortet „Not available inside an archive“.
+  Ein geteilter Bildschirm ruht, solange ein Archiv offen ist.
+- Entpacken aus dem Baum: `C`, `Strg-C` und `Alt-C` (mit Pfaden: Current oder
+  Relative) entpacken eine Datei, markierte Dateien oder im Verzeichnisfenster
+  einen ganzen Zweig. Unzulässige Namen werden übersprungen und gezählt, nie
+  geschrieben.
+- `V` und `O` auf einem Mitglied zeigen oder öffnen eine private,
+  schreibgeschützte Kopie (bis 256 MiB), die wieder entfernt wird; der
+  Hex-Editor wird dafür nicht angeboten.
+- Entfernt: das sofortige Entpacken eines ganzen Archivs mit `Shift-F5` und
+  `Strg-Shift-F5`. Ein ganzes Archiv entpackt man mit `C` auf der Spitze seines
+  Baums oder mit `B`, alles markieren und `Alt-C`.
+- Sicherheitsdurchsicht: 9 neue Einträge (insgesamt 102). Handbuch, Webseite
+  und README sind angepasst.
+
 ## v0.12.0 (2026-12-20)
 
 - Ein eingebauter Konsoleneditor: Mit `editor = internal` oder

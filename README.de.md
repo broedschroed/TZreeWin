@@ -25,8 +25,9 @@ Debian-Paket: [Releases](https://github.com/broedschroed/TZreeWin/releases)
 - Verzeichnisse anlegen, umbenennen, löschen, Zweige löschen (Prune),
   verschieben (Graft) und spiegeln (Mirror).
 - Verzeichnisse, Zweige und Dateien vergleichen, Duplikate finden.
-- Archive packen und entpacken, interner Betrachter mit Hex-Editor
-  (UTF-8, Latin-1, Windows-1252), Befehle und Programme starten, Laufwerke und Netzwerkziele
+- Archive packen und als Baum öffnen (`Shift-F5`), um einzelne Dateien,
+  markierte Dateien oder ganze Zweige zu entpacken; interner Betrachter mit
+  Hex-Editor (UTF-8, Latin-1, Windows-1252), Befehle und Programme starten, Laufwerke und Netzwerkziele
   ein- und aushängen, Farben einstellen (`Strg-F10`).
 - Sicherheit: Löschen nur nach Rückfrage, Verschieben löscht die Quelle erst,
   wenn die Kopie auf dem Datenträger liegt, Dateibefehle wirken nur auf Dateien,
@@ -86,9 +87,12 @@ Die ausführliche Liste steht im Handbuch (Kapitel „Grenzen“) und auf der Se
 „Funktionssicherheit“ der Webseite. Kurz:
 
 - Es gibt keinen Papierkorb; Löschen ist endgültig.
-- RAR-Archive werden nicht unterstützt (die verwendeten Rust-Bibliotheken lesen kein RAR). Archive
-  werden entpackt, nicht als Baum geöffnet; Mitglieder lassen sich nicht aus der
-  Liste ansehen. Links und Spezialdateien in Archiven werden übersprungen.
+- RAR-Archive werden nicht unterstützt (die verwendeten Rust-Bibliotheken lesen kein RAR). Ein
+  geöffnetes Archiv ist ein Baum, der nur gelesen wird und nur wenige Befehle
+  kennt (Entpacken, ein Mitglied ansehen oder öffnen); Archive in Archiven
+  lassen sich nicht als Baum öffnen, und ein Archiv kann nicht eine Seite des
+  geteilten Bildschirms einnehmen. Links und Spezialdateien in Archiven werden
+  übersprungen.
 - Der Betrachter ist nur lesend, außer im Hex-Editor (kein Bearbeiten mit einem
   Editor, Gather, Autoview);
   `Strg-V` (getaggte Dateien ansehen) fehlt.
@@ -98,7 +102,7 @@ Die ausführliche Liste steht im Handbuch (Kapitel „Grenzen“) und auf der Se
 - Graft auf ein anderes Dateisystem übernimmt Eigentümer, erweiterte Attribute
   und Hardlinks nicht.
 - Keine Maus; Windows-spezifische Funktionen sind nicht vorgesehen.
-- `Alt-F5` fängt GNOME ab; `Shift-F5` entpackt überall.
+- `Alt-F5` fängt GNOME ab; `Shift-F5` öffnet ein Archiv überall.
 - Der Betrachter nutzt Memory-Mapping mit einem SIGBUS-Handler (`unsafe`).
 
 ## Lizenz

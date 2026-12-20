@@ -5,6 +5,25 @@ Deutsche Fassung: [CHANGELOG.de.md](CHANGELOG.de.md)
 What is new in which version, newest first. The entries up to v0.7.0 are
 summarised from the version-control history.
 
+## Unreleased
+
+- Archives open as a tree: `Shift-F5` (also `Alt-F5`, `Alt-Shift-F5`) on an
+  archive (zip, tar, tar.gz, tar.xz, tar.bz2, 7z) shows it like a directory
+  tree in all windows, with tagging, filter, sort and statistics. `Esc` leaves
+  it. Only the commands that make sense in an archive work; everything else
+  says "Not available inside an archive". A split screen is parked while an
+  archive is open.
+- Extract from the tree: `C`, `Ctrl-C` and `Alt-C` (with paths: Current or
+  Relative) extract a file, tagged files or, in the directory window, a whole
+  branch. Unsafe names are skipped and counted, never written.
+- `V` and `O` on a member show or open a private, read-only copy (up to
+  256 MiB) that is removed again; the hex editor is not offered for it.
+- Removed: unpacking a whole archive at once with `Shift-F5` and `Ctrl-Shift-F5`.
+  Extract a whole archive with `C` on the top of its tree, or with `B`, tag
+  all and `Alt-C`.
+- Safety survey: 9 new entries (102 in all). Manual, website and README
+  updated.
+
 ## v0.12.0 (2026-12-20)
 
 - An embedded console editor: with `editor = internal` or
