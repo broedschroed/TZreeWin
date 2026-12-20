@@ -33,6 +33,23 @@ const EDIT_MENU: &[Item] = &[
     ("PgUp/PgDn", " save+page"),
 ];
 
+/// The first menu line in Hex mode: Edit (the hex editor, only there).
+const VIEW_MENU_HEX: &[Item] = &[
+    ("A", "lpha"),
+    ("B", "ackward"),
+    ("D", "ump"),
+    ("E", "dit"),
+    ("F", "ind"),
+    ("H", "ex"),
+    ("J", "unk"),
+    ("L", "ine"),
+    ("M", "ask"),
+    ("O", "ffset"),
+    ("Q", "uit"),
+    ("R", "uler"),
+    ("W", "rap"),
+];
+
 const VIEW_MENU: &[Item] = &[
     ("A", "lpha"),
     ("B", "ackward"),
@@ -239,7 +256,12 @@ fn menus(g: &mut Grid, pal: &Palette, v: &Viewer, page_end: usize) {
             draw_menu_line(g, pal, r1, room1, "EDIT", EDIT_MENU);
         }
         None => {
-            draw_menu_line(g, pal, r1, room1, "VIEW", VIEW_MENU);
+            let items = if v.mode() == Mode::Hex {
+                VIEW_MENU_HEX
+            } else {
+                VIEW_MENU
+            };
+            draw_menu_line(g, pal, r1, room1, "VIEW", items);
         }
     }
 

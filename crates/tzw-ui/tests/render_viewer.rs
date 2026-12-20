@@ -492,3 +492,18 @@ fn hex_editor_scrolls_on_cursor_moves() {
     let (r, c) = v.edit_cursor_cell().unwrap();
     assert_eq!(g.cell(2 + r, 1 + c - v.left()).bg, pal.hit.bg);
 }
+
+#[test]
+fn the_first_menu_line_lists_edit_in_hex_mode_only() {
+    let (_t, mut app, _p) = viewing(&[0x41; 64]);
+    let g = draw(&mut app, 110, 24);
+    let alpha_menu = row(&g, 22);
+    assert!(!alpha_menu.contains("Edit"), "{alpha_menu}");
+    press(&mut app, &[Key::char('h')]);
+    let g = draw(&mut app, 110, 24);
+    let hex_menu = row(&g, 22);
+    assert!(
+        hex_menu.starts_with("VIEW      Alpha  Backward  Dump  Edit  Find  Hex"),
+        "{hex_menu}"
+    );
+}
