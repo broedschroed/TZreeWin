@@ -69,7 +69,7 @@ pub fn oem_glyph(b: u8) -> char {
 }
 
 /// A byte in the Dump / Hex character columns.
-fn dump_glyph(b: u8, mask: bool, charset: Charset) -> char {
+pub(crate) fn dump_glyph(b: u8, mask: bool, charset: Charset) -> char {
     if mask && !(0x20..=0x7F).contains(&b) {
         '.'
     } else {

@@ -19,10 +19,12 @@
 //!   session, and records its stamp (device, inode, file type, size and
 //!   modification time, `durable::Stamp::content`, the same comparison as
 //!   "changed since it was logged") from that open handle. The write handle
-//!   is obtained by opening the viewed path again (links followed, as when
-//!   it was opened for reading; no `O_CREAT`, no `O_TRUNC`, `O_NONBLOCK`,
-//!   `O_NOCTTY`), after checking the path's status, and is then compared
-//!   with `fstat` of the *handle itself*. Since the read handle keeps the
+//!   comes from the viewed path *now* (links followed, as when it was
+//!   opened for reading): an `O_PATH` handle of it is checked first, which
+//!   opens no FIFO or device, then the write handle is opened through
+//!   `/proc/self/fd` of that checked handle (no `O_CREAT`, no `O_TRUNC`;
+//!   see `Source::open_for_write`, also for the fallback without `/proc`),
+//!   and compared again with `fstat` of the *handle itself*. Since the read handle keeps the
 //!   inode alive, no other file can have its device and inode number: an
 //!   equal identity proves the write handle is the file that was read. Its
 //!   size and time prove it has not been changed since; the original bytes
@@ -33,11 +35,15 @@
 //!   refuse every linked file and still not cover links in parent
 //!   directories. A link pointed elsewhere meanwhile is caught by the
 //!   identity check of the opened handle.
-//! - **Not `/proc/self/fd`.** Reopening the read handle would always reach
+//! - **Not `/proc/self/fd` of the read handle.** That would always reach
 //!   the inode read, even after the path was replaced (an editor saving by
 //!   rename): the change would go to a file nobody sees any more. That is
 //!   refused instead ("changed since it was read").
-//! - **Hard links.** Writing in place changes the file under all its names.
+//! - **Hard links.** Writing in place changes the file under all its names
+//!   (the App re-reads only the viewed name and its link target).
+//! - **Rows no longer visible** (the window became smaller): their changes
+//!   are kept and saved; [`EditInfo::off_screen`] counts them and the
+//!   message says "(K not on the screen)".
 //! - **Writing.** Each run of changed bytes is written with `pwrite` at its
 //!   offset, then the file is `fsync`ed. Bytes past the mapped length are
 //!   never written (the cursor cannot reach them), so the file neither
@@ -46,9 +52,14 @@
 //! - **After writing** (also after a partial write) the source is mapped
 //!   again from the same open handle, which takes the new stamp; the line
 //!   index starts over (a changed byte may be a line end), the search hit
-//!   is cleared. Size, position, mode and bookmarks stay valid.
+//!   is cleared. Size, position, mode and bookmarks stay valid. If the new
+//!   map does not show the written bytes (overlayfs: the write copied the
+//!   file up, the read handle still maps the lower one), the message says
+//!   F3 shows the file as it is now.
 //! - **Failures** keep the editor open with every change that was not
-//!   written; a partial write says how many bytes were written.
+//!   written; a partial write says how many bytes were written, a failed
+//!   `fsync` says the bytes are written but may be lost in a crash. Either
+//!   way the App is told the file changed (`Outcome::Written`).
 
 use std::cell::RefCell;
 use std::collections::BTreeMap;
@@ -83,6 +94,11 @@ pub struct HexEdit {
     half: bool,
     /// Offset -> (original byte, new byte); only bytes that differ.
     changes: BTreeMap<usize, (u8, u8)>,
+    /// Bytes already written by saves that failed part way.
+    written: usize,
+    /// The last typed byte could not move the cursor on (the last byte
+    /// of the page): typing again overwrites it, with a beep.
+    stuck: bool,
 }
 
 impl HexEdit {
@@ -142,8 +158,11 @@ pub struct EditInfo {
     /// Its character in the text area (character set and Mask applied).
     pub ch: char,
     pub area: EditArea,
-    /// Number of changed bytes.
+    /// Number of changed bytes (all of them, also on rows no longer
+    /// visible after the window became smaller).
     pub changed: usize,
+    /// Of these, the ones not on the visible rows.
+    pub off_screen: usize,
     /// Character set and Mask, which cannot be changed while editing.
     pub charset: Charset,
     pub mask: bool,
@@ -155,6 +174,8 @@ pub struct EditInfo {
 pub struct SaveHooks {
     pub write_at: fn(&File, &[u8], u64) -> io::Result<usize>,
     pub fsync: fn(&File) -> io::Result<()>,
+    /// Runs after the path check, before the path is opened.
+    pub before_open: fn(&std::path::Path),
 }
 
 impl Default for SaveHooks {
@@ -162,6 +183,7 @@ impl Default for SaveHooks {
         SaveHooks {
             write_at: |f, buf, off| std::os::unix::fs::FileExt::write_at(f, buf, off),
             fsync: |f| f.sync_all(),
+            before_open: |_| {},
         }
     }
 }
@@ -175,13 +197,17 @@ fn bytes(n: usize) -> String {
     }
 }
 
-/// The outcome of a save of `n` bytes.
-fn written(n: usize) -> Vec<Outcome> {
+/// The outcome of a save that wrote `n` bytes.
+fn written(n: usize, failed: bool) -> Vec<Outcome> {
+    let mut out = Vec::new();
     if n > 0 {
-        vec![Outcome::Written, Outcome::Redraw]
-    } else {
-        vec![Outcome::Redraw]
+        out.push(Outcome::Written);
     }
+    if failed {
+        out.push(Outcome::Beep);
+    }
+    out.push(Outcome::Redraw);
+    out
 }
 
 fn plain(k: Key) -> bool {
@@ -226,12 +252,10 @@ impl Viewer {
     pub fn edit_info(&self) -> Option<EditInfo> {
         let e = self.edit.as_ref()?;
         let byte = self.edit_byte(e.cursor).unwrap_or(0);
-        let ch = if self.mask && !(0x20..=0x7F).contains(&byte) {
-            '.'
-        } else {
-            self.charset().glyph(byte)
-        };
+        let ch = layout::dump_glyph(byte, self.mask, self.charset());
+        let (start, end) = self.visible_range();
         Some(EditInfo {
+            off_screen: e.changes.range(..start).count() + e.changes.range(end..).count(),
             offset: e.cursor,
             byte,
             ch,
@@ -330,6 +354,8 @@ impl Viewer {
             area: EditArea::Hex,
             half: false,
             changes: BTreeMap::new(),
+            written: 0,
+            stuck: false,
         });
         self.show_cursor();
         vec![Outcome::Redraw]
@@ -380,6 +406,7 @@ impl Viewer {
             KeyCode::Tab => {
                 if let Some(e) = self.edit.as_mut() {
                     e.half = false;
+                    e.stuck = false;
                     e.area = match e.area {
                         EditArea::Hex => EditArea::Text,
                         EditArea::Text => EditArea::Hex,
@@ -402,30 +429,24 @@ impl Viewer {
                 self.move_cursor(k.code);
                 redraw
             }
-            KeyCode::Enter => match self.save_edits() {
+            KeyCode::Enter | KeyCode::PgUp | KeyCode::PgDn => match self.save_edits() {
                 Ok(n) => {
-                    self.edit = None;
-                    written(n)
-                }
-                Err(()) => vec![Outcome::Beep, Outcome::Redraw],
-            },
-            KeyCode::PgUp | KeyCode::PgDn => match self.save_edits() {
-                Ok(n) => {
-                    self.edit = None;
-                    if k.code == KeyCode::PgDn {
-                        self.page_down();
-                    } else {
-                        self.page_up();
+                    self.leave_edit();
+                    match k.code {
+                        KeyCode::PgDn => self.page_down(),
+                        KeyCode::PgUp => self.page_up(),
+                        _ => {}
                     }
-                    written(n)
+                    written(n, false)
                 }
-                Err(()) => vec![Outcome::Beep, Outcome::Redraw],
+                Err(n) => written(n, true),
             },
             KeyCode::F(8) => {
                 if let Some(e) = self.edit.as_mut() {
                     let any = !e.changes.is_empty() || e.half;
                     e.changes.clear();
                     e.half = false;
+                    e.stuck = false;
                     self.message = Some(if any {
                         "Changes undone".into()
                     } else {
@@ -435,12 +456,14 @@ impl Viewer {
                 redraw
             }
             KeyCode::Esc => {
-                if self
-                    .edit
-                    .take()
-                    .is_some_and(|e| !e.changes.is_empty() || e.half)
-                {
-                    self.message = Some("Changes discarded".into());
+                if let Some(e) = self.leave_edit() {
+                    if !e.changes.is_empty() || e.half {
+                        self.message = Some(match e.written {
+                            0 => "Changes discarded".into(),
+                            1 => "Changes discarded (1 byte was already written)".into(),
+                            n => format!("Changes discarded ({n} bytes were already written)"),
+                        });
+                    }
                 }
                 redraw
             }
@@ -454,6 +477,7 @@ impl Viewer {
             return;
         };
         e.half = false;
+        e.stuck = false;
         if end <= start {
             return;
         }
@@ -504,9 +528,33 @@ impl Viewer {
             e.half = false;
             if e.cursor + 1 < end {
                 e.cursor += 1;
+            } else {
+                e.stuck = true;
             }
         }
         self.show_cursor();
+    }
+
+    /// Outcome of a typed byte: a beep when it overwrote the last byte of
+    /// the page again.
+    fn typed(was_stuck: bool) -> Vec<Outcome> {
+        if was_stuck {
+            vec![Outcome::Beep, Outcome::Redraw]
+        } else {
+            vec![Outcome::Redraw]
+        }
+    }
+
+    /// Closes the editor and puts the window right again (the page stayed
+    /// put while editing, also when the window size changed).
+    fn leave_edit(&mut self) -> Option<HexEdit> {
+        let e = self.edit.take();
+        let top = self.align(self.top);
+        self.top = self.clamp_top(top);
+        let max = self.page_width().saturating_sub(self.width);
+        self.left = self.left.min(max);
+        self.fix_cursor();
+        e
     }
 
     fn type_digit(&mut self, c: char) -> Vec<Outcome> {
@@ -517,7 +565,7 @@ impl Viewer {
         let Some(e) = self.edit.as_ref() else {
             return Vec::new();
         };
-        let (cursor, half) = (e.cursor, e.half);
+        let (cursor, half, stuck) = (e.cursor, e.half, e.stuck);
         let Some(now) = self.edit_byte(cursor) else {
             return vec![Outcome::Beep];
         };
@@ -531,29 +579,35 @@ impl Viewer {
             }
             self.show_cursor();
         }
-        vec![Outcome::Redraw]
+        Viewer::typed(stuck)
     }
 
     fn type_char(&mut self, c: char) -> Vec<Outcome> {
         let charset = self.charset();
         let byte = match charset.encode(c).as_deref() {
-            Some(&[b]) if !c.is_control() => b,
+            _ if c.is_control() => {
+                self.message = Some(format!("U+{:04X} cannot be typed", c as u32));
+                return vec![Outcome::Beep, Outcome::Redraw];
+            }
+            Some(&[b]) => b,
             _ => {
                 self.message = Some(format!("{c} is not a single byte in {}", charset.name()));
                 return vec![Outcome::Beep, Outcome::Redraw];
             }
         };
+        let stuck = self.edit.as_ref().is_some_and(|e| e.stuck);
         self.set_byte(byte);
         self.advance();
-        vec![Outcome::Redraw]
+        Viewer::typed(stuck)
     }
 
     // -- saving ------------------------------------------------------------------
 
     /// Writes the changes (see the module docs). On success the message
     /// says how many bytes were written (none: no message); on failure it
-    /// says why and the unwritten changes stay.
-    fn save_edits(&mut self) -> Result<usize, ()> {
+    /// says why and the unwritten changes stay. Both give the number of
+    /// bytes written.
+    fn save_edits(&mut self) -> Result<usize, usize> {
         let Some(e) = self.edit.as_ref() else {
             return Ok(0);
         };
@@ -572,9 +626,11 @@ impl Viewer {
             }
         }
         let total = e.changes.len();
+        let (start, end) = self.visible_range();
+        let off_screen = e.changes.range(..start).count() + e.changes.range(end..).count();
         let fail = |v: &mut Viewer, why: String| {
             v.message = Some(format!("Not saved: {why}"));
-            Err(())
+            Err(0)
         };
         if runs
             .last()
@@ -582,7 +638,8 @@ impl Viewer {
         {
             return fail(self, CHANGED_SINCE_READ.into());
         }
-        let file = match self.src.open_for_write(&self.path) {
+        let hooks = self.save_hooks;
+        let file = match self.src.open_for_write(&self.path, hooks.before_open) {
             Ok(f) => f,
             Err(e) => return fail(self, e.to_string()),
         };
@@ -594,8 +651,8 @@ impl Viewer {
                 return fail(self, changed_since_read().to_string());
             }
         }
-        let hooks = self.save_hooks;
         let mut written = 0usize;
+        let mut values = Vec::with_capacity(total);
         let mut error = None;
         'runs: for (off, _, new) in &runs {
             let mut done = 0;
@@ -608,10 +665,14 @@ impl Viewer {
                     }
                     Ok(n) => {
                         let n = n.min(new.len() - done);
+                        for o in off + done..off + done + n {
+                            values.push((o, new[o - off]));
+                        }
                         if let Some(e) = self.edit.as_mut() {
                             for o in off + done..off + done + n {
                                 e.changes.remove(&o);
                             }
+                            e.written += n;
                         }
                         done += n;
                         written += n;
@@ -629,27 +690,42 @@ impl Viewer {
             Some(_) => Ok(()),
         };
         drop(file);
-        if written > 0 {
-            self.reread_after_write();
-        }
+        let stale = if written > 0 {
+            if self.reread_after_write(&values) {
+                "; F3 shows the file as it is now"
+            } else {
+                ""
+            }
+        } else {
+            ""
+        };
         if let Some(e) = error {
-            return fail(self, format!("{e} ({written} of {} written)", bytes(total)));
+            self.message = Some(format!(
+                "Not saved: {e} ({written} of {} written){stale}",
+                bytes(total)
+            ));
+            return Err(written);
         }
         if let Err(e) = flushed {
-            return fail(
-                self,
-                format!(
-                    "flushing to the disk failed: {e} ({} written, may be lost)",
-                    bytes(written)
-                ),
-            );
+            self.message = Some(format!(
+                "Written, but flushing to the disk failed: {e} ({} may be lost in a crash){stale}",
+                bytes(written)
+            ));
+            return Err(written);
         }
-        self.message = Some(format!("{} written", bytes(written)));
+        let hidden = match off_screen {
+            0 => String::new(),
+            k => format!(" ({k} not on the screen)"),
+        };
+        self.message = Some(format!("{} written{hidden}{stale}", bytes(written)));
         Ok(written)
     }
 
-    /// Maps the open file again after writing to it (see the module docs).
-    fn reread_after_write(&mut self) {
+    /// Maps the open file again after writing `values` to it (see the
+    /// module docs). True if the new map does not show them: on overlayfs
+    /// a file copied up by the write is not the one the read handle maps;
+    /// the source is then marked changed (F3 reads the file as it is now).
+    fn reread_after_write(&mut self, values: &[(usize, u8)]) -> bool {
         // On failure the old map shows the new bytes as well; its stamp is
         // old, so a further save is refused until F3.
         if let Ok(src) = self.src.reopen() {
@@ -657,6 +733,11 @@ impl Viewer {
             self.src = src;
             self.search.hit = None;
         }
+        let stale = values.iter().any(|&(o, v)| self.src.byte(o) != Some(v));
+        if stale {
+            self.src.mark_changed();
+        }
+        stale
     }
 
     /// Replaces the system calls of a save (test hook).

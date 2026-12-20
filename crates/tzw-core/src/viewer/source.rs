@@ -172,19 +172,50 @@ impl Source {
     }
 
     /// Opens `path` for writing in place, only if it is the open file as
-    /// it was read: checked on the path before opening (no FIFO or device
-    /// is opened) and, as the proof, on the opened handle itself. Links
-    /// are followed as when the file was opened for reading; the handle's
-    /// identity is what counts. Never creates or truncates.
-    pub(crate) fn open_for_write(&self, path: &Path) -> io::Result<File> {
+    /// it was read. Links are followed as when the file was opened for
+    /// reading; the identity of the handles is what counts. Never creates
+    /// or truncates.
+    ///
+    /// 1. The path's status is checked (a quick refusal).
+    /// 2. The path is opened with `O_PATH`, which opens no object (no
+    ///    FIFO, device or terminal sees an open), and that handle's status
+    ///    is checked: from here on it is the file that was read.
+    /// 3. The write handle is opened through `/proc/self/fd/<O_PATH fd>`,
+    ///    which reaches exactly that inode whatever the path names now.
+    ///    Without `/proc` the path itself is opened (`O_NONBLOCK`,
+    ///    `O_NOCTTY`); in the short window between 2 and that open a
+    ///    swapped-in device or FIFO could then see an open, though never a
+    ///    write.
+    /// 4. The write handle's status is checked again (the proof), and the
+    ///    read handle's.
+    ///
+    /// `before_open` runs between 1 and 2 (test hook).
+    pub(crate) fn open_for_write(&self, path: &Path, before_open: fn(&Path)) -> io::Result<File> {
         self.check_path(path)?;
-        let f = open_for_writing(path).map_err(|e| match e.kind() {
+        before_open(path);
+        let gone = |e: io::Error| match e.kind() {
             io::ErrorKind::NotFound => changed_since_read(),
             _ => e,
-        })?;
+        };
+        let handle = open_path_only(path).map_err(gone)?;
+        self.check_meta(&handle.metadata()?)?;
+        let f = match open_for_writing(&fd_path(&handle)) {
+            Ok(f) => f,
+            Err(e)
+                if e.kind() == io::ErrorKind::NotFound && !Path::new("/proc/self/fd").is_dir() =>
+            {
+                open_for_writing(path).map_err(gone)?
+            }
+            Err(e) => return Err(e),
+        };
         self.check_meta(&f.metadata()?)?;
         self.check_unchanged()?;
         Ok(f)
+    }
+
+    /// Marks the source as changed on disk (F3 reloads).
+    pub(crate) fn mark_changed(&self) {
+        self.changed.set(true);
     }
 
     /// Reads `buf.len()` bytes at `off` from the open file (not the map).
@@ -295,6 +326,22 @@ fn open_for_writing(path: &Path) -> io::Result<File> {
         .write(true)
         .custom_flags(libc::O_NONBLOCK | libc::O_NOCTTY)
         .open(path)
+}
+
+/// An `O_PATH` handle of `path` (links followed): it names the inode
+/// without opening the object.
+fn open_path_only(path: &Path) -> io::Result<File> {
+    use std::os::unix::fs::OpenOptionsExt;
+    std::fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_PATH)
+        .open(path)
+}
+
+/// `/proc/self/fd/<fd>` of an open handle.
+fn fd_path(f: &File) -> std::path::PathBuf {
+    use std::os::fd::AsRawFd;
+    format!("/proc/self/fd/{}", f.as_raw_fd()).into()
 }
 
 /// The reason a save is refused: the file is not the one that was read.

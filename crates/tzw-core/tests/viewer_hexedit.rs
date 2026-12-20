@@ -898,9 +898,228 @@ fn a_failed_flush_is_not_reported_as_success() {
     assert!(out.contains(&Outcome::Beep));
     assert!(v.is_editing());
     let m = v.message().unwrap();
-    assert!(m.starts_with("Not saved"), "{m}");
+    assert!(m.starts_with("Written, but flushing"), "{m}");
+    assert!(m.contains("may be lost in a crash"), "{m}");
     assert!(
         m.contains("Input/output error") || m.contains("os error 5"),
         "{m}"
+    );
+    assert!(out.contains(&Outcome::Written));
+}
+
+// ---------------------------------------------------------------------------
+// Review fixes
+// ---------------------------------------------------------------------------
+
+fn set_mtime(p: &Path, t: std::time::SystemTime) {
+    fs::File::options()
+        .write(true)
+        .open(p)
+        .unwrap()
+        .set_modified(t)
+        .unwrap();
+}
+
+#[test]
+fn a_rewrite_at_the_edited_offset_with_the_time_restored_is_refused() {
+    let t = tempfile::tempdir().unwrap();
+    let (p, mut v) = hex_viewer(t.path(), &data(), 3);
+    let m = fs::metadata(&p).unwrap().modified().unwrap();
+    edit(&mut v);
+    typ(&mut v, "EE");
+    {
+        use std::os::unix::fs::FileExt;
+        let f = fs::OpenOptions::new().write(true).open(&p).unwrap();
+        f.write_all_at(&[9u8; 100], 0).unwrap();
+    }
+    set_mtime(&p, m);
+    assert_eq!(fs::metadata(&p).unwrap().modified().unwrap(), m);
+    press(&mut v, &[k(KeyCode::Enter)]);
+    assert!(v.is_editing(), "{:?}", v.message());
+    assert!(v.message().unwrap().contains("changed"));
+    assert_eq!(fs::read(&p).unwrap(), vec![9u8; 100]);
+}
+
+#[test]
+fn a_new_time_alone_is_refused() {
+    let t = tempfile::tempdir().unwrap();
+    let (p, mut v) = hex_viewer(t.path(), &data(), 3);
+    edit(&mut v);
+    typ(&mut v, "EE");
+    let m = fs::metadata(&p).unwrap().modified().unwrap();
+    set_mtime(&p, m - std::time::Duration::from_secs(3600));
+    press(&mut v, &[k(KeyCode::Enter)]);
+    assert!(v.is_editing());
+    assert!(v.message().unwrap().contains("changed"));
+    assert_eq!(fs::read(&p).unwrap(), data());
+}
+
+thread_local! {
+    static SWAP: std::cell::RefCell<Option<(PathBuf, PathBuf)>> =
+        const { std::cell::RefCell::new(None) };
+    static WRITES: std::cell::RefCell<Vec<(u64, usize)>> =
+        const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// Renames the prepared file over the path, between the check and the
+/// open.
+fn swap_before_open(_p: &Path) {
+    SWAP.with(|s| {
+        if let Some((from, to)) = s.borrow_mut().take() {
+            fs::rename(from, to).unwrap();
+        }
+    });
+}
+
+#[test]
+fn a_file_swapped_in_after_the_check_is_refused() {
+    let t = tempfile::tempdir().unwrap();
+    let (p, mut v) = hex_viewer(t.path(), &data(), 3);
+    v.set_save_hooks(SaveHooks {
+        before_open: swap_before_open,
+        ..SaveHooks::default()
+    });
+    edit(&mut v);
+    typ(&mut v, "EE");
+    let other = file(t.path(), "other", &data());
+    SWAP.with(|s| *s.borrow_mut() = Some((other, p.clone())));
+    let out = press(&mut v, &[k(KeyCode::Enter)]);
+    assert!(out.contains(&Outcome::Beep));
+    assert!(v.is_editing());
+    assert!(
+        v.message().unwrap().contains("changed"),
+        "{:?}",
+        v.message()
+    );
+    assert_eq!(fs::read(&p).unwrap(), data());
+}
+
+#[test]
+fn a_fifo_swapped_in_after_the_check_is_not_opened() {
+    let t = tempfile::tempdir().unwrap();
+    let (p, mut v) = hex_viewer(t.path(), &data(), 3);
+    v.set_save_hooks(SaveHooks {
+        before_open: swap_before_open,
+        ..SaveHooks::default()
+    });
+    edit(&mut v);
+    typ(&mut v, "EE");
+    let fifo = t.path().join("fifo");
+    let c = std::ffi::CString::new(fifo.as_os_str().as_encoded_bytes()).unwrap();
+    // SAFETY: a valid NUL-terminated path.
+    assert_eq!(unsafe { libc::mkfifo(c.as_ptr(), 0o600) }, 0);
+    SWAP.with(|s| *s.borrow_mut() = Some((fifo, p.clone())));
+    press(&mut v, &[k(KeyCode::Enter)]);
+    assert!(v.is_editing());
+    // Refused by the status of the O_PATH handle, not by an open of the
+    // FIFO (which would fail with "No such device or address").
+    assert!(
+        v.message().unwrap().contains("changed"),
+        "{:?}",
+        v.message()
+    );
+}
+
+fn recording_write(f: &fs::File, buf: &[u8], off: u64) -> io::Result<usize> {
+    use std::os::unix::fs::FileExt;
+    WRITES.with(|w| w.borrow_mut().push((off, buf.len())));
+    f.write_at(buf, off)
+}
+
+#[test]
+fn only_the_runs_of_changed_bytes_are_written() {
+    let t = tempfile::tempdir().unwrap();
+    let (_p, mut v) = hex_viewer(t.path(), &data(), 3);
+    v.set_save_hooks(SaveHooks {
+        write_at: recording_write,
+        ..SaveHooks::default()
+    });
+    press(&mut v, &[k(KeyCode::Down)]);
+    edit(&mut v);
+    typ(&mut v, "AA");
+    press(&mut v, &[k(KeyCode::Right)]);
+    typ(&mut v, "BBCC");
+    press(&mut v, &[k(KeyCode::End)]);
+    typ(&mut v, "55");
+    WRITES.with(|w| w.borrow_mut().clear());
+    press(&mut v, &[k(KeyCode::Enter)]);
+    assert_eq!(v.message(), Some("4 bytes written"));
+    assert_eq!(
+        WRITES.with(|w| w.borrow().clone()),
+        [(16, 1), (18, 2), (63, 1)]
+    );
+}
+
+#[test]
+fn the_message_counts_changes_no_longer_on_the_screen() {
+    let t = tempfile::tempdir().unwrap();
+    let (p, mut v) = hex_viewer(t.path(), &data(), 4);
+    edit(&mut v);
+    typ(&mut v, "11");
+    press(&mut v, &[k(KeyCode::End)]);
+    typ(&mut v, "77");
+    v.set_size(78, 2);
+    let i = v.edit_info().unwrap();
+    assert_eq!((i.changed, i.off_screen), (2, 1));
+    press(&mut v, &[k(KeyCode::Enter)]);
+    assert_eq!(v.message(), Some("2 bytes written (1 not on the screen)"));
+    assert_eq!(fs::read(&p).unwrap()[63], 0x77);
+}
+
+#[test]
+fn leaving_puts_the_window_right_again() {
+    let t = tempfile::tempdir().unwrap();
+    let (_p, mut v) = hex_viewer(t.path(), &data(), 3);
+    press(&mut v, &[k(KeyCode::End)]);
+    assert_eq!(v.top(), 64);
+    edit(&mut v);
+    v.set_size(78, 6);
+    assert_eq!(v.top(), 64);
+    press(&mut v, &[k(KeyCode::Esc)]);
+    assert_eq!(v.top(), 16, "the last page fills the window again");
+}
+
+#[test]
+fn control_characters_cannot_be_typed() {
+    let t = tempfile::tempdir().unwrap();
+    let (_p, mut v) = hex_viewer(t.path(), &data(), 3);
+    edit(&mut v);
+    press(&mut v, &[k(KeyCode::Tab)]);
+    let out = typ(&mut v, "\u{7f}");
+    assert!(out.contains(&Outcome::Beep));
+    assert_eq!(v.message(), Some("U+007F cannot be typed"));
+    assert_eq!(v.hex_edit().unwrap().changed_count(), 0);
+}
+
+#[test]
+fn typing_over_the_last_byte_again_beeps() {
+    let t = tempfile::tempdir().unwrap();
+    let (_p, mut v) = hex_viewer(t.path(), &data(), 3);
+    edit(&mut v);
+    press(&mut v, &[k(KeyCode::End)]);
+    assert!(!typ(&mut v, "AB").contains(&Outcome::Beep));
+    assert!(typ(&mut v, "C").contains(&Outcome::Beep));
+    press(&mut v, &[k(KeyCode::Left), k(KeyCode::Tab)]);
+    assert!(!typ(&mut v, "xy").contains(&Outcome::Beep));
+    assert!(typ(&mut v, "z").contains(&Outcome::Beep));
+}
+
+#[test]
+fn esc_after_a_partial_write_says_what_was_written() {
+    let t = tempfile::tempdir().unwrap();
+    let (_p, mut v) = hex_viewer(t.path(), &data(), 3);
+    v.set_save_hooks(SaveHooks {
+        write_at: failing_write,
+        ..SaveHooks::default()
+    });
+    edit(&mut v);
+    typ(&mut v, "AABB");
+    FAIL_AFTER.store(1, Ordering::SeqCst);
+    let out = press(&mut v, &[k(KeyCode::Enter)]);
+    assert!(out.contains(&Outcome::Written), "{out:?}");
+    press(&mut v, &[k(KeyCode::Esc)]);
+    assert_eq!(
+        v.message(),
+        Some("Changes discarded (1 byte was already written)")
     );
 }
