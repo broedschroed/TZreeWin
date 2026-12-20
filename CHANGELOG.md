@@ -5,6 +5,17 @@ Deutsche Fassung: [CHANGELOG.de.md](CHANGELOG.de.md)
 What is new in which version, newest first. The entries up to v0.7.0 are
 summarised from the version-control history.
 
+## Unreleased
+
+- An embedded console editor: with `editor = internal` or
+  `internal:NAME ARGS` (also `alt_editor`), `E`, `Alt-E` and `Ctrl-E` open
+  nano, vim, vi or the editor from `$VISUAL`/`$EDITOR` in the whole window;
+  afterwards the file list is back and the edited files are read in again.
+  The default (desktop editor) is unchanged.
+- The package now needs `libvte-2.91-gtk4-0`; building needs
+  `libvte-2.91-gtk4-dev` (Cargo feature `embedded-editor`, on by default;
+  `cargo build --no-default-features` builds without it).
+
 ## v0.11.1 (2026-12-18)
 
 - The project website in the `site/` folder (open `site/index.html`).

@@ -76,6 +76,7 @@ enthält nur SPDX-Begriffe und gilt daher für beide Sprachen.
 | heck | 0.5.0 | MIT OR Apache-2.0 | MIT |
 | hybrid-array | 0.4.16 | MIT OR Apache-2.0 | MIT |
 | indexmap | 2.15.0 | Apache-2.0 OR MIT | MIT |
+| io-lifetimes | 2.0.4 | Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT | MIT |
 | libbz2-rs-sys | 0.2.7 | bzip2-1.0.6 | bzip2-1.0.6 |
 | libc | 0.2.191 | MIT OR Apache-2.0 | MIT |
 | lzma-rust2 | 0.26.1 | Apache-2.0 | Apache-2.0 |
@@ -103,6 +104,8 @@ enthält nur SPDX-Begriffe und gilt daher für beide Sprachen.
 | typed-path | 0.13.0 | MIT OR Apache-2.0 | MIT |
 | typenum | 1.20.1 | MIT OR Apache-2.0 | MIT |
 | unicode-ident | 1.0.27 | (MIT OR Apache-2.0) AND Unicode-3.0 | MIT AND Unicode-3.0 |
+| vte4 | 0.8.0 | MIT | MIT |
+| vte4-sys | 0.8.0 | MIT | MIT |
 | winnow | 1.0.5 | MIT | MIT |
 | zeroize | 1.9.2 | Apache-2.0 OR MIT | MIT |
 | zip | 9.9.0 | MIT | MIT |
@@ -116,6 +119,11 @@ lists them as dependencies):
   Graphene, Fontconfig, FreeType, Fribidi and other graphics libraries:
   LGPL-2.1 or later, or MIT/BSD-style; linking against free software under
   the GPL is permitted.
+- VTE (`libvte-2.91-gtk4`, the terminal widget of the embedded console
+  editor; the .deb lists it as a dependency): LGPL-3.0 or later. It is used
+  as a shared system library and is not part of the package; the Rust
+  bindings `vte4` and `vte4-sys` in the table above are MIT-licensed. A build
+  without the feature `embedded-editor` does not link it.
 - C library (glibc): LGPL-2.1 or later.
 
 Sie liegen nicht im Paket, sondern werden vom System geliefert (das .deb
@@ -125,6 +133,12 @@ trägt sie als Abhängigkeiten ein):
   Graphene, Fontconfig, FreeType, Fribidi und weitere Grafikbibliotheken:
   LGPL-2.1 oder neuer bzw. MIT/BSD-artig; das Binden an freie Software unter
   der GPL ist erlaubt.
+- VTE (`libvte-2.91-gtk4`, das Terminal-Element des eingebauten
+  Konsoleneditors; das .deb trägt sie als Abhängigkeit ein): LGPL-3.0 oder
+  neuer. Sie wird als gemeinsam genutzte Systembibliothek verwendet und liegt
+  nicht im Paket; die Rust-Anbindungen `vte4` und `vte4-sys` in der Tabelle
+  oben stehen unter MIT. Ein Bau ohne die Funktion `embedded-editor` bindet
+  sie nicht.
 - C-Bibliothek (glibc): LGPL-2.1 oder neuer.
 
 ## Other material in the repository / Weiteres Material im Repository

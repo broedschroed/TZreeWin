@@ -31,10 +31,10 @@
 <p>TZreeWin runs on Linux, on a computer with a graphical interface. The window is built with GTK 4, which runs on X11 and on Wayland. Without a graphical interface, for example in a plain terminal, the program does not start.</p>
 <h2>Runtime and building</h2>
 <ul>
-<li><strong>At runtime</strong> the GTK 4 libraries without <code>-dev</code> are sufficient (Debian: <code>libgtk-4-1</code>; the built program depends on GTK 4, GLib, Pango and Cairo with their dependencies, checked with <code>ldd</code>).</li>
+<li><strong>At runtime</strong> the GTK 4 libraries without <code>-dev</code> are sufficient (Debian: <code>libgtk-4-1</code>, for the editor in the window <code>libvte-2.91-gtk4-0</code>; the built program depends on GTK 4, GLib, Pango and Cairo with their dependencies, checked with <code>ldd</code>).</li>
 <li><strong>GTK 4</strong> with GLib, Pango and Cairo. The Rust binding (gtk4 0.9) does not enable any functions that only newer GTK 4 versions provide; formally it requires GTK 4.0 and GLib 2.56. It was built with GTK 4.14, GLib 2.80, Pango 1.52 and Cairo 1.18; other versions have not been tried. Before GLib 2.76, GLib looks for the program of a desktop entry using TZreeWin's own <code>PATH</code>, which weakens the protection when starting programs.</li>
 <li><strong>Rust toolchain</strong> (via rustup), edition 2021. No minimum version is set in the project; the dependency sevenz-rust2 0.28 requires Rust 1.93, which is the highest requirement among the dependencies. It was built with Rust 1.100.</li>
-<li><strong>Build packages</strong> (Debian and derivatives): <code>libgtk-4-dev libglib2.0-dev libpango1.0-dev libcairo2-dev</code>, plus a C compiler as linker and <code>pkg-config</code> (<code>build-essential pkg-config</code>).</li>
+<li><strong>Build packages</strong> (Debian and derivatives): <code>libgtk-4-dev libglib2.0-dev libpango1.0-dev libcairo2-dev libvte-2.91-gtk4-dev</code>, plus a C compiler as linker and <code>pkg-config</code> (<code>build-essential pkg-config</code>).</li>
 <li><strong>Linux kernel:</strong> no minimum version is set. Newer kernels give more protection: from Linux 5.6 (<code>openat2</code>) Prune and Graft also detect a bind mount that only appears during the job, and from Linux 5.8 <code>syncfs</code> reports write errors when moving to another file system.</li>
 <li><strong><code>/proc</code></strong> must be mounted; otherwise the file commands reject every file with a message.</li>
 </ul>
@@ -47,7 +47,7 @@
 <p>Removing it leaves the user's files in place: settings and history in <code>~/.config/tzreewin/</code>, the stored manual in <code>~/.cache/tzreewin/</code> and any crash file in <code>~/.local/state/tzreewin/</code>.</p>
 <p>The package's dependencies (line <code>Depends</code>):</p>
 <pre><code>libc6 (&gt;= 2.39), libgcc-s1 (&gt;= 4.2), libglib2.0-0t64 (&gt;= 2.54.0),
-libgraphene-1.0-0 (&gt;= 1.5.4), libgtk-4-1 (&gt;= 4.0.0), libpango-1.0-0 (&gt;= 1.14.0)</code></pre>
+libgraphene-1.0-0 (&gt;= 1.5.4), libgtk-4-1 (&gt;= 4.0.0), libpango-1.0-0 (&gt;= 1.14.0), libvte-2.91-gtk4-0 (&gt;= 0.49.92)</code></pre>
 <p>The package contains the program (<code>/usr/bin/tzreewin</code>), a menu entry, an icon and the licence file with the list of built-in libraries. Everyone else builds it themselves, as described in the next section; the package itself is built with:</p>
 <pre><code>bash packaging/deb.sh</code></pre>
 <h2>Building, running, installing, removing</h2>
@@ -69,7 +69,7 @@ cargo test --workspace</code></pre>
 </thead>
 <tbody>
 <tr><td>PDF viewer, preferably Xreader or Evince</td><td><kbd>F1</kbd> opens the manual at the place that matches the view or the command.</td><td>With another viewer the manual opens without jumping to a place. Without any viewer, TZreeWin reports <code>No PDF viewer</code> and gives the location of the file.</td></tr>
-<tr><td>Text editor (keys <code>editor</code>, <code>alt_editor</code>)</td><td><kbd>E</kbd> edits files.</td><td>Without a setting, TZreeWin uses the desktop's default text editor; if there is none, a message appears.</td></tr>
+<tr><td>Text editor (keys <code>editor</code>, <code>alt_editor</code>)</td><td><kbd>E</kbd> edits files.</td><td>Without a setting, TZreeWin uses the desktop's default text editor; if there is none, a message appears. With <code>editor = internal</code> a console editor (<code>$VISUAL</code>, <code>$EDITOR</code>, nano, vim, vi) runs in the window; this needs the library VTE (<code>libvte-2.91-gtk4-0</code>), and <code>libvte-2.91-gtk4-dev</code> for building. A build with <code>cargo build --no-default-features</code> does without it and then reports <code>This build has no embedded editor</code>.</td></tr>
 <tr><td>Terminal (key <code>terminal</code>)</td><td><kbd>Alt-T</kbd> and <kbd>Alt-X</kbd>; also for <kbd>J</kbd> when there is no compare program.</td><td>TZreeWin looks for <code>terminal</code>, <code>$TERMINAL</code>, the desktop's setting, then x-terminal-emulator, gnome-terminal, konsole, xfce4-terminal, mate-terminal, alacritty, kitty and xterm. If none is found, a message appears; <kbd>X</kbd> needs no terminal.</td></tr>
 <tr><td>Compare program (keys <code>compare</code>, <code>alt_compare</code>)</td><td><kbd>J</kbd>, <kbd>Ctrl-J</kbd>, <kbd>Alt-J</kbd> compare two files.</td><td>Without a setting, meld, kdiff3, kompare or diffuse is used (the first one present), otherwise <code>diff -u</code> runs in a terminal.</td></tr>
 <tr><td>Desktop applications (GIO)</td><td><kbd>O</kbd> opens files with the desktop's application; a program (executable file, script ...) only starts after the question <code>Run &lt;Name&gt;?</code> and <kbd>Y</kbd> (the detection has limits, see <a href="sicherheit.html#grenzen">Safety</a>).</td><td>Without a suitable application, TZreeWin asks for a command with <code>Open with:</code>, to which the file name is appended (without a shell; a relative program path containing <code>/</code> is rejected).</td></tr>

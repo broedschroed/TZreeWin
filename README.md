@@ -35,7 +35,10 @@ Debian package: [Releases](https://github.com/broedschroed/TZreeWin/releases)
 
 Requirements: the Rust toolchain (rustup), a C compiler as linker and
 `pkg-config`, plus the system packages
-`build-essential pkg-config libgtk-4-dev libglib2.0-dev libpango1.0-dev libcairo2-dev`.
+`build-essential pkg-config libgtk-4-dev libglib2.0-dev libpango1.0-dev libcairo2-dev libvte-2.91-gtk4-dev`.
+The last one is for the editor in the window (Cargo feature `embedded-editor`,
+on by default); `cargo build --no-default-features -p tzreewin` builds without
+it and without the library VTE.
 
 ```
 cargo run -p tzreewin -- DIRECTORY
@@ -53,6 +56,12 @@ For Ubuntu 24.04 and newer, Linux Mint 22 and newer and Debian 13 and newer
 `target/deb/tzreewin_<version>_amd64.deb`; install it with
 `sudo apt install ./tzreewin_<version>_amd64.deb` and remove it with
 `sudo apt remove tzreewin`. On other systems, build it yourself (see above).
+
+Editor in the window: with `editor = internal` (or `internal:NAME ARGS`, also
+for `alt_editor`) in `~/.config/tzreewin/config`, `E` opens a console editor
+(`$VISUAL`, `$EDITOR`, nano, vim, vi) in the whole window instead of the
+desktop editor; afterwards the file list is back. The package depends on
+`libvte-2.91-gtk4-0`. Without the setting nothing changes.
 
 ## Documentation
 

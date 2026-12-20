@@ -5,6 +5,17 @@ English version: [CHANGELOG.md](CHANGELOG.md)
 Was in welcher Version neu ist, die neueste zuerst. Die Einträge bis v0.7.0
 sind aus dem Verlauf der Versionsverwaltung zusammengefasst.
 
+## Nicht veröffentlicht
+
+- Ein eingebauter Konsoleneditor: Mit `editor = internal` oder
+  `internal:NAME ARGS` (auch `alt_editor`) öffnen `E`, `Alt-E` und `Strg-E`
+  nano, vim, vi oder den Editor aus `$VISUAL`/`$EDITOR` im ganzen Fenster;
+  danach ist die Dateiliste wieder da und die bearbeiteten Dateien sind neu
+  eingelesen. Die Vorgabe (Editor des Desktops) bleibt unverändert.
+- Das Paket braucht jetzt `libvte-2.91-gtk4-0`; zum Bauen braucht man
+  `libvte-2.91-gtk4-dev` (Cargo-Funktion `embedded-editor`, standardmäßig an;
+  `cargo build --no-default-features` baut ohne sie).
+
 ## v0.11.1 (2026-12-18)
 
 - Die Projektwebseite im Ordner `site/` (`site/index.html` öffnen).
