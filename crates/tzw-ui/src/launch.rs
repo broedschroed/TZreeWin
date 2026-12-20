@@ -23,6 +23,14 @@ pub enum LaunchError {
     Failed(String),
 }
 
+/// Why a console editor could not be shown in the window.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum EmbeddedError {
+    /// This build has no embedded editor.
+    Unsupported,
+    Failed(String),
+}
+
 /// What actually starts programs (replaced in tests).
 pub trait Launcher {
     /// Starts `program` in `dir` without waiting for it.
@@ -33,6 +41,17 @@ pub trait Launcher {
     fn open(&mut self, file: &Path) -> Result<(), LaunchError>;
     /// Opens `files` in the desktop's text editor.
     fn edit(&mut self, files: &[PathBuf]) -> Result<(), LaunchError>;
+    /// Runs the console editor `argv` (program first, as an absolute path)
+    /// inside the window, in `dir`; the window shows the editor until it
+    /// ends. Without an embedded editor: [`EmbeddedError::Unsupported`].
+    fn embedded(&mut self, argv: Vec<OsString>, dir: &Path) -> Result<(), EmbeddedError> {
+        let _ = (argv, dir);
+        Err(EmbeddedError::Unsupported)
+    }
+    /// The values of `$VISUAL` and `$EDITOR`.
+    fn editor_env(&self) -> (Option<String>, Option<String>) {
+        (std::env::var("VISUAL").ok(), std::env::var("EDITOR").ok())
+    }
     /// The terminal program and its options: [`resolve_terminal`] with what
     /// this launcher knows of the desktop.
     fn terminal(&mut self, config: &Config) -> Option<Vec<String>> {
@@ -251,6 +270,73 @@ fn is_yes(value: &str) -> bool {
         value.trim().to_ascii_lowercase().as_str(),
         "yes" | "on" | "true" | "1"
     )
+}
+
+/// What `editor` / `alt_editor` names.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum EditorKind {
+    /// The desktop's text editor (no setting).
+    Desktop,
+    /// A program started on its own.
+    Command(Vec<String>),
+    /// A console editor in the window: `internal` (`None`: look for one) or
+    /// `internal:NAME [args]`.
+    Internal(Option<Vec<String>>),
+}
+
+/// How the setting `command` (as [`Config`] holds it) is to be read.
+pub fn editor_kind(command: Option<&[String]>) -> EditorKind {
+    let Some(command) = command.filter(|c| !c.is_empty()) else {
+        return EditorKind::Desktop;
+    };
+    if command[0] == "internal" && command.len() == 1 {
+        return EditorKind::Internal(None);
+    }
+    if let Some(name) = command[0].strip_prefix("internal:") {
+        let mut argv: Vec<String> = Vec::new();
+        if !name.is_empty() {
+            argv.push(name.to_string());
+        }
+        argv.extend(command[1..].iter().cloned());
+        return EditorKind::Internal((!argv.is_empty()).then_some(argv));
+    }
+    EditorKind::Command(command.to_vec())
+}
+
+/// Console editors tried after `$VISUAL` and `$EDITOR`.
+const CONSOLE_EDITORS: [&str; 3] = ["nano", "vim", "vi"];
+
+/// The console editor command for `internal` (`spec` `None`: `$VISUAL`,
+/// `$EDITOR`, nano, vim, vi, the first installed) or `internal:NAME`
+/// (`spec` given). The program is replaced by its absolute path from
+/// `find_program`; arguments are kept. `None` if nothing is found.
+pub fn resolve_internal_editor(
+    spec: Option<&[String]>,
+    env_visual: Option<&str>,
+    env_editor: Option<&str>,
+    find_program: &dyn Fn(&str) -> Option<PathBuf>,
+) -> Option<Vec<String>> {
+    let locate = |mut argv: Vec<String>| -> Option<Vec<String>> {
+        let program = argv.first()?.clone();
+        argv[0] = if program.contains('/') {
+            if !Path::new(&program).is_absolute() {
+                return None;
+            }
+            program
+        } else {
+            find_program(&program)?.to_string_lossy().into_owned()
+        };
+        Some(argv)
+    };
+    if let Some(spec) = spec {
+        return locate(spec.to_vec());
+    }
+    [env_visual, env_editor]
+        .into_iter()
+        .flatten()
+        .filter_map(split_command)
+        .chain(CONSOLE_EDITORS.iter().map(|n| vec![n.to_string()]))
+        .find_map(locate)
 }
 
 /// Splits a command line into program and arguments at blanks; `'...'` and
@@ -577,6 +663,46 @@ fn dir_of(file: &Path) -> &Path {
     file.parent().unwrap_or(Path::new("/"))
 }
 
+/// `file` as an argument for a console editor: a relative name starting
+/// with `-` or `+` (option, `+LINE`) gets a `./` prefix; others are kept.
+pub fn editor_file_arg(file: &Path) -> OsString {
+    let bytes = file.as_os_str().as_bytes();
+    if !file.is_absolute() && matches!(bytes.first(), Some(b'-' | b'+')) {
+        Path::new(".").join(file).into_os_string()
+    } else {
+        file.as_os_str().to_os_string()
+    }
+}
+
+/// The message after a console editor in the window ended with exit status
+/// `code` (none for 0).
+pub fn editor_end_message(code: i32) -> Option<String> {
+    (code != 0).then(|| format!("Editor ended with status {code}"))
+}
+
+/// E / Alt-E with a console editor in the window.
+fn embedded_edit(
+    launcher: &mut dyn Launcher,
+    spec: Option<&[String]>,
+    files: &[PathBuf],
+) -> Option<String> {
+    let (visual, editor) = launcher.editor_env();
+    let found = resolve_internal_editor(spec, visual.as_deref(), editor.as_deref(), &|n| {
+        launcher.find_program(n)
+    });
+    let Some(command) = found else {
+        return Some("No console editor found; install nano or set editor = internal:NAME".into());
+    };
+    let dir = dir_of(files.first()?).to_path_buf();
+    let mut argv: Vec<OsString> = command.iter().map(OsString::from).collect();
+    argv.extend(files.iter().map(|f| editor_file_arg(f)));
+    match launcher.embedded(argv, &dir) {
+        Ok(()) => None,
+        Err(EmbeddedError::Unsupported) => Some("This build has no embedded editor".into()),
+        Err(EmbeddedError::Failed(e)) => Some(format!("Cannot start the editor: {e}")),
+    }
+}
+
 /// Runs `command` with `files` appended.
 fn with_command(
     launcher: &mut dyn Launcher,
@@ -703,6 +829,17 @@ pub fn run(launcher: &mut dyn Launcher, config: &Config, req: &LaunchRequest) ->
         LaunchKind::Edit => config.editor.as_ref(),
         LaunchKind::AltEdit => config.alt_editor.as_ref().or(config.editor.as_ref()),
     };
+    if editor.is_some_and(|c| c.len() > 1 && c[0] == "internal") {
+        outcome.message = Some("Use editor = internal:NAME ARGS".into());
+        return outcome;
+    }
+    match editor_kind(editor.map(Vec::as_slice)) {
+        EditorKind::Internal(spec) => {
+            outcome.message = embedded_edit(launcher, spec.as_deref(), files);
+            return outcome;
+        }
+        EditorKind::Command(_) | EditorKind::Desktop => {}
+    }
     outcome.message = match editor {
         Some(command) => with_command(launcher, command, files),
         None => launcher.edit(files).err().map(|e| match e {

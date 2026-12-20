@@ -120,6 +120,11 @@ impl TermView {
         view
     }
 
+    /// The regular font.
+    pub fn font(&self) -> pango::FontDescription {
+        self.imp().font.borrow().clone()
+    }
+
     pub fn set_source(&self, src: GridSource) {
         *self.imp().source.borrow_mut() = Some(src);
     }
@@ -143,7 +148,7 @@ impl TermView {
     }
 }
 
-fn rgba(c: Color) -> gdk::RGBA {
+pub(super) fn rgba(c: Color) -> gdk::RGBA {
     gdk::RGBA::new(
         f32::from(c.r) / 255.0,
         f32::from(c.g) / 255.0,

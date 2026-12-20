@@ -11,10 +11,13 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
-use tzw_core::app::{App, Effect};
+use tzw_core::app::{App, Effect, LaunchKind, LaunchRequest};
 use tzw_core::keys::{Key, KeyCode, Mods};
 use tzw_core::tree::{log_dir, CancelToken, LogOptions, Tree};
-use tzw_ui::launch::{jump_args, split_command, Config, LaunchError, Launcher};
+use tzw_ui::launch::{
+    editor_end_message, editor_file_arg, editor_kind, jump_args, resolve_internal_editor,
+    split_command, Config, EditorKind, EmbeddedError, LaunchError, Launcher,
+};
 use tzw_ui::render::RenderCtx;
 use tzw_ui::session::Session;
 
@@ -23,6 +26,7 @@ enum Call {
     Spawn(OsString, Vec<OsString>, PathBuf),
     Open(PathBuf),
     Edit(Vec<PathBuf>),
+    Embedded(Vec<OsString>, PathBuf),
 }
 
 struct Fake {
@@ -33,6 +37,10 @@ struct Fake {
     viewer: Option<&'static str>,
     /// Installed programs: name and where.
     programs: Vec<(&'static str, PathBuf)>,
+    /// `$VISUAL` and `$EDITOR`.
+    env: (Option<&'static str>, Option<&'static str>),
+    /// Embedded editors are supported.
+    embedded: bool,
 }
 
 /// Files with this extension are run by the desktop's application.
@@ -59,6 +67,19 @@ impl Launcher for Fake {
     fn edit(&mut self, files: &[PathBuf]) -> Result<(), LaunchError> {
         self.calls.borrow_mut().push(Call::Edit(files.to_vec()));
         Ok(())
+    }
+
+    fn embedded(&mut self, argv: Vec<OsString>, dir: &Path) -> Result<(), EmbeddedError> {
+        if !self.embedded {
+            return Err(EmbeddedError::Unsupported);
+        }
+        let call = Call::Embedded(argv, dir.to_path_buf());
+        self.calls.borrow_mut().push(call);
+        Ok(())
+    }
+
+    fn editor_env(&self) -> (Option<String>, Option<String>) {
+        (self.env.0.map(String::from), self.env.1.map(String::from))
     }
 
     fn terminal(&mut self, config: &Config) -> Option<Vec<String>> {
@@ -111,9 +132,40 @@ fn session_with(
         unknown: "zzz",
         viewer,
         programs,
+        env: (None, None),
+        embedded: false,
     }));
     s.set_config(Config::parse(config));
     s.handle_key(Key::plain(KeyCode::Enter));
+    (s, calls)
+}
+
+/// A session whose launcher has an embedded editor (`embedded`), the given
+/// `$VISUAL` / `$EDITOR` and the programs `names` installed in /usr/bin.
+fn session_embedded(
+    root: &Path,
+    config: &str,
+    env: (Option<&'static str>, Option<&'static str>),
+    names: &[&'static str],
+    embedded: bool,
+) -> (Session, Rc<RefCell<Vec<Call>>>) {
+    let programs = names
+        .iter()
+        .map(|n| (*n, PathBuf::from("/usr/bin").join(n)))
+        .collect();
+    let (mut s, calls) = session_with(root, "", None, programs);
+    s.set_launcher(Box::new(Fake {
+        calls: calls.clone(),
+        unknown: "zzz",
+        viewer: None,
+        programs: names
+            .iter()
+            .map(|n| (*n, PathBuf::from("/usr/bin").join(n)))
+            .collect(),
+        env,
+        embedded,
+    }));
+    s.set_config(Config::parse(config));
     (s, calls)
 }
 
@@ -992,4 +1044,289 @@ fn a_path_entry_in_the_home_directory_is_kept() {
         clean_path_in(Some(OsStr::new("~/bin")), Some(OsStr::new("rel"))),
         OsString::from(DEFAULT_PATH)
     );
+}
+
+fn strs(v: &[&str]) -> Vec<String> {
+    v.iter().map(|s| s.to_string()).collect()
+}
+
+fn finder(names: &'static [&'static str]) -> impl Fn(&str) -> Option<PathBuf> {
+    move |n| {
+        names
+            .contains(&n)
+            .then(|| PathBuf::from("/usr/bin").join(n))
+    }
+}
+
+#[test]
+fn internal_is_read_from_the_settings() {
+    let cfg = Config::parse("editor = internal\nalt_editor = internal:nano -l\n");
+    assert_eq!(
+        editor_kind(cfg.editor.as_deref()),
+        EditorKind::Internal(None)
+    );
+    assert_eq!(
+        editor_kind(cfg.alt_editor.as_deref()),
+        EditorKind::Internal(Some(strs(&["nano", "-l"])))
+    );
+    assert_eq!(editor_kind(None), EditorKind::Desktop);
+    let ed = strs(&["ed", "-w"]);
+    assert_eq!(editor_kind(Some(&ed)), EditorKind::Command(ed.clone()));
+    let spaced = strs(&["internal:", "vim"]);
+    assert_eq!(
+        editor_kind(Some(&spaced)),
+        EditorKind::Internal(Some(strs(&["vim"])))
+    );
+}
+
+#[test]
+fn the_console_editor_is_looked_for_in_order() {
+    let all = finder(&["nano", "vim", "vi", "joe"]);
+    let r = |v, e, f: &dyn Fn(&str) -> Option<PathBuf>| resolve_internal_editor(None, v, e, f);
+    // $VISUAL first, with its arguments; the program by its full path.
+    assert_eq!(
+        r(Some("joe -nobackups"), Some("vim"), &all),
+        Some(strs(&["/usr/bin/joe", "-nobackups"]))
+    );
+    // $VISUAL not installed: $EDITOR.
+    assert_eq!(
+        r(Some("gone"), Some("vim -u NONE"), &all),
+        Some(strs(&["/usr/bin/vim", "-u", "NONE"]))
+    );
+    // Neither: nano, then vim, then vi.
+    assert_eq!(r(None, None, &all), Some(strs(&["/usr/bin/nano"])));
+    let no_nano = finder(&["vim", "vi"]);
+    assert_eq!(r(None, None, &no_nano), Some(strs(&["/usr/bin/vim"])));
+    let only_vi = finder(&["vi"]);
+    assert_eq!(
+        r(Some(""), Some("  "), &only_vi),
+        Some(strs(&["/usr/bin/vi"]))
+    );
+    assert_eq!(r(None, None, &finder(&[])), None);
+    // A fixed program is not replaced by the others.
+    let spec = strs(&["joe", "-x"]);
+    let fixed = |f: &dyn Fn(&str) -> Option<PathBuf>| {
+        resolve_internal_editor(Some(&spec), Some("vim"), None, f)
+    };
+    assert_eq!(fixed(&all), Some(strs(&["/usr/bin/joe", "-x"])));
+    assert_eq!(fixed(&finder(&["nano"])), None);
+    // A full path is kept; a relative path with a slash is refused.
+    let abs = strs(&["/opt/e/ed"]);
+    assert_eq!(
+        resolve_internal_editor(Some(&abs), None, None, &finder(&[])),
+        Some(abs.clone())
+    );
+    let rel = strs(&["./ed"]);
+    assert_eq!(resolve_internal_editor(Some(&rel), None, None, &all), None);
+}
+
+#[test]
+fn e_with_internal_runs_the_editor_in_the_window() {
+    let t = tempfile::tempdir().unwrap();
+    let a = file(t.path(), "a.txt", "x", 0o644);
+    let (mut s, calls) = session_embedded(
+        t.path(),
+        "editor = internal\nalt_editor = internal:vim -n\n",
+        (None, Some("nano -w")),
+        &["nano", "vim"],
+        true,
+    );
+    ch(&mut s, 'e');
+    alt(&mut s, 'e');
+    let dir = t.path().to_path_buf();
+    let arg = a.into_os_string();
+    assert_eq!(
+        *calls.borrow(),
+        [
+            Call::Embedded(
+                vec![os("/usr/bin/nano"), os("-w"), arg.clone()],
+                dir.clone()
+            ),
+            Call::Embedded(vec![os("/usr/bin/vim"), os("-n"), arg], dir),
+        ]
+    );
+    assert_eq!(s.app().message(), None);
+}
+
+#[test]
+fn the_end_of_the_embedded_editor_shows_the_file_and_its_status() {
+    let t = tempfile::tempdir().unwrap();
+    let p = file(t.path(), "a.txt", "x", 0o644);
+    let (mut s, _) = session_embedded(t.path(), "editor = internal", (None, None), &["nano"], true);
+    ch(&mut s, 'e');
+    fs::write(&p, "edited").unwrap();
+    assert!(s.editor_ended(editor_end_message(0)));
+    let root = s.app().tree().root();
+    assert_eq!(s.app().tree().files(root)[0].size, 6);
+    assert_eq!(s.app().message(), None);
+    assert!(s.editor_ended(editor_end_message(3)));
+    assert_eq!(s.app().message(), Some("Editor ended with status 3"));
+    assert_eq!(
+        editor_end_message(130).as_deref(),
+        Some("Editor ended with status 130")
+    );
+}
+
+#[test]
+fn all_tagged_files_reach_the_embedded_editor_as_exact_arguments() {
+    let t = tempfile::tempdir().unwrap();
+    let a = file(t.path(), "a b.txt", "x", 0o644);
+    let b = file(t.path(), "-dash.txt", "x", 0o644);
+    let c = file(t.path(), "it's \"q\".txt", "x", 0o644);
+    let d = t.path().join(OsStr::from_bytes(b"z $(x)\xff.txt"));
+    fs::write(&d, "x").unwrap();
+    let (mut s, calls) =
+        session_embedded(t.path(), "editor = internal", (None, None), &["nano"], true);
+    let ctrl = Mods {
+        ctrl: true,
+        ..Mods::default()
+    };
+    s.handle_key(Key::new(KeyCode::Char('t'), ctrl));
+    s.handle_key(Key::new(KeyCode::Char('e'), ctrl));
+    let calls = calls.borrow();
+    let [Call::Embedded(argv, dir)] = &calls[..] else {
+        panic!("{calls:?}");
+    };
+    assert_eq!(dir, t.path());
+    assert_eq!(argv[0], os("/usr/bin/nano"));
+    let mut files: Vec<_> = argv[1..].to_vec();
+    files.sort();
+    let mut want = vec![a, b, c, d]
+        .into_iter()
+        .map(PathBuf::into_os_string)
+        .collect::<Vec<_>>();
+    want.sort();
+    assert_eq!(files, want);
+}
+
+#[test]
+fn no_console_editor_is_reported() {
+    let t = tempfile::tempdir().unwrap();
+    file(t.path(), "a.txt", "x", 0o644);
+    let (mut s, calls) = session_embedded(t.path(), "editor = internal", (None, None), &[], true);
+    ch(&mut s, 'e');
+    assert!(calls.borrow().is_empty());
+    assert_eq!(
+        s.app().message(),
+        Some("No console editor found; install nano or set editor = internal:NAME")
+    );
+    let (mut s, _) = session_embedded(
+        t.path(),
+        "editor = internal:gone",
+        (None, None),
+        &["nano"],
+        true,
+    );
+    ch(&mut s, 'e');
+    assert_eq!(
+        s.app().message(),
+        Some("No console editor found; install nano or set editor = internal:NAME")
+    );
+}
+
+#[test]
+fn a_build_without_embedded_editor_says_so() {
+    let t = tempfile::tempdir().unwrap();
+    file(t.path(), "a.txt", "x", 0o644);
+    let (mut s, calls) = session_embedded(
+        t.path(),
+        "editor = internal",
+        (None, None),
+        &["nano"],
+        false,
+    );
+    ch(&mut s, 'e');
+    assert!(calls.borrow().is_empty());
+    assert_eq!(s.app().message(), Some("This build has no embedded editor"));
+}
+
+#[test]
+fn without_internal_nothing_uses_the_embedded_editor() {
+    let t = tempfile::tempdir().unwrap();
+    let p = file(t.path(), "a.txt", "x", 0o644);
+    let (mut s, calls) =
+        session_embedded(t.path(), "", (Some("nano"), Some("nano")), &["nano"], true);
+    ch(&mut s, 'e');
+    assert_eq!(*calls.borrow(), [Call::Edit(vec![p.clone()])]);
+    let (mut s, calls) =
+        session_embedded(t.path(), "editor = ed -w", (None, None), &["nano"], true);
+    ch(&mut s, 'e');
+    let want = Call::Spawn(
+        os("ed"),
+        vec![os("-w"), p.into_os_string()],
+        t.path().to_path_buf(),
+    );
+    assert_eq!(*calls.borrow(), [want]);
+}
+
+#[test]
+fn relative_names_that_look_like_options_get_a_dot_slash() {
+    let f = |s: &str| editor_file_arg(Path::new(s));
+    assert_eq!(f("-x"), os("./-x"));
+    assert_eq!(f("+5"), os("./+5"));
+    assert_eq!(f("/a/-x"), os("/a/-x"));
+    assert_eq!(f("/a/+x"), os("/a/+x"));
+    assert_eq!(f("./-x"), os("./-x"));
+    assert_eq!(f("sub/-x"), os("sub/-x"));
+    assert_eq!(f("a b"), os("a b"));
+}
+
+#[test]
+fn alt_e_falls_back_to_an_internal_editor() {
+    let t = tempfile::tempdir().unwrap();
+    let a = file(t.path(), "a.txt", "x", 0o644);
+    let (mut s, calls) =
+        session_embedded(t.path(), "editor = internal", (None, None), &["nano"], true);
+    alt(&mut s, 'e');
+    let want = Call::Embedded(
+        vec![os("/usr/bin/nano"), a.into_os_string()],
+        t.path().to_path_buf(),
+    );
+    assert_eq!(*calls.borrow(), [want]);
+}
+
+#[test]
+fn internal_with_extra_words_is_explained() {
+    let t = tempfile::tempdir().unwrap();
+    file(t.path(), "a.txt", "x", 0o644);
+    let (mut s, calls) = session_embedded(
+        t.path(),
+        "editor = internal -x",
+        (None, None),
+        &["nano"],
+        true,
+    );
+    ch(&mut s, 'e');
+    assert!(calls.borrow().is_empty());
+    assert_eq!(s.app().message(), Some("Use editor = internal:NAME ARGS"));
+}
+
+#[test]
+fn tagged_files_in_different_folders_run_in_the_first_ones_folder() {
+    let t = tempfile::tempdir().unwrap();
+    fs::create_dir(t.path().join("sub")).unwrap();
+    let a = file(t.path(), "sub/a.txt", "x", 0o644);
+    let b = file(t.path(), "b.txt", "x", 0o644);
+    let (mut s, calls) = session_embedded(t.path(), "", (None, None), &["nano"], true);
+    let _ = &mut s;
+    let mut l = Fake {
+        calls: calls.clone(),
+        unknown: "zzz",
+        viewer: None,
+        programs: vec![("nano", PathBuf::from("/usr/bin/nano"))],
+        env: (None, None),
+        embedded: true,
+    };
+    let config = Config::parse("editor = internal");
+    let req = LaunchRequest {
+        kind: LaunchKind::Edit,
+        files: vec![a.clone(), b.clone()],
+    };
+    let out = tzw_ui::launch::run(&mut l, &config, &req);
+    assert_eq!(out.message, None);
+    let want = Call::Embedded(
+        vec![os("/usr/bin/nano"), a.into_os_string(), b.into_os_string()],
+        t.path().join("sub"),
+    );
+    assert_eq!(*calls.borrow(), [want]);
 }

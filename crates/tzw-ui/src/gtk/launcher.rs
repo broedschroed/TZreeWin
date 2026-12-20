@@ -1,17 +1,36 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! Open and Edit with the desktop's applications (GIO).
+//! Open and Edit with the desktop's applications (GIO); a console editor
+//! inside the window with the feature `embedded-editor` ([`super::editor`]).
 
 use std::path::{Path, PathBuf};
 
 use gtk4::prelude::*;
 use gtk4::{gio, glib};
 
+use super::EditorHost;
+#[cfg(feature = "embedded-editor")]
+use crate::launch::EmbeddedError;
 use crate::launch::{
     child_path, command_runs_files, resolve_terminal, split_command, Config, LaunchError, Launcher,
 };
 
-pub(super) struct DesktopLauncher;
+pub(super) struct DesktopLauncher {
+    #[cfg(feature = "embedded-editor")]
+    editor: EditorHost,
+}
+
+impl DesktopLauncher {
+    /// A launcher whose console editor runs on the editor page of `editor`.
+    pub fn new(editor: &EditorHost) -> DesktopLauncher {
+        #[cfg(not(feature = "embedded-editor"))]
+        let _ = editor;
+        DesktopLauncher {
+            #[cfg(feature = "embedded-editor")]
+            editor: editor.clone(),
+        }
+    }
+}
 
 /// Content types whose application may start the file as a program: binaries
 /// and scripts (`x-executable` and its subtypes), desktop entries, Windows
@@ -142,6 +161,11 @@ impl Launcher for DesktopLauncher {
         let app = gio::AppInfo::default_for_type("text/plain", false)
             .ok_or(LaunchError::NoApplication)?;
         start(&app, files)
+    }
+
+    #[cfg(feature = "embedded-editor")]
+    fn embedded(&mut self, argv: Vec<std::ffi::OsString>, dir: &Path) -> Result<(), EmbeddedError> {
+        self.editor.start(argv, dir)
     }
 }
 

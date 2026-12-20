@@ -107,7 +107,7 @@ use tzw_core::volumes::{NoVolumes, VolumeEvent, VolumeService};
 
 use crate::colors::{Editor, Outcome, Scheme};
 use crate::crash::panic_text;
-use crate::grid::{default_palette, Grid};
+use crate::grid::{default_palette, Grid, Style};
 use crate::render::{render_with, sync_size, RenderCtx};
 
 /// Logs a directory into a new tree: `(path, cancel, progress)`. The
@@ -436,6 +436,26 @@ impl Session {
     pub fn focus_gained(&mut self) -> bool {
         // Never unwinds into the GTK callback.
         catch_unwind(AssertUnwindSafe(|| self.app.refresh_paths(&self.watched))).unwrap_or(false)
+    }
+
+    /// The general text style of the color scheme (a console editor in the
+    /// window takes its text and background color).
+    pub fn text_style(&self) -> Style {
+        self.scheme.palette().normal
+    }
+
+    /// A console editor in the window has ended: the edited files are read
+    /// again ([`Session::focus_gained`]) and `message`, if any, is shown.
+    /// True if the display changed.
+    pub fn editor_ended(&mut self, message: Option<String>) -> bool {
+        let changed = self.focus_gained();
+        match message {
+            Some(m) => {
+                self.app.set_message(m);
+                true
+            }
+            None => changed,
+        }
     }
 
     /// Takes the colors in `file` and writes them there when changed.

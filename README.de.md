@@ -13,7 +13,7 @@ Originals“.
 Projektwebseite: https://broedschroed.github.io/TZreeWin/  
 Debian-Paket: [Releases](https://github.com/broedschroed/TZreeWin/releases)
 
-**Status:** v0.11.1. Die Änderungen je Version stehen in `CHANGELOG.de.md`.
+**Status:** v0.12.0. Die Änderungen je Version stehen in `CHANGELOG.de.md`.
 
 ## Was er kann
 
@@ -36,7 +36,10 @@ Debian-Paket: [Releases](https://github.com/broedschroed/TZreeWin/releases)
 
 Voraussetzungen: Rust-Toolchain (rustup), ein C-Compiler als Linker und
 `pkg-config` sowie die Systempakete
-`build-essential pkg-config libgtk-4-dev libglib2.0-dev libpango1.0-dev libcairo2-dev`.
+`build-essential pkg-config libgtk-4-dev libglib2.0-dev libpango1.0-dev libcairo2-dev libvte-2.91-gtk4-dev`.
+Das letzte ist für den Editor im Fenster (Cargo-Funktion `embedded-editor`,
+standardmäßig an); `cargo build --no-default-features -p tzreewin` baut ohne
+sie und ohne die Bibliothek VTE.
 
 ```
 cargo run -p tzreewin -- VERZEICHNIS
@@ -54,6 +57,12 @@ Für Ubuntu 24.04 und neuer, Linux Mint 22 und neuer und Debian 13 und neuer
 `target/deb/tzreewin_<Version>_amd64.deb`; installiert wird es mit
 `sudo apt install ./tzreewin_<Version>_amd64.deb`, entfernt mit
 `sudo apt remove tzreewin`. Auf anderen Systemen baut man selbst (siehe oben).
+
+Editor im Fenster: Mit `editor = internal` (oder `internal:NAME ARGS`, auch für
+`alt_editor`) in `~/.config/tzreewin/config` öffnet `E` einen Konsoleneditor
+(`$VISUAL`, `$EDITOR`, nano, vim, vi) im ganzen Fenster statt des Editors des
+Desktops; danach ist die Dateiliste wieder da. Das Paket hängt von
+`libvte-2.91-gtk4-0` ab. Ohne die Einstellung ändert sich nichts.
 
 ## Dokumentation
 

@@ -39,6 +39,7 @@ field() { dpkg-deb -f "$DEB" "$1" 2>/dev/null; }
 [ "$(field Maintainer)" = "$MAINTAINER" ] || fail "Maintainer is '$(field Maintainer)'"
 DEPENDS=$(field Depends)
 case "$DEPENDS" in *libgtk-4-1*) ;; *) fail "Depends lacks libgtk-4-1: '$DEPENDS'" ;; esac
+case "$DEPENDS" in *libvte-2.91-gtk4-0*) ;; *) fail "Depends lacks libvte-2.91-gtk4-0 (embedded editor): '$DEPENDS'" ;; esac
 GLIBC=$(ldd --version 2>/dev/null | sed -n '1s/.* //p')
 NEED=$(printf '%s' "$DEPENDS" | sed -n 's/.*libc6 (>= \([0-9.]*\)).*/\1/p')
 if [ -z "$NEED" ] || [ -z "$GLIBC" ]; then
