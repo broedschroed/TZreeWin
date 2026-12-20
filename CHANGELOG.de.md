@@ -5,7 +5,7 @@ English version: [CHANGELOG.md](CHANGELOG.md)
 Was in welcher Version neu ist, die neueste zuerst. Die Einträge bis v0.7.0
 sind aus dem Verlauf der Versionsverwaltung zusammengefasst.
 
-## Nicht veröffentlicht
+## v0.12.0 (2026-12-20)
 
 - Ein eingebauter Konsoleneditor: Mit `editor = internal` oder
   `internal:NAME ARGS` (auch `alt_editor`) öffnen `E`, `Alt-E` und `Strg-E`
