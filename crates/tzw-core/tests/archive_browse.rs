@@ -415,6 +415,12 @@ fn allowed(c: &Command) -> bool {
             | Quit
             | Statistics
             | Refresh(_)
+            // Extraction (see `extract`): C / Ctrl-C / Alt-C, the C keys of
+            // the Directory Window, V and O on a member.
+            | Copy(_)
+            | Compare(_)
+            | View
+            | Open(false)
     )
 }
 

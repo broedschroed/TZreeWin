@@ -339,6 +339,9 @@ impl Viewer {
             v.message = Some(format!("Edit: {why}"));
             vec![Outcome::Beep, Outcome::Redraw]
         };
+        if self.member {
+            return refuse(self, "not available for a member of an archive".into());
+        }
         if self.shown.is_some() {
             return refuse(self, "not available for an archive listing".into());
         }

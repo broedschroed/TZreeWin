@@ -271,6 +271,9 @@ impl Renderer<'_> {
                 PromptKind::SourcePaths { .. } => {
                     "F full  C current  R relative  P cycle  Enter accept  Esc cancel"
                 }
+                PromptKind::ExtractPaths { .. } => {
+                    "C current (with its name)  R relative  P cycle  Enter accept  Esc cancel"
+                }
                 PromptKind::ReplaceMenu => {
                     "Y replace  N/Enter keep (stay tagged)  D diff  O older  V never  R rename seq  Esc cancel"
                 }

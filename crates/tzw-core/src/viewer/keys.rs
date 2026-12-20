@@ -300,7 +300,7 @@ impl Viewer {
 
     /// `C` / Shift-C.
     fn cycle_charset(&mut self, backward: bool) -> Vec<Outcome> {
-        if self.shown.is_some() {
+        if self.generated {
             self.message = Some("An archive listing is always UTF-8".into());
             return vec![Outcome::Beep, Outcome::Redraw];
         }

@@ -25,12 +25,21 @@
 //! Results that arrive for the real tree while the archive is open (a
 //! background log, a mount, a changed mount list, queued logs) are applied
 //! to the parked state ([`App::with_real_tree`]); the front end uses
-//! [`App::real_tree`] for its jobs.
+//! [`App::real_tree`] for its jobs. They never touch an open extraction
+//! prompt: its members are the archive's, not the disk's.
+//!
+//! Jobs started inside the archive (extraction, see `extract`) get the
+//! real tree; the archive's tree stays on the screen and only shows the
+//! progress. F2 (Browse) at the `To:` line of an extraction swaps the
+//! real tree in while its window is open ([`ArchiveSession::browsing`]),
+//! so it shows and reads the disk; closing it swaps the archive back.
 //!
 //! # The guard
 //! While an archive is open only the commands of [`allowed_in_archive`]
 //! run: moving, the windows, tagging, filter, sort, display, hidden files,
-//! collapsing, help and quitting. That function has no `_` arm, so every
+//! collapsing, help and quitting, and the ones `extract` gives a meaning
+//! of their own: C / Ctrl-C / Alt-C (in the Directory Window C and Alt-C,
+//! the keys of Compare there) extract, V views and O opens a member. That function has no `_` arm, so every
 //! command (also a new one) is refused unless it is listed there; refused
 //! commands say [`NOT_IN_ARCHIVE`]. F3 / Shift-F3 read the archive again
 //! (keeping tags and the place). Esc in the Directory Window leaves the
@@ -87,7 +96,17 @@ pub(crate) struct ArchiveSession {
     /// The archive's full path in the real tree, to highlight it again on
     /// leaving even if a log changed the list or renumbered directories.
     entry: PathBuf,
+    /// The archive was opened from a Split Screen: `dest` is the opposite
+    /// side's directory.
+    from_split: bool,
     parked: Parked,
+    /// The Browse Window of an extraction's `To:` line is open: the real
+    /// tree is swapped in and the archive's is in `parked`.
+    browsing: bool,
+    /// The copy V or O extract into, until their job starts.
+    pending_copy: Option<super::extract::MemberCopy>,
+    /// Copies handed to applications (O): removed on leaving.
+    opened: Vec<super::extract::MemberCopy>,
 }
 
 /// True if `c` may run while an archive is open. No `_` arm: a new
@@ -130,13 +149,19 @@ pub(super) fn allowed_in_archive(c: &Command) -> bool {
         Statistics => true,
         // F3 / Shift-F3 read the archive again (see `archive_command`).
         Refresh(_) => true,
+        // Extraction (see `extract`): Copy in the File Windows, Compare
+        // (the C keys of the Directory Window) extracts a branch; V and O
+        // use a private copy of the member. Ctrl-O (Open of the tagged
+        // files) is not offered.
+        View | Copy(_) | Compare(_) => true,
+        Open(tagged) => !tagged,
         // Reading or writing the disk, running programs, other trees.
-        View | SearchTagged | Open(_) | Edit(_) | AltEdit | EditName(_) | Execute(_)
-        | TerminalHere | OpenDir | CompareFiles(_) | LogBranch | Expand | Release | Log
-        | PrevDrive | NextDrive | ReleaseDrive | Treespec | PreviousTreespec | Copy(_)
-        | Move(_) | Delete(_) | Rename(_) | MakeDir | DirRename | DirDelete | Prune | Graft
-        | Mirror | Compare(_) | CompareFilter | Attributes(_) | DirAttributes | NewDate(_)
-        | Split | SwitchSide | Pack(_) | OpenArchive => false,
+        SearchTagged | Edit(_) | AltEdit | EditName(_) | Execute(_) | TerminalHere | OpenDir
+        | CompareFiles(_) | LogBranch | Expand | Release | Log | PrevDrive | NextDrive
+        | ReleaseDrive | Treespec | PreviousTreespec | Move(_) | Delete(_) | Rename(_)
+        | MakeDir | DirRename | DirDelete | Prune | Graft | Mirror | CompareFilter
+        | Attributes(_) | DirAttributes | NewDate(_) | Split | SwitchSide | Pack(_)
+        | OpenArchive => false,
     }
 }
 
@@ -168,8 +193,48 @@ impl App {
     /// archive is open. For the front end's logs and jobs.
     pub fn real_tree(&self) -> &Tree {
         match &self.archive {
-            Some(s) => &s.parked.tree,
-            None => &self.tree,
+            Some(s) if !s.browsing => &s.parked.tree,
+            _ => &self.tree,
+        }
+    }
+
+    /// The opposite side's directory if the archive was opened from a
+    /// Split Screen.
+    pub(super) fn archive_split_dest(&self) -> Option<&Path> {
+        (self.archive.as_ref())
+            .filter(|s| s.from_split)
+            .map(|s| s.dest.as_path())
+    }
+
+    /// For a job started inside the archive: the real tree, a stand-in
+    /// left parked (see `finish_job`).
+    pub(super) fn take_real_tree(&mut self) -> Option<Tree> {
+        let s = self.archive.as_mut().filter(|s| !s.browsing)?;
+        let root = s.parked.tree.path(s.parked.tree.root());
+        Some(std::mem::replace(&mut s.parked.tree, Tree::new(root)))
+    }
+
+    pub(super) fn set_pending_copy(&mut self, c: super::extract::MemberCopy) {
+        if let Some(s) = self.archive.as_mut() {
+            s.pending_copy = Some(c);
+        }
+    }
+
+    pub(super) fn take_pending_copy(&mut self) -> Option<super::extract::MemberCopy> {
+        self.archive.as_mut()?.pending_copy.take()
+    }
+
+    pub(super) fn keep_opened_copy(&mut self, c: super::extract::MemberCopy) {
+        if let Some(s) = self.archive.as_mut() {
+            s.opened.push(c);
+        }
+    }
+
+    /// Removes the copies of O (and one not started yet).
+    pub(super) fn drop_archive_copies(&mut self) {
+        if let Some(s) = self.archive.as_mut() {
+            s.pending_copy = None;
+            s.opened.clear();
         }
     }
 
@@ -254,12 +319,15 @@ impl App {
                 return beep();
             }
         };
-        let dest = match self.opposite_dirs() {
-            Some((_, containing)) => containing,
-            None => self.tree.path(r.dir),
+        let (dest, from_split) = match self.opposite_dirs() {
+            Some((_, containing)) => (containing, true),
+            None => (self.tree.path(r.dir), false),
         };
         let entry = path.clone();
         self.enter_archive(path, at, dest, entry);
+        if let Some(s) = self.archive.as_mut() {
+            s.from_split = from_split;
+        }
         redraw()
     }
 
@@ -300,7 +368,11 @@ impl App {
             dest,
             hidden_preference: self.hidden_preference,
             entry,
+            from_split: false,
             parked,
+            browsing: false,
+            pending_copy: None,
+            opened: Vec::new(),
         }));
         self.refresh();
         self.set_message(message);
@@ -314,6 +386,10 @@ impl App {
             return false;
         }
         // Whatever was open belongs to the archive's tree.
+        self.close_browse();
+        if self.viewed_copy.is_some() {
+            self.close_viewer();
+        }
         self.close_prompt();
         self.close_statistics();
         self.op_draft = None;
@@ -364,16 +440,67 @@ impl App {
     }
 
     /// Runs `f` on the real tree's state: directly without an archive,
-    /// else with the parked state swapped in (and out again after).
+    /// else with the parked state swapped in (and out again after). An
+    /// open extraction (its prompts, its Browse Window) is the archive's:
+    /// `f` does not see it, so a log or mount change cannot cancel it.
     pub(super) fn with_real_tree<R>(&mut self, f: impl FnOnce(&mut App) -> R) -> R {
         let Some(mut s) = self.archive.take() else {
             return f(self);
         };
-        self.swap_parked(&mut s.parked);
-        let r = f(self);
-        self.swap_parked(&mut s.parked);
+        let draft = self.op_draft.take();
+        let ask = self.ask.take();
+        let r = if s.browsing {
+            // The real tree is in place already (with the Browse Window).
+            let browse = self.browse.take();
+            let r = f(self);
+            if browse.is_some() {
+                self.browse = browse;
+                self.browse_show_cursor();
+            }
+            r
+        } else {
+            self.swap_parked(&mut s.parked);
+            let r = f(self);
+            self.swap_parked(&mut s.parked);
+            r
+        };
+        self.op_draft = draft;
+        self.ask = ask;
         self.archive = Some(s);
         r
+    }
+
+    /// F2 at an extraction's `To:` line: the real tree comes in for the
+    /// Browse Window (with the prompt). False if not in an archive.
+    pub(super) fn browse_swap_in(&mut self) -> bool {
+        let Some(mut s) = self.archive.take() else {
+            return false;
+        };
+        if !s.browsing {
+            let prompt = self.pane.prompt.take();
+            self.swap_parked(&mut s.parked);
+            self.pane.prompt = prompt;
+            s.browsing = true;
+        }
+        self.archive = Some(s);
+        true
+    }
+
+    /// The Browse Window closed: the archive's tree comes back. False if
+    /// it was not swapped in.
+    pub(super) fn browse_swap_out(&mut self) -> bool {
+        let Some(mut s) = self.archive.take() else {
+            return false;
+        };
+        let was = s.browsing;
+        if was {
+            let prompt = self.pane.prompt.take();
+            self.swap_parked(&mut s.parked);
+            self.pane.prompt = prompt;
+            s.browsing = false;
+        }
+        self.archive = Some(s);
+        was
     }
 
     // -- keys ---------------------------------------------------------------------
@@ -401,10 +528,21 @@ impl App {
             self.set_message(NOT_IN_ARCHIVE);
             return Some(vec![Effect::Beep, Effect::Redraw]);
         }
-        if let Command::Refresh(_) = c {
-            return Some(self.reload_archive());
+        let in_files = matches!(self.pane.window, Window::File(_));
+        match c {
+            Command::Refresh(_) => Some(self.reload_archive()),
+            Command::Copy(scope) if in_files => Some(self.extract_cmd(*scope)),
+            Command::Compare(paths) if !in_files => Some(self.extract_branch_cmd(*paths)),
+            Command::Copy(_) | Command::Compare(_) => Some(beep()),
+            Command::View if in_files => {
+                Some(self.member_copy_cmd(super::extract::ExtractPurpose::View))
+            }
+            Command::Open(false) if in_files => {
+                Some(self.member_copy_cmd(super::extract::ExtractPurpose::Open))
+            }
+            Command::View | Command::Open(_) => Some(beep()),
+            _ => None,
         }
-        None
     }
 
     /// F3 in an archive: reads it again; tags (by member path), the

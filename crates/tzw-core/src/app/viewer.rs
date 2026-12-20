@@ -92,6 +92,8 @@ impl App {
             self.viewer_search = Some(v.search_state().clone());
         }
         self.listing = None;
+        // The private copy of an archive member goes with its viewer.
+        self.viewed_copy = None;
     }
 
     pub(super) fn viewer_key(&mut self, k: Key) -> Vec<Effect> {

@@ -24,6 +24,7 @@ mod compare;
 mod comparefilter;
 mod dirops;
 mod drives;
+mod extract;
 mod fileops;
 mod help;
 mod hidden;
@@ -62,6 +63,7 @@ pub use comparefilter::{
     FilterOption, NameScope, NO_MATCH,
 };
 pub use drives::{LogEntry, LogEntryKind, LogList};
+pub use extract::{ExtractPlan, ExtractPurpose, MEMBER_CAP};
 pub use fileops::{
     op_summary, run_request, AskMark, AskThen, Notice, OpRequest, RenameSpec, ASK_EACH_LABEL,
     STALE_MSG,
@@ -296,6 +298,11 @@ pub struct App {
     /// The archive shown as the tree, with the real tree's state parked
     /// (see `archive_session`).
     archive: Option<Box<archive_session::ArchiveSession>>,
+    /// The private copy of an archive member the viewer shows (V).
+    viewed_copy: Option<extract::MemberCopy>,
+    /// Effects of the last job for the front end (see
+    /// [`App::take_after_job`]).
+    after_job: Vec<Effect>,
     /// See [`App::hidden_preference`].
     hidden_preference: bool,
     /// Where the highlight was on each drive (by its top) when it was
@@ -406,6 +413,8 @@ impl App {
             split: None,
             listing: None,
             archive: None,
+            viewed_copy: None,
+            after_job: Vec::new(),
             hidden_preference: true,
             drive_places: HashMap::new(),
             volumes: Vec::new(),

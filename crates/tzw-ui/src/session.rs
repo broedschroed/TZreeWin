@@ -687,6 +687,8 @@ impl Session {
         if let Some(job) = &self.job {
             job.cancel.cancel();
         }
+        // The private copies of archive members (V, O) go with the program.
+        self.app.remove_member_copies();
         true
     }
 
@@ -812,7 +814,8 @@ impl Session {
             self.app.set_message("File operation in progress");
             return false;
         }
-        let before = self.app.tree();
+        // Inside an archive the job runs on the real tree (parked).
+        let before = self.app.real_tree();
         let drives: Vec<PathBuf> = before.drives().iter().map(|&t| before.path(t)).collect();
         let current = (before.drives().iter())
             .position(|&t| t == before.root())
@@ -929,6 +932,14 @@ impl Session {
                     self.op = None;
                     self.app.finish_job(*tree, &report, cancelled);
                     self.quit = self.quit_after_op;
+                    // O inside an archive: its copy goes to the application.
+                    for fx in self.app.take_after_job() {
+                        if let Effect::Launch(req) = fx {
+                            if !self.quit {
+                                self.launch(req);
+                            }
+                        }
+                    }
                     if panicked {
                         // The tree may have been left mid-update: relog the
                         // whole tree so it matches the disk again.
@@ -956,8 +967,8 @@ impl Session {
                     self.op = None;
                     self.app.finish_job(tree, &OpReport::default(), true);
                     self.quit = self.quit_after_op;
-                    let current = self.app.tree().root();
-                    let others = self.app.tree().drives().iter().copied();
+                    let current = self.app.real_tree().root();
+                    let others = self.app.real_tree().drives().iter().copied();
                     self.pending_logs.extend(others.filter(|&t| t != current));
                     self.recover("File operation failed (worker lost)");
                     return true;

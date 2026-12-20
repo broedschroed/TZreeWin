@@ -151,6 +151,7 @@ impl App {
             PromptKind::OpDest
             | PromptKind::MakePath
             | PromptKind::SourcePaths { .. }
+            | PromptKind::ExtractPaths { .. }
             | PromptKind::ReplaceMenu
             | PromptKind::IntoItself
             | PromptKind::AskEach => self.draft_topic(kind),
@@ -203,6 +204,7 @@ impl App {
         if let Some(d) = self.op_draft.as_ref() {
             return match (&d.archive, d.kind) {
                 (Some(ArchiveDraft::Pack { .. }), _) => HelpTopic::Pack,
+                (Some(ArchiveDraft::Extract { .. }), _) => HelpTopic::Extract,
                 (None, Some(OpKind::Copy)) => HelpTopic::Copy,
                 (None, Some(OpKind::Move)) => HelpTopic::Move,
                 (None, Some(OpKind::Delete)) => HelpTopic::Delete,

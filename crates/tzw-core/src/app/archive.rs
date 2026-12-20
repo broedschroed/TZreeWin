@@ -68,13 +68,22 @@ pub(crate) enum ArchiveDraft {
         /// The checked target, once known.
         out: Option<(PathBuf, Format)>,
     },
+    /// Extracting from the open archive (see `extract`).
+    Extract {
+        /// Member paths: the files, or the one directory of a branch.
+        members: Vec<PathBuf>,
+        /// The directory paths start from (Alt-C), or the branch.
+        base: DirId,
+        /// A branch from the Directory Window.
+        branch: bool,
+    },
 }
 
 /// Longest time V spends listing an archive (a big compressed TAR has to
 /// be decompressed completely); the listing then says it is incomplete.
 const LIST_TIME: Duration = Duration::from_secs(2);
 
-fn to_archive_conflict(c: Conflict) -> tzw_archive::Conflict {
+pub(super) fn to_archive_conflict(c: Conflict) -> tzw_archive::Conflict {
     match c {
         Conflict::Ask => tzw_archive::Conflict::Ask,
         Conflict::Overwrite => tzw_archive::Conflict::Overwrite,
@@ -95,7 +104,7 @@ fn stem(name: &OsStr) -> &[u8] {
 }
 
 /// Recognised archive suffixes, longest first, with their format.
-const SUFFIXES: [(&str, Format); 10] = [
+pub(super) const SUFFIXES: [(&str, Format); 10] = [
     (".tar.bz2", Format::TarBz2),
     (".tar.gz", Format::TarGz),
     (".tar.xz", Format::TarXz),
@@ -405,22 +414,29 @@ pub(crate) struct Listing {
 
 static LISTING_SEQ: AtomicU32 = AtomicU32::new(0);
 
+/// A new private directory (mode 0700) under `$XDG_RUNTIME_DIR` (else the
+/// temporary directory), made exclusively: for the archive listing of V
+/// and the copies of archive members.
+pub(super) fn private_dir() -> std::io::Result<PathBuf> {
+    let base = std::env::var_os("XDG_RUNTIME_DIR")
+        .map(PathBuf::from)
+        .filter(|p| p.is_absolute() && p.is_dir())
+        .unwrap_or_else(std::env::temp_dir);
+    let pid = std::process::id();
+    loop {
+        let n = LISTING_SEQ.fetch_add(1, Ordering::Relaxed);
+        let d = base.join(format!("tzreewin-{pid}-{n}"));
+        match fs::DirBuilder::new().mode(0o700).create(&d) {
+            Ok(()) => return Ok(d),
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists && n < 10_000 => {}
+            Err(e) => return Err(e),
+        }
+    }
+}
+
 impl Listing {
     fn create(archive: &Path, text: &str) -> std::io::Result<Listing> {
-        let base = std::env::var_os("XDG_RUNTIME_DIR")
-            .map(PathBuf::from)
-            .filter(|p| p.is_absolute() && p.is_dir())
-            .unwrap_or_else(std::env::temp_dir);
-        let pid = std::process::id();
-        let dir = loop {
-            let n = LISTING_SEQ.fetch_add(1, Ordering::Relaxed);
-            let d = base.join(format!("tzreewin-{pid}-{n}"));
-            match fs::DirBuilder::new().mode(0o700).create(&d) {
-                Ok(()) => break d,
-                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists && n < 10_000 => {}
-                Err(e) => return Err(e),
-            }
-        };
+        let dir = private_dir()?;
         let file = dir.join("listing.txt");
         let listing = Listing {
             archive: archive.to_path_buf(),
@@ -814,7 +830,7 @@ fn run_unpack(
 /// Brings the tree up to date with the destination: relogs `dest` itself
 /// and, recursively, the directories the extraction wrote to (all of them
 /// after an error), keeping every tag.
-fn refresh_dest(tree: &mut Tree, dest: &Path, tops: &[PathBuf]) {
+pub(super) fn refresh_dest(tree: &mut Tree, dest: &Path, tops: &[PathBuf]) {
     let Some(d) = locate_dir(tree, dest) else {
         return;
     };
