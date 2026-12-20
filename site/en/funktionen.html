@@ -152,7 +152,7 @@
 <tr><td>Editor in the window</td><td data-label="Key"><kbd>E</kbd> <kbd>Alt-E</kbd> <kbd>Ctrl-E</kbd> with <code>editor = internal</code></td><td data-label="Explanation">A console editor (<code>$VISUAL</code>, <code>$EDITOR</code>, nano, vim, vi or <code>internal:NAME</code>) fills the whole window; afterwards the file list is back. While it runs, all keys go to it. Paste with <kbd>Ctrl-Shift-V</kbd> (clipboard) or <kbd>Shift-Insert</kbd> (selection).</td></tr>
 <tr><td>Follow a job</td><td data-label="Key"><kbd>Esc</kbd> <kbd>Q</kbd></td><td data-label="Explanation">During a job the bar follows the file being processed; <kbd>Esc</kbd> cancels between files.</td></tr>
 <tr><td>Pack</td><td data-label="Key"><kbd>F5</kbd> <kbd>Ctrl-F5</kbd></td><td data-label="Explanation">zip, tar, tar.gz, tar.xz, tar.bz2 and 7z; the type follows the extension, <kbd>Tab</kbd> switches it.</td></tr>
-<tr><td>Unpack</td><td data-label="Key"><kbd>Shift-F5</kbd> (also <kbd>Alt-F5</kbd>)</td><td data-label="Explanation">Unpacks the archive into a directory; GNOME and Cinnamon intercept <kbd>Alt-F5</kbd>.</td></tr>
+<tr><td>Open an archive as a tree</td><td data-label="Key"><kbd>Shift-F5</kbd> (also <kbd>Alt-F5</kbd>, <kbd>Alt-Shift-F5</kbd>)</td><td data-label="Explanation">Go through an archive (zip, tar, tar.gz, tar.xz, tar.bz2, 7z) like a directory, in every window; <kbd>Esc</kbd> leaves it. Only the commands that make sense there work, everything else says “Not available inside an archive”. GNOME and Cinnamon intercept <kbd>Alt-F5</kbd>.</td></tr>
 </tbody>
 </table>
 </div>
@@ -224,7 +224,7 @@
 <tr><td>Date in the filter as YYYY-MM-DD</td><td data-label="Key"><kbd>F</kbd>, for example <code>=2026-12-16</code></td><td data-label="Explanation">Besides the month-day-year notation, also the year first.</td></tr>
 <tr><td>Change date and time</td><td data-label="Key"><kbd>N</kbd> <kbd>Ctrl-N</kbd></td><td data-label="Explanation">Set or shift the modification or access time, or count it up across tagged files.</td></tr>
 <tr><td>Confirmation before starting a program</td><td data-label="Key"><kbd>O</kbd> <kbd>Alt-O</kbd> <kbd>Ctrl-O</kbd></td><td data-label="Explanation">If the file is a program, it only starts after <code>Run &lt;Name&gt;?</code> and <kbd>Y</kbd> (the detection has limits, see <a href="sicherheit.html#grenzen">Safety</a>).</td></tr>
-<tr><td>Unpack tagged archives</td><td data-label="Key"><kbd>Ctrl-Shift-F5</kbd></td><td data-label="Explanation">Unpack all tagged archives of the window into one common directory.</td></tr>
+<tr><td>Unpack from an archive</td><td data-label="Key"><kbd>C</kbd> <kbd>Ctrl-C</kbd> <kbd>Alt-C</kbd> in the archive</td><td data-label="Explanation">Unpack the file, the tagged files or, in the directory window, a whole branch into a directory, with paths (Current, Relative) or without; as a background job that <kbd>Esc</kbd> stops. A whole archive: <kbd>C</kbd> on its top. Unsafe names are skipped and counted.</td></tr>
 </tbody>
 </table>
 </div>
@@ -241,6 +241,7 @@
 <tr><td>Terminal here</td><td data-label="Key"><kbd>Alt-T</kbd> in the tree</td><td data-label="Explanation">Open a terminal in the current directory.</td></tr>
 <tr><td>Hidden files</td><td data-label="Key"><kbd>Ctrl-H</kbd></td><td data-label="Explanation">Show or hide names with a dot at the start; the choice is saved.</td></tr>
 <tr><td>Directory in the file manager</td><td data-label="Key"><kbd>O</kbd> <kbd>Alt-O</kbd> in the tree</td><td data-label="Explanation">Open the directory in the desktop's file manager (Nemo, Nautilus …).</td></tr>
+<tr><td>View or open a member of an archive</td><td data-label="Key"><kbd>V</kbd> <kbd>O</kbd> <kbd>Alt-O</kbd> in the archive</td><td data-label="Explanation">The member (up to 256 MiB) is unpacked into a private, read-only copy and shown or opened; the copy disappears when the viewer closes or the archive is left.</td></tr>
 </tbody>
 </table>
 </div>
@@ -258,7 +259,7 @@
 <tr><td>Extras for copying and moving</td><td data-label="Key">no key</td><td data-label="Explanation">Copying under another name (<code>As:</code>), a question per file when replacing, attribute options. Deferred.</td></tr>
 <tr><td>Trash</td><td data-label="Key">no key</td><td data-label="Explanation">Delete, Prune and overwriting are final. Deliberately left out.</td></tr>
 <tr><td>Prune options</td><td data-label="Key"><kbd>Alt-P</kbd></td><td data-label="Explanation">Keep files, delete only empty directories, other confirmation words. Deferred.</td></tr>
-<tr><td>Open an archive as a tree</td><td data-label="Key"><kbd>Alt-F5</kbd> in the original</td><td data-label="Explanation">Go through an archive like a directory and view single files from it. Deferred.</td></tr>
+<tr><td>More archive functions</td><td data-label="Key">no key</td><td data-label="Explanation">An archive on one side of the split screen, archives inside archives as a tree, changing archives (delete, rename, append) and encryption. Deferred.</td></tr>
 <tr><td>RAR archives</td><td data-label="Key">no key</td><td data-label="Explanation">The Rust libraries used cannot read RAR; RAR is recognised and rejected. Deferred.</td></tr>
 <tr><td>Editing in the viewer</td><td data-label="Key"><kbd>E</kbd> <kbd>G</kbd> <kbd>X</kbd> in the viewer</td><td data-label="Explanation">Start the configured editor for the viewed file (<kbd>E</kbd> and <kbd>Alt-E</kbd> outside Hex mode), gather lines (Gather), automatic scrolling, run. Deferred.</td></tr>
 <tr><td>View tagged files one after another</td><td data-label="Key"><kbd>Ctrl-V</kbd> <kbd>Alt-V</kbd> <kbd>F7</kbd> <kbd>Alt-Z</kbd></td><td data-label="Explanation">View tagged files, second viewer, Autoview. Deferred.</td></tr>
@@ -284,7 +285,7 @@
 </div>
 </main>
 <footer>
-<p>TZreeWin version 0.12.0 · License: GPL-3.0-or-later · Independent project with no connection to the makers of ZTreeWin and XTGold; neither supported nor authorised by them. · <a href="https://github.com/broedschroed/TZreeWin">Source code on GitHub</a></p>
+<p>TZreeWin version 0.13.0 · License: GPL-3.0-or-later · Independent project with no connection to the makers of ZTreeWin and XTGold; neither supported nor authorised by them. · <a href="https://github.com/broedschroed/TZreeWin">Source code on GitHub</a></p>
 </footer>
 </body>
 </html>

@@ -13,7 +13,7 @@ the original."
 Project website: https://broedschroed.github.io/TZreeWin/en/  
 Debian package: [Releases](https://github.com/broedschroed/TZreeWin/releases)
 
-**Status:** v0.12.0. The changes in each version are listed in `CHANGELOG.md`.
+**Status:** v0.13.0. The changes in each version are listed in `CHANGELOG.md`.
 
 ## What it can do
 
@@ -24,8 +24,9 @@ Debian package: [Releases](https://github.com/broedschroed/TZreeWin/releases)
 - Create, rename and delete directories, delete branches (Prune), move them
   (Graft) and mirror them (Mirror).
 - Compare directories, branches and files, find duplicates.
-- Pack and unpack archives, internal viewer with hex editor (UTF-8, Latin-1, Windows-1252),
-  run commands and programs, mount and unmount drives and network locations,
+- Pack archives and open them as a tree (`Shift-F5`) to extract single files,
+  tagged files or whole branches; internal viewer with hex editor (UTF-8,
+  Latin-1, Windows-1252), run commands and programs, mount and unmount drives and network locations,
   set colours (`Ctrl-F10`).
 - Safety: deleting only after confirmation, moving deletes the source only
   once the copy is on the storage device, file commands act only on files that
@@ -88,8 +89,10 @@ The detailed list is in the manual (chapter "Grenzen" (Limits)) and on the
 
 - There is no recycle bin; deleting is final.
 - RAR archives are not supported (the Rust libraries used do not read RAR).
-  Archives are unpacked, not opened as a tree; members cannot be viewed from
-  the list. Links and special files in archives are skipped.
+  An open archive is a read-only tree with a few commands (extract, view and
+  open a member); archives inside archives cannot be opened as a tree, and an
+  archive cannot take one side of the split screen. Links and special files in
+  archives are skipped.
 - The viewer is read-only except for the hex editor (no editing with an
   editor, Gather, Autoview);
   `Ctrl-V` (view tagged files) is missing.
@@ -99,7 +102,7 @@ The detailed list is in the manual (chapter "Grenzen" (Limits)) and on the
 - Graft to another file system does not carry over owner, extended attributes
   and hard links.
 - No mouse; Windows-specific functions are not planned.
-- `Alt-F5` is intercepted by GNOME; `Shift-F5` unpacks everywhere.
+- `Alt-F5` is intercepted by GNOME; `Shift-F5` opens an archive everywhere.
 - The viewer uses memory mapping with a SIGBUS handler (`unsafe`).
 
 ## Licence

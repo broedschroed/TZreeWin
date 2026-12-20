@@ -123,6 +123,10 @@ impl App {
     }
 
     fn window_topic(&self) -> HelpTopic {
+        if self.in_archive() && self.viewer.is_none() {
+            // The manual's section on archives.
+            return HelpTopic::Extract;
+        }
         match self.pane.window {
             Window::Dir | Window::Dialog => HelpTopic::Dir,
             Window::File(WindowKind::Normal) => HelpTopic::File,
@@ -147,6 +151,7 @@ impl App {
             PromptKind::OpDest
             | PromptKind::MakePath
             | PromptKind::SourcePaths { .. }
+            | PromptKind::ExtractPaths { .. }
             | PromptKind::ReplaceMenu
             | PromptKind::IntoItself
             | PromptKind::AskEach => self.draft_topic(kind),
@@ -199,7 +204,7 @@ impl App {
         if let Some(d) = self.op_draft.as_ref() {
             return match (&d.archive, d.kind) {
                 (Some(ArchiveDraft::Pack { .. }), _) => HelpTopic::Pack,
-                (Some(ArchiveDraft::Unpack { .. }), _) => HelpTopic::Extract,
+                (Some(ArchiveDraft::Extract { .. }), _) => HelpTopic::Extract,
                 (None, Some(OpKind::Copy)) => HelpTopic::Copy,
                 (None, Some(OpKind::Move)) => HelpTopic::Move,
                 (None, Some(OpKind::Delete)) => HelpTopic::Delete,

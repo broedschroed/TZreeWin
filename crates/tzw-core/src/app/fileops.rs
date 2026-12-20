@@ -159,20 +159,15 @@ pub enum OpRequest {
         spec: SearchSpec,
         scope: SearchScope,
     },
-    /// Extract `archives` (the files of `items`) into `dest` (created if
-    /// missing).
-    Unpack {
-        items: Vec<FileRef>,
-        archives: Vec<PathBuf>,
-        dest: PathBuf,
-        conflict: Conflict,
-    },
     /// Tag the files that match a second directory (see
     /// [`crate::compare::run`]).
     Compare(ComparePlan),
     /// The Content choice of the Compare filter: which files have an
     /// equal (see [`super::run_content`]); changes nothing.
     CompareFilter(super::ContentPlan),
+    /// Extract members of the open archive (see `extract`); runs on the
+    /// real tree.
+    Extract(super::ExtractPlan),
 }
 
 impl OpRequest {
@@ -186,7 +181,7 @@ impl OpRequest {
             },
             OpRequest::Rename { .. } => "renamed",
             OpRequest::Pack { .. } => "archived",
-            OpRequest::Unpack { .. } => "extracted",
+            OpRequest::Extract(_) => "extracted",
             OpRequest::Refresh(_) => "refreshed",
             OpRequest::Chmod(_) => "changed",
             OpRequest::Date(_) => "dated",
@@ -213,7 +208,7 @@ impl OpRequest {
             },
             OpRequest::Rename { .. } => "Renaming",
             OpRequest::Pack { .. } => "Archiving",
-            OpRequest::Unpack { .. } => "Extracting",
+            OpRequest::Extract(_) => "Extracting",
             OpRequest::Refresh(_) => "Refreshing",
             OpRequest::Chmod(_) => "Changing",
             OpRequest::Date(_) => "Setting dates",
@@ -256,16 +251,6 @@ impl OpRequest {
                 out.extend(sources.iter().map(|(f, _)| f.clone()));
                 out.push(archive.clone());
             }
-            OpRequest::Unpack {
-                items,
-                archives,
-                dest,
-                ..
-            } => {
-                out.extend(items.iter().filter_map(dir_of));
-                out.extend(archives.iter().cloned());
-                out.push(dest.clone());
-            }
             OpRequest::Dir(op) => {
                 if (op.dir.0 as usize) < tree.dir_count() {
                     out.push(tree.path(op.dir));
@@ -275,6 +260,10 @@ impl OpRequest {
                 }
             }
             OpRequest::Refresh(_) => {}
+            OpRequest::Extract(plan) => {
+                out.push(plan.archive.clone());
+                out.push(plan.dest.clone());
+            }
             OpRequest::CompareFilter(plan) => {
                 out.extend(plan.files.iter().map(|(r, _, _)| r).filter_map(dir_of))
             }
@@ -301,12 +290,13 @@ impl OpRequest {
         match self {
             OpRequest::Files(p) => p.items.len(),
             OpRequest::Rename { items, .. } | OpRequest::Search { items, .. } => items.len(),
-            OpRequest::Pack { items, .. } | OpRequest::Unpack { items, .. } => items.len(),
+            OpRequest::Pack { items, .. } => items.len(),
             OpRequest::Dir(_) | OpRequest::Refresh(_) => 1,
             OpRequest::Chmod(plan) => plan.targets.len(),
             OpRequest::Date(plan) => plan.targets.len(),
             OpRequest::Compare(plan) => plan.first.len(),
             OpRequest::CompareFilter(plan) => plan.files.len(),
+            OpRequest::Extract(plan) => plan.files.unwrap_or(1),
         }
     }
 
@@ -319,6 +309,7 @@ impl OpRequest {
     pub fn total(&self) -> Option<usize> {
         match self {
             OpRequest::Dir(_) | OpRequest::Refresh(_) => None,
+            OpRequest::Extract(plan) => plan.files,
             _ => Some(self.len()),
         }
     }
@@ -356,15 +347,14 @@ pub fn run_request(
             let name = |i, n: &OsStr| spec.name_of(i, n);
             rename_numbered(tree, items, name, cancel, &env, progress)
         }
-        OpRequest::Pack { .. } | OpRequest::Unpack { .. } => {
-            super::archive::run_archive(tree, req, cancel, progress)
-        }
+        OpRequest::Pack { .. } => super::archive::run_archive(tree, req, cancel, progress),
         OpRequest::Dir(op) => crate::dirops::run(tree, op, cancel, progress),
         OpRequest::Refresh(plan) => crate::refresh::run(tree, plan, cancel, progress),
         OpRequest::Chmod(plan) => crate::chmod::run(tree, plan, cancel, progress),
         OpRequest::Date(plan) => crate::newdate::run(tree, plan, cancel, progress),
         OpRequest::Compare(plan) => crate::compare::run(tree, plan, cancel, progress),
         OpRequest::CompareFilter(plan) => super::run_content(plan, cancel, progress),
+        OpRequest::Extract(plan) => super::extract::run_extract(tree, plan, cancel, progress),
         OpRequest::Search { items, spec, scope } => {
             crate::search_tagged::run(tree, items, spec, *scope, cancel, progress)
         }
@@ -518,6 +508,17 @@ pub(super) struct JobState {
     /// A Delete from a list reduced by the Compare filter: the filter and
     /// the listed files, which stay listed while they exist.
     kept_filter: Option<(super::CompareFilterState, Vec<(DirId, OsString)>)>,
+    /// A job started inside an archive: it got the real tree (parked),
+    /// the archive's tree stays on the screen.
+    archive: Option<ArchiveJob>,
+}
+
+/// What a job started inside an archive keeps for its end.
+#[derive(Debug)]
+struct ArchiveJob {
+    purpose: super::ExtractPurpose,
+    /// The private copy V or O extract into.
+    copy: Option<super::extract::MemberCopy>,
 }
 
 /// Events the front end may want to report besides the message line.
@@ -653,6 +654,10 @@ impl App {
                 op.name.to_string_lossy()
             ),
             OpRequest::Refresh(_) => "Refreshing ... (Esc aborts)".into(),
+            OpRequest::Extract(plan) => match plan.files {
+                Some(n) => format!("Extracting {} ... (Esc aborts)", plural(n, "file")),
+                None => "Extracting ... (Esc aborts)".into(),
+            },
             _ => format!("{} {} files ... (Esc aborts)", req.activity(), req.len()),
         };
         self.pane.prompt = None;
@@ -684,11 +689,34 @@ impl App {
         // The filter's job leaves the lists as they are.
         let had_files =
             |p: &Pane| file_action && filter.is_none() && in_files(p) && !p.files.is_empty();
-        let kept = if shows_files {
-            self.message = None;
-            self.tree.clone()
+        // Inside an archive the job gets the real tree; the archive's tree
+        // stays (only `job_item` changes it).
+        let in_archive = self.in_archive();
+        let real = if in_archive {
+            self.take_real_tree()
         } else {
-            Tree::new(self.tree.path(self.tree.root()))
+            None
+        };
+        let (tag_side, show_hidden) = match real.as_ref() {
+            Some(t) => (t.tag_side(), t.show_hidden()),
+            None => (self.tree.tag_side(), self.tree.show_hidden()),
+        };
+        let archive = in_archive.then(|| ArchiveJob {
+            purpose: match req {
+                OpRequest::Extract(plan) => plan.purpose,
+                _ => super::ExtractPurpose::Copy,
+            },
+            copy: self.take_pending_copy(),
+        });
+        if shows_files {
+            self.message = None;
+        }
+        let kept = if in_archive {
+            None
+        } else if shows_files {
+            Some(self.tree.clone())
+        } else {
+            Some(Tree::new(self.tree.path(self.tree.root())))
         };
         self.job = Some(JobState {
             skipped: std::mem::take(&mut self.ask_skipped),
@@ -707,8 +735,8 @@ impl App {
                 OpRequest::Search { spec, .. } => Some(spec.text.clone()),
                 _ => None,
             },
-            tag_side: self.tree.tag_side(),
-            show_hidden: self.tree.show_hidden(),
+            tag_side,
+            show_hidden,
             highlight,
             row: self.pane.file_row,
             total: req.total(),
@@ -716,8 +744,14 @@ impl App {
             kept_filter,
             status,
             other: self.inactive_current(),
+            archive,
         });
-        std::mem::replace(&mut self.tree, kept)
+        match (kept, real) {
+            (Some(kept), _) => std::mem::replace(&mut self.tree, kept),
+            (None, Some(real)) => real,
+            // An archive without its parked tree cannot be: an empty one.
+            (None, None) => Tree::new(self.tree.path(self.tree.root())),
+        }
     }
 
     /// Puts the tree back after a job, refreshes the lists and shows the
@@ -727,6 +761,9 @@ impl App {
     /// conflicting and unprocessed files stay tagged. A file window whose
     /// list the job (not a directory command or Refresh) left empty closes.
     pub fn finish_job(&mut self, tree: Tree, report: &OpReport, cancelled: bool) {
+        if self.job.as_ref().is_some_and(|j| j.archive.is_some()) {
+            return self.finish_archive_job(tree, report, cancelled);
+        }
         let job = self.job.take();
         self.tree = tree;
         if let Some(j) = job.as_ref() {
@@ -825,6 +862,60 @@ impl App {
             _ => self.set_message(message),
         }
         self.leave_empty_windows(job.had_files, job.other_had_files);
+    }
+
+    /// [`App::finish_job`] for a job started inside an archive: the real
+    /// tree goes back to its place (mounts read again as after every
+    /// job), the archive's window stays with the tags the job took, and
+    /// V or O go on with their copy.
+    fn finish_archive_job(&mut self, mut tree: Tree, report: &OpReport, cancelled: bool) {
+        let Some(mut job) = self.job.take() else {
+            return;
+        };
+        let Some(aj) = job.archive.take() else {
+            return;
+        };
+        tree.set_tag_side(job.tag_side);
+        tree.set_show_hidden(job.show_hidden);
+        let note = self.with_real_tree(|app| {
+            app.tree = tree;
+            app.list_key = None;
+            app.invalidate_inactive();
+            if app.pane.dir.0 as usize >= app.tree.dir_count() {
+                // A fresh tree (the job's tree was lost): only the root.
+                app.pane.dir = app.tree.root();
+                app.pane.window = Window::Dir;
+                app.pane.files.clear();
+                app.pane.file_row = 0;
+                app.pane.scroll = 0;
+            }
+            app.pane.dir = app.tree.nearest_visible(app.pane.dir);
+            app.refresh();
+            app.tree.reload_mounts();
+            app.message = None;
+            app.after_mount_change();
+            app.message.take()
+        });
+        *self.stats_cache.borrow_mut() = None;
+        self.refresh();
+        let found = job.highlight.iter().find_map(|(dir, name)| {
+            self.pane.files.iter().position(|r| {
+                r.dir == *dir
+                    && (self.tree.files(r.dir).get(r.idx)).is_some_and(|f| f.name == *name)
+            })
+        });
+        let len = self.pane.files.len();
+        self.pane.file_row = found.unwrap_or_else(|| job.row.min(len.saturating_sub(1)));
+        if job.shows_files && matches!(self.pane.window, Window::File(_)) {
+            self.pane.scroll = job.scroll;
+        }
+        self.ensure_visible();
+        let mut message = op_summary(job.verb, report, job.total, cancelled);
+        if let Some(m) = note.filter(|m| !m.is_empty()) {
+            message = format!("{message}. {m}");
+        }
+        self.after_extract(aj.purpose, aj.copy, report, cancelled, message);
+        self.leave_empty_windows(job.had_files, false);
     }
 
     /// Keys while busy: Quit (with its confirmation) only.
@@ -985,9 +1076,8 @@ impl App {
                 out.extend(sources.iter().map(|(f, _)| f.clone()));
                 out.push(raw_dir.clone());
             }
-            Some(super::archive::ArchiveDraft::Unpack { archives }) => {
-                out.extend(archives.iter().cloned())
-            }
+            // Members of the archive's tree, not of the disk.
+            Some(super::archive::ArchiveDraft::Extract { .. }) => {}
             None => {}
         }
         out
@@ -1351,11 +1441,11 @@ impl App {
 
     /// Final step: the request.
     fn finish_op(&mut self, conflict: Conflict) -> Vec<Effect> {
+        if self.extract_draft_open() {
+            return self.finish_extract(conflict);
+        }
         if let Err(fx) = self.check_draft() {
             return fx;
-        }
-        if self.op_draft.as_ref().is_some_and(|d| d.archive.is_some()) {
-            return self.finish_unpack(conflict);
         }
         let Some(plan) = self.draft_plan(conflict) else {
             return self.cancel_op();
@@ -1376,9 +1466,21 @@ impl App {
         };
         if p.is_absolute() {
             p
+        } else if self.in_archive() {
+            // The archive's directory: the archive's own paths are not on
+            // the disk.
+            self.archive_dir().join(p)
         } else {
             self.tree.path(self.pane.dir).join(p)
         }
+    }
+
+    /// True while the prompts of an extraction from the archive are open.
+    pub(super) fn extract_draft_open(&self) -> bool {
+        matches!(
+            self.op_draft.as_ref().and_then(|d| d.archive.as_ref()),
+            Some(super::archive::ArchiveDraft::Extract { .. })
+        )
     }
 
     pub(super) fn dest_key(&mut self, k: Key) -> Vec<Effect> {
@@ -1455,10 +1557,11 @@ impl App {
         let Some(d) = self.op_draft.as_ref() else {
             return self.cancel_op();
         };
-        if d.archive.is_some() {
-            // Extract: the members are not known here; always ask.
-            self.open(PromptKind::ReplaceMenu, "");
-            return redraw();
+        if matches!(
+            d.archive,
+            Some(super::archive::ArchiveDraft::Extract { .. })
+        ) {
+            return self.after_extract_dest(existed);
         }
         match d.scope {
             OpScope::One => self.single_target_check(existed),

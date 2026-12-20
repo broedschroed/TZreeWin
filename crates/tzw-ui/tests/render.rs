@@ -1006,7 +1006,7 @@ fn ctrl_and_alt_show_their_own_commands() {
     );
     let alt_file = menu(&mut app, Some(Held::Alt));
     assert!(alt_file.starts_with("ALT FILE"), "{alt_file}");
-    assert!(alt_file.contains("F5 extract"), "{alt_file}");
+    assert!(alt_file.contains("F5 open archive"), "{alt_file}");
     assert!(!alt_file.contains("Delete"), "{alt_file}");
 
     // An open prompt keeps its own lines.

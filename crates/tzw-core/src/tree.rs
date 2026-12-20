@@ -54,6 +54,18 @@ impl FileEntry {
     }
 }
 
+/// One directory of a [`Tree::synthetic`] tree.
+#[derive(Debug, Clone, Default)]
+pub struct SyntheticDir {
+    pub name: OsString,
+    /// Index of the parent in the list given to [`Tree::synthetic`].
+    pub parent: Option<usize>,
+    /// `st_mode`, type bits included.
+    pub mode: u32,
+    /// In any order; sorted by [`Tree::synthetic`].
+    pub files: Vec<FileEntry>,
+}
+
 /// Bit of tag side `side` (anything but 0 counts as side 1).
 pub(crate) fn side_bit(side: usize) -> u8 {
     if side == 0 {
@@ -275,6 +287,57 @@ impl Tree {
             tag_side: 0,
             hide_hidden: false,
         }
+    }
+
+    /// A tree that does not come from the disk (the members of an
+    /// archive): one drive whose top has the path `top`, built from
+    /// `dirs`. `dirs[0]` is the top (its name and parent are ignored: the
+    /// name is the last component of `top`); every other entry names its
+    /// parent by an index smaller than its own (an invalid one hangs it
+    /// below the top). Every directory counts as logged, so nothing ever
+    /// reads the disk for it; the mount list is empty and never changes,
+    /// so nothing is ever dropped or joined by a mount change.
+    ///
+    /// The caller guarantees that the names within one directory are
+    /// unique among its files and subdirectories together; children and
+    /// files are sorted by name here.
+    pub fn synthetic(top: PathBuf, dirs: Vec<SyntheticDir>) -> Tree {
+        let mut tree = Tree::with_mounts(top, Mounts::fixed(Vec::new()));
+        let mut it = dirs.into_iter();
+        if let Some(first) = it.next() {
+            let root = &mut tree.dirs[0];
+            root.mode = first.mode;
+            root.files = first.files;
+        }
+        tree.dirs[0].logged = true;
+        for d in it {
+            let n = tree.dirs.len();
+            let parent = d.parent.filter(|&p| p < n).unwrap_or(0);
+            tree.dirs.push(Dir {
+                name: d.name,
+                parent: Some(DirId(parent as u32)),
+                children: Vec::new(),
+                files: d.files,
+                logged: true,
+                collapsed: false,
+                mode: d.mode,
+                missed: Missed::Nothing,
+            });
+            tree.dirs[parent].children.push(DirId(n as u32));
+        }
+        for i in 0..tree.dirs.len() {
+            let mut children = std::mem::take(&mut tree.dirs[i].children);
+            children.sort_by(|a, b| {
+                tree.dirs[a.0 as usize]
+                    .name
+                    .cmp(&tree.dirs[b.0 as usize].name)
+            });
+            let dir = &mut tree.dirs[i];
+            dir.children = children;
+            dir.files.sort_by(|a, b| a.name.cmp(&b.name));
+        }
+        tree.structure_generation += 1;
+        tree
     }
 
     /// The tag side in effect (0 or 1): the side whose tag bit

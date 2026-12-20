@@ -110,6 +110,7 @@ impl ArchiveBackend for ZipBackend {
                     None => raw.last_modified().and_then(dos_time),
                 };
                 Member {
+                    index: i,
                     name: raw.name_raw().to_vec(),
                     kind,
                     size: raw.size(),

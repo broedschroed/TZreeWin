@@ -1316,3 +1316,42 @@ fn sevenz_listing_header_is_bounded() {
     assert_eq!(n, 0);
     assert!(e.to_string().contains("limit"), "{e}");
 }
+
+/// `for_each_member` hands out the raw names (unsafe ones too, overlong
+/// ones included, without stopping), kinds, modes and the encryption flag.
+#[test]
+fn for_each_member_reports_raw_members_and_goes_on_past_unsafe_names() {
+    let a = Arena::new();
+    let long = vec![b'n'; tzw_archive::MAX_NAME_LEN + 1];
+    let bytes = tar_of(&[
+        tar_member(b"../evil.txt", b'0', b"x", b"", 0o644),
+        tar_member(b"ok.txt", b'0', b"fine", b"", 0o640),
+        tar_member(b"l", b'2', b"", b"ok.txt", 0o777),
+        tar_member(b"h", b'1', b"", b"ok.txt", 0o644),
+        tar_member(b"d/", b'5', b"", b"", 0o750),
+    ]);
+    // A GNU long name for the overlong member.
+    let mut ll = tar_member(b"././@LongLink", b'L', &long, b"", 0o644);
+    ll.extend(tar_member(b"short", b'0', b"y", b"", 0o644));
+    let mut all = ll;
+    all.extend(&bytes[..bytes.len() - 1024]);
+    all.extend_from_slice(&[0u8; 1024]);
+    let p = a.archive("m.tar", &all);
+    let mut seen = Vec::new();
+    tzw_archive::for_each_member(&p, &NoCancel, &mut |m| {
+        seen.push((m.name.clone(), m.kind, m.mode, m.encrypted));
+        Ok(tzw_archive::Flow::Continue)
+    })
+    .unwrap();
+    let names: Vec<&[u8]> = seen.iter().map(|s| s.0.as_slice()).collect();
+    assert_eq!(names.len(), 6, "{names:?}");
+    assert_eq!(names[0], long.as_slice());
+    assert_eq!(names[1], b"../evil.txt");
+    assert_eq!(seen[2].1, EntryKind::File);
+    assert_eq!(seen[2].2, Some(0o640));
+    assert_eq!(seen[3].1, EntryKind::Symlink);
+    assert_eq!(seen[4].1, EntryKind::Hardlink);
+    assert_eq!(seen[5].1, EntryKind::Dir);
+    // The checked listing stops at the overlong name instead.
+    assert!(list(&p).is_err());
+}

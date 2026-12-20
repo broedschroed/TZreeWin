@@ -59,6 +59,9 @@ pub enum PromptKind {
     /// Alt-Copy/Move "Source: Paths are (full/current/relative)" (3.1.3)
     /// with the choice shown.
     SourcePaths { mode: PathMode },
+    /// Alt-C in an archive: "Source: Paths are (CURRENT / relative)" (no
+    /// Full: the archive has no path above its top).
+    ExtractPaths { mode: PathMode },
     /// Ctrl/Alt-Copy/Move "Automatically replace existing files?" (3.1.2).
     ReplaceMenu,
     /// Single-file Copy/Move "File exists, replace?" Y / N (3.1.1).
@@ -272,6 +275,13 @@ impl Prompt {
                     PathMode::Full => "FULL / current / relative",
                     PathMode::Current => "full / CURRENT / relative",
                     PathMode::Relative => "full / current / RELATIVE",
+                };
+                format!("Source: Paths are ({m})")
+            }
+            PromptKind::ExtractPaths { mode } => {
+                let m = match mode {
+                    PathMode::Relative => "current / RELATIVE",
+                    _ => "CURRENT / relative",
                 };
                 format!("Source: Paths are ({m})")
             }
@@ -497,6 +507,7 @@ impl App {
             PromptKind::OpDest => self.dest_key(k),
             PromptKind::MakePath => self.make_path_key(k),
             PromptKind::SourcePaths { mode } => self.source_paths_key(k, mode),
+            PromptKind::ExtractPaths { mode } => self.extract_paths_key(k, mode),
             PromptKind::ReplaceMenu => self.replace_key(k),
             PromptKind::FileExists => self.file_exists_key(k),
             PromptKind::IntoItself => self.itself_key(k),

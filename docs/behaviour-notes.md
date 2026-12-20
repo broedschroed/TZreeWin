@@ -31,7 +31,12 @@ the original are used or included.
 | Move without replace | Move must not clobber a file that appears meanwhile | Atomic `renameat2(RENAME_NOREPLACE)` via a shared helper (new dependency `libc`, Linux/Unix only); hard link plus delete or copy plus delete only as fallback on EINVAL, ENOSYS, EXDEV | Atomic, keeps inode, owner and xattrs, avoids races and the hard-link protection of modern kernels | Unsafe-adjacent syscall code; fallback paths are less atomic |
 | Split screen tags (1.8) | Each side has its own tags; sort order common by default ("Same") | Tags per side, copied when splitting, the other side's lost when unsplitting; sort order shared; spell-search strings shared (manual keeps them per side) | Manual over the plan | Shared spell search differs slightly |
 | Tag storage | n/a | One tag bit per side on each file entry, selected by a tree-wide side marker | Tab is O(1) and tags follow a file through rename | A tag of the other side is lost when a file is overwritten |
-| Archive keys (2.5, 2.6, Alt-F5 text) | F5 archive, Ctrl-F5 archive tagged, Alt-F5 opens an archive as a tree, a non-archive opens in the viewer | F5 / Ctrl-F5 pack, Shift-F5 (also Alt-F5) extracts instead of opening a tree, a non-archive highlighted file opens in the viewer; Ctrl-Shift-F5 extracts tagged archives (TZreeWin extension, Ctrl-Alt-Fn switches the Linux console) | Tree view of archives not built | Different from the original in a visible way |
+| Archive keys (2.5, 2.6, Alt-F5 text) | F5 archive, Ctrl-F5 archive tagged, Alt-F5 opens an archive as a tree, a non-archive opens in the viewer | F5 / Ctrl-F5 pack; Shift-F5, Alt-F5 and Alt-Shift-F5 open the highlighted archive as a tree (Alt-F5 never reaches the program under GNOME/Mutter and Cinnamon); a non-archive highlighted file opens in the viewer. Immediate extraction (the earlier Shift-F5) and Ctrl-Shift-F5 are gone: a whole archive is extracted with C on the top of the tree, or B, tag all and Alt-C | The program's philosophy is Branch, tags and Alt-copy, so a whole-archive extract needs no key of its own | Different from the original in a visible way |
+| Archive tree (2.5, Alt-F5 text) | An archive is gone through like a directory | The archive's tree replaces the disk tree while it is open (one tree, one window set; the real tree, its tags and the highlight are parked and come back exactly on Esc, in the Directory Window from any directory, File Window Esc Esc). Only Ctrl-H carries over; filter, sort and display changed inside stay inside. F3 reads the archive again keeping tags and place | Every window, tag, filter and sort works unchanged on a virtual tree; restoring is O(1) | Filter, sort and display do not carry back; an archive cannot be a Split Screen side (the split is parked while the archive is open, F8 and Tab are refused) |
+| Archive tree content | Not specified | Directories that only occur in member names are made; names that would not be extracted are not shown and counted in the opening message (`N unsafe names not shown`); for a path with several members the last one wins, kind included (TAR semantics; counted); a directory beats a file of the same path (counted); names compare as bytes; links show as links, specials as FIFOs and are never extracted; encrypted members are shown and cannot be extracted, viewed or opened. Limits as the V listing: 100,000 entries (directories count), 16 MiB of names, 2 s, then `listing incomplete: ...` | What is shown is what extraction takes | Large archives show an incomplete tree; a name that is a file and a directory shows only the directory |
+| Allowed commands in an archive | Not specified | A deny-by-default allow-list (an exhaustive `match`, no `_` arm): moving, windows, tagging, filter, sort, display, Ctrl-H, F3, statistics, F1, Q, and the extraction and member keys; everything else beeps with "Not available inside an archive" (including Ctrl-O, nested Shift-F5, F5 pack, Move, Delete, Rename, X, Edit, Compare, Treespec, Log) | The archive tree is not the disk; a disk command must never act on it | View and Open exist only for one member at a time |
+| Extraction from an archive | Copy keys work on the archive tree | C (file), Ctrl-C (tagged, flat) and Alt-C (tagged with paths: Current or Relative, no Full), in the Directory Window C and Alt-C extract the highlighted directory with its branch (the top: the whole archive, named like the archive without its extension, `.d` appended if there is none). Same `To:`, Make-new-path and replace menu as Copy; C on a file asks `File exists ... Replace? (Y/N)`. Default destination: the opposite side's directory if the archive was opened from a Split Screen, else the previous destination, else the archive's directory. A background job on the real tree: exact members only, the last member of a path wins, unsafe names skipped and counted, links and special files never written, extracted members lose their tag, the destination is read again keeping tags; two tagged files of one name: the first is extracted, the other skipped | Gives the program's Branch / tag / Alt-copy philosophy to archives and distinguishes Current from Relative | A name clash among tagged files drops the later ones; Full paths are not offered |
+| View and Open of an archive member (3.8, 2.5) | Not specified (the original views the file from the archive) | V and O / Alt-O make a private read-only copy by a job: regular file, not encrypted, at most 256 MiB, enough free space; a new mode 0700 directory under `$XDG_RUNTIME_DIR` (else the temp dir), write bits removed, execute bits kept (so the program question still applies). V shows it under `<archive>/<member>` and removes it when the viewer closes; a member that is an archive is shown as its listing (still a member, no hex editor); O keeps it until the archive is left or the program ends; a failed or stopped job removes it at once. Hex editing is refused (`Edit: not available for a member of an archive`) | A member cannot be read from the archive without extracting it; the copy must not be writable or visible to others | Quitting while V makes a copy waits for the aborted job; a hard abort leaves the directory; O copies show in the watched list |
 | Archive type choice | Archiver is picked with letter keys | Tab / Shift-Tab cycles the type in the name prompt (by extension) | Letters would type into the line | Different keys |
 | Archive formats | Several archivers | zip, tar (gz, xz, bz2), 7z; pure-Rust permissive libraries; no RAR | RAR code is non-free | RAR users cannot use it |
 | Viewer (3.8) | Many modes and editing | Read-only except the hex editor (E in Hex mode: replaces bytes of the visible page in place, never changes the size, refuses a file that changed since it was read, no create/truncate, fsync); five display modes per manual; case-insensitive search by default; 8 KiB line cap; searches and indexing run in 8 ms resumable slices; memory-mapped files | Large files must open at once | Long lines are cut; see gaps |
@@ -105,7 +110,8 @@ the original are used or included.
   long lines; a file replaced by rename while open is not noticed.
 - Split screen: Shift-F8 swap and statistics panels, Ctrl-F6 merge tags, the
   "Same/Diff" sort and Tab-swap options.
-- Archives: viewing a member from a listing, archive tree view, RAR (no free
+- Archives: a nested archive as a tree, an archive on one side of a Split
+  Screen, changing or appending to an archive, RAR (no free
   library), pre-1970 times, members over 8 GiB, truncated plain TAR files at a
   member boundary are not detected.
 - Colors (3.7.8): one scheme with the areas of the Ctrl-F10 screen. Not as
@@ -126,9 +132,9 @@ the original are used or included.
   that history, has the window). Entries with a
   non-UTF-8 name are not stored (within a session they keep their exact
   path). With several instances, the last change of a list wins.
-- Alt-F5 (extract) is taken by GNOME/Mutter (it un-maximizes the window)
-  and never reaches the program there; Shift-F5 (also Alt-Shift-F5) does the
-  same and works everywhere.
+- Alt-F5 (open an archive as a tree) is taken by GNOME/Mutter (it
+  un-maximizes the window) and never reaches the program there; Shift-F5
+  (also Alt-Shift-F5) does the same and works everywhere.
 - eXecute (X, Alt-X) and Alt-T: the command line goes to `/bin/sh -c`
   unchanged, as the user typed it, with the cleaned `PATH` (absolute entries
   only, see the rulings); there is no Batch parameter or environment expansion
@@ -281,8 +287,16 @@ the original are used or included.
 - Archive extraction: every file is created relative to an opened directory
   descriptor (`openat`) with `O_NOFOLLOW` and `O_EXCL` (or the chosen
   no-replace policy); `..`, absolute names, drive prefixes and over-long
-  names are refused; symbolic links and special files are never created;
-  free-space and inode headroom is checked before and while writing.
+  names are refused (skipped and counted when extracting from the archive
+  tree, which also shows only the safe ones); symbolic links and special
+  files are never created; free-space and inode headroom is checked before
+  and while writing. The selection is exact (a file is one member, a
+  directory its branch), the last member of a path wins, and the archive is
+  read twice, and the archive file's identity (device, inode, type, size,
+  mtime) is compared with the one taken at opening / F3 before every
+  extraction and member view: a changed archive is refused. An open archive never touches
+  the disk (its commands are an allow-list), and the private copies of
+  members (V, O) are mode 0700, read-only, at most 256 MiB and removed.
 - Internal errors: a panic while handling a key, polling a job or drawing
   is caught on the UI thread; the program shows "Internal error ... state
   reset", closes the viewer and any prompt, and relogs the tree (tags are
@@ -334,8 +348,9 @@ unit and headless tests only. Please try, in a real window:
   history and Tab list, conflicts, Esc to abort, delete, rename masks.
 - Directory commands on scratch data first: M, R, D, Alt-P (check the prompt
   at a narrow window), Alt-G within one and to another disk, Alt-M with F4.
-- Pack (F5, Ctrl-F5) and extract (Shift-F5, Ctrl-Shift-F5) with zip, tar.gz,
-  7z; extraction into a nearly full file system.
+- Pack (F5, Ctrl-F5) and open (Shift-F5) with zip, tar.gz, 7z; extract with
+  C, Ctrl-C and Alt-C (Current and Relative), branches from the Directory
+  Window, V and O of a member; extraction into a nearly full file system.
 - Viewer: open a very large file, all five modes, search (also while
   searching a huge file), bookmarks, Line mode, archive member list.
 - Split screen: F8, Tab, separate directories, filters and tags, copy to

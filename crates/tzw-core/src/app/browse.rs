@@ -127,13 +127,23 @@ impl App {
             return Vec::new();
         }
         let text = self.line_text();
-        let start = if text.trim().is_empty() {
+        // In an archive the window shows the disk: the real tree comes in
+        // while it is open.
+        let from_archive = self.in_archive();
+        if from_archive && !self.extract_draft_open() {
+            return Vec::new();
+        }
+        let typed = (!text.trim().is_empty()).then(|| self.dest_for_text(&text));
+        if from_archive {
+            self.browse_swap_in();
+        }
+        let start = if let Some(t) = typed {
+            t
+        } else {
             self.browse_last
                 .clone()
                 .filter(|p| self.tree.mounts().is_remote(p) || p.is_dir())
                 .unwrap_or_else(|| self.tree.path(self.pane.dir))
-        } else {
-            self.dest_for_text(&text)
         };
         let generation = self.tree.structure_generation();
         self.browse = Some(Box::new(Browse {
@@ -339,6 +349,11 @@ impl App {
             if self.tree.parent(t).is_some() {
                 self.tree.lower_root(t);
             }
+        }
+        if self.browse_swap_out() {
+            // The draft belongs to the archive's tree, which did not change.
+            self.refresh();
+            return;
         }
         let generation = self.tree.structure_generation();
         self.keep_drafts_fresh(b.fresh_op, b.fresh_dir, generation);

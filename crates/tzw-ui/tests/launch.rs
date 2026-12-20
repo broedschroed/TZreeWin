@@ -1330,3 +1330,120 @@ fn tagged_files_in_different_folders_run_in_the_first_ones_folder() {
     );
     assert_eq!(*calls.borrow(), [want]);
 }
+
+// -- O on a member of an open archive -----------------------------------------------
+
+fn tar_member(name: &str, data: &[u8], mode: u32) -> Vec<u8> {
+    let octal = |field: &mut [u8], v: u64| {
+        let w = field.len() - 1;
+        let s = format!("{v:0w$o}");
+        field[..w].copy_from_slice(s.as_bytes());
+        field[w] = 0;
+    };
+    let mut h = [0u8; 512];
+    h[..name.len()].copy_from_slice(name.as_bytes());
+    octal(&mut h[100..108], u64::from(mode));
+    octal(&mut h[108..116], 0);
+    octal(&mut h[116..124], 0);
+    octal(&mut h[124..136], data.len() as u64);
+    octal(&mut h[136..148], 1_600_000_000);
+    h[156] = b'0';
+    h[257..263].copy_from_slice(b"ustar\0");
+    h[263..265].copy_from_slice(b"00");
+    h[148..156].copy_from_slice(b"        ");
+    let sum: u32 = h.iter().map(|&b| u32::from(b)).sum();
+    h[148..156].copy_from_slice(format!("{sum:06o}\0 ").as_bytes());
+    let mut v = h.to_vec();
+    v.extend_from_slice(data);
+    v.resize(v.len().div_ceil(512) * 512, 0);
+    v
+}
+
+/// An archive with a document and a program, open in its File Window.
+fn archive_session(root: &Path) -> (Session, Rc<RefCell<Vec<Call>>>) {
+    let mut bytes = tar_member("note.txt", b"a note", 0o644);
+    bytes.extend(tar_member("run.sh", b"#!/bin/sh\n", 0o755));
+    bytes.extend_from_slice(&[0u8; 1024]);
+    fs::write(root.join("pack.tar"), bytes).unwrap();
+    let (mut s, calls) = session(root, "");
+    let shift_f5 = Key::new(
+        KeyCode::F(5),
+        Mods {
+            shift: true,
+            ..Mods::default()
+        },
+    );
+    s.handle_key(shift_f5);
+    assert!(s.app().in_archive());
+    s.handle_key(Key::plain(KeyCode::Enter));
+    (s, calls)
+}
+
+fn wait_idle(s: &mut Session) {
+    let start = std::time::Instant::now();
+    while s.busy() {
+        assert!(start.elapsed().as_secs() < 20, "the job did not end");
+        s.poll();
+        std::thread::sleep(std::time::Duration::from_millis(2));
+    }
+    s.poll();
+}
+
+/// The highlighted file's name.
+fn current(s: &Session) -> String {
+    let app = s.app();
+    let r = app.cursor().file.unwrap();
+    app.tree().files(r.dir)[r.idx].name.to_string_lossy().into()
+}
+
+#[test]
+fn o_in_an_archive_opens_a_private_copy() {
+    let t = tempfile::tempdir().unwrap();
+    let (mut s, calls) = archive_session(t.path());
+    while current(&s) != "note.txt" {
+        s.handle_key(Key::plain(KeyCode::Down));
+    }
+    ch(&mut s, 'o');
+    wait_idle(&mut s);
+    assert!(s.app().in_archive());
+    let copy = match calls.borrow().as_slice() {
+        [Call::Open(p)] => p.clone(),
+        other => panic!("{other:?}"),
+    };
+    assert_eq!(copy.file_name().unwrap(), "note.txt");
+    assert!(!copy.starts_with(t.path()));
+    assert_eq!(fs::read(&copy).unwrap(), b"a note");
+    // The end of the program removes it.
+    assert!(s.request_close());
+    assert!(!copy.exists());
+    assert!(!copy.parent().unwrap().exists());
+}
+
+#[test]
+fn a_program_in_an_archive_is_asked_for_first() {
+    let t = tempfile::tempdir().unwrap();
+    let (mut s, calls) = archive_session(t.path());
+    while current(&s) != "run.sh" {
+        s.handle_key(Key::plain(KeyCode::Down));
+    }
+    ch(&mut s, 'o');
+    wait_idle(&mut s);
+    assert!(calls.borrow().is_empty());
+    let label = s.app().prompt().unwrap().label();
+    assert_eq!(label, "Run run.sh?  Yes  No");
+    ch(&mut s, 'y');
+    let (program, dir) = match calls.borrow().as_slice() {
+        [Call::Spawn(p, args, dir)] if args.is_empty() => (PathBuf::from(p), dir.clone()),
+        other => panic!("{other:?}"),
+    };
+    assert_eq!(program.file_name().unwrap(), "run.sh");
+    assert_eq!(program.parent().unwrap(), dir);
+    assert!(!program.starts_with(t.path()));
+    // Read-only, still a program.
+    let mode = fs::metadata(&program).unwrap().permissions().mode();
+    assert_eq!(mode & 0o222, 0);
+    assert_ne!(mode & 0o100, 0);
+    // Leaving the archive removes the copy.
+    assert!(s.app_mut().leave_archive());
+    assert!(!program.exists());
+}

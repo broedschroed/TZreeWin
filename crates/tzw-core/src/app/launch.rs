@@ -560,6 +560,11 @@ impl App {
         if self.is_busy() {
             return false;
         }
+        if self.in_archive() {
+            // The paths are on the disk: the parked real tree.
+            self.with_real_tree(|app| app.refresh_paths(paths));
+            return false;
+        }
         let mut changed = false;
         for path in paths {
             let (Some(parent), Some(name)) = (path.parent(), path.file_name()) else {

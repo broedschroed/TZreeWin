@@ -210,6 +210,11 @@ pub struct Viewer {
     /// The path shown to the user if it differs from `path` (an archive
     /// whose listing is viewed from a temporary file, manual 3.8.7).
     shown: Option<PathBuf>,
+    /// The viewed file is generated (an archive listing): always UTF-8.
+    generated: bool,
+    /// The viewed file is a read-only copy of an archive member: not
+    /// edited.
+    member: bool,
     src: Source,
     index: RefCell<LineIndex>,
     mode: Mode,
@@ -256,6 +261,8 @@ impl Viewer {
         let mut v = Viewer {
             path: path.to_path_buf(),
             shown: None,
+            generated: false,
+            member: false,
             src,
             index: RefCell::new(LineIndex::new(len)),
             mode: Mode::Alpha,
@@ -311,13 +318,29 @@ impl Viewer {
     /// Shows `p` instead of the viewed file's path.
     pub fn set_shown_path(&mut self, p: PathBuf) {
         self.shown = Some(p);
+        self.generated = true;
         self.reread_search_strings();
+    }
+
+    /// Views a copy of an archive member, shown as `p` (its path in the
+    /// archive); `listing`: the copy is shown as its archive listing.
+    /// Not edited.
+    pub fn set_member(&mut self, p: PathBuf, listing: bool) {
+        self.shown = Some(p);
+        self.generated = listing;
+        self.member = true;
+        self.reread_search_strings();
+    }
+
+    /// True for a copy of an archive member ([`Viewer::set_member`]).
+    pub fn is_member(&self) -> bool {
+        self.member
     }
 
     /// The character set the file is read in. A file shown under another
     /// path is a generated listing and always UTF-8.
     pub fn charset(&self) -> Charset {
-        if self.shown.is_some() {
+        if self.generated {
             Charset::Utf8
         } else {
             self.search.charset

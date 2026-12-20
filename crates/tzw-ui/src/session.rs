@@ -687,6 +687,8 @@ impl Session {
         if let Some(job) = &self.job {
             job.cancel.cancel();
         }
+        // The private copies of archive members (V, O) go with the program.
+        self.app.remove_member_copies();
         true
     }
 
@@ -707,7 +709,7 @@ impl Session {
     /// Starts logging the whole tree from its root; a cancelled initial log
     /// keeps what it reached. False if a job is already running.
     pub fn start_initial_log(&mut self) -> bool {
-        let root = self.app.tree().root();
+        let root = self.app.real_tree().root();
         let logger = self.logger(false);
         self.start_job_with(root, true, logger)
     }
@@ -739,7 +741,7 @@ impl Session {
 
     /// The default logger, with the App's mount list.
     fn logger(&self, recursive: bool) -> Logger {
-        let mounts = self.app.tree().mounts().clone();
+        let mounts = self.app.real_tree().mounts().clone();
         Box::new(move |path, cancel, progress| logger(path, recursive, &mounts, cancel, progress))
     }
 
@@ -756,7 +758,8 @@ impl Session {
                 .set_message("Logging in progress; wait or press Esc to abort it");
             return false;
         }
-        let path = self.app.tree().path(dir);
+        // Logs are of the disk, also while an archive is shown.
+        let path = self.app.real_tree().path(dir);
         let cancel = CancelToken::default();
         let (tx, rx) = channel();
         let (wpath, wcancel) = (path.clone(), cancel.clone());
@@ -811,7 +814,8 @@ impl Session {
             self.app.set_message("File operation in progress");
             return false;
         }
-        let before = self.app.tree();
+        // Inside an archive the job runs on the real tree (parked).
+        let before = self.app.real_tree();
         let drives: Vec<PathBuf> = before.drives().iter().map(|&t| before.path(t)).collect();
         let current = (before.drives().iter())
             .position(|&t| t == before.root())
@@ -928,6 +932,14 @@ impl Session {
                     self.op = None;
                     self.app.finish_job(*tree, &report, cancelled);
                     self.quit = self.quit_after_op;
+                    // O inside an archive: its copy goes to the application.
+                    for fx in self.app.take_after_job() {
+                        if let Effect::Launch(req) = fx {
+                            if !self.quit {
+                                self.launch(req);
+                            }
+                        }
+                    }
                     if panicked {
                         // The tree may have been left mid-update: relog the
                         // whole tree so it matches the disk again.
@@ -955,8 +967,8 @@ impl Session {
                     self.op = None;
                     self.app.finish_job(tree, &OpReport::default(), true);
                     self.quit = self.quit_after_op;
-                    let current = self.app.tree().root();
-                    let others = self.app.tree().drives().iter().copied();
+                    let current = self.app.real_tree().root();
+                    let others = self.app.real_tree().drives().iter().copied();
                     self.pending_logs.extend(others.filter(|&t| t != current));
                     self.recover("File operation failed (worker lost)");
                     return true;
@@ -973,7 +985,7 @@ impl Session {
         }
         while !self.pending_logs.is_empty() {
             let d = self.pending_logs.remove(0);
-            let tree = self.app.tree();
+            let tree = self.app.real_tree();
             if tree.is_attached(d) && !tree.is_logged(d) {
                 self.start_drive_log(d);
                 return;
@@ -988,7 +1000,7 @@ impl Session {
             self.app.set_message(what);
             return;
         }
-        let root = self.app.tree().root();
+        let root = self.app.real_tree().root();
         self.log_note = Some(what.to_string());
         let logger = self.logger(false);
         self.start_job_with(root, false, logger);
@@ -1082,7 +1094,10 @@ impl Session {
                 return vec![Effect::Redraw];
             }
         }
+        // Inside an archive Esc in the Directory Window leaves it; a log
+        // or mount of the disk can be stopped after that.
         let esc_is_free = *self.app.window() == Window::Dir
+            && !self.app.in_archive()
             && self.app.prompt().is_none()
             && self.app.browse().is_none()
             && self.app.statistics_drive().is_none();
@@ -1097,7 +1112,7 @@ impl Session {
             // token: a log of a share is dropped, its thread left to end by
             // itself.
             let abandoned = (self.job.as_ref())
-                .filter(|j| self.app.tree().mounts().is_remote(&j.path))
+                .filter(|j| self.app.real_tree().mounts().is_remote(&j.path))
                 .map(|j| {
                     j.cancel.cancel();
                     format!("Abandoned the log of {}", j.shown)

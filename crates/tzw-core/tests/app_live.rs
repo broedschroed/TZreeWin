@@ -325,35 +325,6 @@ fn pack_ends_the_files_once_the_archive_is_in_place() {
 }
 
 #[test]
-fn extract_sends_a_pair_per_archive() {
-    let t = tempfile::tempdir().unwrap();
-    make(t.path(), &["a", "dst/"]);
-    let mut app = app_on(t.path());
-    press(&mut app, "Enter F5");
-    set_line(&mut app, "in.zip");
-    let (req, mut tree) = start(&mut app, "Enter");
-    let (report, _) = run(&req, &mut tree);
-    app.finish_job(tree, &report, false);
-    press(&mut app, "End A-F5");
-    set_line(&mut app, &at(&t, "dst").display().to_string());
-    let (req, mut tree) = start(&mut app, "Enter n");
-    let (report, events) = run(&req, &mut tree);
-    assert_eq!(report.done, 1);
-    let zip = at(&t, "in.zip");
-    let of_archive: Vec<Phase> = events
-        .iter()
-        .filter(|p| p.path == zip)
-        .map(|p| p.phase)
-        .collect();
-    assert_eq!(of_archive, [Phase::Start, DONE]);
-    // The members are only named for the progress text.
-    assert!(events
-        .iter()
-        .filter(|p| p.path != zip)
-        .all(|p| p.phase == KEPT));
-}
-
-#[test]
 fn attributes_send_a_pair_per_file() {
     let t = tempfile::tempdir().unwrap();
     make(t.path(), &["a", "b"]);

@@ -45,12 +45,23 @@ impl Renderer<'_> {
         let drive = tree.root();
         let root = (tree.mounts().address_of(&tree.path(drive)))
             .unwrap_or_else(|| display_name(tree.dir_name(drive)));
-        let used = self.g.put_str(top + 2, x, w, " DISK  ", title);
+        let archive = self.app.in_archive();
+        let used = self.g.put_str(
+            top + 2,
+            x,
+            w,
+            if archive { " ARCHIVE  " } else { " DISK  " },
+            title,
+        );
         let root = keep_start(&root, w - used - 1);
         self.g
             .put_str(top + 2, x + used, w - used, &root, self.normal());
-        let free = self.ctx.disk_free.map(|b| size_text(b, w - 8));
-        self.line(top + 3, "  Free", free.as_deref().unwrap_or("?"));
+        if let Some(format) = self.app.archive_format().filter(|_| archive) {
+            self.line(top + 3, "  Format", &format.to_string());
+        } else {
+            let free = self.ctx.disk_free.map(|b| size_text(b, w - 8));
+            self.line(top + 3, "  Free", free.as_deref().unwrap_or("?"));
+        }
         self.right_separator(top + 4);
 
         self.statistics(top + 5);
@@ -66,6 +77,7 @@ impl Renderer<'_> {
             Window::File(WindowKind::Branch) => "BRANCH Statistics",
             Window::File(WindowKind::Showall) => "SHOWALL Statistics",
             Window::File(WindowKind::Global) => "GLOBAL Statistics",
+            _ if app.in_archive() => "ARCHIVE Statistics",
             _ => "DISK Statistics",
         };
         let (total, matching) = self.stats;

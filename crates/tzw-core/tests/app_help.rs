@@ -266,7 +266,7 @@ fn mirror_make_path_and_source_paths_are_mirror() {
 }
 
 #[test]
-fn extract_dest_and_replace_menu_are_extract() {
+fn inside_an_archive_f1_is_extract() {
     let t = tempfile::tempdir().unwrap();
     make(t.path(), &["a.txt", "b.txt", "dst/"]);
     tzw_archive::create(
@@ -277,13 +277,14 @@ fn extract_dest_and_replace_menu_are_extract() {
     )
     .unwrap();
     let mut app = app_on(t.path());
-    press(&mut app, "Enter Down Down A-F5"); // a.txt b.txt pack.zip
-    assert_eq!(kind(&app), Some(PromptKind::OpDest));
+    press(&mut app, "Enter Down Down S-F5"); // a.txt b.txt pack.zip
+    assert!(app.in_archive());
     assert_eq!(f1(&mut app), manual(HelpTopic::Extract));
-    set_line(&mut app, "dst");
     press(&mut app, "Enter");
-    assert_eq!(kind(&app), Some(PromptKind::ReplaceMenu));
     assert_eq!(f1(&mut app), manual(HelpTopic::Extract));
+    // A prompt keeps its own topic.
+    press(&mut app, "f");
+    assert_eq!(f1(&mut app), manual(HelpTopic::Filter));
 }
 
 #[test]

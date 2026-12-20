@@ -191,7 +191,7 @@ impl App {
 
     /// For the start only: see [`Tree::accept_mounts`].
     pub fn accept_mounts(&mut self) {
-        self.tree.accept_mounts();
+        self.with_real_tree(|app| app.tree.accept_mounts());
     }
 
     /// The volumes and shares as last listed.
@@ -506,6 +506,7 @@ impl App {
             }
         };
         let elsewhere = self.is_busy()
+            || self.in_archive()
             || self.pane.prompt.is_some()
             || self.browse.is_some()
             || self.statistics.is_some()
@@ -523,6 +524,9 @@ impl App {
 
     /// The result of an [`Effect::Unmount`].
     pub fn unmount_finished(&mut self, name: &str, result: Result<(), UnmountError>) {
+        if self.in_archive() {
+            return self.with_real_tree(|app| app.unmount_finished(name, result));
+        }
         match result {
             Ok(()) => {
                 self.mounts_now();
@@ -539,14 +543,14 @@ impl App {
     /// list again (see [`App::mounts_now`]); true if an open command was
     /// cancelled.
     pub fn mounts_changed_elsewhere(&mut self) -> bool {
-        self.mounts_now()
+        self.with_real_tree(|app| app.mounts_now())
     }
 
     /// Directories on network drives waiting to be read one level in the
     /// background ([`App::install_level`]); the front end takes them after
     /// every key.
     pub fn take_queued_logs(&mut self) -> Vec<DirId> {
-        std::mem::take(&mut self.queued_logs)
+        self.with_real_tree(|app| std::mem::take(&mut app.queued_logs))
     }
 
     /// Logs the directory at the real path `real` as a drive, or goes

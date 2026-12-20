@@ -354,7 +354,7 @@ if a.exists():
             if int(m.group(1)) != n: errors.append(f"{name}: '{m.group(0)}' stimmt nicht mit PDF ({n} Seiten)")
 
 sp = site / "sicherheit.html"; sp_en = site / "en" / "sicherheit.html"
-SURVEY_N = 93
+SURVEY_N = 102
 for rel in ("sicherheit.html", "en/sicherheit.html"):
     if rel in parsed:
         ids = re.findall(r'<li id="([a-k]\d+)">', parsed[rel][1])

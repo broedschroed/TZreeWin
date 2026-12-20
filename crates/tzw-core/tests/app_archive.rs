@@ -1,16 +1,16 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 //! Archive commands through the App's keys: F5 / Ctrl-F5 (archive the
-//! highlighted / tagged files), Alt-F5 / Alt-Shift-F5 / Ctrl-Shift-F5
-//! (extract), V on an archive (list in the viewer, manual 3.8.7), the
-//! requests they produce and finishing the jobs.
+//! highlighted / tagged files), Alt-F5 on a non-archive and RAR (opening
+//! an archive as a tree is in `archive_browse.rs`), V on an archive (list
+//! in the viewer, manual 3.8.7), the requests they produce and finishing
+//! the jobs (the extraction job is run from a request directly).
 
 use std::fs;
 use std::path::{Path, PathBuf};
 
 use tzw_core::app::{run_request, App, Effect, OpRequest, PromptKind, STALE_MSG};
 use tzw_core::keys::{Key, KeyCode, Mods};
-use tzw_core::ops::Conflict;
 use tzw_core::tree::{log_dir, CancelToken, LogOptions, Tree};
 use tzw_core::viewer::Mode;
 
@@ -356,131 +356,6 @@ fn alt_f5_on_a_non_archive_opens_the_viewer() {
 }
 
 #[test]
-fn alt_f5_extracts_the_highlighted_archive() {
-    let (t, mut app) = setup(true);
-    press(&mut app, "Down Down"); // pack.zip
-    press(&mut app, "A-F5");
-    assert_eq!(kind(&app), Some(PromptKind::OpDest));
-    assert!(
-        label(&app).contains("Extract pack.zip to:"),
-        "{}",
-        label(&app)
-    );
-    assert_eq!(line(&app), t.path().display().to_string());
-    set_line(&mut app, "dst");
-    press(&mut app, "Enter");
-    assert_eq!(kind(&app), Some(PromptKind::ReplaceMenu));
-    let fx = press(&mut app, "o");
-    assert_eq!(
-        start_op(&fx),
-        Some(&OpRequest::Unpack {
-            items: vec![app.visible_files()[2]],
-            archives: vec![t.path().join("pack.zip")],
-            dest: t.path().join("dst"),
-            conflict: Conflict::Newer,
-        })
-    );
-    // Alt-Shift-F5 is the same command (manual 2.7).
-    press(&mut app, "A-S-F5");
-    assert_eq!(kind(&app), Some(PromptKind::OpDest));
-}
-
-#[test]
-fn unpack_into_a_missing_directory_asks_to_make_it() {
-    let (t, mut app) = setup(true);
-    press(&mut app, "Down Down A-F5");
-    set_line(&mut app, "new/dir");
-    press(&mut app, "Enter");
-    assert_eq!(kind(&app), Some(PromptKind::MakePath));
-    press(&mut app, "y");
-    assert_eq!(kind(&app), Some(PromptKind::ReplaceMenu));
-    let fx = press(&mut app, "Enter");
-    let req = start_op(&fx).unwrap().clone();
-    run_job(&mut app, &req);
-    assert_eq!(
-        fs::read_to_string(t.path().join("new/dir/d/e.txt")).unwrap(),
-        "deep"
-    );
-    assert_eq!(app.message(), Some("2 extracted"));
-}
-
-#[test]
-fn unpack_job_refreshes_the_destination_and_keeps_tags() {
-    let (t, mut app) = setup(true);
-    // Tag b.txt (in the destination, the root) and pack.zip; T moves
-    // down, so the highlight ends on pack.zip.
-    press(&mut app, "Down t t");
-    assert!(is_tagged(&app, "b.txt") && is_tagged(&app, "pack.zip"));
-    // A-F5, Enter (dest = the root), Enter (replace menu: No).
-    let fx = press(&mut app, "A-F5 Enter Enter");
-    let req = start_op(&fx).unwrap().clone();
-    run_job(&mut app, &req);
-    assert_eq!(app.message(), Some("2 extracted"));
-    let names = listed(&app);
-    assert!(names.contains(&"in.txt".to_string()), "{names:?}");
-    assert!(is_tagged(&app, "b.txt"), "unrelated tag kept");
-    assert!(!is_tagged(&app, "pack.zip"), "extracted archive untagged");
-    let root = app.tree().root();
-    let d = app
-        .tree()
-        .children(root)
-        .iter()
-        .copied()
-        .find(|d| app.tree().dir_name(*d) == "d")
-        .expect("new directory in the tree");
-    assert_eq!(app.tree().files(d)[0].name, "e.txt");
-    assert_eq!(
-        fs::read_to_string(t.path().join("in.txt")).unwrap(),
-        "inside"
-    );
-
-    // Again with the default (No): conflicts, nothing replaced.
-    fs::write(t.path().join("in.txt"), "mine").unwrap();
-    press(&mut app, "A-F5 Enter");
-    let fx = press(&mut app, "Enter");
-    let req = start_op(&fx).unwrap().clone();
-    run_job(&mut app, &req);
-    assert!(
-        app.message()
-            .unwrap()
-            .starts_with("0 extracted, 2 conflicts"),
-        "{:?}",
-        app.message()
-    );
-    assert_eq!(fs::read_to_string(t.path().join("in.txt")).unwrap(), "mine");
-}
-
-#[test]
-fn ctrl_shift_f5_extracts_tagged_archives_and_refuses_non_archives() {
-    let (t, mut app) = setup(true);
-    press(&mut app, "t Down t"); // a.txt and pack.zip tagged
-    let fx = press(&mut app, "C-S-F5");
-    assert!(fx.contains(&Effect::Beep));
-    assert!(
-        app.message().unwrap().contains("a.txt"),
-        "{:?}",
-        app.message()
-    );
-    press(&mut app, "Up Up u Down Down C-S-F5");
-    assert!(
-        label(&app).contains("Extract 1 tagged archive to:"),
-        "{}",
-        label(&app)
-    );
-    set_line(&mut app, "dst");
-    let fx = press(&mut app, "Enter y");
-    match start_op(&fx) {
-        Some(OpRequest::Unpack {
-            archives, conflict, ..
-        }) => {
-            assert_eq!(archives, &vec![t.path().join("pack.zip")]);
-            assert_eq!(*conflict, Conflict::Overwrite);
-        }
-        other => panic!("{other:?}"),
-    }
-}
-
-#[test]
 fn rar_is_refused_with_a_clear_message() {
     let (t, mut app) = setup(false);
     fs::write(t.path().join("old.rar"), b"Rar!\x1a\x07\x00junk").unwrap();
@@ -497,26 +372,10 @@ fn rar_is_refused_with_a_clear_message() {
 }
 
 #[test]
-fn stale_unpack_draft_is_refused() {
-    let (t, mut app) = setup(true);
-    press(&mut app, "Down Down A-F5");
-    set_line(&mut app, "dst");
-    fs::write(t.path().join("a0.txt"), "new").unwrap();
-    let sub = logged(t.path());
-    let root = app.tree().root();
-    app.tree_mut().graft(root, sub);
-    let fx = press(&mut app, "Enter");
-    assert!(start_op(&fx).is_none());
-    assert_eq!(app.message(), Some(STALE_MSG));
-}
-
-#[test]
 fn split_screen_default_destination_is_the_other_side() {
     let (t, mut app) = setup(false);
     // Right side to dst, back left, Normal File Window of the root.
-    press(&mut app, "F8 Tab Down Tab Enter Down Down A-F5");
-    assert_eq!(line(&app), t.path().join("dst").display().to_string());
-    press(&mut app, "Esc Up Up F5");
+    press(&mut app, "F8 Tab Down Tab Enter F5");
     assert_eq!(line(&app), t.path().join("dst/a.zip").display().to_string());
 }
 
@@ -583,18 +442,6 @@ fn closing_the_listing_removes_the_temporary_file() {
 
 #[test]
 fn stale_drafts_are_refused_at_the_last_steps_too() {
-    // Unpack: at the replace menu.
-    let (t, mut app) = setup(true);
-    press(&mut app, "Down Down A-F5 Enter");
-    assert_eq!(kind(&app), Some(PromptKind::ReplaceMenu));
-    fs::write(t.path().join("a0.txt"), "new").unwrap();
-    let sub = logged(t.path());
-    let root = app.tree().root();
-    app.tree_mut().graft(root, sub);
-    let fx = press(&mut app, "y");
-    assert!(start_op(&fx).is_none());
-    assert_eq!(app.message(), Some(STALE_MSG));
-
     // Pack: at "Archive exists: Replace?".
     let (t, mut app) = setup(true);
     press(&mut app, "F5");
@@ -674,18 +521,4 @@ fn pack_result_names_the_skip_reasons() {
     assert!(msg.starts_with("1 archived, 2 skipped ("), "{msg}");
     assert!(msg.contains("1 symbolic link not stored"), "{msg}");
     assert!(msg.contains("1 name not storable"), "{msg}");
-}
-
-#[test]
-fn shift_f5_extracts_like_alt_f5() {
-    let (t, mut app) = setup(true);
-    press(&mut app, "Down Down"); // pack.zip
-    press(&mut app, "S-F5");
-    assert_eq!(kind(&app), Some(PromptKind::OpDest));
-    assert!(
-        label(&app).contains("Extract pack.zip to:"),
-        "{}",
-        label(&app)
-    );
-    assert_eq!(line(&app), t.path().display().to_string());
 }
