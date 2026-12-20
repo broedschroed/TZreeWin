@@ -392,6 +392,7 @@ mod tests {
 
     fn member(name: &[u8], kind: EntryKind) -> Member {
         Member {
+            index: 0,
             name: name.to_vec(),
             kind,
             size: 3,

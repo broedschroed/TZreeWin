@@ -16,9 +16,12 @@
 //!   empty names, NUL bytes, names over [`MAX_NAME_LEN`] bytes or
 //!   [`MAX_NAME_DEPTH`] components, absolute paths, drive prefixes (`C:`
 //!   alone or before `/` or `\`) and any `..` component (with `/` *or* `\`
-//!   read as a separator) are refused with [`ArchiveError::UnsafePath`];
-//!   the whole extraction stops. For ZIP and 7z all names are checked
-//!   before anything is written. A backslash in an otherwise safe name is
+//!   read as a separator) are refused with [`ArchiveError::UnsafePath`]
+//!   (or, with [`ExtractOptions::skip_unsafe`], left out and counted). All
+//!   names are checked in a first pass before anything is written (for
+//!   TAR that pass reads the whole archive); the same pass works out the
+//!   selection ([`extract_picks`]: exact files, whole branches, the last
+//!   member of a path wins). A backslash in an otherwise safe name is
 //!   part of the file name (a ZIP made on Windows with `a\b.txt` names
 //!   gives one file `a\b.txt`).
 //! - Symbolic links, devices, FIFOs and other special members are never
@@ -72,7 +75,7 @@ mod sevenz;
 mod tar;
 mod zip;
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::ffi::OsStr;
 use std::fmt;
 use std::fs::{self, File};
@@ -374,6 +377,12 @@ pub enum Conflict {
 #[derive(Debug, Clone, Default)]
 pub struct ExtractOptions {
     pub conflict: Conflict,
+    /// Leave members with an unsafe name out (they are counted in
+    /// [`ExtractReport::unsafe_names`] and never written) instead of
+    /// refusing the whole archive with [`ArchiveError::UnsafePath`]
+    /// (the default). For an archive browsed as a tree, which shows only
+    /// the safe names.
+    pub skip_unsafe: bool,
     /// Most bytes to write in total. `None`: the free space of the
     /// destination file system at the start (statvfs).
     pub max_bytes: Option<u64>,
@@ -450,12 +459,35 @@ pub fn space_limit(available: u64, total: u64) -> u64 {
 /// Progress of a running extraction or creation.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Progress {
-    /// Members handled so far.
+    /// Members handled so far (while checking: members checked).
     pub entries: u64,
     /// Bytes of member data handled so far.
     pub bytes: u64,
-    /// The member (extraction) or source file (creation) just handled.
+    /// The member (extraction, its safe path; the raw name of an unsafe
+    /// one) or source file (creation) just handled.
     pub path: PathBuf,
+    /// What happened to it.
+    pub step: Step,
+}
+
+/// What a [`Progress`] report is about.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Step {
+    /// Extraction: the names are checked and the selection is worked out
+    /// before anything is written (nothing written yet).
+    Checking,
+    /// Extraction: a member that is not extracted because it is not
+    /// selected, has an unsafe name that is skipped, or is replaced by a
+    /// later member of the same name.
+    Unselected,
+    /// Extraction: a selected member that was written (a file) or made (a
+    /// directory).
+    Extracted,
+    /// Extraction: a selected member that was not written (skipped,
+    /// conflict or failure; the report says which).
+    NotExtracted,
+    /// Creation: a source about to be stored.
+    Stored,
 }
 
 /// Outcome of [`extract_with`] (all paths relative to the destination).
@@ -476,6 +508,8 @@ pub struct ExtractReport {
     pub bytes: u64,
     /// First components of every path written (to refresh a file list).
     pub top_level: Vec<PathBuf>,
+    /// Members left out for an unsafe name ([`ExtractOptions::skip_unsafe`]).
+    pub unsafe_names: usize,
 }
 
 /// Options of [`create_with`].
@@ -498,6 +532,11 @@ pub struct CreateReport {
 /// One member as a backend hands it out.
 #[derive(Debug, Clone)]
 pub struct Member {
+    /// The member's place in the archive's own order, counted from 0 (the
+    /// order [`ArchiveBackend::list`] hands the members out in). `read`
+    /// gives a member the same index even where it hands the members out
+    /// in another order (7z: by block, members without data last).
+    pub index: usize,
     /// Raw name bytes as stored (may be unsafe).
     pub name: Vec<u8>,
     pub kind: EntryKind,
@@ -859,10 +898,14 @@ pub fn extract(
 }
 
 /// Extracts with a [`Conflict`] policy and a size cap (see the module
-/// docs for the safety rules). Fatal problems (unsafe name, damaged
-/// archive, cancel, size cap, unreadable destination) end it with `Err`;
-/// files completed until then stay. Per-member problems are collected in
-/// the report.
+/// docs for the safety rules). `entries` selects members by their safe
+/// path ([`safe_member_path`]): a file path selects exactly that member, a
+/// directory path that directory and everything below it, nothing selects
+/// the whole archive. Each member is written at its own path below `dest`
+/// (see [`extract_picks`] for other places). Fatal problems (unsafe name,
+/// damaged archive, cancel, size cap, unreadable destination) end it with
+/// `Err`; files completed until then stay. Per-member problems are
+/// collected in the report.
 pub fn extract_with(
     path: &Path,
     entries: Option<&[PathBuf]>,
@@ -871,56 +914,314 @@ pub fn extract_with(
     cancel: &dyn Cancel,
     progress: &mut dyn FnMut(&Progress),
 ) -> io::Result<ExtractReport> {
+    let picks: Vec<Pick> = match entries {
+        Some(list) => list
+            .iter()
+            .map(|e| Pick {
+                member: e.clone(),
+                target: e.clone(),
+            })
+            .collect(),
+        None => vec![Pick {
+            member: PathBuf::new(),
+            target: PathBuf::new(),
+        }],
+    };
+    extract_picks(path, &picks, dest, opts, cancel, progress)
+}
+
+/// A selection of [`extract_picks`]: a member or a branch and where it
+/// goes.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Pick {
+    /// A member path as [`safe_member_path`] gives it. A file path selects
+    /// exactly that member (nothing below it); a directory path (a
+    /// directory member, or a path other members lie below) selects the
+    /// directory and everything below it; the empty path the whole
+    /// archive.
+    pub member: PathBuf,
+    /// Where it goes, relative to the destination: normal components only;
+    /// empty means the destination itself (for a directory: its contents
+    /// go straight into the destination). A member below a directory pick
+    /// goes to `target` joined with its path below `member`.
+    pub target: PathBuf,
+}
+
+/// [`extract_with`] with a place for every selection: the members of
+/// `picks` (a member selected by several picks takes the first) are
+/// written at their pick's target below `dest`.
+///
+/// The selection follows what a listing of the archive shows (the archive
+/// tree): for a path that several members have (a member appended again
+/// to a TAR, `x` and `./x`) only the *last* member counts, its kind
+/// included (TAR semantics), the earlier ones are passed over; a file,
+/// link or special member whose path a directory has (`a/b` a file and
+/// `a/b/c`, in either order) is left out and reported as skipped. All
+/// names are checked in a first pass over the archive (for TAR a full
+/// read of the archive) before anything is written: an unsafe name
+/// refuses the archive, or with [`ExtractOptions::skip_unsafe`] is
+/// counted and passed over. The second pass gives every member the same
+/// place as the first; an archive that changes between the two is
+/// refused ([`ArchiveError::Corrupt`]).
+pub fn extract_picks(
+    path: &Path,
+    picks: &[Pick],
+    dest: &Path,
+    opts: &ExtractOptions,
+    cancel: &dyn Cancel,
+    progress: &mut dyn FnMut(&Progress),
+) -> io::Result<ExtractReport> {
+    for p in picks {
+        let raw = p.target.as_os_str().as_bytes();
+        let ok = raw.is_empty() || safe_member_path(raw).is_ok_and(|t| t == p.target);
+        if !ok {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                format!("not a relative path of plain names: {}", p.target.display()),
+            ));
+        }
+    }
     let format = supported_format(path)?;
     let be = backend(format)?;
-    if be.cheap_listing() {
-        // Refuse a malicious archive before writing anything.
+    let res = (|| {
+        let plan = Plan::make(be.as_ref(), path, picks, opts.skip_unsafe, cancel, progress)?;
+        let mut sink = safe::Sink::open(dest, opts)?;
+        sink.report.unsafe_names = plan.unsafe_names;
         let mut count = 0usize;
-        be.list(path, cancel, &mut |m| {
+        let res = be.read(path, cancel, &mut |m, data| {
             if cancel.is_cancelled() {
                 return Err(cancelled());
             }
             count += 1;
-            if count > MAX_ENTRIES {
+            if count > plan.names.len() {
+                return Err(changed());
+            }
+            if plan.names.get(m.index) != Some(&name_hash(m)) {
+                return Err(changed());
+            }
+            let rel = safe_member_path(&m.name).ok();
+            let mut step = Step::Unselected;
+            if let Some(rel) = rel.as_ref() {
+                match plan.decide(rel, m) {
+                    Decision::Pass => {}
+                    Decision::Shadowed(target) => {
+                        sink.skip_member(&target, "a directory in the archive has its name");
+                        step = Step::NotExtracted;
+                    }
+                    Decision::Take(target) if target.as_os_str().is_empty() => {
+                        // The destination itself (a branch's top, relative).
+                    }
+                    Decision::Take(target) => {
+                        let before = sink.report.files.len() + sink.report.dirs.len();
+                        sink.member(&target, rel, m, data, cancel)?;
+                        let after = sink.report.files.len() + sink.report.dirs.len();
+                        step = if after > before {
+                            Step::Extracted
+                        } else {
+                            Step::NotExtracted
+                        };
+                    }
+                }
+            }
+            progress(&Progress {
+                entries: count as u64,
+                bytes: sink.report.bytes,
+                path: rel.unwrap_or_else(|| PathBuf::from(OsStr::from_bytes(&m.name))),
+                step,
+            });
+            Ok(Flow::Continue)
+        });
+        sink.finish();
+        res.map(|()| sink.report)
+    })();
+    match res {
+        Err(_) if cancel.is_cancelled() => Err(cancelled()),
+        r => r,
+    }
+}
+
+fn changed() -> io::Error {
+    corrupt("the archive changed during the extraction")
+}
+
+/// What identifies a member between the two passes of [`extract_picks`].
+fn name_hash(m: &Member) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    m.name.hash(&mut h);
+    (m.kind as u8).hash(&mut h);
+    h.finish()
+}
+
+/// What [`Plan::decide`] says about a member.
+enum Decision {
+    /// Not selected, or replaced by a later member of its path.
+    Pass,
+    /// Selected, but a directory of the archive has its path: reported as
+    /// skipped (at this target).
+    Shadowed(PathBuf),
+    /// Selected: written at this target.
+    Take(PathBuf),
+}
+
+/// The first pass of [`extract_picks`]: every name checked, the last
+/// member of each path and the paths that are directories.
+struct Plan<'p> {
+    picks: &'p [Pick],
+    /// Per member (by [`Member::index`]): what identifies it.
+    names: Vec<u64>,
+    /// Safe path -> index of its last member that is not a directory.
+    last: HashMap<PathBuf, usize>,
+    /// Safe path -> index of its last directory member.
+    last_dir: HashMap<PathBuf, usize>,
+    /// Paths other members lie below.
+    parents: HashSet<PathBuf>,
+    /// Per pick: does it select a branch.
+    branch: Vec<bool>,
+    unsafe_names: usize,
+}
+
+impl<'p> Plan<'p> {
+    fn make(
+        be: &dyn ArchiveBackend,
+        path: &Path,
+        picks: &'p [Pick],
+        skip_unsafe: bool,
+        cancel: &dyn Cancel,
+        progress: &mut dyn FnMut(&Progress),
+    ) -> io::Result<Plan<'p>> {
+        let mut plan = Plan {
+            picks,
+            names: Vec::new(),
+            last: HashMap::new(),
+            last_dir: HashMap::new(),
+            parents: HashSet::new(),
+            branch: Vec::new(),
+            unsafe_names: 0,
+        };
+        // Names kept for the selection, bounded like a listing.
+        let mut bytes = 0usize;
+        let mut charge = |p: &Path| -> io::Result<()> {
+            bytes = bytes.saturating_add(p.as_os_str().len() + 32);
+            if bytes > MAX_LIST_NAME_BYTES {
                 return Err(ArchiveError::TooManyEntries.into());
             }
-            safe_member_path(&m.name).map_err(io::Error::from)?;
+            Ok(())
+        };
+        be.list(path, cancel, &mut |m| {
+            if cancel.is_cancelled() {
+                return Err(cancelled());
+            }
+            let i = plan.names.len();
+            if i >= MAX_ENTRIES {
+                return Err(ArchiveError::TooManyEntries.into());
+            }
+            if m.index != i {
+                return Err(corrupt("members out of order"));
+            }
+            plan.names.push(name_hash(m));
+            let rel = match safe_member_path(&m.name) {
+                Ok(rel) => rel,
+                Err(e) if !skip_unsafe => return Err(e.into()),
+                Err(_) => {
+                    plan.unsafe_names += 1;
+                    progress(&Progress {
+                        entries: (i + 1) as u64,
+                        bytes: 0,
+                        path: PathBuf::from(OsStr::from_bytes(&m.name[..m.name.len().min(256)])),
+                        step: Step::Checking,
+                    });
+                    return Ok(Flow::Continue);
+                }
+            };
+            if !rel.as_os_str().is_empty() {
+                let map = if m.kind == EntryKind::Dir {
+                    &mut plan.last_dir
+                } else {
+                    &mut plan.last
+                };
+                if map.insert(rel.clone(), i).is_none() {
+                    charge(&rel)?;
+                }
+                for a in rel.ancestors().skip(1) {
+                    if a.as_os_str().is_empty() || !plan.parents.insert(a.to_path_buf()) {
+                        break;
+                    }
+                    charge(a)?;
+                }
+            }
+            progress(&Progress {
+                entries: (i + 1) as u64,
+                bytes: 0,
+                path: rel,
+                step: Step::Checking,
+            });
             Ok(Flow::Continue)
         })?;
+        plan.branch = (picks.iter())
+            .map(|p| p.member.as_os_str().is_empty() || plan.is_dir(&p.member))
+            .collect();
+        Ok(plan)
     }
-    let mut sink = safe::Sink::open(dest, opts)?;
-    let mut count = 0usize;
-    let mut bytes = 0u64;
-    let res = be.read(path, cancel, &mut |m, data| {
-        if cancel.is_cancelled() {
-            return Err(cancelled());
+
+    /// True if the archive has a directory at `p`.
+    fn is_dir(&self, p: &Path) -> bool {
+        self.last_dir.contains_key(p) || self.parents.contains(p)
+    }
+
+    /// Where member `m` at safe path `rel` goes, if anywhere.
+    fn decide(&self, rel: &Path, m: &Member) -> Decision {
+        if rel.as_os_str().is_empty() {
+            return Decision::Pass;
         }
-        count += 1;
-        if count > MAX_ENTRIES {
-            return Err(ArchiveError::TooManyEntries.into());
-        }
-        let rel = safe_member_path(&m.name).map_err(io::Error::from)?;
-        let selected = match entries {
-            None => true,
-            Some(list) => list.iter().any(|e| rel.starts_with(e)),
+        // A directory: only its last directory member counts. Otherwise
+        // the last member of the path; where a directory has the path, the
+        // last other member is reported as left out.
+        let last = if m.kind == EntryKind::Dir {
+            self.last_dir.get(rel)
+        } else {
+            self.last.get(rel)
         };
-        if selected && !rel.as_os_str().is_empty() {
-            sink.member(&rel, m, data, cancel)?;
+        if last != Some(&m.index) {
+            return Decision::Pass;
         }
-        bytes = sink.report.bytes;
-        progress(&Progress {
-            entries: count as u64,
-            bytes,
-            path: rel,
+        let dir = self.is_dir(rel);
+        let target = (self.picks.iter().zip(&self.branch)).find_map(|(p, &branch)| {
+            if rel == p.member {
+                Some(p.target.clone())
+            } else if branch {
+                rel.strip_prefix(&p.member)
+                    .ok()
+                    .map(|below| p.target.join(below))
+            } else {
+                None
+            }
         });
-        Ok(Flow::Continue)
-    });
-    sink.finish();
-    match res {
-        Ok(()) => Ok(sink.report),
-        Err(_) if cancel.is_cancelled() => Err(cancelled()),
-        Err(e) => Err(e),
+        match target {
+            None => Decision::Pass,
+            Some(t) if dir && m.kind != EntryKind::Dir => Decision::Shadowed(t),
+            Some(t) => Decision::Take(t),
+        }
     }
+}
+
+/// What the file system of `path` has left (statvfs); `None` if unknown.
+pub fn space_at(path: &Path) -> Option<Space> {
+    let c = std::ffi::CString::new(path.as_os_str().as_bytes()).ok()?;
+    // SAFETY: a plain C struct of integers; all-zero bytes are a valid value.
+    let mut s: libc::statvfs = unsafe { std::mem::zeroed() };
+    // SAFETY: `c` is a live NUL-terminated string, `s` a local.
+    if unsafe { libc::statvfs(c.as_ptr(), &mut s) } != 0 {
+        return None;
+    }
+    let frsize = s.f_frsize as u64;
+    Some(Space {
+        avail: (s.f_bavail as u64).saturating_mul(frsize),
+        total: (s.f_blocks as u64).saturating_mul(frsize),
+        block: frsize,
+        files_avail: s.f_favail as u64,
+        files_total: s.f_files as u64,
+    })
 }
 
 /// `e` if it carries an [`ArchiveError`], else `fallback`.
@@ -1057,6 +1358,7 @@ pub fn create_with(
             entries: done,
             bytes,
             path: s.path.clone(),
+            step: Step::Stored,
         });
         open_source(s, cancel)
     });

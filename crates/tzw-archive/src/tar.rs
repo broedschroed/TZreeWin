@@ -194,6 +194,7 @@ impl ArchiveBackend for TarBackend {
         let mut long_name: Option<Vec<u8>> = None;
         let mut long_link: Option<Vec<u8>> = None;
         let mut pax: Option<(Option<Vec<u8>>, Option<SystemTime>)> = None;
+        let mut index = 0usize;
         for entry in entries {
             let mut entry = entry.map_err(damaged)?;
             let ty = entry.header().entry_type();
@@ -245,6 +246,7 @@ impl ArchiveBackend for TarBackend {
                 .or_else(|| entry.link_name_bytes().map(|l| l.into_owned()));
             let mode = header.mode().ok().map(|m| m & 0o777);
             let member = Member {
+                index,
                 name,
                 kind,
                 size: if kind == EntryKind::File { size } else { 0 },
@@ -269,6 +271,7 @@ impl ArchiveBackend for TarBackend {
             if flow == Flow::Stop {
                 break;
             }
+            index += 1;
         }
         Ok(())
     }

@@ -369,7 +369,8 @@ pub(crate) struct Sink {
     /// The first components already in `report.top_level`.
     tops: HashSet<PathBuf>,
     /// Regular file members written in this run: member path -> path as
-    /// written (after a Rename Seq), the sources of hard link copies.
+    /// written (its target, after a Rename Seq), the sources of hard link
+    /// copies.
     written: HashMap<PathBuf, PathBuf>,
     /// Directory members and their times, applied at the end (writing
     /// files into a directory changes its time).
@@ -477,12 +478,19 @@ impl Sink {
         }
     }
 
-    /// Handles one member (already name-checked). Per-member problems go
-    /// to the report; `Err` ends the extraction (cancel, size cap, read
-    /// errors of the archive).
+    /// Reports a selected member at `rel` as not extracted.
+    pub(crate) fn skip_member(&mut self, rel: &Path, why: &str) {
+        self.skip(rel, why);
+    }
+
+    /// Handles one member (already name-checked): written at `rel` (its
+    /// target below the destination); `key` is its member path. Per-member
+    /// problems go to the report; `Err` ends the extraction (cancel, size
+    /// cap, read errors of the archive).
     pub(crate) fn member(
         &mut self,
         rel: &Path,
+        key: &Path,
         m: &Member,
         data: &mut dyn Read,
         cancel: &dyn Cancel,
@@ -508,12 +516,12 @@ impl Sink {
                 }
                 Ok(())
             }
-            EntryKind::File => self.file(rel, m, data, cancel),
+            EntryKind::File => self.file(rel, key, m, data, cancel),
             EntryKind::Symlink => {
                 self.skip(rel, "symbolic link not extracted");
                 Ok(())
             }
-            EntryKind::Hardlink => self.hard_link(rel, m, cancel),
+            EntryKind::Hardlink => self.hard_link(rel, key, m, cancel),
             EntryKind::Other => {
                 self.skip(rel, "special file not extracted");
                 Ok(())
@@ -524,7 +532,13 @@ impl Sink {
     /// A hard link member becomes a regular copy of its target if that
     /// target was written as a regular file in this run (and its name is
     /// safe); anything else is skipped with the reason.
-    fn hard_link(&mut self, rel: &Path, m: &Member, cancel: &dyn Cancel) -> io::Result<()> {
+    fn hard_link(
+        &mut self,
+        rel: &Path,
+        key: &Path,
+        m: &Member,
+        cancel: &dyn Cancel,
+    ) -> io::Result<()> {
         let target = m.link.as_deref().map(safe_member_path);
         let target = match target {
             Some(Ok(t)) if !t.as_os_str().is_empty() => t,
@@ -567,7 +581,7 @@ impl Sink {
             link: None,
             ..m.clone()
         };
-        self.file(rel, &copy, &mut (&src).take(size), cancel)
+        self.file(rel, key, &copy, &mut (&src).take(size), cancel)
     }
 
     fn skip(&mut self, rel: &Path, why: &str) {
@@ -577,6 +591,7 @@ impl Sink {
     fn file(
         &mut self,
         rel: &Path,
+        key: &Path,
         m: &Member,
         data: &mut dyn Read,
         cancel: &dyn Cancel,
@@ -684,7 +699,7 @@ impl Sink {
             Ok(final_name) => {
                 let p = parent_rel.join(final_name);
                 self.note_top(&p);
-                self.written.insert(rel.to_path_buf(), p.clone());
+                self.written.insert(key.to_path_buf(), p.clone());
                 self.report.files.push(p);
             }
             Err(e) => {

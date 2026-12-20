@@ -63,7 +63,7 @@ fn err(e: Error) -> io::Error {
     }
 }
 
-fn member_of(e: &ArchiveEntry, encrypted: bool) -> Member {
+fn member_of(index: usize, e: &ArchiveEntry, encrypted: bool) -> Member {
     let mode = (e.has_windows_attributes && e.windows_attributes & 0x8000 != 0)
         .then_some(e.windows_attributes >> 16);
     let kind = if e.is_anti_item {
@@ -81,6 +81,7 @@ fn member_of(e: &ArchiveEntry, encrypted: bool) -> Member {
         EntryKind::File
     };
     Member {
+        index,
         name: e.name.as_bytes().to_vec(),
         kind,
         size: e.size,
@@ -111,9 +112,24 @@ impl ArchiveBackend for SevenZBackend {
             ));
         }
         r.set_thread_count(1);
+        // The library hands the members out by block (empty ones last), not
+        // in the order of its list: the index is the entry's position in
+        // that list, found by its address (the list does not move while
+        // the entries are read).
+        let base = r.archive().files.as_ptr() as usize;
+        let count = r.archive().files.len();
+        let size = std::mem::size_of::<ArchiveEntry>().max(1);
         let mut failure: Option<io::Error> = None;
         let res = r.for_each_entries_with_decision(|entry, data| {
-            let m = member_of(entry, false);
+            let addr = entry as *const ArchiveEntry as usize;
+            let index = match addr.checked_sub(base) {
+                Some(off) if off % size == 0 && off / size < count => off / size,
+                _ => {
+                    failure = Some(corrupt("7z: member outside the list"));
+                    return Err(Error::Other("stopped".into()));
+                }
+            };
+            let m = member_of(index, entry, false);
             let mut guarded = Damaged(data);
             match visit(&m, &mut guarded) {
                 Ok(Flow::Continue) => Ok(EntryDecision::Continue),
@@ -141,7 +157,7 @@ impl ArchiveBackend for SevenZBackend {
             Archive::read_with_memory_limit(&mut f, &Password::empty(), self.memory_limit / 1024)
                 .map_err(err)?;
         for (i, e) in a.files.iter().enumerate() {
-            if visit(&member_of(e, a.is_file_encrypted(i)))? == Flow::Stop {
+            if visit(&member_of(i, e, a.is_file_encrypted(i)))? == Flow::Stop {
                 break;
             }
         }
