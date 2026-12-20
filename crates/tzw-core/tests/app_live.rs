@@ -334,9 +334,14 @@ fn extract_sends_a_pair_per_archive() {
     let (req, mut tree) = start(&mut app, "Enter");
     let (report, _) = run(&req, &mut tree);
     app.finish_job(tree, &report, false);
-    press(&mut app, "End A-F5");
-    set_line(&mut app, &at(&t, "dst").display().to_string());
-    let (req, mut tree) = start(&mut app, "Enter n");
+    press(&mut app, "End");
+    let req = OpRequest::Unpack {
+        items: vec![app.cursor().file.unwrap()],
+        archives: vec![at(&t, "in.zip")],
+        dest: at(&t, "dst"),
+        conflict: tzw_core::ops::Conflict::Skip,
+    };
+    let mut tree = app.take_tree_for_job(&req);
     let (report, events) = run(&req, &mut tree);
     assert_eq!(report.done, 1);
     let zip = at(&t, "in.zip");

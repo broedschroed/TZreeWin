@@ -781,6 +781,36 @@ pub fn for_each_entry_limited(
     }
 }
 
+/// Calls `visit` with each member as the backend hands it out (raw name
+/// bytes, kind, size, time, mode, encryption), in archive order and
+/// without its data. Unlike [`for_each_entry`] the names are *not*
+/// checked: an overlong or too deep name does not stop the listing, so a
+/// caller that shows the members (the archive tree) can leave out the
+/// unsafe ones and go on. Such a caller must check every name with
+/// [`safe_member_path`] before it uses it. Header memory is limited by
+/// [`LIST_MEMORY_LIMIT`]; `cancel` is checked between members and on
+/// every read of the archive, a stop gives [`ArchiveError::Cancelled`].
+pub fn for_each_member(
+    path: &Path,
+    cancel: &dyn Cancel,
+    visit: &mut dyn FnMut(&Member) -> io::Result<Flow>,
+) -> io::Result<()> {
+    let res = (|| {
+        let format = supported_format(path)?;
+        let be = backend_with(format, LIST_MEMORY_LIMIT)?;
+        be.list(path, cancel, &mut |m| {
+            if cancel.is_cancelled() {
+                return Err(cancelled());
+            }
+            visit(m)
+        })
+    })();
+    match res {
+        Err(_) if cancel.is_cancelled() => Err(cancelled()),
+        r => r,
+    }
+}
+
 fn entry_of(m: &Member) -> ArchiveEntry {
     let mut name = m.name.as_slice();
     while name.len() > 1 && name.ends_with(b"/") {

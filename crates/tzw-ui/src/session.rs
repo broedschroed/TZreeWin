@@ -707,7 +707,7 @@ impl Session {
     /// Starts logging the whole tree from its root; a cancelled initial log
     /// keeps what it reached. False if a job is already running.
     pub fn start_initial_log(&mut self) -> bool {
-        let root = self.app.tree().root();
+        let root = self.app.real_tree().root();
         let logger = self.logger(false);
         self.start_job_with(root, true, logger)
     }
@@ -739,7 +739,7 @@ impl Session {
 
     /// The default logger, with the App's mount list.
     fn logger(&self, recursive: bool) -> Logger {
-        let mounts = self.app.tree().mounts().clone();
+        let mounts = self.app.real_tree().mounts().clone();
         Box::new(move |path, cancel, progress| logger(path, recursive, &mounts, cancel, progress))
     }
 
@@ -756,7 +756,8 @@ impl Session {
                 .set_message("Logging in progress; wait or press Esc to abort it");
             return false;
         }
-        let path = self.app.tree().path(dir);
+        // Logs are of the disk, also while an archive is shown.
+        let path = self.app.real_tree().path(dir);
         let cancel = CancelToken::default();
         let (tx, rx) = channel();
         let (wpath, wcancel) = (path.clone(), cancel.clone());
@@ -973,7 +974,7 @@ impl Session {
         }
         while !self.pending_logs.is_empty() {
             let d = self.pending_logs.remove(0);
-            let tree = self.app.tree();
+            let tree = self.app.real_tree();
             if tree.is_attached(d) && !tree.is_logged(d) {
                 self.start_drive_log(d);
                 return;
@@ -988,7 +989,7 @@ impl Session {
             self.app.set_message(what);
             return;
         }
-        let root = self.app.tree().root();
+        let root = self.app.real_tree().root();
         self.log_note = Some(what.to_string());
         let logger = self.logger(false);
         self.start_job_with(root, false, logger);
@@ -1097,7 +1098,7 @@ impl Session {
             // token: a log of a share is dropped, its thread left to end by
             // itself.
             let abandoned = (self.job.as_ref())
-                .filter(|j| self.app.tree().mounts().is_remote(&j.path))
+                .filter(|j| self.app.real_tree().mounts().is_remote(&j.path))
                 .map(|j| {
                     j.cancel.cancel();
                     format!("Abandoned the log of {}", j.shown)

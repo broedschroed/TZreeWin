@@ -14,16 +14,11 @@
 //!   Names in the archive are relative to the current directory (files of
 //!   a Branch, Showall or Global window keep their subdirectories; files
 //!   outside it are stored relative to the tree root).
-//! - Alt-F5 / Alt-Shift-F5 (manual "Alt-F5 Extract", l.5020, l.6170; the
-//!   original opens the archive as a tree, deferred): extract the
-//!   highlighted archive. Ctrl-Shift-F5 (TZreeWin extension): extract the
-//!   tagged archives. Prompts like Ctrl-Copy: `To:` (default: the current
-//!   directory, in a Split Screen the opposite side's), "Make new path?",
-//!   "Automatically replace existing files?". A highlighted file that is
-//!   not recognised as an archive is opened in the viewer instead (manual
-//!   l.4229-4230); among tagged files it is refused with a message.
-//!   "Into itself" (F5/Ctrl-F5) is decided by device and inode, so a link
-//!   to a source is caught too.
+//!   "Into itself" is decided by device and inode, so a link to a source
+//!   is caught too.
+//! - Shift-F5 / Alt-F5 / Alt-Shift-F5 open the highlighted archive as a
+//!   tree: see `archive_session`. [`OpRequest::Unpack`] is the extraction
+//!   job (`run_unpack`).
 //! - V on an archive (manual 3.8.7): the viewer shows a generated listing
 //!   from a private temporary file; A, D, H, J or W switch to the archive
 //!   file itself in that mode. The temporary file and its directory are
@@ -72,9 +67,6 @@ pub(crate) enum ArchiveDraft {
         sources: Vec<(PathBuf, PathBuf)>,
         /// The checked target, once known.
         out: Option<(PathBuf, Format)>,
-    },
-    Unpack {
-        archives: Vec<PathBuf>,
     },
 }
 
@@ -344,75 +336,6 @@ impl App {
                 out,
                 format,
                 overwrite,
-            })],
-            _ => redraw(),
-        }
-    }
-
-    // -- Unpack ---------------------------------------------------------------
-
-    /// Alt-F5 / Alt-Shift-F5 / Ctrl-Shift-F5: checks that the files are
-    /// supported archives and opens the `To:` prompt.
-    pub(super) fn unpack_cmd(&mut self, tagged: bool) -> Vec<Effect> {
-        let Some(items) = self.op_items(tagged) else {
-            return beep();
-        };
-        let mut archives = Vec::with_capacity(items.len());
-        for r in &items {
-            let p = self.file_path(*r);
-            match tzw_archive::detect(&p) {
-                Some(Format::Rar) => {
-                    self.set_message(format!(
-                        "Cannot extract {}: RAR archives are not supported (no free RAR library)",
-                        self.file_name(*r)
-                    ));
-                    return beep();
-                }
-                Some(_) => archives.push(p),
-                // Manual l.4229-4230: a file not recognised as an archive
-                // is opened in the viewer (the highlighted-file command).
-                None if !tagged => return vec![Effect::OpenViewer(p)],
-                None => {
-                    self.set_message(format!("Not an archive: {}", self.file_name(*r)));
-                    return beep();
-                }
-            }
-        }
-        let (default, tabs) = self.dest_candidates(false);
-        let label = if tagged {
-            format!("Extract {} to:", plural(items.len(), "tagged archive"))
-        } else {
-            format!("Extract {} to:", self.file_name(items[0]))
-        };
-        let scope = if tagged {
-            OpScope::Tagged
-        } else {
-            OpScope::One
-        };
-        self.histories.dest.end_browse();
-        let mut draft = self.new_draft(None, scope, items, label.clone());
-        draft.tabs = tabs;
-        draft.archive = Some(ArchiveDraft::Unpack { archives });
-        self.op_draft = Some(draft);
-        self.open_info(PromptKind::OpDest, &default.0, label);
-        redraw()
-    }
-
-    /// Last step of an extraction (after the replace menu).
-    pub(super) fn finish_unpack(&mut self, conflict: Conflict) -> Vec<Effect> {
-        let Some(d) = self.op_draft.take() else {
-            return self.cancel_op();
-        };
-        if fs::metadata(&d.dest).is_ok_and(|m| !m.is_dir()) {
-            return self.fail_op("Cannot extract: destination is not a directory".into());
-        }
-        self.close_prompt();
-        match d.archive {
-            Some(ArchiveDraft::Unpack { archives }) => vec![Effect::StartOp(OpRequest::Unpack {
-                items: d.items,
-                archives,
-                dest: d.dest,
-                conflict,
             })],
             _ => redraw(),
         }

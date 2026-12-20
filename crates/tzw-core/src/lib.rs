@@ -3,6 +3,7 @@
 //! TZreeWin core logic (no GUI dependencies).
 
 pub mod app;
+pub mod archive_tree;
 pub mod attrs;
 pub mod casing;
 pub mod chmod;

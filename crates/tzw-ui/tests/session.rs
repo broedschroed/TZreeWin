@@ -768,12 +768,15 @@ fn archive_and_extract_run_through_the_session() {
     assert!(root_names(&s).contains(&"ab.zip".to_string()));
     assert!(tagged_names(&s).is_empty());
 
-    // Highlight ab.zip (a.txt, ab.zip, b.txt), Alt-F5 into dst.
+    // Highlight ab.zip (a.txt, ab.zip, b.txt), extract it into dst.
     s.handle_key(Key::plain(KeyCode::Down));
-    s.handle_key(Key::alt(KeyCode::F(5)));
-    set_line(&mut s, "dst");
-    s.handle_key(Key::plain(KeyCode::Enter));
-    s.handle_key(Key::plain(KeyCode::Enter)); // replace menu: No
+    let req = OpRequest::Unpack {
+        items: vec![s.app().cursor().file.unwrap()],
+        archives: vec![tmp.path().join("ab.zip")],
+        dest: tmp.path().join("dst"),
+        conflict: tzw_core::ops::Conflict::Ask,
+    };
+    assert!(s.start_op(req));
     wait_idle(&mut s);
     assert_eq!(message(&s), "2 extracted");
     assert_eq!(

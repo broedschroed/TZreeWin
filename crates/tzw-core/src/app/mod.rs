@@ -15,6 +15,7 @@
 //! inactive side), `statistics` (the Extended Statistics window).
 
 mod archive;
+mod archive_session;
 #[cfg(test)]
 mod ask_tests;
 mod attributes;
@@ -54,6 +55,7 @@ use crate::view::{
     EXT_DEFAULT, EXT_MAX,
 };
 
+pub use archive_session::NOT_IN_ARCHIVE;
 pub use browse::Browse;
 pub use comparefilter::{
     content_opens, parse_tolerance, run_content, CompareFilterState, ContentPlan, FilterChoice,
@@ -291,6 +293,9 @@ pub struct App {
     split: Option<Box<split::Split>>,
     /// The temporary archive listing shown in the viewer (manual 3.8.7).
     listing: Option<archive::Listing>,
+    /// The archive shown as the tree, with the real tree's state parked
+    /// (see `archive_session`).
+    archive: Option<Box<archive_session::ArchiveSession>>,
     /// See [`App::hidden_preference`].
     hidden_preference: bool,
     /// Where the highlight was on each drive (by its top) when it was
@@ -400,6 +405,7 @@ impl App {
             clipboard: String::new(),
             split: None,
             listing: None,
+            archive: None,
             hidden_preference: true,
             drive_places: HashMap::new(),
             volumes: Vec::new(),
@@ -438,7 +444,12 @@ impl App {
     /// A log during which a mount at, above or below `at` came, went or was
     /// replaced is discarded (it may have read another filesystem than the
     /// one there now); false then, and if `at` is gone.
+    ///
+    /// While an archive is open, the log goes to the parked real tree.
     pub fn install_log(&mut self, at: DirId, sub: Tree) -> bool {
+        if self.in_archive() {
+            return self.with_real_tree(|app| app.install_log(at, sub));
+        }
         if !self.log_still_valid(at, &sub) {
             return false;
         }
@@ -482,6 +493,9 @@ impl App {
     /// [`App::install_log`], but what is known below the subdirectories of
     /// `at` stays (see [`Tree::graft_level`]).
     pub fn install_level(&mut self, at: DirId, sub: Tree) -> bool {
+        if self.in_archive() {
+            return self.with_real_tree(|app| app.install_level(at, sub));
+        }
         if !self.log_still_valid(at, &sub) {
             return false;
         }
@@ -498,6 +512,8 @@ impl App {
     /// current directory to an attached one and rebuilds the file list
     /// from scratch (not while busy: the job's end does that). The tree itself is left alone (the caller relogs it).
     pub fn reset_after_error(&mut self) {
+        // An open archive is left: the real tree comes back.
+        self.leave_archive();
         self.close_browse();
         self.close_statistics();
         self.close_viewer();
@@ -948,6 +964,9 @@ impl App {
         if self.pane.prompt.is_some() {
             return self.prompt_key(k);
         }
+        if let Some(fx) = self.archive_key(k) {
+            return fx;
+        }
         let cmd = self
             .keymap
             .lookup_split(&self.pane.window, k, self.split.is_some());
@@ -956,10 +975,13 @@ impl App {
         if self.follow_today() && cmd.as_ref().is_some_and(|c| !only_moves(c)) {
             return redraw();
         }
-        match cmd {
-            Some(cmd) => self.run(cmd),
-            None => Vec::new(),
+        let Some(cmd) = cmd else {
+            return Vec::new();
+        };
+        if let Some(fx) = self.archive_command(&cmd) {
+            return fx;
         }
+        self.run(cmd)
     }
 
     fn run(&mut self, cmd: Command) -> Vec<Effect> {
@@ -1068,7 +1090,7 @@ impl App {
             Command::Split => self.toggle_split(),
             Command::SwitchSide => self.switch_side(),
             Command::Pack(tagged) => self.pack_cmd(tagged),
-            Command::Unpack(tagged) => self.unpack_cmd(tagged),
+            Command::OpenArchive => self.open_archive_cmd(),
         }
     }
 
@@ -1080,7 +1102,8 @@ impl App {
     /// filesystem is queued for the background instead (see
     /// [`App::take_queued_logs`]).
     pub(super) fn expand(&mut self, d: DirId) {
-        if self.is_busy() {
+        // An archive's tree is never read from the disk.
+        if self.is_busy() || self.in_archive() {
             return;
         }
         let path = self.tree.path(d);

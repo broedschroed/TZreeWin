@@ -985,9 +985,6 @@ impl App {
                 out.extend(sources.iter().map(|(f, _)| f.clone()));
                 out.push(raw_dir.clone());
             }
-            Some(super::archive::ArchiveDraft::Unpack { archives }) => {
-                out.extend(archives.iter().cloned())
-            }
             None => {}
         }
         out
@@ -1353,9 +1350,6 @@ impl App {
     fn finish_op(&mut self, conflict: Conflict) -> Vec<Effect> {
         if let Err(fx) = self.check_draft() {
             return fx;
-        }
-        if self.op_draft.as_ref().is_some_and(|d| d.archive.is_some()) {
-            return self.finish_unpack(conflict);
         }
         let Some(plan) = self.draft_plan(conflict) else {
             return self.cancel_op();

@@ -298,10 +298,9 @@ pub enum Command {
     /// F5 / Ctrl-F5 in a file window: archive the highlighted / the tagged
     /// files (manual 2.5, 2.6). `true` = tagged files.
     Pack(bool),
-    /// Alt-F5, Alt-Shift-F5: extract the highlighted archive (manual 2.7,
-    /// "Alt-F5 Extract"); Ctrl-Shift-F5 (TZreeWin extension): extract the
-    /// tagged archives. `true` = tagged files.
-    Unpack(bool),
+    /// Shift-F5, Alt-F5, Alt-Shift-F5 in a file window: open the
+    /// highlighted archive as a tree (manual 2.7, "Alt-F5 Open archive").
+    OpenArchive,
     /// L: log a directory as a drive (manual 2.8).
     Log,
     /// `<` or `,`: the previous logged drive.
@@ -567,10 +566,9 @@ pub static BINDINGS: &[Binding] = &[
     b(Fw, Char('r'), C, Cmd::Rename(true)),
     b(Fw, F(5), NO, Cmd::Pack(false)),
     b(Fw, F(5), C, Cmd::Pack(true)),
-    b(Fw, F(5), S, Cmd::Unpack(false)),
-    b(Fw, F(5), A, Cmd::Unpack(false)),
-    b(Fw, F(5), AS, Cmd::Unpack(false)),
-    b(Fw, F(5), CS, Cmd::Unpack(true)),
+    b(Fw, F(5), S, Cmd::OpenArchive),
+    b(Fw, F(5), A, Cmd::OpenArchive),
+    b(Fw, F(5), AS, Cmd::OpenArchive),
 ];
 
 /// Key table lookup.
