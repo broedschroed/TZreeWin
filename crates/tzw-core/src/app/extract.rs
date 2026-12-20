@@ -156,6 +156,9 @@ impl App {
 
     /// C / Ctrl-C / Alt-C in a File Window of the archive.
     pub(super) fn extract_cmd(&mut self, scope: OpScope) -> Vec<Effect> {
+        if let Err(fx) = self.check_archive_unchanged() {
+            return fx;
+        }
         let Some(items) = self.op_items(scope != OpScope::One) else {
             return beep();
         };
@@ -198,6 +201,9 @@ impl App {
     /// C / Alt-C in the Directory Window of the archive: the highlighted
     /// directory with its branch (the whole archive at the top).
     pub(super) fn extract_branch_cmd(&mut self, paths: bool) -> Vec<Effect> {
+        if let Err(fx) = self.check_archive_unchanged() {
+            return fx;
+        }
         let d = self.pane.dir;
         let Some(member) = self.archive_dir_member(d) else {
             return beep();
@@ -379,6 +385,12 @@ impl App {
         if let Err(fx) = self.check_fresh() {
             return fx;
         }
+        // Again: the prompts may have been open for a while.
+        if let Err(fx) = self.check_archive_unchanged() {
+            self.op_draft = None;
+            self.close_prompt();
+            return fx;
+        }
         let (Some(d), Some(archive)) = (self.op_draft.take(), self.archive_path()) else {
             return self.cancel_op();
         };
@@ -518,6 +530,9 @@ impl App {
         ) else {
             return beep();
         };
+        if let Err(fx) = self.check_archive_unchanged() {
+            return fx;
+        }
         let f = self.tree.files(r.dir)[r.idx].clone();
         let verb = match purpose {
             ExtractPurpose::Open => "open",

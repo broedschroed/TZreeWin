@@ -175,14 +175,14 @@ const ARC_DIR: [&[Item]; 2] = [
         ("F", "ilter"),
         ("I", "nvert"),
         ("T", "ag"),
-        ("U", "ntag"),
-        ("Q", "uit"),
     ],
     &[
+        ("U", "ntag"),
         ("Esc", " leave archive"),
         ("|", " spell"),
         ("F3", " refresh"),
         ("/", " statistics"),
+        ("Q", "uit"),
     ],
 ];
 

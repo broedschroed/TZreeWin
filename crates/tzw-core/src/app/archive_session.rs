@@ -60,12 +60,24 @@ use tzw_archive::Format;
 use super::split::Split;
 use super::{beep, redraw, App, Effect, ListKey, Pane};
 use crate::archive_tree::{self, ArchiveTree, Limits};
+use crate::durable::Stamp;
 use crate::keys::{Command, Key, KeyCode, Window};
 use crate::tree::{DirId, Tree};
 use crate::view::FileRef;
 
 /// What a refused command says while an archive is open.
 pub const NOT_IN_ARCHIVE: &str = "Not available inside an archive";
+
+/// What an extraction says when the archive file is not the one read.
+pub const ARCHIVE_CHANGED: &str =
+    "The archive changed since it was opened; press F3 to read it again";
+
+/// The archive file as it was read (see [`crate::durable::Stamp::content`]:
+/// device, inode, file type, size and modification time); `None` if it
+/// could not be read (then every extraction is refused).
+fn archive_stamp(path: &Path) -> Option<Stamp> {
+    std::fs::metadata(path).ok().map(|m| Stamp::content(&m))
+}
 
 /// The state of the real tree while an archive is shown instead.
 #[derive(Debug)]
@@ -99,6 +111,9 @@ pub(crate) struct ArchiveSession {
     /// The archive was opened from a Split Screen: `dest` is the opposite
     /// side's directory.
     from_split: bool,
+    /// The archive file when it was read (opened, F3): extraction
+    /// refuses another one.
+    stamp: Option<Stamp>,
     parked: Parked,
     /// The Browse Window of an extraction's `To:` line is open: the real
     /// tree is swapped in and the archive's is in `parked`.
@@ -230,6 +245,27 @@ impl App {
         }
     }
 
+    /// `Ok` if the archive file is still the one read when it was opened
+    /// or last read with F3 (see [`archive_stamp`]); else
+    /// [`ARCHIVE_CHANGED`] is said and nothing may be extracted.
+    pub(super) fn check_archive_unchanged(&mut self) -> Result<(), Vec<Effect>> {
+        let Some(s) = self.archive.as_ref() else {
+            return Ok(());
+        };
+        let path = s.path.clone();
+        let same = s.stamp.is_some_and(|st| {
+            std::fs::metadata(&path).is_ok_and(|now| {
+                let dir = path.parent().unwrap_or(Path::new("/"));
+                st.holds(&now, &|| crate::durable::real_synthetic_inodes(dir))
+            })
+        });
+        if same {
+            return Ok(());
+        }
+        self.set_message(ARCHIVE_CHANGED);
+        Err(vec![Effect::Beep, Effect::Redraw])
+    }
+
     /// Removes the copies of O (and one not started yet).
     pub(super) fn drop_archive_copies(&mut self) {
         if let Some(s) = self.archive.as_mut() {
@@ -312,6 +348,8 @@ impl App {
             Some(_) => {}
             None => return vec![Effect::OpenViewer(path)],
         }
+        // Taken before the read: a change while it reads is a change.
+        let stamp = archive_stamp(&path);
         let at = match archive_tree::read(&path, &Limits::default()) {
             Ok(at) => at,
             Err(e) => {
@@ -327,6 +365,7 @@ impl App {
         self.enter_archive(path, at, dest, entry);
         if let Some(s) = self.archive.as_mut() {
             s.from_split = from_split;
+            s.stamp = stamp;
         }
         redraw()
     }
@@ -369,6 +408,7 @@ impl App {
             hidden_preference: self.hidden_preference,
             entry,
             from_split: false,
+            stamp: None,
             parked,
             browsing: false,
             pending_copy: None,
@@ -551,6 +591,7 @@ impl App {
         let Some(path) = self.archive_path().map(Path::to_path_buf) else {
             return Vec::new();
         };
+        let stamp = archive_stamp(&path);
         let mut at = match archive_tree::read(&path, &Limits::default()) {
             Ok(at) => at,
             Err(e) => {
@@ -596,6 +637,7 @@ impl App {
         if let Some(s) = self.archive.as_mut() {
             s.encrypted = at.encrypted;
             s.format = at.format;
+            s.stamp = stamp;
         }
         self.tree = at.tree;
         *self.stats_cache.borrow_mut() = None;

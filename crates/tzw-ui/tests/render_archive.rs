@@ -107,7 +107,10 @@ fn directory_window_shows_the_archive() {
             "Showall",
             "Global",
             "C extract",
+            "Tag",
+            "Untag",
             "Esc leave archive",
+            "Quit",
         ] {
             assert!(m.contains(want), "{want} missing at {cols}x{rows}:\n{m}");
         }

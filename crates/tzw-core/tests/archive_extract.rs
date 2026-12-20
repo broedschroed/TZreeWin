@@ -877,6 +877,9 @@ fn a_failed_view_removes_its_copy() {
     // And a cancelled one.
     make_archive(t.path(), "pack2.zip", Format::Zip);
     fs::rename(t.path().join("pack2.zip"), t.path().join("pack.zip")).unwrap();
+    // A new archive: read again first (F3), the highlight stays.
+    press(&mut app, "F3");
+    assert_eq!(highlighted(&app), "in.txt");
     let fx = press(&mut app, "v");
     let cancel = CancelToken::default();
     cancel.cancel();
@@ -1196,5 +1199,112 @@ fn extraction_sends_a_pair_per_member() {
     }
     for (_, phase) in events.iter().filter(|(p, _)| !p.starts_with(&archive)) {
         assert!(matches!(phase, tzw_core::ops::Phase::End { untag: false }));
+    }
+}
+
+// -- the archive changed since it was read --------------------------------------------
+
+/// Ways the archive file can change after it was opened.
+fn change(path: &Path, how: &str) {
+    match how {
+        "replaced" => {
+            let tmp = path.with_extension("new");
+            make_archive(path.parent().unwrap(), "x.zip", Format::Zip);
+            fs::rename(path.parent().unwrap().join("x.zip"), &tmp).unwrap();
+            fs::rename(&tmp, path).unwrap();
+        }
+        "modified" => {
+            // Same size and inode, another time.
+            let f = fs::OpenOptions::new().write(true).open(path).unwrap();
+            let t = fs::metadata(path).unwrap().modified().unwrap();
+            f.set_modified(t + std::time::Duration::from_secs(7))
+                .unwrap();
+        }
+        "truncated" => {
+            let f = fs::OpenOptions::new().write(true).open(path).unwrap();
+            let len = f.metadata().unwrap().len();
+            f.set_len(len / 2).unwrap();
+        }
+        "deleted" => fs::remove_file(path).unwrap(),
+        _ => unreachable!(),
+    }
+}
+
+const CHANGES: [&str; 4] = ["replaced", "modified", "truncated", "deleted"];
+
+fn refused(app: &App, fx: &[Effect]) {
+    assert!(fx.contains(&Effect::Beep), "{fx:?}");
+    assert!(
+        fx.iter().all(|e| !matches!(e, Effect::StartOp(_))),
+        "{fx:?}"
+    );
+    assert_eq!(app.message(), Some(tzw_core::app::ARCHIVE_CHANGED));
+    assert!(app.prompt().is_none());
+}
+
+#[test]
+fn every_extraction_refuses_a_changed_archive() {
+    for how in CHANGES {
+        for keys in [
+            "Enter c",
+            "Enter C-t C-c",
+            "Enter C-t A-c",
+            "c",
+            "A-c",
+            "Enter v",
+            "Enter o",
+        ] {
+            let (t, mut app) = setup();
+            let archive = t.path().join("pack.zip");
+            change(&archive, how);
+            let fx = press(&mut app, keys);
+            refused(&app, &fx);
+            assert!(tree_of(&t.path().join("dst")).is_empty(), "{how} {keys}");
+            assert!(app.in_archive());
+        }
+    }
+}
+
+#[test]
+fn a_change_while_the_prompt_is_open_is_refused_at_the_end() {
+    for how in CHANGES {
+        let (t, mut app) = setup();
+        press(&mut app, "Enter C-t C-c");
+        set_line(&mut app, "dst");
+        press(&mut app, "Enter");
+        assert_eq!(kind(&app), Some(PromptKind::ReplaceMenu));
+        change(&t.path().join("pack.zip"), how);
+        let fx = press(&mut app, "y");
+        refused(&app, &fx);
+        assert!(tree_of(&t.path().join("dst")).is_empty(), "{how}");
+    }
+}
+
+#[test]
+fn f3_takes_the_changed_archive_as_the_new_one() {
+    for how in ["replaced", "modified"] {
+        let (t, mut app) = setup();
+        change(&t.path().join("pack.zip"), how);
+        press(&mut app, "Enter");
+        select(&mut app, "in.txt");
+        let fx = press(&mut app, "c");
+        refused(&app, &fx);
+        press(&mut app, "F3");
+        assert_eq!(highlighted(&app), "in.txt");
+        press(&mut app, "c");
+        set_line(&mut app, "dst");
+        let fx = press(&mut app, "Enter");
+        run(&mut app, &fx);
+        assert_eq!(
+            fs::read(t.path().join("dst/in.txt")).unwrap(),
+            b"inside",
+            "{how}"
+        );
+        // V too.
+        let fx = press(&mut app, "v");
+        let (plan, _) = run(&mut app, &fx);
+        assert!(app.viewer().is_some(), "{how}");
+        press(&mut app, "Esc");
+        assert!(!plan.dest.exists());
     }
 }

@@ -56,7 +56,7 @@ use crate::view::{
     EXT_DEFAULT, EXT_MAX,
 };
 
-pub use archive_session::NOT_IN_ARCHIVE;
+pub use archive_session::{ARCHIVE_CHANGED, NOT_IN_ARCHIVE};
 pub use browse::Browse;
 pub use comparefilter::{
     content_opens, parse_tolerance, run_content, CompareFilterState, ContentPlan, FilterChoice,
