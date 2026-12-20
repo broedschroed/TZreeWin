@@ -292,7 +292,9 @@ the original are used or included.
   files are never created; free-space and inode headroom is checked before
   and while writing. The selection is exact (a file is one member, a
   directory its branch), the last member of a path wins, and the archive is
-  read twice: a changed archive is refused. An open archive never touches
+  read twice, and the archive file's identity (device, inode, type, size,
+  mtime) is compared with the one taken at opening / F3 before every
+  extraction and member view: a changed archive is refused. An open archive never touches
   the disk (its commands are an allow-list), and the private copies of
   members (V, O) are mode 0700, read-only, at most 256 MiB and removed.
 - Internal errors: a panic while handling a key, polling a job or drawing

@@ -244,7 +244,7 @@ umbenannt, verschoben oder neu datiert hat, gilt als eingelesen.
 Verhindert: dass eine Datei gelöscht oder verschoben wird, die ein anderes
 Programm nach dem Einlesen unter demselben Namen neu angelegt oder
 umgeschrieben hat.
-`tzw-core/src/durable.rs:108-132`, `:144-174`, `:226-234`, `tzw-core/src/ops.rs:953-961`, `:994-997`, `tzw-core/src/rename.rs:579-587` –
+`tzw-core/src/durable.rs:108-132`, `:144-174`, `:226-234`, `tzw-core/src/ops.rs:964-972`, `:994-997`, `tzw-core/src/rename.rs:579-587` –
 Test: `a_replaced_file_is_neither_deleted_nor_moved_nor_renamed`, `a_rewritten_file_is_not_deleted`, `copy_takes_a_rewritten_file_as_it_is_now`, `unchanged_files_next_to_a_changed_one_are_still_handled`, `a_move_by_copy_checks_the_listing_too`, `a_file_replaced_before_the_per_file_answer_is_kept_and_stays_tagged`, `a_file_renamed_by_the_program_can_then_be_deleted`, `a_file_dated_by_the_program_can_then_be_moved`, `a_new_date_on_one_hard_link_updates_the_other_listed_name`, `a_listing_with_whole_second_times_still_matches`.
 
 ## C. Löschen von Dateien
@@ -253,7 +253,7 @@ Test: `a_replaced_file_is_neither_deleted_nor_moved_nor_renamed`, `a_rewritten_f
 
 **C1. Datei-Löschen entfernt nie ein Verzeichnis;** ein Link wird als Link
 entfernt, sein Ziel bleibt.
-`tzw-core/src/ops.rs:953-961`, `tzw-core/src/app/fileops.rs:1038-1044` – kein Test.
+`tzw-core/src/ops.rs:964-972`, `tzw-core/src/app/fileops.rs:1038-1044` – kein Test.
 
 ## D. Umbenennen von Dateien
 
@@ -584,7 +584,7 @@ zählt sie. Ohne diese Betriebsart (Voreinstellung der Bibliothek) wird das
 Archiv wie in H1 abgelehnt.
 Verhindert: Schreiben außerhalb des Zielordners („Zip Slip“) auch dann,
 wenn ein Archiv gemischt ist.
-`tzw-archive/src/lib.rs:1125-1138`, `tzw-core/src/app/extract.rs:685-690`, `tzw-core/src/archive_tree.rs:243-249` –
+`tzw-archive/src/lib.rs:1125-1138`, `tzw-core/src/app/extract.rs:700-705`, `tzw-core/src/archive_tree.rs:243-249` –
 Test: `unsafe_names_refuse_by_default_and_are_counted_when_skipped`, `a_hostile_archive_writes_nothing_outside_the_destination`, `a_hostile_tar_shows_only_safe_names`, `unsafe_names_are_left_out_and_counted`.
 
 **H15. Ein geöffnetes Archiv rührt die Platte nicht an und lässt nur
@@ -597,7 +597,7 @@ Befehle ist ein erschöpfendes `match` ohne Auffangzweig: ein neuer Befehl
 kompiliert erst, wenn über ihn entschieden ist.
 Verhindert: dass ein Befehl für die Platte (Löschen, Verschieben, Prune ...)
 auf die erfundenen Pfade des Archivs oder auf den Baum dahinter wirkt.
-`tzw-core/src/app/archive_session.rs:114-166`, `:525-546`, `tzw-core/src/archive_tree.rs:162-214`, `tzw-core/src/tree.rs:304-341`, `tzw-core/src/app/mod.rs:1113-1116` –
+`tzw-core/src/app/archive_session.rs:129-181`, `:565-586`, `tzw-core/src/archive_tree.rs:162-214`, `tzw-core/src/tree.rs:304-341`, `tzw-core/src/app/mod.rs:1113-1116` –
 Test: `every_refused_key_is_refused_in_every_window`, `allowed_keys_do_not_touch_the_disk`, `esc_in_the_directory_window_restores_the_real_tree`.
 
 **H16. Das Lesen eines Archivs als Baum ist begrenzt:** höchstens 100 000
@@ -609,14 +609,21 @@ Archiv.
 `tzw-core/src/archive_tree.rs:67-93`, `:162-214` –
 Test: `listing_limits_make_the_tree_incomplete`, `deep_names_are_bounded_by_the_entry_limit`.
 
-**H17. Ein Archiv, das sich während des Entpackens ändert, wird
-abgelehnt.** Die erste Runde merkt sich je Mitglied Name und Art; weicht
-die zweite ab, endet der Auftrag mit „the archive changed during the
-extraction“, bevor ein weiteres Mitglied geschrieben wird.
-Verhindert: dass ein Archiv, das nach der Prüfung der Namen ausgetauscht
-wird, ungeprüfte Namen schreibt.
-`tzw-archive/src/lib.rs:996-1002`, `:1045-1056` –
-Test: `an_archive_changed_between_the_passes_is_refused`.
+**H17. Ein Archiv, das sich seit dem Öffnen oder während des Entpackens
+ändert, wird abgelehnt.** Beim Öffnen und nach jedem F3 merkt sich das
+Programm Gerät, Inode, Art, Größe und Änderungszeit der Archivdatei (vor dem
+Lesen aufgenommen). Vor C, Strg-C, Alt-C (beim Start und noch einmal vor dem
+Auftrag) und vor V und O wird sie verglichen; weicht etwas ab oder fehlt die
+Datei, wird nichts entpackt: „The archive changed since it was opened; press
+F3 to read it again“. Innerhalb eines Auftrags merkt sich die erste Runde je
+Mitglied Name und Art; weicht die zweite ab, endet er mit „the archive
+changed during the extraction“, bevor ein weiteres Mitglied geschrieben
+wird.
+Verhindert: dass ein Archiv, das nach dem Öffnen oder nach der Prüfung der
+Namen ausgetauscht wird, ungeprüfte oder andere Mitglieder entpackt, als der
+Baum zeigt.
+`tzw-archive/src/lib.rs:996-1002`, `:1045-1056`, `tzw-core/src/app/archive_session.rs:72-80`, `:248-267`, `:352`, `:594`, `tzw-core/src/app/extract.rs:159`, `:204`, `:389-393`, `:533-535` –
+Test: `an_archive_changed_between_the_passes_is_refused`, `every_extraction_refuses_a_changed_archive`, `a_change_while_the_prompt_is_open_is_refused_at_the_end`, `f3_takes_the_changed_archive_as_the_new_one`.
 
 **H18. Entpacken aus einem geöffneten Archiv überschreibt nie das Archiv
 selbst.** Vor dem Auftrag wird geprüft, ob ein Ziel dieselbe Datei wie das
@@ -624,7 +631,7 @@ Archiv ist (Gerät und Inode, auch über Links); dann endet der Befehl mit
 „Cannot extract ... over the archive itself“. Besteht der Name der ersten
 Ebene im Ziel als Datei, endet er ebenfalls vor dem Auftrag.
 Verhindert: ein ersetztes Archiv, aus dem weitergelesen wird.
-`tzw-core/src/app/extract.rs:474-506`, `:378-470` –
+`tzw-core/src/app/extract.rs:486-518`, `:384-482` –
 Test: `a_member_never_replaces_the_open_archive`, `current_into_a_file_of_the_first_levels_name_is_refused_before_the_job`.
 
 ## I. Programme starten (Öffnen, Bearbeiten, Vergleichen, Ausführen, F1)
@@ -658,7 +665,7 @@ Verhindert: dass ein Programm, das TZreeWin selbst startet, unter gleichem
 Namen aus dem gerade angezeigten Ordner kommt, auch nicht aus einer
 Befehlszeile von X heraus. (Anwendungen des Desktops sucht GLib, siehe
 „Grenzen“.)
-`tzw-ui/src/launch.rs:92-178`, `:400-420`, `:624-629`, `tzw-ui/src/gtk/launcher.rs:87-96` –
+`tzw-ui/src/launch.rs:92-178`, `:400-420`, `:624-629`, `tzw-ui/src/gtk/launcher.rs:105-114` –
 Test: `programs_are_found_only_in_absolute_path_entries`, `programs_are_started_by_their_absolute_path`, `a_program_in_the_browsed_folder_is_not_started_through_a_relative_path_entry`, `started_programs_get_only_absolute_path_entries`, `diff_in_the_terminal_is_started_by_its_absolute_path`.
 
 **I4. Mehr als fünf markierte Dateien öffnen oder bearbeiten erst nach
@@ -705,7 +712,7 @@ geht wie jede Datei als ein absolutes Argument ohne Shell an die Anwendung
 erlaubt.
 Verhindert: dass ein Mitgliedsname zur Befehlszeile wird und dass ein
 Programm aus einem Archiv ohne Rückfrage startet.
-`tzw-core/src/app/extract.rs:579-625`, `tzw-ui/src/session.rs:935-942`, `tzw-core/src/app/archive_session.rs:157` –
+`tzw-core/src/app/extract.rs:594-640`, `tzw-ui/src/session.rs:935-942`, `tzw-core/src/app/archive_session.rs:172` –
 Test: `o_in_an_archive_opens_a_private_copy`, `a_program_in_an_archive_is_asked_for_first`, `o_opens_a_copy_kept_until_the_archive_is_left`, `names_with_newlines_backslashes_and_bytes`.
 
 ## J. Lesen und Anzeigen
@@ -788,7 +795,7 @@ beim Schließen des Betrachters (V), beim Verlassen des Archivs oder
 Beenden des Programms (O) und sofort bei Fehler oder Abbruch.
 Verhindert: lesbare oder schreibbare Reste für andere Benutzer, volle
 Platten und Kopien, die liegen bleiben.
-`tzw-core/src/app/extract.rs:511-575`, `:579-625`, `:119-123`, `tzw-core/src/app/archive.rs:425-474`, `tzw-core/src/app/archive_session.rs:384-425`, `tzw-ui/src/session.rs:691` –
+`tzw-core/src/app/extract.rs:523-590`, `:594-640`, `:119-123`, `tzw-core/src/app/archive.rs:425-474`, `tzw-core/src/app/archive_session.rs:424-465`, `tzw-ui/src/session.rs:691` –
 Test: `v_views_a_read_only_copy_that_goes_with_the_viewer`, `a_failed_view_removes_its_copy`, `o_opens_a_copy_kept_until_the_archive_is_left`, `the_end_of_the_program_removes_every_copy`, `members_over_the_size_cap_are_not_copied`, `private_directories_are_0700_and_fall_back_to_the_temp_dir`.
 
 Zusammen: 102 Schutzmaßnahmen in 11 Gruppen.
@@ -897,8 +904,11 @@ Was TZreeWin nicht schützt oder nicht erhält:
 - **Archivansicht:** Ein Archiv kann nicht auf einer Seite des geteilten
   Bildschirms stehen; der geteilte Bildschirm ruht, solange das
   Archiv offen ist. Ändert ein anderes Programm das Archiv, während es offen
-  ist, zeigt der Baum den alten Stand bis F3; beim Entpacken werden geänderte
-  Namen oder Arten erkannt (H17), geänderter Inhalt bei gleichen Namen nicht.
+  ist, zeigt der Baum den alten Stand bis F3; eine Änderung seit dem Öffnen oder
+  F3 (Gerät, Inode, Art, Größe, Änderungszeit der Datei) lehnt das Entpacken ab
+  (H17); eine Änderung, die das nicht verändert (gleiche Größe und Zeit am
+  selben Inode), bleibt unbemerkt, und innerhalb eines Auftrags prüft die
+  zweite Runde nur Name und Art, nicht den Inhalt.
   Archive in Archiven lassen sich nicht als Baum öffnen (nur als Mitglied
   ansehen). Bei 7z ordnet TZreeWin ein Mitglied über die Adresse des Eintrags
   in der Liste der Bibliothek zu; gibt eine künftige Version ihre Einträge
@@ -944,9 +954,9 @@ Ergebnis von `cargo test --workspace` am 20.12.2026 (alle bestanden):
 |---|---:|---:|
 | `tzreewin` | 6 | 0 |
 | `tzw-archive` | 52 | 0 |
-| `tzw-core` | 1132 | 12 |
+| `tzw-core` | 1135 | 12 |
 | `tzw-ui` | 279 | 1 |
-| **gesamt** | **1469** | **13** |
+| **gesamt** | **1472** | **13** |
 
 Ignoriert sind die 10 Mount-Tests aus „Grenzen“ und 3 Zeitmessungen mit
 200 000 Dateien. Die 10 Mount-Tests liefen am selben Tag mit

@@ -243,7 +243,7 @@ not refuse; it copies the file as it is now. What TZreeWin itself has
 renamed, moved or re-dated counts as logged.
 Prevents: deleting or moving a file that another program has newly
 created or rewritten under the same name after logging.
-`tzw-core/src/durable.rs:108-132`, `:144-174`, `:226-234`, `tzw-core/src/ops.rs:953-961`, `:994-997`, `tzw-core/src/rename.rs:579-587` –
+`tzw-core/src/durable.rs:108-132`, `:144-174`, `:226-234`, `tzw-core/src/ops.rs:964-972`, `:994-997`, `tzw-core/src/rename.rs:579-587` –
 Test: `a_replaced_file_is_neither_deleted_nor_moved_nor_renamed`, `a_rewritten_file_is_not_deleted`, `copy_takes_a_rewritten_file_as_it_is_now`, `unchanged_files_next_to_a_changed_one_are_still_handled`, `a_move_by_copy_checks_the_listing_too`, `a_file_replaced_before_the_per_file_answer_is_kept_and_stays_tagged`, `a_file_renamed_by_the_program_can_then_be_deleted`, `a_file_dated_by_the_program_can_then_be_moved`, `a_new_date_on_one_hard_link_updates_the_other_listed_name`, `a_listing_with_whole_second_times_still_matches`.
 
 ## C. Deleting files
@@ -252,7 +252,7 @@ Test: `a_replaced_file_is_neither_deleted_nor_moved_nor_renamed`, `a_rewritten_f
 
 **C1. Deleting files never removes a directory;** a link is removed as a
 link, its target remains.
-`tzw-core/src/ops.rs:953-961`, `tzw-core/src/app/fileops.rs:1038-1044` – no test.
+`tzw-core/src/ops.rs:964-972`, `tzw-core/src/app/fileops.rs:1038-1044` – no test.
 
 ## D. Renaming files
 
@@ -583,7 +583,7 @@ not show such members, the message counts them. Without this mode (the
 library's default) the archive is refused as in H1.
 Prevents: writing outside the destination folder (“Zip Slip”) even when an
 archive is mixed.
-`tzw-archive/src/lib.rs:1125-1138`, `tzw-core/src/app/extract.rs:685-690`, `tzw-core/src/archive_tree.rs:243-249` –
+`tzw-archive/src/lib.rs:1125-1138`, `tzw-core/src/app/extract.rs:700-705`, `tzw-core/src/archive_tree.rs:243-249` –
 Test: `unsafe_names_refuse_by_default_and_are_counted_when_skipped`, `a_hostile_archive_writes_nothing_outside_the_destination`, `a_hostile_tar_shows_only_safe_names`, `unsafe_names_are_left_out_and_counted`.
 
 **H15. An open archive does not touch the disk and allows only permitted
@@ -595,7 +595,7 @@ permitted commands is an exhaustive `match` without a catch-all arm: a new
 command does not compile until it has been decided.
 Prevents: a command meant for the disk (Delete, Move, Prune ...) acting on
 the archive's invented paths or on the tree behind it.
-`tzw-core/src/app/archive_session.rs:114-166`, `:525-546`, `tzw-core/src/archive_tree.rs:162-214`, `tzw-core/src/tree.rs:304-341`, `tzw-core/src/app/mod.rs:1113-1116` –
+`tzw-core/src/app/archive_session.rs:129-181`, `:565-586`, `tzw-core/src/archive_tree.rs:162-214`, `tzw-core/src/tree.rs:304-341`, `tzw-core/src/app/mod.rs:1113-1116` –
 Test: `every_refused_key_is_refused_in_every_window`, `allowed_keys_do_not_touch_the_disk`, `esc_in_the_directory_window_restores_the_real_tree`.
 
 **H16. Reading an archive as a tree is bounded:** at most 100 000
@@ -606,14 +606,20 @@ Prevents: memory and time use by a small, malicious archive.
 `tzw-core/src/archive_tree.rs:67-93`, `:162-214` –
 Test: `listing_limits_make_the_tree_incomplete`, `deep_names_are_bounded_by_the_entry_limit`.
 
-**H17. An archive that changes while it is being unpacked is refused.**
-The first pass remembers name and kind of every member; if the second pass
-differs, the job ends with “the archive changed during the extraction”
-before another member is written.
-Prevents: an archive that is swapped after the names were checked writing
-unchecked names.
-`tzw-archive/src/lib.rs:996-1002`, `:1045-1056` –
-Test: `an_archive_changed_between_the_passes_is_refused`.
+**H17. An archive that changes after it was opened or while it is being
+unpacked is refused.** When it is opened and after every F3 the program
+records device, inode, type, size and modification time of the archive file
+(taken before reading). Before C, Ctrl-C, Alt-C (at the start and once more
+before the job) and before V and O it is compared; if anything differs or
+the file is gone, nothing is unpacked: “The archive changed since it was
+opened; press F3 to read it again”. Within one job the first pass remembers
+name and kind of every member; if the second pass differs, the job ends with
+“the archive changed during the extraction” before another member is
+written.
+Prevents: an archive that is swapped after opening or after the names were
+checked unpacking unchecked members, or other ones than the tree shows.
+`tzw-archive/src/lib.rs:996-1002`, `:1045-1056`, `tzw-core/src/app/archive_session.rs:72-80`, `:248-267`, `:352`, `:594`, `tzw-core/src/app/extract.rs:159`, `:204`, `:389-393`, `:533-535` –
+Test: `an_archive_changed_between_the_passes_is_refused`, `every_extraction_refuses_a_changed_archive`, `a_change_while_the_prompt_is_open_is_refused_at_the_end`, `f3_takes_the_changed_archive_as_the_new_one`.
 
 **H18. Unpacking from an open archive never overwrites the archive
 itself.** Before the job it is checked whether a destination is the same
@@ -622,7 +628,7 @@ command ends with “Cannot extract ... over the archive itself”. If the name
 of the first level exists in the destination as a file, it also ends
 before the job.
 Prevents: a replaced archive that is still being read.
-`tzw-core/src/app/extract.rs:474-506`, `:378-470` –
+`tzw-core/src/app/extract.rs:486-518`, `:384-482` –
 Test: `a_member_never_replaces_the_open_archive`, `current_into_a_file_of_the_first_levels_name_is_refused_before_the_job`.
 
 ## I. Starting programs (open, edit, compare, execute, F1)
@@ -656,7 +662,7 @@ Prevents: a program that TZreeWin itself starts being taken from the
 currently displayed folder because it has the same name, not even from a
 command line of X. (Desktop applications are looked up by GLib, see
 “Limits”.)
-`tzw-ui/src/launch.rs:92-178`, `:400-420`, `:624-629`, `tzw-ui/src/gtk/launcher.rs:87-96` –
+`tzw-ui/src/launch.rs:92-178`, `:400-420`, `:624-629`, `tzw-ui/src/gtk/launcher.rs:105-114` –
 Test: `programs_are_found_only_in_absolute_path_entries`, `programs_are_started_by_their_absolute_path`, `a_program_in_the_browsed_folder_is_not_started_through_a_relative_path_entry`, `started_programs_get_only_absolute_path_entries`, `diff_in_the_terminal_is_started_by_its_absolute_path`.
 
 **I4. Opening or editing more than five tagged files only after a
@@ -702,7 +708,7 @@ The copy keeps its execute bits so that the question “Run
 <Name>?  Yes  No” (I7) is asked; Ctrl-O is not allowed in an archive.
 Prevents: a member name turning into a command line, and a program from an
 archive starting without a question.
-`tzw-core/src/app/extract.rs:579-625`, `tzw-ui/src/session.rs:935-942`, `tzw-core/src/app/archive_session.rs:157` –
+`tzw-core/src/app/extract.rs:594-640`, `tzw-ui/src/session.rs:935-942`, `tzw-core/src/app/archive_session.rs:172` –
 Test: `o_in_an_archive_opens_a_private_copy`, `a_program_in_an_archive_is_asked_for_first`, `o_opens_a_copy_kept_until_the_archive_is_left`, `names_with_newlines_backslashes_and_bytes`.
 
 ## J. Reading and displaying
@@ -781,7 +787,7 @@ when the viewer closes (V), when the archive is left or the program ends (O),
 and at once on failure or abort.
 Prevents: readable or writable leftovers for other users, full disks and
 copies that stay behind.
-`tzw-core/src/app/extract.rs:511-575`, `:579-625`, `:119-123`, `tzw-core/src/app/archive.rs:425-474`, `tzw-core/src/app/archive_session.rs:384-425`, `tzw-ui/src/session.rs:691` –
+`tzw-core/src/app/extract.rs:523-590`, `:594-640`, `:119-123`, `tzw-core/src/app/archive.rs:425-474`, `tzw-core/src/app/archive_session.rs:424-465`, `tzw-ui/src/session.rs:691` –
 Test: `v_views_a_read_only_copy_that_goes_with_the_viewer`, `a_failed_view_removes_its_copy`, `o_opens_a_copy_kept_until_the_archive_is_left`, `the_end_of_the_program_removes_every_copy`, `members_over_the_size_cap_are_not_copied`, `private_directories_are_0700_and_fall_back_to_the_temp_dir`.
 
 In total: 102 protections in 11 groups.
@@ -890,8 +896,11 @@ What TZreeWin does not protect or does not preserve:
 - **Archive view:** An archive cannot occupy one side of the split screen;
   the split screen is parked while it is open. If another program changes
   the archive while it is open, the tree shows the old state until F3;
-  when unpacking, changed names or kinds are detected (H17), changed
-  contents under the same names are not. Archives inside archives cannot be
+  a change since opening or F3 (device, inode, type, size,
+  modification time of the file) makes unpacking refuse (H17); a change that
+  leaves those unchanged (same size and time on the same inode) goes
+  unnoticed, and within one job the second pass checks only name and kind,
+  not contents. Archives inside archives cannot be
   opened as a tree (only viewed as a member). For 7z, TZreeWin matches a
   member through the address of its entry in the library's list; if a future
   version hands out its entries differently, unpacking fails with a message
@@ -934,9 +943,9 @@ Result of `cargo test --workspace` on 2026-12-20 (all passed):
 |---|---:|---:|
 | `tzreewin` | 6 | 0 |
 | `tzw-archive` | 52 | 0 |
-| `tzw-core` | 1132 | 12 |
+| `tzw-core` | 1135 | 12 |
 | `tzw-ui` | 279 | 1 |
-| **total** | **1469** | **13** |
+| **total** | **1472** | **13** |
 
 Ignored are the 10 mount tests from “Limits” and 3 timing measurements with
 200 000 files. The 10 mount tests ran on the same day with
