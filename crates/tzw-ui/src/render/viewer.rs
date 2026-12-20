@@ -18,7 +18,7 @@
 use tzw_core::viewer::{Hit, Mode, Viewer};
 
 use super::menu::{draw_input_line, draw_menu_line, Item};
-use crate::grid::{char_width, keep_end, str_width, Grid, Palette};
+use crate::grid::{char_width, keep_end, str_width, Grid, Palette, Style};
 
 /// Smallest viewer screen; smaller sizes show only a message.
 pub const VIEW_MIN_COLS: usize = 20;
@@ -96,9 +96,15 @@ pub(super) fn draw(g: &mut Grid, pal: &Palette, v: &Viewer) {
             if cw == 0 {
                 continue;
             }
-            let style = match cell.hit {
+            // Search marks are stale while editing (disk bytes): not drawn.
+            let hit = if v.is_editing() { Hit::None } else { cell.hit };
+            let style = match hit {
                 _ if cell.edit.cursor => pal.hit,
-                _ if cell.edit.mirror => pal.error,
+                _ if cell.edit.mirror => Style {
+                    fg: pal.error.fg,
+                    bg: pal.view.bg,
+                    bold: true,
+                },
                 _ if cell.edit.changed => other_style,
                 Hit::Current if cursor => pal.error,
                 Hit::Current => hit_style,
@@ -245,18 +251,34 @@ fn menus(g: &mut Grid, pal: &Palette, v: &Viewer, page_end: usize) {
         cols
     };
     if let Some(info) = editing {
-        let text = format!(
-            "Offset {:0digits$X}  Byte {:02X}  Char {}  Dec {}  Changed {}",
-            info.offset, info.byte, info.ch, info.byte, info.changed
-        );
+        // Whole fields only, in this priority; what does not fit is left out.
+        let fields = [
+            format!("Offset {:0digits$X}", info.offset),
+            format!("Byte {:02X}", info.byte),
+            format!("Changed {}", info.changed),
+            format!("Char {}", info.ch),
+            format!("Dec {}", info.byte),
+        ];
+        let avail = room2.saturating_sub(10);
+        let mut keep = 0;
+        let mut used = 0;
+        for f in &fields {
+            let w = str_width(f) + if keep > 0 { 2 } else { 0 };
+            if used + w > avail {
+                break;
+            }
+            used += w;
+            keep += 1;
+        }
         g.put_str(r2, 0, room2, "BYTE", pal.title);
-        g.put_str(
-            r2,
-            10.min(room2),
-            room2.saturating_sub(10),
-            &text,
-            pal.normal,
-        );
+        // Shown in the order Offset Byte Char Dec Changed.
+        let order = [0, 1, 3, 4, 2];
+        let text: Vec<&str> = order
+            .iter()
+            .filter(|&&i| i < keep)
+            .map(|&i| fields[i].as_str())
+            .collect();
+        g.put_str(r2, 10.min(room2), avail, &text.join("  "), pal.normal);
         return;
     }
     let st = v.search_state();

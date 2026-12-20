@@ -68,6 +68,10 @@ ok() { echo "ok   $*"; }
 fail() { echo "FEHLER $*" >&2; FAILS=$((FAILS + 1)); }
 
 DNUM=97
+# Anzeige :97 gehört schon jemandem: nichts senden, nicht starten.
+if [ -e "/tmp/.X$DNUM-lock" ] || [ -e "/tmp/.X11-unix/X$DNUM" ]; then
+  echo "Anzeige :$DNUM ist belegt (/tmp/.X$DNUM-lock); abgebrochen" >&2; exit 1
+fi
 Xephyr ":$DNUM" -screen 1280x800 -ac >/dev/null 2>&1 &
 XPID=$!
 for _ in $(seq 1 25); do

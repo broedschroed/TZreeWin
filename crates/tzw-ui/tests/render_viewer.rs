@@ -411,3 +411,84 @@ fn hex_editor_scrolls_left_to_keep_the_cursor_visible() {
     assert_eq!(g.cell(2 + r, x).bg, pal.hit.bg);
     assert!(row(&g, 8).starts_with("EDIT"), "{}", row(&g, 8));
 }
+
+#[test]
+fn hex_editor_shows_no_search_marks() {
+    let (_t, mut app, _) = viewing(b"foo bar foo bar foo bar foo bar foo bar\n");
+    press(&mut app, &[Key::char('f')]);
+    typed(&mut app, "foo");
+    app.handle_key(Key::plain(KeyCode::Enter));
+    press(&mut app, &[Key::char('h'), Key::char('e')]);
+    assert!(app.viewer().unwrap().is_editing());
+    let pal = default_palette();
+    let g = draw(&mut app, 80, 24);
+    for r in 2..6 {
+        for c in 1..79 {
+            let cell = g.cell(r, c);
+            if cell.ch == ' ' {
+                continue;
+            }
+            let cursor = cell.bg == pal.hit.bg && cell.fg == pal.hit.fg;
+            let is_first = r == 2 && (c == 11 || c == 61);
+            assert!(!cursor || is_first, "stray hit mark at {r},{c}");
+            assert_ne!(cell.fg, pal.other_hit.fg, "changed-looking cell {r},{c}");
+        }
+    }
+}
+
+#[test]
+fn hex_editor_mirror_uses_the_viewer_background_and_bold() {
+    let (_t, mut app) = editing();
+    let pal = default_palette();
+    let g = draw(&mut app, 80, 24);
+    let m = g.cell(2, 61);
+    assert_eq!(m.bg, pal.view.bg);
+    assert_eq!(m.fg, pal.error.fg);
+    assert!(m.bold);
+}
+
+#[test]
+fn hex_editor_info_line_never_cuts_a_field() {
+    let data: Vec<u8> = (0x30..0x70).collect();
+    let (_t, mut app, _) = viewing(&data);
+    // Windows-1252 and Mask (the charset key prompt differs by version: use
+    // the viewer API when present).
+    {
+        let v = app.viewer_mut().unwrap();
+        v.set_charset(tzw_core::viewer::Charset::Windows1252);
+        v.set_mask(true);
+    }
+    press(&mut app, &[Key::char('h'), Key::char('e')]);
+    typed(&mut app, "a1b2c3d4e5f6a7b8c9d0e1f2");
+    let g = draw(&mut app, 80, 24);
+    let i = row(&g, 23);
+    assert!(i.starts_with("BYTE      Offset 0000000C  Byte "), "{i}");
+    let changed: Vec<&str> = i.split("Changed ").collect();
+    if changed.len() == 2 {
+        let n = changed[1].split_whitespace().next().unwrap();
+        assert_eq!(n, "12", "{i}");
+    }
+    // Whatever is shown is a whole field.
+    for part in ["Char", "Dec"] {
+        if let Some(p) = i.find(part) {
+            assert!(i[p..].len() > part.len() + 1, "{i}");
+        }
+    }
+}
+
+#[test]
+fn hex_editor_scrolls_on_cursor_moves() {
+    let (_t, mut app) = editing();
+    let pal = default_palette();
+    draw(&mut app, 40, 10);
+    assert_eq!(app.viewer().unwrap().left(), 0);
+    press(
+        &mut app,
+        &[Key::plain(KeyCode::Tab), Key::plain(KeyCode::End)],
+    );
+    let g = draw(&mut app, 40, 10);
+    let v = app.viewer().unwrap();
+    assert!(v.left() > 0, "moving the cursor scrolled the row");
+    let (r, c) = v.edit_cursor_cell().unwrap();
+    assert_eq!(g.cell(2 + r, 1 + c - v.left()).bg, pal.hit.bg);
+}
