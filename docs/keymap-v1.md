@@ -262,8 +262,8 @@ compare_ignore_1h = yes
 
 ## Internal Viewer (manual 3.8)
 
-Opened by V in a File Window. Read-only: the file is memory mapped, never
-read as a whole; a file of any size opens at once. Display mode detection
+Opened by V in a File Window. Read-only apart from the hex editor (below): the
+file is memory mapped, never read as a whole; a file of any size opens at once. Display mode detection
 starts binary files (NUL bytes or many control characters in the first
 4 KiB) in Hex, everything else in Alpha. Letters work with or without Shift
 (Caps Lock), as in the main windows.
@@ -298,7 +298,8 @@ starts binary files (NUL bytes or many control characters in the first
 | F3 | Reload the file from disk (also after "File changed on disk") | 12 |
 | Esc, Q | Leave the viewer (back to the File Window) | 12 |
 | F4 / F5 without Line mode, G (Gather), Ctrl-Ins / Ctrl-C in Gather | Gather lines to a file / clipboard | later |
-| E, Alt-E, hex editing (3.8.6) | Edit (no editor configuration in v1), hex editor | later |
+| E, Alt-E outside Hex mode | Launch the configured editor on the viewed file (3.8.5); E says "Edit: not available in this version" | later |
+| E in Hex mode | Hex editor on the visible page (3.8.6), see below | hexedit |
 | C, Shift-C | Charset: UTF-8 (default) → Latin-1 → Windows-1252, Shift-C back; shown at the bottom. Used by the text views, the character columns of Hex and Dump, F4/F5 copying and the text search. Bytes without a character show the OEM glyphs, as do the character columns in UTF-8. Kept until the program ends; an archive listing is always UTF-8 (beep). No detection; OEM/ANSI/EBCDIC of the original are not offered | 12 |
 | Shift-F2..F6, Shift-F7, Ctrl-F3 | Auto-scroll, its loop, auto reload | later |
 | X, Alt-X | eXecute | later, Linux-specific |
@@ -306,6 +307,35 @@ starts binary files (NUL bytes or many control characters in the first
 | Alt-Left / Alt-Right / Alt-Home | Autoview widths | later |
 | F1 | The manual | extras |
 | Alt-F5 / Alt-F6 / Alt-F7 / Alt-F8 / Alt-F9 | Foreground / background colour, maximize, window width / height cycle | later |
+
+
+### Hex editor (manual 3.8.6)
+
+`E` in Hex mode edits the visible page in place: bytes are replaced, never
+inserted or removed, the size never changes. Charset and Mask are frozen
+while editing. The cursor starts at the first byte of the page. While editing
+no other viewer key acts; F1 opens the manual as everywhere; keys with Ctrl or
+Alt do nothing.
+
+| Key | Command | Status |
+|---|---|---|
+| Tab | Cursor between the hex area and the text area | hexedit |
+| Up / Down / Left / Right | Move the cursor (never off the page; Left/Right cross row ends; Down onto the short last row goes to the last byte) | hexedit |
+| Home / End | First / last byte of the page | hexedit |
+| Hex digit (hex area) | First digit replaces the high nibble at once, the second the low nibble and moves on; Tab and moves end a half byte | hexedit |
+| Character (text area) | Replaces the byte if the character is one byte in the charset (UTF-8: ASCII only); otherwise a beep and "<c> is not a single byte in <charset>"; control characters: "U+XXXX cannot be typed" | hexedit |
+| Enter | Save and leave; without changes nothing is written. Message "N bytes written", plus " (K not on the screen)" for changes on rows no longer visible after a resize | hexedit |
+| PgUp / PgDn | Save, leave, move one page; if saving fails the editor stays and the page does not move | hexedit |
+| F8 | Undo all unsaved changes, stay in the editor | hexedit |
+| Esc | Leave the editor (not the viewer), discard unsaved changes ("Changes discarded") | hexedit |
+
+Not available for an archive listing, an empty file, or a file changed on
+disk since it was read. Saving checks that the path still names the file that
+was read (device, inode, size, time; the bytes to be replaced are read back),
+never creates or truncates, and fails with "Not saved: ..." keeping the
+changes. Hard links: all names change; other names stay stale in the tree
+until re-read (F3). Closing the window while editing drops unsaved changes
+without asking.
 
 ## Treespec (`\`, manual 1.3.3)
 

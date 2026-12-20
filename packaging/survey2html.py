@@ -38,7 +38,7 @@ import pathlib
 import re
 import sys
 
-EXPECTED = 92
+EXPECTED = 93
 
 GROUP_TITLES = {
     "A": "Rückfragen, Bestätigungen und veraltete Anzeigen",

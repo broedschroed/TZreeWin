@@ -24,7 +24,7 @@ Debian package: [Releases](https://github.com/broedschroed/TZreeWin/releases)
 - Create, rename and delete directories, delete branches (Prune), move them
   (Graft) and mirror them (Mirror).
 - Compare directories, branches and files, find duplicates.
-- Pack and unpack archives, internal viewer (UTF-8, Latin-1, Windows-1252),
+- Pack and unpack archives, internal viewer with hex editor (UTF-8, Latin-1, Windows-1252),
   run commands and programs, mount and unmount drives and network locations,
   set colours (`Ctrl-F10`).
 - Safety: deleting only after confirmation, moving deletes the source only
@@ -90,7 +90,8 @@ The detailed list is in the manual (chapter "Grenzen" (Limits)) and on the
 - RAR archives are not supported (the Rust libraries used do not read RAR).
   Archives are unpacked, not opened as a tree; members cannot be viewed from
   the list. Links and special files in archives are skipped.
-- The viewer is read-only (no editing, hex editor, Gather, Autoview);
+- The viewer is read-only except for the hex editor (no editing with an
+  editor, Gather, Autoview);
   `Ctrl-V` (view tagged files) is missing.
 - Missing, among other things: the sync modes of Mirror, "As:" when copying,
   directory bookmarks (`F11`), some split-screen options and, when renaming,

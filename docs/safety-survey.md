@@ -631,10 +631,10 @@ Test: `a_program_runs_only_after_y`, `several_programs_are_one_question_with_the
 
 ## J. Lesen und Anzeigen
 
-**J1. Der Betrachter ändert nichts;** FIFOs blockieren ihn nicht, und eine
+**J1. Der Betrachter ändert nichts, außer im Hex-Editor (J6);** FIFOs blockieren ihn nicht, und eine
 Datei, die ein anderes Programm während des Ansehens kürzt, führt zu einer
 Meldung statt zum Absturz.
-`tzw-core/src/viewer/source.rs:1-40`, `:196-205` –
+`tzw-core/src/viewer/source.rs:1-40`, `:308-318` –
 Test: `fifo_is_refused_without_blocking`, `file_truncated_underneath_does_not_crash`, `opening_more_maps_than_protected_slots_is_refused`.
 
 **J2. Einlesen folgt keinen Links auf Ordner** (sie erscheinen als
@@ -649,12 +649,29 @@ Test: `f3_keeps_what_it_knows_of_a_directory_that_cannot_be_listed`, `a_log_resu
 
 **J4. Suchen in markierten Dateien und Inhaltsvergleich öffnen nur ohne
 Blockieren;** FIFOs und Geräte werden ausgelassen.
-`tzw-core/src/viewer/source.rs:196-205`, `tzw-core/src/compare.rs:270-276` –
+`tzw-core/src/viewer/source.rs:308-318`, `tzw-core/src/compare.rs:270-276` –
 Test: `fifo_and_missing_files_are_unreadable_not_blocking`, `content_with_zero_byte_files_leaves_out_fifos`.
 
 **J5. Vergleichen (C, Alt-C) setzt nur Markierungen, nimmt keine weg;** ein
 abgebrochener Vergleich markiert nichts.
 `tzw-core/src/compare.rs:397-471` – Test: `existing_tags_stay`; dass ein abgebrochener Vergleich nichts markiert: kein Test.
+
+**J6. Der Hex-Editor schreibt nur die geänderten Bytes und nur in die Datei,
+die gelesen wurde.** `E` im Modus Hex überschreibt Bytes an Ort und Stelle;
+die Größe ändert sich nie. Vor dem Schreiben muss der Pfad noch dieselbe Datei
+nennen, die gelesen wurde (Gerät, Inode, Art, Größe und Änderungszeit des
+offenen Lesezugriffs). Der Schreibzugriff wird über einen `O_PATH`-Zugriff
+geöffnet (so wird keine FIFO und kein Gerät geöffnet), sein Zustand wird mit
+dem des Lesezugriffs verglichen, und die zu ersetzenden Bytes werden
+zurückgelesen und verglichen. Geschrieben wird nur jede Folge geänderter
+Bytes (nichts wird angelegt oder gekürzt), danach `fsync`. Eine Archivliste,
+eine leere, ersetzte oder geänderte Datei und alles, was keine gewöhnliche
+Datei ist, werden abgelehnt; die Änderungen bleiben im Editor
+(„Not saved: …“).
+Prevents: Schreiben in eine andere, ersetzte oder inzwischen geänderte Datei,
+ein Wachsen oder Kürzen der Datei.
+`tzw-core/src/viewer/hexedit.rs:337-364`, `:610-722`, `tzw-core/src/viewer/source.rs:158-219`, `:320-345` –
+Test: `a_file_replaced_by_rename_is_refused_and_the_changes_kept`, `a_file_swapped_in_after_the_check_is_refused`, `a_fifo_swapped_in_after_the_check_is_not_opened`, `a_rewrite_at_the_edited_offset_with_the_time_restored_is_refused`, `only_the_runs_of_changed_bytes_are_written`, `a_failed_flush_is_not_reported_as_success`, `an_archive_listing_is_not_editable`.
 
 ## K. Eigene Dateien des Programms
 
@@ -673,7 +690,7 @@ behält ihre).
 Ordner (0700, Datei 0600) und werden beim Schließen entfernt.**
 `tzw-core/src/app/archive.rs:468-518` – Test: `closing_the_listing_removes_the_temporary_file`.
 
-Zusammen: 92 Schutzmaßnahmen in 11 Gruppen.
+Zusammen: 93 Schutzmaßnahmen in 11 Gruppen.
 
 ## Grenzen
 
@@ -786,6 +803,15 @@ Was TZreeWin nicht schützt oder nicht erhält:
   kürzt der Kern ohne Fehlermeldung.
 - **Umbenennen nur der Groß-/Kleinschreibung** auf einem Dateisystem ohne
   Unterscheidung (vfat) wird als Konflikt gemeldet und nicht ausgeführt.
+- **Hex-Editor:** Das Speichern ändert eine Datei unter allen ihren Namen
+  (harte Verknüpfungen); die anderen Namen zeigen im Verzeichnisbaum bis zum
+  Neulesen die alte Größe und Zeit. Nicht gespeicherte Änderungen gehen beim
+  Schließen des Fensters ohne Rückfrage verloren. Änderungen auf Zeilen, die
+  nach einer Verkleinerung des Fensters nicht mehr sichtbar sind, werden
+  trotzdem gespeichert. Zwischen der letzten Prüfung und dem Schreiben bleibt
+  ein kurzer Moment; ein Programm, das genau dann dieselben Bytes ändert,
+  wird nur am Zurücklesen der Bytes erkannt. Nach dem Speichern gibt es kein
+  Rückgängigmachen.
 - **Der Betrachter** fängt gekürzte Dateien mit einem Signal-Handler ab
   (unsicherer Code, `unsafe`); eine Datei, die während des Ansehens durch
   Umbenennen ersetzt wird, bemerkt er nicht.

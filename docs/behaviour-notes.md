@@ -34,7 +34,7 @@ the original are used or included.
 | Archive keys (2.5, 2.6, Alt-F5 text) | F5 archive, Ctrl-F5 archive tagged, Alt-F5 opens an archive as a tree, a non-archive opens in the viewer | F5 / Ctrl-F5 pack, Shift-F5 (also Alt-F5) extracts instead of opening a tree, a non-archive highlighted file opens in the viewer; Ctrl-Shift-F5 extracts tagged archives (TZreeWin extension, Ctrl-Alt-Fn switches the Linux console) | Tree view of archives not built | Different from the original in a visible way |
 | Archive type choice | Archiver is picked with letter keys | Tab / Shift-Tab cycles the type in the name prompt (by extension) | Letters would type into the line | Different keys |
 | Archive formats | Several archivers | zip, tar (gz, xz, bz2), 7z; pure-Rust permissive libraries; no RAR | RAR code is non-free | RAR users cannot use it |
-| Viewer (3.8) | Many modes and editing | Read-only; five display modes per manual; case-insensitive search by default; 8 KiB line cap; searches and indexing run in 8 ms resumable slices; memory-mapped files | Large files must open at once | Long lines are cut; see gaps |
+| Viewer (3.8) | Many modes and editing | Read-only except the hex editor (E in Hex mode: replaces bytes of the visible page in place, never changes the size, refuses a file that changed since it was read, no create/truncate, fsync); five display modes per manual; case-insensitive search by default; 8 KiB line cap; searches and indexing run in 8 ms resumable slices; memory-mapped files | Large files must open at once | Long lines are cut; see gaps |
 | Archive listing in the viewer (3.8.7) | Member list is shown | Listing runs on the UI thread with a 2 s deadline, at most 100,000 entries and 16 MiB; names over 4096 bytes or 128 levels refused | Keep the UI responsive and bounded | Large archives show an incomplete listing |
 | Extraction free space | Not specified | Stops with a message before free space falls under min(max(5 %, 1 GiB), 10 %) of the file system plus one block and one inode per entry, and free inodes under max(5 %, 10,000) | Protect the system disk | On small media at most 10 % stays reserved |
 | TAR hard links, ZIP backslash names | Not specified | Hard link becomes a copy only if its target was written earlier in the run; ZIP names with `\` stay one file name | Safety and simplicity | Windows-made zips are flattened |
@@ -100,7 +100,7 @@ the original are used or included.
   and is counted as a conflict; the F5/F6 attribute choices of Copy, Move
   and Mirror.
 - Ctrl-V (view tagged files).
-- Viewer: editing, Gather, hex editing, Charset, auto-scroll, eXecute,
+- Viewer: editing with the configured editor (E, Alt-E), Gather, Charset, auto-scroll, eXecute,
   Autoview, F4/F5 clipboard copy covers only the current line chunk of very
   long lines; a file replaced by rename while open is not noticed.
 - Split screen: Shift-F8 swap and statistics panels, Ctrl-F6 merge tags, the
@@ -294,6 +294,13 @@ the original are used or included.
   code, 256 slots, refuses to open a file when full, reacts only to
   `BUS_ADRERR`) turns that into a message. Replacing the mapping by a
   `pread`-based source, which would remove the unsafe code, is deferred.
+- Viewer hex editor: the write handle comes from the viewed path (links
+  followed, no create, no truncate, `O_PATH` check first so no FIFO or device
+  is opened) and must be the file that was read (device, inode, type, size
+  and time of the open read handle; the original bytes are read back before
+  writing). Only runs of changed bytes are written (`pwrite`), then `fsync`.
+  Writing in place changes all hard-link names; the tree re-reads only the
+  viewed name and its link target. Closing the window drops unsaved edits.
 
 ## 4. Open issues for the all-day test
 

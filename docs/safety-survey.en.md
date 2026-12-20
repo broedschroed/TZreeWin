@@ -632,10 +632,10 @@ Test: `a_program_runs_only_after_y`, `several_programs_are_one_question_with_the
 
 ## J. Reading and displaying
 
-**J1. The viewer changes nothing;** FIFOs do not block it, and a
+**J1. The viewer changes nothing, except in the hex editor (J6);** FIFOs do not block it, and a
 file that another program truncates while it is being viewed leads to a
 message instead of a crash.
-`tzw-core/src/viewer/source.rs:1-40`, `:196-205` –
+`tzw-core/src/viewer/source.rs:1-40`, `:308-318` –
 Test: `fifo_is_refused_without_blocking`, `file_truncated_underneath_does_not_crash`, `opening_more_maps_than_protected_slots_is_refused`.
 
 **J2. Logging follows no links to folders** (they appear as
@@ -650,12 +650,27 @@ Test: `f3_keeps_what_it_knows_of_a_directory_that_cannot_be_listed`, `a_log_resu
 
 **J4. Searching in tagged files and content comparison open only without
 blocking;** FIFOs and devices are left out.
-`tzw-core/src/viewer/source.rs:196-205`, `tzw-core/src/compare.rs:270-276` –
+`tzw-core/src/viewer/source.rs:308-318`, `tzw-core/src/compare.rs:270-276` –
 Test: `fifo_and_missing_files_are_unreadable_not_blocking`, `content_with_zero_byte_files_leaves_out_fifos`.
 
 **J5. Comparing (C, Alt-C) only sets tags, it removes none;** a
 cancelled comparison tags nothing.
 `tzw-core/src/compare.rs:397-471` – Test: `existing_tags_stay`; that a cancelled comparison tags nothing: no test.
+
+**J6. The hex editor writes only the changed bytes, and only into the file
+that was read.** `E` in Hex mode overwrites bytes in place; the size never
+changes. Before writing, the path must still name the file that was read
+(device, inode, type, size and modification time of the open read handle).
+The write handle is opened through an `O_PATH` handle (so no FIFO or device
+is opened), its state is compared with that of the read handle, and the bytes
+to be replaced are read back and compared. Only each run of changed bytes is
+written (nothing is created or truncated), then `fsync`. An archive listing,
+an empty, replaced or changed file and anything that is not a regular file
+are refused; the changes stay in the editor (“Not saved: …”).
+Prevents: writing into a different, replaced or meanwhile changed file, and
+growing or shortening the file.
+`tzw-core/src/viewer/hexedit.rs:337-364`, `:610-722`, `tzw-core/src/viewer/source.rs:158-219`, `:320-345` –
+Test: `a_file_replaced_by_rename_is_refused_and_the_changes_kept`, `a_file_swapped_in_after_the_check_is_refused`, `a_fifo_swapped_in_after_the_check_is_not_opened`, `a_rewrite_at_the_edited_offset_with_the_time_restored_is_refused`, `only_the_runs_of_changed_bytes_are_written`, `a_failed_flush_is_not_reported_as_success`, `an_archive_listing_is_not_editable`.
 
 ## K. The program's own files
 
@@ -674,7 +689,7 @@ keeps its own).
 folder (0700, file 0600) and are removed on closing.**
 `tzw-core/src/app/archive.rs:468-518` – Test: `closing_the_listing_removes_the_temporary_file`.
 
-In total: 92 protections in 11 groups.
+In total: 93 protections in 11 groups.
 
 ## Limits
 
@@ -787,6 +802,14 @@ What TZreeWin does not protect or does not preserve:
   is truncated by the kernel without an error message.
 - **Renaming that changes only upper/lower case** on a file system without
   that distinction (vfat) is reported as a conflict and not carried out.
+- **Hex editor:** Saving changes a file under all its names (hard links);
+  the other names show the old size and time in the tree until they are read
+  again. Unsaved changes are lost without a question when the window is
+  closed. Changes on rows that are no longer visible after the window became
+  smaller are saved all the same. A short moment remains between the last
+  check and the writing; a program that changes the same bytes at exactly
+  that moment is detected only by the read-back of the bytes. There is no
+  undo after saving.
 - **The viewer** catches truncated files with a signal handler
   (unsafe code, `unsafe`); a file that is replaced by
   renaming while it is being viewed goes unnoticed.

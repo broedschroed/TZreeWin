@@ -5,6 +5,16 @@ Deutsche Fassung: [CHANGELOG.de.md](CHANGELOG.de.md)
 What is new in which version, newest first. The entries up to v0.7.0 are
 summarised from the version-control history.
 
+## Unreleased
+
+- A hex editor in the viewer: `E` in Hex mode edits the visible page in
+  place (typing over bytes, never inserting or removing; the size does not
+  change). `Tab` switches between the hex and the text area, `Enter` saves,
+  `PgUp`/`PgDn` save and turn the page, `F8` undoes, `Esc` discards. Saving
+  writes only the changed bytes, and only if the file is still the one that
+  was read; otherwise nothing is written and the changes stay in the editor.
+  Saving changes all hard links of a file. See the manual (viewer chapter).
+
 ## v0.12.0 (2026-12-20)
 
 - An embedded console editor: with `editor = internal` or

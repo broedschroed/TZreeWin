@@ -5,6 +5,17 @@ English version: [CHANGELOG.md](CHANGELOG.md)
 Was in welcher Version neu ist, die neueste zuerst. Die Einträge bis v0.7.0
 sind aus dem Verlauf der Versionsverwaltung zusammengefasst.
 
+## Nicht veröffentlicht
+
+- Ein Hex-Editor im Betrachter: `E` im Modus Hex bearbeitet die sichtbare
+  Seite an Ort und Stelle (Bytes überschreiben, nie einfügen oder löschen; die
+  Größe ändert sich nicht). `Tab` wechselt zwischen Hex- und Textbereich,
+  `Enter` speichert, `PgUp`/`PgDn` speichern und blättern, `F8` macht
+  rückgängig, `Esc` verwirft. Gespeichert werden nur die geänderten Bytes, und
+  nur wenn die Datei noch die gelesene ist; sonst wird nichts geschrieben, und
+  die Änderungen bleiben im Editor. Das Speichern ändert alle harten
+  Verknüpfungen einer Datei. Siehe Handbuch (Kapitel Betrachter).
+
 ## v0.12.0 (2026-12-20)
 
 - Ein eingebauter Konsoleneditor: Mit `editor = internal` oder
