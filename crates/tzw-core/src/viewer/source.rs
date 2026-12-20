@@ -1,8 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! Read-only file access for the viewer: a `memmap2` memory map of the
-//! whole file, so opening costs nothing and only the pages actually shown
-//! or searched are read by the kernel.
+//! File access for the viewer: a `memmap2` memory map of the whole file,
+//! so opening costs nothing and only the pages actually shown or searched
+//! are read by the kernel. The map is read-only; the hex editor writes
+//! through a separate handle that is proven to be the open file
+//! ([`Source::open_for_write`], see `hexedit`), never past the mapped
+//! length, so its own writes cannot shrink the file under the map.
 //!
 //! # Files that change underneath (ruling)
 //!
@@ -43,6 +46,8 @@ use std::path::Path;
 
 use memmap2::Mmap;
 
+use crate::durable::Stamp;
+
 /// Maps protected by the SIGBUS handler at the same time.
 pub const MAX_MAPS: usize = 256;
 
@@ -52,6 +57,8 @@ pub(crate) struct Source {
     map: Option<Mmap>,
     /// Size of the file when it was mapped (the map length).
     len: usize,
+    /// The file as it was read (from the open file, not the path).
+    stamp: Option<Stamp>,
     /// An access found the file size different from `len`.
     changed: Cell<bool>,
     /// Number of size checks (test hook).
@@ -71,7 +78,11 @@ impl Source {
         if !meta.is_file() {
             return Err(io::Error::other("not a regular file"));
         }
-        let file = open_nonblocking(path)?;
+        Source::from_file(open_nonblocking(path)?)
+    }
+
+    /// Maps the open `file` (a new map, a new stamp).
+    fn from_file(file: File) -> io::Result<Source> {
         let meta = file.metadata()?;
         if meta.is_dir() {
             return Err(io::Error::other("is a directory"));
@@ -79,6 +90,7 @@ impl Source {
         if !meta.is_file() {
             return Err(io::Error::other("not a regular file"));
         }
+        let stamp = Stamp::content(&meta);
         let len =
             usize::try_from(meta.len()).map_err(|_| io::Error::other("file too large to map"))?;
         if len == 0 {
@@ -86,6 +98,7 @@ impl Source {
                 file: Some(file),
                 map: None,
                 len: 0,
+                stamp: Some(stamp),
                 changed: Cell::new(false),
                 fstats: Cell::new(0),
                 slot: None,
@@ -109,10 +122,78 @@ impl Source {
             file: Some(file),
             map: Some(map),
             len,
+            stamp: Some(stamp),
             changed: Cell::new(false),
             fstats: Cell::new(0),
             slot,
         })
+    }
+
+    /// A new map of the same open file (not of its path: whatever the
+    /// path names now), with a new stamp. Used after the hex editor wrote
+    /// to it.
+    pub(crate) fn reopen(&self) -> io::Result<Source> {
+        let file = self
+            .file
+            .as_ref()
+            .ok_or_else(|| io::Error::other("no file"))?;
+        Source::from_file(file.try_clone()?)
+    }
+
+    /// `Ok` while the open file is still as it was read (see
+    /// [`Stamp::content`]; inode numbers are compared exactly: the open
+    /// file keeps its inode, and its number, alive).
+    pub(crate) fn check_unchanged(&self) -> io::Result<()> {
+        let (Some(file), Some(stamp)) = (&self.file, &self.stamp) else {
+            return Err(changed_since_read());
+        };
+        if self.changed() || !stamp.holds(&file.metadata()?, &|| false) {
+            return Err(changed_since_read());
+        }
+        Ok(())
+    }
+
+    /// `Ok` while `path` (links followed, as when it was opened) names the
+    /// open file, unchanged since it was read.
+    pub(crate) fn check_path(&self, path: &Path) -> io::Result<()> {
+        self.check_unchanged()?;
+        let now = std::fs::metadata(path).map_err(|e| match e.kind() {
+            io::ErrorKind::NotFound => changed_since_read(),
+            _ => e,
+        })?;
+        self.check_meta(&now)
+    }
+
+    fn check_meta(&self, now: &std::fs::Metadata) -> io::Result<()> {
+        match &self.stamp {
+            Some(s) if now.is_file() && s.holds(now, &|| false) => Ok(()),
+            _ => Err(changed_since_read()),
+        }
+    }
+
+    /// Opens `path` for writing in place, only if it is the open file as
+    /// it was read: checked on the path before opening (no FIFO or device
+    /// is opened) and, as the proof, on the opened handle itself. Links
+    /// are followed as when the file was opened for reading; the handle's
+    /// identity is what counts. Never creates or truncates.
+    pub(crate) fn open_for_write(&self, path: &Path) -> io::Result<File> {
+        self.check_path(path)?;
+        let f = open_for_writing(path).map_err(|e| match e.kind() {
+            io::ErrorKind::NotFound => changed_since_read(),
+            _ => e,
+        })?;
+        self.check_meta(&f.metadata()?)?;
+        self.check_unchanged()?;
+        Ok(f)
+    }
+
+    /// Reads `buf.len()` bytes at `off` from the open file (not the map).
+    pub(crate) fn read_exact_at(&self, buf: &mut [u8], off: u64) -> io::Result<()> {
+        use std::os::unix::fs::FileExt;
+        match &self.file {
+            Some(f) => f.read_exact_at(buf, off),
+            None => Err(io::Error::other("no file")),
+        }
     }
 
     pub(crate) fn fstat_count(&self) -> u64 {
@@ -203,6 +284,26 @@ fn open_nonblocking(path: &Path) -> io::Result<File> {
         .custom_flags(libc::O_NONBLOCK)
         .open(path)
 }
+
+/// Opens an existing file for writing: no `O_CREAT`, no `O_TRUNC`;
+/// `O_NONBLOCK` and `O_NOCTTY` so that a FIFO or terminal swapped in after
+/// the check neither blocks nor becomes the controlling terminal (the
+/// handle is checked right after and dropped).
+fn open_for_writing(path: &Path) -> io::Result<File> {
+    use std::os::unix::fs::OpenOptionsExt;
+    std::fs::OpenOptions::new()
+        .write(true)
+        .custom_flags(libc::O_NONBLOCK | libc::O_NOCTTY)
+        .open(path)
+}
+
+/// The reason a save is refused: the file is not the one that was read.
+pub(crate) fn changed_since_read() -> io::Error {
+    io::Error::other(CHANGED_SINCE_READ)
+}
+
+/// The text of [`changed_since_read`].
+pub(crate) const CHANGED_SINCE_READ: &str = "the file changed on disk since it was read";
 
 #[cfg(not(unix))]
 fn open_nonblocking(path: &Path) -> io::Result<File> {

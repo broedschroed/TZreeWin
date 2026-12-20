@@ -23,6 +23,9 @@ pub enum Outcome {
         text: String,
         append: bool,
     },
+    /// The hex editor wrote to the viewed file in place: its entry in the
+    /// tree (size, time) is to be read again.
+    Written,
 }
 
 /// Where a search started from the prompt begins.
@@ -109,6 +112,9 @@ impl Viewer {
     /// Handles a key. `history` is the viewer search history.
     pub fn handle_key(&mut self, k: Key, history: &mut History) -> Vec<Outcome> {
         self.message = None;
+        if self.edit.is_some() {
+            return self.edit_key(k);
+        }
         if self.prompt.is_some() {
             return self.prompt_key(k, history);
         }
@@ -283,6 +289,7 @@ impl Viewer {
             '+' => return self.continue_search(true),
             '-' => return self.continue_search(false),
             ' ' => return self.continue_search(self.search.forward),
+            'e' if self.mode == Mode::Hex => return self.start_edit(),
             'e' => return self.deferred("Edit"),
             'g' => return self.deferred("Gather"),
             'x' => return self.deferred("eXecute"),

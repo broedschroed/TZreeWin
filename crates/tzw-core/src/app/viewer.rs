@@ -7,7 +7,8 @@
 //! stays as it was underneath, so leaving the viewer returns to it.
 //!
 //! Busy rules (ruling): the viewer only reads the viewed file, never the
-//! tree. It can be open while a log runs (the log installs its result in
+//! tree; the hex editor writes to the viewed file in place (bytes only,
+//! the size stays) and then has the App read its entry again. It can be open while a log runs (the log installs its result in
 //! the tree underneath as usual). It cannot be opened while a file
 //! operation runs, since the App refuses every key but Quit then; and no
 //! operation can be started from inside the viewer.
@@ -101,9 +102,22 @@ impl App {
             return Vec::new();
         };
         let mut out = Vec::new();
-        for o in v.handle_key(k, &mut self.histories.view_search) {
+        let outcomes = v.handle_key(k, &mut self.histories.view_search);
+        if outcomes.contains(&Outcome::Written) {
+            // The viewed name and, behind a link, the file written to.
+            let path = v.path().to_path_buf();
+            let mut paths = vec![path.clone()];
+            if let Ok(real) = std::fs::canonicalize(&path) {
+                if real != path {
+                    paths.push(real);
+                }
+            }
+            self.refresh_paths(&paths);
+        }
+        for o in outcomes {
             match o {
                 Outcome::Redraw => out.push(Effect::Redraw),
+                Outcome::Written => {}
                 Outcome::Beep => out.push(Effect::Beep),
                 Outcome::Close => {
                     self.close_viewer();

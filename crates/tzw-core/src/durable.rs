@@ -118,6 +118,17 @@ impl Stamp {
         }
     }
 
+    /// The file as it is now (`m`), compared like [`Stamp::listed`]:
+    /// device, inode, file type, size and modification time (the viewer's
+    /// "changed since it was read").
+    pub(crate) fn content(m: &Metadata) -> Stamp {
+        Stamp {
+            mode_mask: libc::S_IFMT,
+            ctime: None,
+            ..Stamp::of(m)
+        }
+    }
+
     pub(crate) fn size(&self) -> u64 {
         self.size
     }

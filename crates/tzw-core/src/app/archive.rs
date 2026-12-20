@@ -431,7 +431,11 @@ impl App {
     /// that mode. `None` if the key is not such a switch.
     pub(super) fn listing_key(&mut self, k: Key) -> Option<Vec<Effect>> {
         let archive = self.listing.as_ref()?.archive.clone();
-        if self.viewer.as_ref().is_some_and(|v| v.prompt().is_some()) {
+        if self
+            .viewer
+            .as_ref()
+            .is_some_and(|v| v.prompt().is_some() || v.is_editing())
+        {
             return None;
         }
         let KeyCode::Char(c) = k.code else {
