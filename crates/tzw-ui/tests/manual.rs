@@ -4,8 +4,11 @@
 //! and the English manual have the same structure.
 
 use std::collections::BTreeSet;
+use std::ffi::OsString;
+use std::path::PathBuf;
 
 use tzw_core::app::HelpTopic;
+use tzw_ui::manual::{self, Language};
 
 const PDF: &[u8] = include_bytes!("../../../docs/handbuch/TZreeWin-Handbuch.pdf");
 const PDF_EN: &[u8] = include_bytes!("../../../docs/handbuch/TZreeWin-Manual.pdf");
@@ -120,4 +123,55 @@ fn both_sources_have_the_same_tables() {
     let english = table_rows(SOURCE_EN);
     assert!(!german.is_empty());
     assert_eq!(german, english, "tables or their rows differ");
+}
+
+fn choose(config: Option<Language>, env: [Option<&str>; 3]) -> Language {
+    let [lc_all, lc_messages, lang] = env.map(|v| v.map(OsString::from));
+    manual::language(config, lc_all, lc_messages, lang)
+}
+
+#[test]
+fn the_configuration_wins_over_the_locale() {
+    use Language::{English, German};
+    let de = Some("de_DE.UTF-8");
+    let en = Some("en_US.UTF-8");
+    assert_eq!(choose(Some(English), [de, de, de]), English);
+    assert_eq!(choose(Some(German), [en, en, en]), German);
+}
+
+#[test]
+fn the_first_non_empty_locale_variable_decides() {
+    use Language::{English, German};
+    let de = Some("de_AT.UTF-8");
+    let en = Some("en_US.UTF-8");
+    for (env, want) in [
+        ([de, en, en], German),
+        ([en, de, de], English),
+        ([Some(""), de, en], German),
+        ([None, en, de], English),
+        ([Some(""), Some(""), de], German),
+        ([None, None, Some("de")], German),
+        ([None, None, Some("fr_FR.UTF-8")], English),
+        ([Some("C"), de, de], English),
+        ([None, None, Some("POSIX")], English),
+        ([None, None, None], English),
+        ([Some(""), Some(""), Some("")], English),
+    ] {
+        assert_eq!(choose(None, env), want, "{env:?}");
+    }
+}
+
+#[test]
+fn each_language_has_its_own_cache_file_and_content() {
+    let dir = manual::cache_dir(None, Some(OsString::from("/h"))).unwrap();
+    assert_eq!(dir, PathBuf::from("/h/.cache/tzreewin"));
+    assert_eq!(Language::German.file_name(), "TZreeWin-Handbuch.pdf");
+    assert_eq!(Language::English.file_name(), "TZreeWin-Manual.pdf");
+    let t = tempfile::tempdir().unwrap();
+    // A stale file of the same name is replaced.
+    let file = t.path().join("sub/manual.pdf");
+    for (language, pdf) in [(Language::German, PDF), (Language::English, PDF_EN)] {
+        manual::put(&file, language).unwrap();
+        assert!(std::fs::read(&file).unwrap() == pdf, "{language:?}");
+    }
 }

@@ -18,6 +18,7 @@ use tzw_ui::launch::{
     editor_end_message, editor_file_arg, editor_kind, jump_args, resolve_internal_editor,
     split_command, Config, EditorKind, EmbeddedError, LaunchError, Launcher,
 };
+use tzw_ui::manual::Language;
 use tzw_ui::render::RenderCtx;
 use tzw_ui::session::Session;
 
@@ -383,7 +384,7 @@ fn f1_opens_the_manual_in_the_pdf_viewer() {
     let cache = tempfile::tempdir().unwrap();
     let manual = cache.path().join("tzreewin/TZreeWin-Handbuch.pdf");
     let (mut s, calls) = session(t.path(), "");
-    s.set_manual_file(manual.clone());
+    s.set_manual(cache.path().join("tzreewin"), Language::German);
     s.handle_key(Key::plain(KeyCode::F(1)));
     s.handle_key(Key::plain(KeyCode::F(1)));
     let twice = [Call::Open(manual.clone()), Call::Open(manual.clone())];
@@ -398,6 +399,40 @@ fn f1_says_so_when_there_is_nowhere_for_the_manual() {
     s.handle_key(Key::plain(KeyCode::F(1)));
     assert!(calls.borrow().is_empty());
     assert!(s.app().message().unwrap().contains("manual"));
+}
+
+#[test]
+fn f1_in_english_writes_and_opens_the_english_manual() {
+    let t = tempfile::tempdir().unwrap();
+    let cache = tempfile::tempdir().unwrap();
+    let xreader = PathBuf::from("/usr/bin/xreader");
+    let viewer = Some("xreader.desktop");
+    file(t.path(), "a.txt", "x", 0o644);
+    let (mut s, calls) = session_with(t.path(), "", viewer, vec![("xreader", xreader.clone())]);
+    s.set_manual(cache.path().to_path_buf(), Language::English);
+    s.handle_key(Key::char('c'));
+    s.handle_key(Key::plain(KeyCode::F(1)));
+    let manual = cache.path().join("TZreeWin-Manual.pdf");
+    let args = vec![os("--named-dest=ctx-copy"), manual.clone().into_os_string()];
+    let dir = cache.path().to_path_buf();
+    assert_eq!(
+        *calls.borrow(),
+        [Call::Spawn(xreader.into_os_string(), args, dir)]
+    );
+    assert!(fs::read(&manual).unwrap().starts_with(b"%PDF-"));
+    assert!(!cache.path().join("TZreeWin-Handbuch.pdf").exists());
+}
+
+#[test]
+fn the_manual_key_takes_de_or_en() {
+    let manual = |text| Config::parse(text).manual;
+    assert_eq!(manual("manual = de"), Some(Language::German));
+    assert_eq!(manual("manual=EN "), Some(Language::English));
+    // Like the other keys: an unknown value means the default.
+    assert_eq!(manual("manual = fr"), None);
+    assert_eq!(manual("manual ="), None);
+    assert_eq!(manual("# manual = de"), None);
+    assert_eq!(manual(""), None);
 }
 
 #[test]
@@ -434,7 +469,7 @@ fn f1_with(
     let manual = cache.path().join("tzreewin/TZreeWin-Handbuch.pdf");
     file(t.path(), "a.txt", "x", 0o644);
     let (mut s, calls) = session_with(t.path(), "", viewer, programs);
-    s.set_manual_file(manual.clone());
+    s.set_manual(cache.path().join("tzreewin"), Language::German);
     s.handle_key(Key::char('c'));
     let prompt = s.app().prompt().cloned();
     assert!(prompt.is_some());
@@ -490,7 +525,7 @@ fn f1_on_the_color_screen_opens_the_colors_and_keeps_the_screen() {
     let evince = PathBuf::from("/usr/bin/evince");
     let viewer = Some("org.gnome.Evince.desktop");
     let (mut s, calls) = session_with(t.path(), "", viewer, vec![("evince", evince.clone())]);
-    s.set_manual_file(manual.clone());
+    s.set_manual(cache.path().join("tzreewin"), Language::German);
     let ctrl = Mods {
         ctrl: true,
         ..Mods::default()

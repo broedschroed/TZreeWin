@@ -67,7 +67,7 @@ cleanly.** Q or closing the window cancels an operation; the current file
 is still completed or its partial copy removed, and only then does the
 program end.
 Prevents: half-written files caused by quitting.
-`tzw-core/src/app/prompt.rs:500`, `tzw-ui/src/session.rs:642-664` –
+`tzw-core/src/app/prompt.rs:500`, `tzw-ui/src/session.rs:644-666` –
 Test: `q_quits_after_confirmation`, `quit_cancels_a_running_job`, `closing_the_window_during_an_operation_waits_for_it`.
 
 **A8. While an operation runs, only Esc, Q and F1 are accepted.**
@@ -85,7 +85,7 @@ keystroke, while polling an operation or while drawing is caught; viewer
 and prompt are closed, the tree is read again. If an operation aborts
 internally, the tree is read again as well.
 Prevents: continuing to work on an inconsistent state.
-`tzw-ui/src/session.rs:561-634` –
+`tzw-ui/src/session.rs:563-636` –
 Test: `a_panicking_key_is_contained_and_the_state_is_reset`, `a_panicking_poll_is_contained`, `a_runner_panicking_midway_leaves_a_consistent_app_and_relogs`.
 
 **A11. The date filter works in local time, and after midnight no key acts
@@ -102,7 +102,7 @@ discarded (no tagging, no file command on the old list); only the
 next keystroke acts on the new list.
 Prevents: commands for tagged files (A3) acting on files the filter
 does not mean to show at all, or on the list of a past day.
-`tzw-core/src/filter.rs:112-131`, `:187`, `tzw-core/src/localtime.rs:37-60`, `tzw-core/src/app/mod.rs:811-851`, `:982-986`, `:1281-1300`, `tzw-ui/src/gtk/mod.rs:276-292` –
+`tzw-core/src/filter.rs:112-131`, `:187`, `tzw-core/src/localtime.rs:37-60`, `tzw-core/src/app/mod.rs:811-851`, `:982-986`, `:1281-1300`, `tzw-ui/src/gtk/mod.rs:284-300` –
 Test: `a_date_spec_matches_the_local_date`, `today_is_the_local_date`, `a_tag_key_after_midnight_does_not_act_on_yesterdays_list`, `ctrl_t_after_midnight_tags_nothing`, `cursor_movement_after_midnight_moves_on_the_new_list`, `the_clock_tick_follows_midnight`, `the_tick_waits_while_a_prompt_is_open`, `rebasing_today_groups_the_specs_anew`.
 
 ## B. Copying and moving
@@ -639,11 +639,11 @@ characters they contain (`diff` in the terminal runs via `/bin/sh`,
 but gets the names as parameters `"$@"`).
 Prevents: a file name such as `;rm -rf ~` or `-x` being read as a command or
 option.
-`tzw-ui/src/launch.rs:123-149`, `:566-580`, `tzw-core/src/app/launch.rs:73-78` –
+`tzw-ui/src/launch.rs:124-150`, `:580-594`, `tzw-core/src/app/launch.rs:73-78` –
 Test: `names_with_spaces_and_dashes_stay_single_arguments`, `command_lines_are_split_without_a_shell`.
 
 **I2. `diff` gets the files after `--`.**
-`tzw-ui/src/launch.rs:624-629` – Test: `diff_in_terminal_is_the_last_resort`.
+`tzw-ui/src/launch.rs:638-643` – Test: `diff_in_terminal_is_the_last_resort`.
 
 **I3. Every program is started with its absolute path, searched only
 in the absolute `PATH` entries.** This holds for everything TZreeWin
@@ -662,7 +662,7 @@ Prevents: a program that TZreeWin itself starts being taken from the
 currently displayed folder because it has the same name, not even from a
 command line of X. (Desktop applications are looked up by GLib, see
 “Limits”.)
-`tzw-ui/src/launch.rs:92-178`, `:400-420`, `:624-629`, `tzw-ui/src/gtk/launcher.rs:105-114` –
+`tzw-ui/src/launch.rs:93-179`, `:414-434`, `:638-643`, `tzw-ui/src/gtk/launcher.rs:105-114` –
 Test: `programs_are_found_only_in_absolute_path_entries`, `programs_are_started_by_their_absolute_path`, `a_program_in_the_browsed_folder_is_not_started_through_a_relative_path_entry`, `started_programs_get_only_absolute_path_entries`, `diff_in_the_terminal_is_started_by_its_absolute_path`.
 
 **I4. Opening or editing more than five tagged files only after a
@@ -678,7 +678,7 @@ Test: `x_without_a_command_beeps_and_starts_nothing`, `x_in_a_file_window_offers
 
 **I6. F1 starts the PDF viewer without a shell;** only known viewers
 get a jump target.
-`tzw-ui/src/launch.rs:60-76` – Test: `f1_spawns_the_viewer_with_the_destination`, `unknown_viewer_has_no_jump`.
+`tzw-ui/src/launch.rs:61-77` – Test: `f1_spawns_the_viewer_with_the_destination`, `unknown_viewer_has_no_jump`.
 
 **I7. Opening (O, Ctrl-O) asks before it starts a program:** “Run
 <Name>?  Yes  No”, with several tagged ones “Run <n> programs?  Yes  No”.
@@ -696,7 +696,7 @@ then has registered for it. Other files
 of the same command open at once; the question fits into 80 columns
 even with long names.
 Prevents: a program or script starting by merely opening it.
-`tzw-core/src/app/launch.rs:277-319`, `tzw-core/src/app/prompt.rs:155-156`, `tzw-ui/src/launch.rs:265-395`, `:642-670`, `tzw-ui/src/gtk/launcher.rs:16-74`, `:105-114` –
+`tzw-core/src/app/launch.rs:277-319`, `tzw-core/src/app/prompt.rs:155-156`, `tzw-ui/src/launch.rs:279-409`, `:656-684`, `tzw-ui/src/gtk/launcher.rs:16-74`, `:105-114` –
 Test: `a_program_runs_only_after_y`, `several_programs_are_one_question_with_their_count`, `files_without_an_application_are_asked_for_after_the_run_question`, `programs_are_run_in_their_directory_after_y`, `n_or_esc_runs_nothing`, `tagged_files_open_and_the_programs_wait_for_one_question`, `a_file_the_desktop_would_run_is_asked_for_too`, `the_run_question_keeps_its_answers_visible_in_80_columns`, `applications_that_run_the_file_are_told_from_viewers`, `program_types_include_scripts_and_desktop_entries`.
 
 **I8. A member of an archive is opened only as a read-only copy, and a
@@ -708,7 +708,7 @@ The copy keeps its execute bits so that the question “Run
 <Name>?  Yes  No” (I7) is asked; Ctrl-O is not allowed in an archive.
 Prevents: a member name turning into a command line, and a program from an
 archive starting without a question.
-`tzw-core/src/app/extract.rs:594-640`, `tzw-ui/src/session.rs:935-942`, `tzw-core/src/app/archive_session.rs:172` –
+`tzw-core/src/app/extract.rs:594-640`, `tzw-ui/src/session.rs:937-944`, `tzw-core/src/app/archive_session.rs:172` –
 Test: `o_in_an_archive_opens_a_private_copy`, `a_program_in_an_archive_is_asked_for_first`, `o_opens_a_copy_kept_until_the_archive_is_left`, `names_with_newlines_backslashes_and_bytes`.
 
 ## J. Reading and displaying
@@ -787,7 +787,7 @@ when the viewer closes (V), when the archive is left or the program ends (O),
 and at once on failure or abort.
 Prevents: readable or writable leftovers for other users, full disks and
 copies that stay behind.
-`tzw-core/src/app/extract.rs:523-590`, `:594-640`, `:119-123`, `tzw-core/src/app/archive.rs:425-474`, `tzw-core/src/app/archive_session.rs:424-465`, `tzw-ui/src/session.rs:691` –
+`tzw-core/src/app/extract.rs:523-590`, `:594-640`, `:119-123`, `tzw-core/src/app/archive.rs:425-474`, `tzw-core/src/app/archive_session.rs:424-465`, `tzw-ui/src/session.rs:693` –
 Test: `v_views_a_read_only_copy_that_goes_with_the_viewer`, `a_failed_view_removes_its_copy`, `o_opens_a_copy_kept_until_the_archive_is_left`, `the_end_of_the_program_removes_every_copy`, `members_over_the_size_cap_are_not_copied`, `private_directories_are_0700_and_fall_back_to_the_temp_dir`.
 
 In total: 102 protections in 11 groups.

@@ -95,7 +95,7 @@ use std::panic::{catch_unwind, AssertUnwindSafe};
 
 use crate::history::HistoryStore;
 use crate::launch::{self, jump_args, Config, LaunchError, Launcher, SystemLauncher};
-use crate::manual;
+use crate::manual::{self, Language};
 use crate::settings::Settings;
 use tzw_core::app::LaunchRequest;
 use tzw_core::app::{run_request, App, Effect, HelpTopic, Notice, OpRequest, STALE_MSG};
@@ -254,7 +254,7 @@ pub struct Session {
     colors_file: Option<PathBuf>,
     color_screen: Option<Editor>,
     /// Where the manual is put for the PDF viewer.
-    manual_file: Option<PathBuf>,
+    manual: Option<(PathBuf, Language)>,
     /// Files handed to a program: read again when the window gets the focus.
     watched: Vec<PathBuf>,
     /// New drives (and network directories) whose one-level log waits for
@@ -289,7 +289,7 @@ impl Session {
             launcher: Box::new(SystemLauncher),
             config: Config::default(),
             watched: Vec::new(),
-            manual_file: None,
+            manual: None,
             scheme: Scheme::default(),
             colors_file: None,
             color_screen: None,
@@ -500,21 +500,23 @@ impl Session {
         Some(vec![Effect::Redraw])
     }
 
-    /// The place F1 writes the manual to and opens it from.
-    pub fn set_manual_file(&mut self, file: PathBuf) {
-        self.manual_file = Some(file);
+    /// The directory F1 writes the manual to and opens it from, and the
+    /// language of the manual.
+    pub fn set_manual(&mut self, dir: PathBuf, language: Language) {
+        self.manual = Some((dir, language));
     }
 
     /// F1: the manual at `topic` if the PDF viewer can jump there, else
     /// the manual as the desktop opens it.
     fn open_manual(&mut self, topic: HelpTopic) {
-        let Some(file) = self.manual_file.clone() else {
+        let Some((dir, language)) = &self.manual else {
             self.app
                 .set_message("No place for the manual (HOME is not set)");
             return;
         };
+        let (file, language) = (dir.join(language.file_name()), *language);
         let file = file.as_path();
-        let message = match manual::put(file) {
+        let message = match manual::put(file, language) {
             Err(e) => format!("Cannot write the manual: {e}"),
             Ok(()) if self.jump_to(topic, file) => "Opening the manual ...".into(),
             Ok(()) => match self.launcher.open(file) {

@@ -65,7 +65,7 @@ the start directory is logged; unlogged directories carry a `+`.
 | Keys while a file operation runs (started in a File Window on files, also the search: the list stays on the screen, the highlight is on the file being handled, its ◆ goes as soon as it is done and stays if it failed, was skipped or conflicted, or after a Rename or `A` on one file; packing removes the marks at the end; moved and deleted files stay listed until the end. Directory commands and F3 show a busy screen) | Esc aborts the operation before the next file (files done stay done, the rest stay tagged), in any window, unless the quit confirmation is open. Q opens the quit confirmation; Y/Q aborts and quits as soon as the current file is finished (closing the window does the same). Every other key beeps with "File operation in progress". A log cannot start during an operation, and an operation requested while a log runs is refused with a message | 11b |
 | `[` `]` Alt-Left Alt-Right, Ctrl-`[` Ctrl-`]`, F11 | Bookmarks (1.3.5) | later |
 | Ctrl-F10 | Color screen (manual 3.7.8; the original reaches it with Alt-F10, F4, which Cinnamon takes). Up/Down area, F5/F6 text / background color (Shift backwards), Enter or Space on "Tagged files" switches between coloring the mark and the whole line, F3 saves to `~/.config/tzreewin/colors`, Esc leaves (asks if something changed), Alt-F3 delivered colors. In the file `#rrggbb` allows any color, `-` inherits | extras |
-| F1 | **TZreeWin**: opens the manual (PDF from `docs/handbuch/`, built into the program and written to `~/.cache/tzreewin/TZreeWin-Handbuch.pdf`) in the desktop's PDF viewer, from everywhere including the viewer. Context sensitive: it opens the manual at the section for what is open (the window, an open question or command line, the viewer, the color screen); Xreader and Evince jump there (`--named-dest`), any other viewer opens the manual at its start | extras |
+| F1 | **TZreeWin**: opens the manual (PDFs from `docs/handbuch/`, both built into the program; German is written to `~/.cache/tzreewin/TZreeWin-Handbuch.pdf`, English to `~/.cache/tzreewin/TZreeWin-Manual.pdf`) in the desktop's PDF viewer. Language: `manual = de` or `en` in the config, else German if the first non-empty of `LC_ALL`, `LC_MESSAGES`, `LANG` starts with `de`, else English. It opens from everywhere including the viewer. Context sensitive: it opens the manual at the section for what is open (the window, an open question or command line, the viewer, the color screen); Xreader and Evince jump there (`--named-dest`), any other viewer opens the manual at its start | extras |
 | Shift-F1 | About: name, version and licence on the message line (the original uses Alt-F1, which Cinnamon takes for itself) | extras |
 | F3 | Directory Window: read the current directory and the logged part of its branch again. Tags of files still there stay; new subdirectories appear unlogged, vanished ones go (if the current directory is gone, the nearest one still there is read and highlighted). An unlogged directory is left alone. File Windows: read the directories the window lists (Branch, Showall, Global: all logged ones of its scope) again, without adding or removing subdirectories; tags and the highlighted file stay. In a Split Screen the directories of the other side are read too. Runs as a job (Esc aborts between directories); refused while a log runs | extras |
 | Shift-F3 | Directory Window: read only the current directory and its subdirectories | extras |
@@ -279,6 +279,11 @@ compare_ignore_1h = yes
   `compare_ignore_2s` also on: one hour +/- 2 seconds).
 - The two switches are on with `yes`, `on`, `true` or `1` (any case);
   anything else means off. Both are off by default.
+
+`manual = de` or `manual = en` (any case) sets the language of the manual
+F1 opens; any other value counts as not set. Without it: German if the
+first non-empty of `LC_ALL`, `LC_MESSAGES`, `LANG` starts with `de`, else
+English.
 
 ## Internal Viewer (manual 3.8)
 
