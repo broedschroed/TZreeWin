@@ -1,7 +1,6 @@
 # Schutzmaßnahmen von TZreeWin – Bestandsaufnahme
 
-Stand: 21.12.2026, Version 0.13.0 mit dem
-Archivbaum.
+Stand: 21.12.2026, Version 0.14.0.
 
 Diese Liste ist die Quelle für den Abschnitt „Funktionssicherheit“ der
 Projektwebseite. Sie entstand durch Durchsicht aller Stellen, die Dateien
@@ -64,7 +63,7 @@ abgebrochen.** Q oder das Schließen des Fensters bricht einen Auftrag ab,
 die aktuelle Datei wird noch fertig gestellt bzw. ihre Teilkopie entfernt,
 erst dann endet das Programm.
 Verhindert: halb geschriebene Dateien durch Beenden.
-`tzw-core/src/app/prompt.rs:500`, `tzw-ui/src/session.rs:642-664` –
+`tzw-core/src/app/prompt.rs:500`, `tzw-ui/src/session.rs:644-666` –
 Test: `q_quits_after_confirmation`, `quit_cancels_a_running_job`, `closing_the_window_during_an_operation_waits_for_it`.
 
 **A8. Während eines Auftrags gelten nur Esc, Q und F1.**
@@ -83,7 +82,7 @@ abgefangen; Betrachter und Rückfrage werden geschlossen, der Baum neu
 eingelesen. Bricht ein Auftrag intern ab, wird der Baum ebenfalls neu
 eingelesen.
 Verhindert: Weiterarbeiten auf einem inkonsistenten Zustand.
-`tzw-ui/src/session.rs:561-634` –
+`tzw-ui/src/session.rs:563-636` –
 Test: `a_panicking_key_is_contained_and_the_state_is_reset`, `a_panicking_poll_is_contained`, `a_runner_panicking_midway_leaves_a_consistent_app_and_relogs`.
 
 **A11. Der Datumsfilter rechnet in Ortszeit, und nach Mitternacht wirkt
@@ -100,7 +99,7 @@ verworfen (kein Markieren, kein Datei-Befehl auf der alten Liste); erst der
 nächste Druck wirkt auf die neue Liste.
 Verhindert: dass markierte Befehle (A3) auf Dateien wirken, die der Filter
 gar nicht zeigen will, oder auf die Liste eines vergangenen Tages.
-`tzw-core/src/filter.rs:112-131`, `:187`, `tzw-core/src/localtime.rs:37-60`, `tzw-core/src/app/mod.rs:811-851`, `:982-986`, `:1281-1300`, `tzw-ui/src/gtk/mod.rs:276-292` –
+`tzw-core/src/filter.rs:112-131`, `:187`, `tzw-core/src/localtime.rs:37-60`, `tzw-core/src/app/mod.rs:811-851`, `:982-986`, `:1281-1300`, `tzw-ui/src/gtk/mod.rs:284-300` –
 Test: `a_date_spec_matches_the_local_date`, `today_is_the_local_date`, `a_tag_key_after_midnight_does_not_act_on_yesterdays_list`, `ctrl_t_after_midnight_tags_nothing`, `cursor_movement_after_midnight_moves_on_the_new_list`, `the_clock_tick_follows_midnight`, `the_tick_waits_while_a_prompt_is_open`, `rebasing_today_groups_the_specs_anew`.
 
 ## B. Kopieren und Verschieben
@@ -642,11 +641,11 @@ welche Zeichen sie enthalten (`diff` im Terminal läuft über `/bin/sh`,
 bekommt die Namen aber als Parameter `"$@"`).
 Verhindert: dass ein Dateiname wie `;rm -rf ~` oder `-x` als Befehl oder
 Option gelesen wird.
-`tzw-ui/src/launch.rs:123-149`, `:566-580`, `tzw-core/src/app/launch.rs:73-78` –
+`tzw-ui/src/launch.rs:124-150`, `:580-594`, `tzw-core/src/app/launch.rs:73-78` –
 Test: `names_with_spaces_and_dashes_stay_single_arguments`, `command_lines_are_split_without_a_shell`.
 
 **I2. `diff` bekommt die Dateien nach `--`.**
-`tzw-ui/src/launch.rs:624-629` – Test: `diff_in_terminal_is_the_last_resort`.
+`tzw-ui/src/launch.rs:638-643` – Test: `diff_in_terminal_is_the_last_resort`.
 
 **I3. Jedes Programm wird mit seinem absoluten Pfad gestartet, gesucht nur
 in den absoluten `PATH`-Einträgen.** Das gilt für alles, was TZreeWin
@@ -665,7 +664,7 @@ Verhindert: dass ein Programm, das TZreeWin selbst startet, unter gleichem
 Namen aus dem gerade angezeigten Ordner kommt, auch nicht aus einer
 Befehlszeile von X heraus. (Anwendungen des Desktops sucht GLib, siehe
 „Grenzen“.)
-`tzw-ui/src/launch.rs:92-178`, `:400-420`, `:624-629`, `tzw-ui/src/gtk/launcher.rs:105-114` –
+`tzw-ui/src/launch.rs:93-179`, `:414-434`, `:638-643`, `tzw-ui/src/gtk/launcher.rs:105-114` –
 Test: `programs_are_found_only_in_absolute_path_entries`, `programs_are_started_by_their_absolute_path`, `a_program_in_the_browsed_folder_is_not_started_through_a_relative_path_entry`, `started_programs_get_only_absolute_path_entries`, `diff_in_the_terminal_is_started_by_its_absolute_path`.
 
 **I4. Mehr als fünf markierte Dateien öffnen oder bearbeiten erst nach
@@ -681,7 +680,7 @@ Test: `x_without_a_command_beeps_and_starts_nothing`, `x_in_a_file_window_offers
 
 **I6. F1 startet den PDF-Betrachter ohne Shell;** nur bekannte Betrachter
 bekommen ein Sprungziel.
-`tzw-ui/src/launch.rs:60-76` – Test: `f1_spawns_the_viewer_with_the_destination`, `unknown_viewer_has_no_jump`.
+`tzw-ui/src/launch.rs:61-77` – Test: `f1_spawns_the_viewer_with_the_destination`, `unknown_viewer_has_no_jump`.
 
 **I7. Öffnen (O, Ctrl-O) fragt, bevor es ein Programm startet:** „Run
 <Name>?  Yes  No“, bei mehreren markierten „Run <n> programs?  Yes  No“.
@@ -699,7 +698,7 @@ für sie eingetragen hat. Andere Dateien
 desselben Befehls öffnen sofort; die Frage passt auch bei langen Namen in
 80 Spalten.
 Verhindert: dass ein Programm oder Skript durch bloßes Öffnen anläuft.
-`tzw-core/src/app/launch.rs:277-319`, `tzw-core/src/app/prompt.rs:155-156`, `tzw-ui/src/launch.rs:265-395`, `:642-670`, `tzw-ui/src/gtk/launcher.rs:16-74`, `:105-114` –
+`tzw-core/src/app/launch.rs:277-319`, `tzw-core/src/app/prompt.rs:155-156`, `tzw-ui/src/launch.rs:279-409`, `:656-684`, `tzw-ui/src/gtk/launcher.rs:16-74`, `:105-114` –
 Test: `a_program_runs_only_after_y`, `several_programs_are_one_question_with_their_count`, `files_without_an_application_are_asked_for_after_the_run_question`, `programs_are_run_in_their_directory_after_y`, `n_or_esc_runs_nothing`, `tagged_files_open_and_the_programs_wait_for_one_question`, `a_file_the_desktop_would_run_is_asked_for_too`, `the_run_question_keeps_its_answers_visible_in_80_columns`, `applications_that_run_the_file_are_told_from_viewers`, `program_types_include_scripts_and_desktop_entries`.
 
 **I8. Ein Mitglied eines Archivs wird nur als schreibgeschützte Kopie
@@ -712,7 +711,7 @@ geht wie jede Datei als ein absolutes Argument ohne Shell an die Anwendung
 erlaubt.
 Verhindert: dass ein Mitgliedsname zur Befehlszeile wird und dass ein
 Programm aus einem Archiv ohne Rückfrage startet.
-`tzw-core/src/app/extract.rs:594-640`, `tzw-ui/src/session.rs:935-942`, `tzw-core/src/app/archive_session.rs:172` –
+`tzw-core/src/app/extract.rs:594-640`, `tzw-ui/src/session.rs:937-944`, `tzw-core/src/app/archive_session.rs:172` –
 Test: `o_in_an_archive_opens_a_private_copy`, `a_program_in_an_archive_is_asked_for_first`, `o_opens_a_copy_kept_until_the_archive_is_left`, `names_with_newlines_backslashes_and_bytes`.
 
 ## J. Lesen und Anzeigen
@@ -795,7 +794,7 @@ beim Schließen des Betrachters (V), beim Verlassen des Archivs oder
 Beenden des Programms (O) und sofort bei Fehler oder Abbruch.
 Verhindert: lesbare oder schreibbare Reste für andere Benutzer, volle
 Platten und Kopien, die liegen bleiben.
-`tzw-core/src/app/extract.rs:523-590`, `:594-640`, `:119-123`, `tzw-core/src/app/archive.rs:425-474`, `tzw-core/src/app/archive_session.rs:424-465`, `tzw-ui/src/session.rs:691` –
+`tzw-core/src/app/extract.rs:523-590`, `:594-640`, `:119-123`, `tzw-core/src/app/archive.rs:425-474`, `tzw-core/src/app/archive_session.rs:424-465`, `tzw-ui/src/session.rs:693` –
 Test: `v_views_a_read_only_copy_that_goes_with_the_viewer`, `a_failed_view_removes_its_copy`, `o_opens_a_copy_kept_until_the_archive_is_left`, `the_end_of_the_program_removes_every_copy`, `members_over_the_size_cap_are_not_copied`, `private_directories_are_0700_and_fall_back_to_the_temp_dir`.
 
 Zusammen: 102 Schutzmaßnahmen in 11 Gruppen.
@@ -955,8 +954,8 @@ Ergebnis von `cargo test --workspace` am 21.12.2026 (alle bestanden):
 | `tzreewin` | 6 | 0 |
 | `tzw-archive` | 52 | 0 |
 | `tzw-core` | 1135 | 12 |
-| `tzw-ui` | 279 | 1 |
-| **gesamt** | **1472** | **13** |
+| `tzw-ui` | 290 | 1 |
+| **gesamt** | **1483** | **13** |
 
 Ignoriert sind die 10 Mount-Tests aus „Grenzen“ und 3 Zeitmessungen mit
 200 000 Dateien. Die 10 Mount-Tests liefen am selben Tag mit

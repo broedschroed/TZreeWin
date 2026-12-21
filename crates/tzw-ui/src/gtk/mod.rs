@@ -63,6 +63,7 @@ pub use term::TermView;
 use editor::{EditorHost, GRID_PAGE};
 
 use crate::launch::Config;
+use crate::manual;
 use crate::paint::window_title;
 use crate::render::{Held, RenderCtx};
 use crate::session::Session;
@@ -85,8 +86,8 @@ pub struct RunConfig {
     /// The settings the program writes itself; `None` keeps them for this
     /// run only.
     pub settings_file: Option<PathBuf>,
-    /// Where F1 puts the manual for the PDF viewer.
-    pub manual_file: Option<PathBuf>,
+    /// The directory F1 puts the manual into for the PDF viewer.
+    pub manual_dir: Option<PathBuf>,
     /// The colors (Ctrl-F10); `None` keeps changes for this run only.
     pub colors_file: Option<PathBuf>,
 }
@@ -99,7 +100,7 @@ impl Default for RunConfig {
             history_dir: None,
             config_file: None,
             settings_file: None,
-            manual_file: None,
+            manual_dir: None,
             colors_file: None,
         }
     }
@@ -141,12 +142,19 @@ fn build_window(gapp: &gtk4::Application, app: App, cfg: RunConfig) {
     if let Some(file) = cfg.colors_file.clone() {
         session.use_colors_file(file);
     }
-    if let Some(file) = cfg.manual_file.clone() {
-        session.set_manual_file(file);
+    let config = cfg.config_file.as_deref().map(Config::load);
+    let config = config.unwrap_or_default();
+    if let Some(dir) = cfg.manual_dir.clone() {
+        let env = std::env::var_os;
+        let language = manual::language(
+            config.manual,
+            env("LC_ALL"),
+            env("LC_MESSAGES"),
+            env("LANG"),
+        );
+        session.set_manual(dir, language);
     }
-    if let Some(file) = &cfg.config_file {
-        session.set_config(Config::load(file));
-    }
+    session.set_config(config);
     let session = Rc::new(RefCell::new(session));
     let ctx = Rc::new(RefCell::new(RenderCtx::default()));
     update_clock(&mut ctx.borrow_mut());

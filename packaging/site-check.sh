@@ -28,6 +28,8 @@ SWITCH = {"de": ("Deutsch", "English"), "en": ("Deutsch", "English")}
 FOOTER_EN = ("TZreeWin version {v} · License: GPL-3.0-or-later · Independent project with no "
              "connection to the makers of ZTreeWin and XTGold; neither supported nor authorised "
              "by them. · Source code on GitHub")
+# Handbuch je Sprache: Seiten verlinken nur das ihrer Sprache
+PDFS = {"de": "TZreeWin-Handbuch.pdf", "en": "TZreeWin-Manual.pdf"}
 # Stoppwörter zur Erkennung sprachlicher Reste (außerhalb von code, kbd, q, blockquote)
 DE_STOP = {"und", "der", "die", "das", "nicht", "mit", "für", "ist", "ein", "eine",
            "dem", "auf", "von", "wird", "sind", "oder", "bei", "nur", "wie"}
@@ -148,6 +150,8 @@ for f in pages:
         errors.append(f"{name}: sieht nach einer E-Mail-Adresse aus")
     if re.search(r"wine.{0,80}beobacht|beobacht.{0,80}wine", plain, re.I):
         print(f"WARNUNG: {name}: Wine zusammen mit Beobachtung/Verhalten; Herkunft prüfen")
+    if re.search(r"English manual is planned|englisches Handbuch\b.{0,40}geplant", plain, re.I):
+        errors.append(f"{name}: kündigt das englische Handbuch noch als geplant an")
     plain1 = plain.replace(" ,", ",").replace(" .", ".").replace("  ", " ")
     umsetzung_link = re.search(r'href="(\.\./)?umsetzung\.html', txt)
     formel_da = FORMEL in plain1
@@ -199,11 +203,12 @@ for f in pages:
             m1 = re.search(r"(\d{3,})\s+tests passed\b", plain); m2 = re.search(r"(\d+)\s+tests run only on request", plain)
         if not m1 or m1.group(1) != TESTS[0]: errors.append(f"{name}: Testzahl {m1 and m1.group(1)} statt {TESTS[0]} (Durchsicht)")
         if not m2 or m2.group(1) != TESTS[1]: errors.append(f"{name}: Zahl der selten laufenden Tests {m2 and m2.group(1)} statt {TESTS[1]}")
-    # PDF-Link auf englischen Seiten: Sprache angeben
-    if lg == "en":
-        for m in re.finditer(r'<a\b[^>]*href="[^"]*TZreeWin-Handbuch\.pdf"[^>]*>(.*?)</a>', txt, re.S):
-            if "(German" not in html.unescape(m.group(1)):
-                errors.append(f"{name}: PDF-Link ohne Hinweis (German)")
+    # PDF-Links: nur das Handbuch der eigenen Sprache, auf der Startseite muss es verlinkt sein
+    pdfs = [l.partition("#")[0].rsplit("/", 1)[-1] for l in p.links if l.partition("#")[0].lower().endswith(".pdf")]
+    for x in pdfs:
+        if x != PDFS[lg]: errors.append(f"{name}: PDF-Link auf {x} statt {PDFS[lg]}")
+    if pathlib.PurePosixPath(name).name == "index.html" and PDFS[lg] not in pdfs:
+        errors.append(f"{name}: Link auf {PDFS[lg]} fehlt")
     # Menü
     m = re.search(r"<nav\b.*?</nav>", txt, re.S)
     if not m: errors.append(f"{name}: <nav> fehlt")
@@ -263,12 +268,14 @@ def facts(chunk, lg):
     if lg == "de":
         for d, e in DE2EN_KEYS + DE2EN_CODE: keys = [k.replace(d, e) for k in keys]
     vis = html.unescape(re.sub(r"<[^>]+>", " ", c))
+    vis = re.sub(r"\(PDF, \d+ (?:Seiten|pages)\)", " ", vis)  # Seitenzahl je Handbuch, unten gegen das PDF geprüft
     if lg == "de":  # deutsches Datum 17.12.2026 = englisch 2026-12-17
         vis = re.sub(r"\b(\d{1,2})\.(\d{1,2})\.(\d{4})\b", lambda m: f"{m.group(3)}-{int(m.group(2)):02d}-{int(m.group(1)):02d}", vis)
     nums = re.findall(r"\d+", vis)
     low = vis.lower()
     st = [low.count(d if lg == "de" else e) for d, e in STATUS]
     refs = [r.replace("../", "") for r in re.findall(r'\b(?:href|src)="([^"]*)"', c)]
+    if lg == "de": refs = [PDFS["en"] if r == PDFS["de"] else r for r in refs]
     labs = re.findall(r'data-label="([^"]*)"', c)
     ths = re.findall(r"<th\b[^>]*>(.*?)</th>", c)
     lis = len(re.findall(r"<li\b", c))  # Zahl der Listeneinträge (keine Grenze, kein Punkt darf fehlen)
@@ -336,13 +343,17 @@ for css in site.glob("*.css"):
         if not u.startswith("data:") and not (site / u).exists():
             errors.append(f"{css.name}: url({u}) zeigt ins Leere")
 
-a = site / "TZreeWin-Handbuch.pdf"; b = root / "docs/handbuch/TZreeWin-Handbuch.pdf"
-if not a.exists(): errors.append("site/TZreeWin-Handbuch.pdf fehlt")
-elif not b.exists() or a.read_bytes() != b.read_bytes():
-    errors.append("site/TZreeWin-Handbuch.pdf weicht von docs/handbuch/TZreeWin-Handbuch.pdf ab")
-
-if a.exists():
+for lg, pdf in PDFS.items():
+    a = site / pdf; b = root / "docs/handbuch" / pdf
+    if not a.exists():
+        errors.append(f"site/{pdf} fehlt")
+        continue
+    if not b.exists() or a.read_bytes() != b.read_bytes():
+        errors.append(f"site/{pdf} weicht von docs/handbuch/{pdf} ab")
     raw = a.read_bytes(); n = None
+    m = re.search(rb"/Type\s*/Catalog.*?/Lang\(([^)]*)\)", raw, re.S)
+    found = m.group(1).decode("latin1") if m else None
+    if not found or not found.startswith(lg + "-"): errors.append(f"{pdf}: Sprache {found} statt {lg}")
     try:
         out = subprocess.run(["pdfinfo", str(a)], capture_output=True, text=True).stdout
         m = re.search(r"^Pages:\s*(\d+)", out, re.M); n = int(m.group(1)) if m else None
@@ -350,8 +361,11 @@ if a.exists():
         pass
     if n is None: n = len(re.findall(rb"/Type\s*/Page\b", raw))
     for name, (p, txt) in parsed.items():
-        for m in re.finditer(r"(\d+)\s+" + ("pages" if LANGOF[name] == "en" else "Seiten"), txt):
-            if int(m.group(1)) != n: errors.append(f"{name}: '{m.group(0)}' stimmt nicht mit PDF ({n} Seiten)")
+        if LANGOF[name] != lg: continue
+        for m in re.finditer(r"(\d+)\s+" + ("pages" if lg == "en" else "Seiten"), txt):
+            if int(m.group(1)) != n: errors.append(f"{name}: '{m.group(0)}' stimmt nicht mit {pdf} ({n} Seiten)")
+    if re.search(rb"/Author\s*[(<]", raw):
+        errors.append(f"{pdf} enthält /Author")
 
 sp = site / "sicherheit.html"; sp_en = site / "en" / "sicherheit.html"
 SURVEY_N = 102
@@ -383,8 +397,6 @@ for png in sorted((site / "bilder").glob("*.png")):
         ln = int.from_bytes(raw[i:i+4], "big"); kinds.append(raw[i+4:i+8].decode("latin1")); i += 12 + ln
     bad = [k for k in kinds if k in ("tEXt", "iTXt", "zTXt", "eXIf", "tIME")]
     if bad: errors.append(f"bilder/{png.name}: Metadaten-Chunks {bad}")
-if a.exists() and re.search(rb"/Author\s*[(<]", a.read_bytes()):
-    errors.append("PDF enthält /Author")
 
 # Deutsche Reste in der englischen Durchsicht (außerhalb von Backticks und Codeblöcken)
 if _sv_en.exists():

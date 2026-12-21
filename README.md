@@ -13,7 +13,7 @@ the original."
 Project website: https://broedschroed.github.io/TZreeWin/en/  
 Debian package: [Releases](https://github.com/broedschroed/TZreeWin/releases)
 
-**Status:** v0.13.0. The changes in each version are listed in `CHANGELOG.md`.
+**Status:** v0.14.0. The changes in each version are listed in `CHANGELOG.md`.
 
 ## What it can do
 
@@ -31,6 +31,8 @@ Debian package: [Releases](https://github.com/broedschroed/TZreeWin/releases)
 - Safety: deleting only after confirmation, moving deletes the source only
   once the copy is on the storage device, file commands act only on files that
   have been read in (details and limits in `docs/safety-survey.en.md`).
+- A manual in German and English, built into the program: `F1` opens the one
+  that matches the system language (or `manual = de|en` in the config).
 
 ## Building and running
 
@@ -68,13 +70,14 @@ desktop editor; afterwards the file list is back. The package depends on
 
 - Project website: folder `site/`, open `site/index.html` (German) or
   `site/en/index.html` (English) in a browser.
-- Manual: `docs/handbuch/TZreeWin-Handbuch.pdf`; in the program, `F1` opens it
-  at the matching place and `Shift-F1` shows version and licence. The source is
-  `docs/handbuch/TZreeWin-Handbuch.fodt` (LibreOffice Writer); after changes,
-  run `packaging/handbuch.sh` (needs LibreOffice and `python3-uno`).
-  Settings (`~/.config/tzreewin/config`, `colors`) are described in the
-  chapter "Konfiguration" (Configuration). An English manual is planned; the
-  current one is German only.
+- Manual: `docs/handbuch/TZreeWin-Manual.pdf` (English) and
+  `docs/handbuch/TZreeWin-Handbuch.pdf` (German); in the program, `F1` opens it
+  at the matching place and `Shift-F1` shows version and licence. The language
+  follows the system (`LC_ALL`, `LC_MESSAGES`, `LANG`) unless `manual = de` or
+  `en` is set in the config. The sources are the `.fodt` files next to the PDFs
+  (LibreOffice Writer); after changes, run `packaging/handbuch.sh` (needs
+  LibreOffice and `python3-uno`). Settings (`~/.config/tzreewin/config`,
+  `colors`) are described in the chapter "Configuration".
 - `docs/keymap-v1.md`: all keys and their status.
 - `docs/safety-survey.en.md`: all protective measures with location and test,
   and their limits.

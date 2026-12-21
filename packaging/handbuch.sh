@@ -1,7 +1,8 @@
 #!/bin/sh
 # SPDX-License-Identifier: GPL-3.0-or-later
-# Makes the PDF of the manual from its Writer source. The PDF is committed and
-# built into the program: run this after editing the source, then install.
+# Makes the PDFs of the manual from their Writer sources, German
+# (TZreeWin-Handbuch) and English (TZreeWin-Manual). The PDFs are committed and
+# built into the program: run this after editing a source, then install.
 # Needs LibreOffice and its Python bridge (Debian: python3-uno).
 set -eu
 cd "$(dirname "$0")/../docs/handbuch"
@@ -12,7 +13,10 @@ trap 'exit 1' INT TERM HUP
 # A conversion with "soffice --convert-to" keeps the table of contents as it
 # was saved, page numbers included; so LibreOffice is driven from Python. The
 # source is not written.
-/usr/bin/python3 -I - "$profile" TZreeWin-Handbuch.fodt TZreeWin-Handbuch.pdf <<'PYTHON'
+# Per manual: source, PDF, title.
+/usr/bin/python3 -I - "$profile" \
+    TZreeWin-Handbuch.fodt TZreeWin-Handbuch.pdf "TZreeWin-Handbuch" \
+    TZreeWin-Manual.fodt TZreeWin-Manual.pdf "TZreeWin Manual" <<'PYTHON'
 import os
 import shutil
 import signal
@@ -23,7 +27,8 @@ import time
 import uno
 from com.sun.star.beans import PropertyValue
 
-profile, source, target = sys.argv[1:]
+profile = sys.argv[1]
+manuals = [tuple(sys.argv[i:i + 3]) for i in range(2, len(sys.argv), 3)]
 pipe = "tzreewin-handbuch-%d" % os.getpid()
 
 
@@ -40,10 +45,7 @@ for number in (signal.SIGTERM, signal.SIGHUP):
     signal.signal(number, lambda *_: sys.exit(1))
 
 # Exported beside the target and moved there when complete.
-part = "%s.tmp%d" % (target, os.getpid())
-# LibreOffice works on a copy: a stopped run would leave its lock file next to
-# the source, and the source may be open in Writer.
-copy = shutil.copy(source, profile)
+part = None
 
 # A group of its own: "soffice" is a shell script, and the office it starts
 # has to be stopped with it.
@@ -67,27 +69,34 @@ try:
             time.sleep(0.1)
     desktop = context.ServiceManager.createInstanceWithContext(
         "com.sun.star.frame.Desktop", context)
-    document = desktop.loadComponentFromURL(
-        url(copy), "_blank", 0, properties(Hidden=True))
-    if document is None:
-        sys.exit("cannot read " + source)
-    # Twice: a table of contents that grows moves the pages behind it.
-    indexes = document.getDocumentIndexes()
-    for _ in range(2):
-        for i in range(indexes.getCount()):
-            indexes.getByIndex(i).update()
-    # The bookmarks of the source (ctx-...) become named destinations of the
-    # PDF, where F1 jumps to; the headings become the bookmarks of the viewer.
-    # A title and a tagged PDF, for the viewer's title bar and screen readers.
-    document.getDocumentProperties().Title = "TZreeWin-Handbuch"
-    options = properties(ExportBookmarksToPDFDestination=True,
-                         ExportBookmarks=True, UseTaggedPDF=True,
-                         DisplayPDFDocumentTitle=True)
-    document.storeToURL(url(part), properties(
-        FilterName="writer_pdf_Export",
-        FilterData=uno.Any("[]com.sun.star.beans.PropertyValue", options)))
-    document.close(True)
-    os.replace(part, target)
+    for source, target, title in manuals:
+        part = "%s.tmp%d" % (target, os.getpid())
+        # LibreOffice works on a copy: a stopped run would leave its lock file
+        # next to the source, and the source may be open in Writer.
+        copy = shutil.copy(source, profile)
+        document = desktop.loadComponentFromURL(
+            url(copy), "_blank", 0, properties(Hidden=True))
+        if document is None:
+            sys.exit("cannot read " + source)
+        # Twice: a table of contents that grows moves the pages behind it.
+        indexes = document.getDocumentIndexes()
+        for _ in range(2):
+            for i in range(indexes.getCount()):
+                indexes.getByIndex(i).update()
+        # The bookmarks of the source (ctx-...) become named destinations of
+        # the PDF, where F1 jumps to; the headings become the bookmarks of the
+        # viewer. A title and a tagged PDF, for the viewer's title bar and
+        # screen readers; the language of the PDF comes from the source.
+        document.getDocumentProperties().Title = title
+        options = properties(ExportBookmarksToPDFDestination=True,
+                             ExportBookmarks=True, UseTaggedPDF=True,
+                             DisplayPDFDocumentTitle=True)
+        document.storeToURL(url(part), properties(
+            FilterName="writer_pdf_Export",
+            FilterData=uno.Any("[]com.sun.star.beans.PropertyValue", options)))
+        document.close(True)
+        os.replace(part, target)
+        part = None
     try:
         desktop.terminate()
     except Exception:
@@ -100,6 +109,6 @@ finally:
     except ProcessLookupError:
         pass
     office.wait()
-    if os.path.exists(part):
+    if part is not None and os.path.exists(part):
         os.remove(part)
 PYTHON

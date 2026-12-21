@@ -136,7 +136,7 @@ fn main() -> ExitCode {
         settings_file: config_dir.as_ref().map(|d| d.join("settings")),
         colors_file: config_dir.as_ref().map(|d| d.join("colors")),
         config_file: config_dir.map(|d| d.join("config")),
-        manual_file: tzw_ui::manual::cache_file(
+        manual_dir: tzw_ui::manual::cache_dir(
             std::env::var_os("XDG_CACHE_HOME"),
             std::env::var_os("HOME"),
         ),

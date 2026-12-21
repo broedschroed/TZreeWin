@@ -39,7 +39,7 @@
 <li><strong><code>/proc</code></strong> must be mounted; otherwise the file commands reject every file with a message.</li>
 </ul>
 <h2 id="paket">Ready-made package</h2>
-<p>The package <code>tzreewin_0.13.0_amd64.deb</code> is built for amd64 and intended for Ubuntu 24.04 and newer, Linux Mint 22 and newer, and Debian 13 and newer. It is built against glibc 2.39 and therefore requires at least that version; older releases and other Debian derivatives may not run it. On systems other than those named, the package is not guaranteed. The package is available under <a href="https://github.com/broedschroed/TZreeWin/releases/tag/v0.13.0">Releases on GitHub</a>; the checksum (SHA-256) in the release notes should be compared with the downloaded file before installing (<code>sha256sum</code>).</p>
+<p>The package <code>tzreewin_0.14.0_amd64.deb</code> is built for amd64 and intended for Ubuntu 24.04 and newer, Linux Mint 22 and newer, and Debian 13 and newer. It is built against glibc 2.39 and therefore requires at least that version; older releases and other Debian derivatives may not run it. On systems other than those named, the package is not guaranteed. The package is available under <a href="https://github.com/broedschroed/TZreeWin/releases/tag/v0.14.0">Releases on GitHub</a>; the checksum (SHA-256) in the release notes should be compared with the downloaded file before installing (<code>sha256sum</code>).</p>
 <p>To install (the file is in the current directory, <code>&lt;Version&gt;</code> is the version number in the file name):</p>
 <pre><code>sudo apt install ./tzreewin_&lt;Version&gt;_amd64.deb</code></pre>
 <p>To remove:</p>
@@ -61,7 +61,7 @@ cargo test --workspace</code></pre>
 <pre><code>rm ~/.local/bin/tzreewin ~/.local/share/applications/tzreewin.desktop</code></pre>
 <p>Settings (<code>~/.config/tzreewin/</code>), the manual stored for <kbd>F1</kbd> (<code>~/.cache/tzreewin/</code>) and any crash file (<code>~/.local/state/tzreewin/crash.log</code>) stay in place and can be deleted by hand. Where <code>XDG_CONFIG_HOME</code>, <code>XDG_CACHE_HOME</code>, <code>XDG_STATE_HOME</code> or <code>XDG_DATA_HOME</code> are set, their paths apply instead of those given. The PDF manual is built into the program; rebuilding it from the Writer source (<code>packaging/handbuch.sh</code>) needs LibreOffice and its Python binding (Debian: <code>python3-uno</code>) and is only necessary for those who change the manual.</p>
 <h2>Optional programs</h2>
-<p>Everything here is optional. Which program TZreeWin uses can be set in <code>~/.config/tzreewin/config</code> (keys in the manual, chapter “Konfiguration” of the German manual). Programs that TZreeWin starts itself are started only via absolute <code>PATH</code> entries and with the full path; desktop applications are started by GLib (see <a href="sicherheit.html#grenzen">Safety</a>).</p>
+<p>Everything here is optional. Which program TZreeWin uses can be set in <code>~/.config/tzreewin/config</code> (keys in the manual, chapter “Configuration”). Programs that TZreeWin starts itself are started only via absolute <code>PATH</code> entries and with the full path; desktop applications are started by GLib (see <a href="sicherheit.html#grenzen">Safety</a>).</p>
 <div class="table-wrap">
 <table>
 <thead>
@@ -81,7 +81,7 @@ cargo test --workspace</code></pre>
 <p>On vfat, exFAT, CIFS/SMB and FUSE (ntfs-3g, sshfs, exfat-fuse) the file system invents inode numbers; the check “changed since it was read” is weaker there: a different inode number counts as the same file if type, size and modification time match. On FUSE targets, moving also writes each file to the disk individually instead of all together. Changing only the case of a name on vfat is reported as a conflict and not carried out. After copying to a USB stick, the stick must be unmounted properly. Details and all limits are on the page <a href="sicherheit.html">Safety</a>.</p>
 </main>
 <footer>
-<p>TZreeWin version 0.13.0 · License: GPL-3.0-or-later · Independent project with no connection to the makers of ZTreeWin and XTGold; neither supported nor authorised by them. · <a href="https://github.com/broedschroed/TZreeWin">Source code on GitHub</a></p>
+<p>TZreeWin version 0.14.0 · License: GPL-3.0-or-later · Independent project with no connection to the makers of ZTreeWin and XTGold; neither supported nor authorised by them. · <a href="https://github.com/broedschroed/TZreeWin">Source code on GitHub</a></p>
 </footer>
 </body>
 </html>

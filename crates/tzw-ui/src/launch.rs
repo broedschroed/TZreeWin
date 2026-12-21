@@ -3,6 +3,7 @@
 //! Starting programs for Open, Edit and Compare. No shell is involved anywhere: file
 //! names are passed on as they are, whatever characters they contain.
 
+use crate::manual::Language;
 use std::ffi::{OsStr, OsString};
 use std::fs::File;
 use std::io::{self, Read};
@@ -228,6 +229,9 @@ pub struct Config {
     pub compare: Option<Vec<String>>,
     /// The program for Alt-J; `None` = `compare`.
     pub alt_compare: Option<Vec<String>>,
+    /// The language of the manual (`manual = de` or `en`); `None` = by the
+    /// locale ([`crate::manual::language`]).
+    pub manual: Option<Language>,
 }
 
 impl Config {
@@ -250,6 +254,7 @@ impl Config {
                 "compare_ignore_1h" => config.compare_ignore_1h = is_yes(value),
                 "compare" => config.compare = split_command(value),
                 "alt_compare" => config.alt_compare = split_command(value),
+                "manual" => config.manual = manual_language(value),
                 _ => {}
             }
         }
@@ -261,6 +266,15 @@ impl Config {
         std::fs::read_to_string(path)
             .map(|t| Config::parse(&t))
             .unwrap_or_default()
+    }
+}
+
+/// `de` or `en` (any case).
+fn manual_language(value: &str) -> Option<Language> {
+    match value.trim().to_ascii_lowercase().as_str() {
+        "de" => Some(Language::German),
+        "en" => Some(Language::English),
+        _ => None,
     }
 }
 

@@ -13,7 +13,7 @@ Originals“.
 Projektwebseite: https://broedschroed.github.io/TZreeWin/  
 Debian-Paket: [Releases](https://github.com/broedschroed/TZreeWin/releases)
 
-**Status:** v0.13.0. Die Änderungen je Version stehen in `CHANGELOG.de.md`.
+**Status:** v0.14.0. Die Änderungen je Version stehen in `CHANGELOG.de.md`.
 
 ## Was er kann
 
@@ -32,6 +32,9 @@ Debian-Paket: [Releases](https://github.com/broedschroed/TZreeWin/releases)
 - Sicherheit: Löschen nur nach Rückfrage, Verschieben löscht die Quelle erst,
   wenn die Kopie auf dem Datenträger liegt, Dateibefehle wirken nur auf Dateien,
   die eingelesen wurden (Einzelheiten und Grenzen in `docs/safety-survey.md`).
+- Ein Handbuch auf Deutsch und Englisch, ins Programm eingebaut: `F1` öffnet
+  das zur Sprache des Systems passende (oder `manual = de|en` in der
+  Einstellungsdatei).
 
 ## Bauen und starten
 
@@ -68,12 +71,14 @@ Desktops; danach ist die Dateiliste wieder da. Das Paket hängt von
 ## Dokumentation
 
 - Projektwebseite: Ordner `site/`, `site/index.html` im Browser öffnen.
-- Handbuch: `docs/handbuch/TZreeWin-Handbuch.pdf`; im Programm öffnet `F1` es an
-  der passenden Stelle, `Shift-F1` zeigt Version und Lizenz. Quelle ist
-  `docs/handbuch/TZreeWin-Handbuch.fodt` (LibreOffice Writer); nach Änderungen
-  `packaging/handbuch.sh` ausführen (braucht LibreOffice und `python3-uno`).
-  Einstellungen (`~/.config/tzreewin/config`, `colors`) stehen im Kapitel
-  „Konfiguration“. Ein englisches Handbuch ist geplant; das jetzige ist nur deutsch.
+- Handbuch: `docs/handbuch/TZreeWin-Handbuch.pdf` (deutsch) und
+  `docs/handbuch/TZreeWin-Manual.pdf` (englisch); im Programm öffnet `F1` es an
+  der passenden Stelle, `Shift-F1` zeigt Version und Lizenz. Die Sprache folgt
+  dem System (`LC_ALL`, `LC_MESSAGES`, `LANG`), sofern nicht `manual = de` oder
+  `en` in der Einstellungsdatei steht. Quellen sind die `.fodt`-Dateien neben den
+  PDFs (LibreOffice Writer); nach Änderungen `packaging/handbuch.sh` ausführen
+  (braucht LibreOffice und `python3-uno`). Einstellungen
+  (`~/.config/tzreewin/config`, `colors`) stehen im Kapitel „Konfiguration“.
 - `docs/keymap-v1.md`: alle Tasten und ihr Stand.
 - `docs/safety-survey.md`: alle Schutzmaßnahmen mit Fundstelle und Test, und
   ihre Grenzen.
