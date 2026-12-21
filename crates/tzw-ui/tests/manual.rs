@@ -1,25 +1,123 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! The committed manual has a place for every help topic.
+//! The committed manuals have a place for every help topic, and the German
+//! and the English manual have the same structure.
+
+use std::collections::BTreeSet;
 
 use tzw_core::app::HelpTopic;
 
 const PDF: &[u8] = include_bytes!("../../../docs/handbuch/TZreeWin-Handbuch.pdf");
+const PDF_EN: &[u8] = include_bytes!("../../../docs/handbuch/TZreeWin-Manual.pdf");
+const SOURCE: &str = include_str!("../../../docs/handbuch/TZreeWin-Handbuch.fodt");
+const SOURCE_EN: &str = include_str!("../../../docs/handbuch/TZreeWin-Manual.fodt");
 
-#[test]
-fn every_help_topic_has_a_destination_in_the_pdf() {
-    let missing: Vec<&str> = HelpTopic::ALL
+fn missing_topics(pdf: &[u8]) -> Vec<&'static str> {
+    HelpTopic::ALL
         .iter()
         .map(|topic| topic.anchor())
         .filter(|anchor| {
             // The `[` ends the name: `ctx-dir` is not `ctx-dir-rename`.
             let destination = format!("/{anchor}[");
-            !PDF.windows(destination.len())
+            !pdf.windows(destination.len())
                 .any(|bytes| bytes == destination.as_bytes())
         })
-        .collect();
+        .collect()
+}
+
+#[test]
+fn every_help_topic_has_a_destination_in_the_pdf() {
+    let missing = missing_topics(PDF);
     assert!(
         missing.is_empty(),
         "no destination in the manual (packaging/handbuch.sh run?): {missing:?}"
     );
+}
+
+#[test]
+fn every_help_topic_has_a_destination_in_the_english_pdf() {
+    let missing = missing_topics(PDF_EN);
+    assert!(
+        missing.is_empty(),
+        "no destination in the English manual (packaging/handbuch.sh run?): {missing:?}"
+    );
+}
+
+/// The named destinations `/ctx-…[` of a PDF.
+fn pdf_anchors(pdf: &[u8]) -> BTreeSet<String> {
+    let mut anchors = BTreeSet::new();
+    let mut rest = pdf;
+    while let Some(at) = rest.windows(5).position(|bytes| bytes == b"/ctx-") {
+        let name = &rest[at + 1..];
+        let end = name
+            .iter()
+            .position(|&b| !(b.is_ascii_alphanumeric() || b == b'-'))
+            .unwrap_or(name.len());
+        if name.get(end) == Some(&b'[') {
+            anchors.insert(String::from_utf8_lossy(&name[..end]).into_owned());
+        }
+        rest = &name[end..];
+    }
+    anchors
+}
+
+#[test]
+fn both_pdfs_have_the_same_anchors() {
+    let german = pdf_anchors(PDF);
+    let english = pdf_anchors(PDF_EN);
+    assert!(!german.is_empty());
+    assert_eq!(
+        german, english,
+        "the two manuals have different ctx- destinations"
+    );
+}
+
+/// The values of `attribute="…"` in every tag that begins with `tag`, in order.
+fn attributes<'a>(source: &'a str, tag: &str, attribute: &str) -> Vec<&'a str> {
+    let key = format!("{attribute}=\"");
+    source
+        .split(tag)
+        .skip(1)
+        .map(|after| {
+            let tag_text = &after[..after.find('>').expect("unclosed tag")];
+            let value = &tag_text[tag_text.find(&key).map_or(0, |at| at + key.len())..];
+            &value[..value.find('"').unwrap_or(0)]
+        })
+        .collect()
+}
+
+#[test]
+fn both_sources_have_the_same_headings() {
+    let german = attributes(SOURCE, "<text:h ", "text:outline-level");
+    let english = attributes(SOURCE_EN, "<text:h ", "text:outline-level");
+    assert_eq!(german.len(), 76);
+    assert_eq!(german, english, "heading levels differ");
+}
+
+#[test]
+fn both_sources_have_the_same_bookmarks() {
+    let german = attributes(SOURCE, "<text:bookmark ", "text:name");
+    let english = attributes(SOURCE_EN, "<text:bookmark ", "text:name");
+    assert!(german.iter().any(|name| name.starts_with("ctx-")));
+    assert_eq!(german, english, "bookmarks differ");
+}
+
+/// The number of rows of every table, in order.
+fn table_rows(source: &str) -> Vec<usize> {
+    source
+        .split("<table:table ")
+        .skip(1)
+        .map(|table| {
+            let table = &table[..table.find("</table:table>").expect("unclosed table")];
+            table.matches("<table:table-row ").count() + table.matches("<table:table-row>").count()
+        })
+        .collect()
+}
+
+#[test]
+fn both_sources_have_the_same_tables() {
+    let german = table_rows(SOURCE);
+    let english = table_rows(SOURCE_EN);
+    assert!(!german.is_empty());
+    assert_eq!(german, english, "tables or their rows differ");
 }
