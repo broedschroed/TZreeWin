@@ -5,6 +5,14 @@ Deutsche Fassung: [CHANGELOG.de.md](CHANGELOG.de.md)
 What is new in which version, newest first. The entries up to v0.7.0 are
 summarised from the version-control history.
 
+## Unreleased
+
+- English manual (70 pages), with the same chapters as the German one.
+- Both manuals are built into the program: `F1` opens the German one if the
+  system language (`LC_ALL`, `LC_MESSAGES`, `LANG`) is German, otherwise the
+  English one.
+- New config key `manual = de|en` sets the language of the manual.
+
 ## v0.13.0 (2026-12-21)
 
 - Archives open as a tree: `Shift-F5` (also `Alt-F5`, `Alt-Shift-F5`) on an

@@ -61,7 +61,7 @@ cargo test --workspace</code></pre>
 <pre><code>rm ~/.local/bin/tzreewin ~/.local/share/applications/tzreewin.desktop</code></pre>
 <p>Settings (<code>~/.config/tzreewin/</code>), the manual stored for <kbd>F1</kbd> (<code>~/.cache/tzreewin/</code>) and any crash file (<code>~/.local/state/tzreewin/crash.log</code>) stay in place and can be deleted by hand. Where <code>XDG_CONFIG_HOME</code>, <code>XDG_CACHE_HOME</code>, <code>XDG_STATE_HOME</code> or <code>XDG_DATA_HOME</code> are set, their paths apply instead of those given. The PDF manual is built into the program; rebuilding it from the Writer source (<code>packaging/handbuch.sh</code>) needs LibreOffice and its Python binding (Debian: <code>python3-uno</code>) and is only necessary for those who change the manual.</p>
 <h2>Optional programs</h2>
-<p>Everything here is optional. Which program TZreeWin uses can be set in <code>~/.config/tzreewin/config</code> (keys in the manual, chapter “Konfiguration” of the German manual). Programs that TZreeWin starts itself are started only via absolute <code>PATH</code> entries and with the full path; desktop applications are started by GLib (see <a href="sicherheit.html#grenzen">Safety</a>).</p>
+<p>Everything here is optional. Which program TZreeWin uses can be set in <code>~/.config/tzreewin/config</code> (keys in the manual, chapter “Configuration”). Programs that TZreeWin starts itself are started only via absolute <code>PATH</code> entries and with the full path; desktop applications are started by GLib (see <a href="sicherheit.html#grenzen">Safety</a>).</p>
 <div class="table-wrap">
 <table>
 <thead>

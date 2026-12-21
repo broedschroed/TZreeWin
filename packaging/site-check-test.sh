@@ -6,7 +6,7 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 T="$(mktemp -d)"; trap 'rm -rf "$T"' EXIT
 mkdir -p "$T/docs/handbuch"
 cp -r "$ROOT/packaging" "$ROOT/site" "$T/"; cp "$ROOT/Cargo.toml" "$T/"
-cp "$ROOT/docs/safety-survey.md" "$ROOT/docs/safety-survey.en.md" "$T/docs/"; cp "$ROOT/docs/handbuch/TZreeWin-Handbuch.pdf" "$T/docs/handbuch/"
+cp "$ROOT/docs/safety-survey.md" "$ROOT/docs/safety-survey.en.md" "$T/docs/"; cp "$ROOT/docs/handbuch/TZreeWin-Handbuch.pdf" "$ROOT/docs/handbuch/TZreeWin-Manual.pdf" "$T/docs/handbuch/"
 [ -d "$ROOT/.superpowers" ] && cp -r "$ROOT/.superpowers" "$T/"
 cp -r "$T/site" "$T/site.orig"
 R=https://github.com/broedschroed/TZreeWin
@@ -69,7 +69,30 @@ mutf "Verweis auf anderen Anker" en/funktionen.html '<a href="#angepasst">' '<a 
 mutf "deutscher Satz in Anführungszeichen" en/motivation.html '<h2>Goals</h2>' '<p>“Das ist nicht der Fall und wird nicht geprüft.”</p><h2>Goals</h2>'
 mutf "deutsches Wort mit Umlaut" en/motivation.html '<h2>Goals</h2>' '<p>Gelöscht.</p><h2>Goals</h2>'
 mutf "Einschränkung entfernt (Zahl der Zeilen)" en/funktionen.html '<h3>Viewer</h3>' '<h3>Viewer</h3><table><tr><td>x</td></tr></table>'
-mutf "PDF-Link ohne (German)" en/index.html '(German, PDF' '(PDF'
+# Handbücher: muts NAME MELDUNG verlangt, dass die Ablehnung die erwartete Meldung enthält
+muts() {
+  if bash "$T/packaging/site-check.sh" 2>&1 | grep -qF -- "$2"; then echo "ok: '$1' abgelehnt"
+  else echo "FEHLER: '$1' ohne Meldung '$2'"; fail=1; fi
+}
+edit() { python3 -I -c 'import sys; p,o,n=sys.argv[1:4]; t=open(p,encoding="utf-8").read(); assert o in t, o; open(p,"w",encoding="utf-8").write(t.replace(o,n,1))' "$T/site/$1" "$2" "$3" || fail=1; }
+reset; edit en/index.html '../TZreeWin-Manual.pdf' '../TZreeWin-Handbuch.pdf'
+muts "englische Seite verlinkt deutsches Handbuch" "en/index.html: PDF-Link auf TZreeWin-Handbuch.pdf"
+reset; edit index.html 'href="TZreeWin-Handbuch.pdf"' 'href="TZreeWin-Manual.pdf"'
+muts "deutsche Seite verlinkt englisches Handbuch" "index.html: PDF-Link auf TZreeWin-Manual.pdf"
+reset; edit en/index.html 'href="../TZreeWin-Manual.pdf"' 'href="funktionen.html"'
+muts "englische Startseite ohne Handbuch-Link" "en/index.html: Link auf TZreeWin-Manual.pdf fehlt"
+reset; edit index.html 'href="TZreeWin-Handbuch.pdf"' 'href="funktionen.html"'
+muts "deutsche Startseite ohne Handbuch-Link" "index.html: Link auf TZreeWin-Handbuch.pdf fehlt"
+reset; edit en/index.html 'PDF, 70 pages' 'PDF, 76 pages'
+muts "englische Seitenzahl falsch" "stimmt nicht mit TZreeWin-Manual.pdf"
+reset; edit index.html 'PDF, 76 Seiten' 'PDF, 70 Seiten'
+muts "deutsche Seitenzahl falsch" "stimmt nicht mit TZreeWin-Handbuch.pdf"
+reset; printf 'x' >> "$T/site/TZreeWin-Manual.pdf"
+muts "englisches PDF weicht ab" "site/TZreeWin-Manual.pdf weicht von"
+reset; rm "$T/site/TZreeWin-Manual.pdf"
+muts "englisches PDF fehlt" "site/TZreeWin-Manual.pdf fehlt"
+reset; printf '/Author (x)' >> "$T/site/TZreeWin-Manual.pdf"
+muts "englisches PDF mit Autor" "TZreeWin-Manual.pdf enthält /Author"
 mutf "englische Reste auf deutscher Seite" motivation.html '<h2>Ziele</h2>' '<p>The goals and the rest are not clear and not final.</p><h2>Ziele</h2>'
 mutf "deutsche Seite fehlt Umschalter" motivation.html '<p class="lang">' '<p class="x">'
 # Sicherheitsseite englisch
