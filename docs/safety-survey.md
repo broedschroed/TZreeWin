@@ -1,7 +1,6 @@
 # Schutzmaßnahmen von TZreeWin – Bestandsaufnahme
 
-Stand: 21.12.2026, Version 0.13.0 mit dem
-Archivbaum.
+Stand: 21.12.2026, Version 0.14.0.
 
 Diese Liste ist die Quelle für den Abschnitt „Funktionssicherheit“ der
 Projektwebseite. Sie entstand durch Durchsicht aller Stellen, die Dateien
@@ -955,8 +954,8 @@ Ergebnis von `cargo test --workspace` am 21.12.2026 (alle bestanden):
 | `tzreewin` | 6 | 0 |
 | `tzw-archive` | 52 | 0 |
 | `tzw-core` | 1135 | 12 |
-| `tzw-ui` | 279 | 1 |
-| **gesamt** | **1472** | **13** |
+| `tzw-ui` | 290 | 1 |
+| **gesamt** | **1483** | **13** |
 
 Ignoriert sind die 10 Mount-Tests aus „Grenzen“ und 3 Zeitmessungen mit
 200 000 Dateien. Die 10 Mount-Tests liefen am selben Tag mit

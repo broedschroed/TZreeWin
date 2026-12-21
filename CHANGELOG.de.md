@@ -5,7 +5,7 @@ English version: [CHANGELOG.md](CHANGELOG.md)
 Was in welcher Version neu ist, die neueste zuerst. Die Einträge bis v0.7.0
 sind aus dem Verlauf der Versionsverwaltung zusammengefasst.
 
-## Nicht veröffentlicht
+## v0.14.0 (2026-12-21)
 
 - Englisches Handbuch (70 Seiten) mit denselben Kapiteln wie das deutsche.
 - Beide Handbücher sind ins Programm eingebaut: `F1` öffnet das deutsche, wenn

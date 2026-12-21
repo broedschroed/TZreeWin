@@ -13,7 +13,7 @@ the original."
 Project website: https://broedschroed.github.io/TZreeWin/en/  
 Debian package: [Releases](https://github.com/broedschroed/TZreeWin/releases)
 
-**Status:** v0.13.0. The changes in each version are listed in `CHANGELOG.md`.
+**Status:** v0.14.0. The changes in each version are listed in `CHANGELOG.md`.
 
 ## What it can do
 

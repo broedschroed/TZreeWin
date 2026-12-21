@@ -5,7 +5,7 @@ Deutsche Fassung: [CHANGELOG.de.md](CHANGELOG.de.md)
 What is new in which version, newest first. The entries up to v0.7.0 are
 summarised from the version-control history.
 
-## Unreleased
+## v0.14.0 (2026-12-21)
 
 - English manual (70 pages), with the same chapters as the German one.
 - Both manuals are built into the program: `F1` opens the German one if the

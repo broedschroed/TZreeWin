@@ -1,6 +1,6 @@
 # TZreeWin protections – inventory
 
-As of: 2026-12-21, version 0.13.0 with the archive tree.
+As of: 2026-12-21, version 0.14.0.
 
 English version of `docs/safety-survey.md`. The German file is the source of
 truth; both files must be kept in step (same ids, order, file references,
@@ -944,8 +944,8 @@ Result of `cargo test --workspace` on 2026-12-21 (all passed):
 | `tzreewin` | 6 | 0 |
 | `tzw-archive` | 52 | 0 |
 | `tzw-core` | 1135 | 12 |
-| `tzw-ui` | 279 | 1 |
-| **total** | **1472** | **13** |
+| `tzw-ui` | 290 | 1 |
+| **total** | **1483** | **13** |
 
 Ignored are the 10 mount tests from “Limits” and 3 timing measurements with
 200 000 files. The 10 mount tests ran on the same day with
