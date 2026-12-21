@@ -93,6 +93,14 @@ reset; rm "$T/site/TZreeWin-Manual.pdf"
 muts "englisches PDF fehlt" "site/TZreeWin-Manual.pdf fehlt"
 reset; printf '/Author (x)' >> "$T/site/TZreeWin-Manual.pdf"
 muts "englisches PDF mit Autor" "TZreeWin-Manual.pdf enthält /Author"
+reset; LC_ALL=C sed -i 's|/Lang(en-GB)|/Lang(de-DE)|g' "$T/site/TZreeWin-Manual.pdf"
+muts "englisches PDF mit deutscher Sprache" "TZreeWin-Manual.pdf: Sprache de-DE statt en"
+reset; LC_ALL=C sed -i 's|/Lang(de-DE)|/Lang(en-US)|g' "$T/site/TZreeWin-Handbuch.pdf"
+muts "deutsches PDF mit englischer Sprache" "TZreeWin-Handbuch.pdf: Sprache en-US statt de"
+reset; edit en/index.html '</main>' '<p>An English manual is planned.</p></main>'
+muts "englisches Handbuch wieder angekündigt" "en/index.html: kündigt das englische Handbuch noch als geplant an"
+reset; edit index.html '</main>' '<p>Ein englisches Handbuch ist geplant.</p></main>'
+muts "englisches Handbuch wieder angekündigt (deutsch)" "index.html: kündigt das englische Handbuch noch als geplant an"
 mutf "englische Reste auf deutscher Seite" motivation.html '<h2>Ziele</h2>' '<p>The goals and the rest are not clear and not final.</p><h2>Ziele</h2>'
 mutf "deutsche Seite fehlt Umschalter" motivation.html '<p class="lang">' '<p class="x">'
 # Sicherheitsseite englisch

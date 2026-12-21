@@ -150,6 +150,8 @@ for f in pages:
         errors.append(f"{name}: sieht nach einer E-Mail-Adresse aus")
     if re.search(r"wine.{0,80}beobacht|beobacht.{0,80}wine", plain, re.I):
         print(f"WARNUNG: {name}: Wine zusammen mit Beobachtung/Verhalten; Herkunft prüfen")
+    if re.search(r"English manual is planned|englisches Handbuch\b.{0,40}geplant", plain, re.I):
+        errors.append(f"{name}: kündigt das englische Handbuch noch als geplant an")
     plain1 = plain.replace(" ,", ",").replace(" .", ".").replace("  ", " ")
     umsetzung_link = re.search(r'href="(\.\./)?umsetzung\.html', txt)
     formel_da = FORMEL in plain1
@@ -349,6 +351,9 @@ for lg, pdf in PDFS.items():
     if not b.exists() or a.read_bytes() != b.read_bytes():
         errors.append(f"site/{pdf} weicht von docs/handbuch/{pdf} ab")
     raw = a.read_bytes(); n = None
+    m = re.search(rb"/Type\s*/Catalog.*?/Lang\(([^)]*)\)", raw, re.S)
+    found = m.group(1).decode("latin1") if m else None
+    if not found or not found.startswith(lg + "-"): errors.append(f"{pdf}: Sprache {found} statt {lg}")
     try:
         out = subprocess.run(["pdfinfo", str(a)], capture_output=True, text=True).stdout
         m = re.search(r"^Pages:\s*(\d+)", out, re.M); n = int(m.group(1)) if m else None

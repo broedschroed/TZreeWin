@@ -46,6 +46,24 @@ fn every_help_topic_has_a_destination_in_the_english_pdf() {
     );
 }
 
+/// The document language of the catalog, not that of the text spans.
+fn catalog_language(pdf: &[u8]) -> Option<&[u8]> {
+    let after = |bytes: &'static [u8], rest: &[u8]| {
+        rest.windows(bytes.len())
+            .position(|window| window == bytes)
+            .map(|at| at + bytes.len())
+    };
+    let catalog = &pdf[after(b"/Type/Catalog", pdf)?..];
+    let language = &catalog[after(b"/Lang(", catalog)?..];
+    language.split(|&b| b == b')').next()
+}
+
+#[test]
+fn each_pdf_declares_its_language() {
+    assert_eq!(catalog_language(PDF), Some(&b"de-DE"[..]));
+    assert_eq!(catalog_language(PDF_EN), Some(&b"en-GB"[..]));
+}
+
 /// The named destinations `/ctx-…[` of a PDF.
 fn pdf_anchors(pdf: &[u8]) -> BTreeSet<String> {
     let mut anchors = BTreeSet::new();
