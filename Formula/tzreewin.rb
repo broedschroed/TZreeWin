@@ -2,14 +2,10 @@
 class Tzreewin < Formula
   desc "Keyboard-driven file manager, clean-room reimplementation of ZTreeWin"
   homepage "https://broedschroed.github.io/TZreeWin/"
-  url "https://github.com/broedschroed/TZreeWin/archive/refs/tags/v0.14.0.tar.gz"
-  sha256 "485e99ad1c7bfee3edb872e110a3f7317c984bfdc4830e8db781f2f61eb309d5"
+  url "https://github.com/broedschroed/TZreeWin/archive/refs/tags/v0.15.0.tar.gz"
+  sha256 "efb8e7adbf62f7679246456291d2b51c243304cc4fd419e4f1754317fc6274cb"
   license "GPL-3.0-or-later"
   head "https://github.com/broedschroed/TZreeWin.git", branch: "main"
-
-  # v0.14.0 is Linux only. macOS support arrives in v0.15.0.
-  # Until then, macOS users install from HEAD:
-  #   brew install tzreewin --HEAD
 
   depends_on "pkg-config" => :build
   depends_on "rust" => :build
