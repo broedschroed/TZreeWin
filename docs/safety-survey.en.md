@@ -686,7 +686,7 @@ get a jump target.
 <Name>?  Yes  No”, with several tagged ones “Run <n> programs?  Yes  No”.
 Only Y starts, N and Esc start nothing, every other key beeps and leaves
 the question in place. A program is an executable file that begins with `#!`
-or as an ELF program, and a file that the desktop would run
+or as an ELF binary (Linux) or Mach-O binary (macOS), and a file that the desktop would run
 instead of displaying it: program types (desktop entries, scripts,
 Windows programs, Java archives, AppImages) with an application other
 than the text editor, and every file whose application is an interpreter or
@@ -843,6 +843,7 @@ What TZreeWin does not protect or does not preserve:
   list cannot be read, and every writing command except saving in the hex
   editor refuses (F2); changing
   attributes and dates also reaches the file via `/proc/self/fd`.
+  On macOS, `getfsstat` is used instead and is always available; `/proc` is not required.
 - **Packing reads its sources by path.** A folder on the way that
   has become a link in the meantime is followed; it is only read, nothing
   changed.
@@ -933,6 +934,20 @@ What TZreeWin does not protect or does not preserve:
 - **The viewer** catches truncated files with a signal handler
   (unsafe code, `unsafe`); a file that is replaced by
   renaming while it is being viewed goes unnoticed.
+- **macOS (TZreeMac):** The macOS port runs the same protections with the
+  following differences. **G1, G2:** `fchmodat` and `utimensat` act by
+  parent directory and entry name (no `O_PATH` on macOS); if the entry is
+  renamed away and another file takes the name between the last check and
+  the change, the change reaches the new file. The path-traversal protection
+  of B16 still applies. **E9:** `openat2` is not available on macOS; Prune
+  detects a different file system only by device number (same as Linux before
+  kernel 5.6); a bind mount of the same file system that appears only during
+  the operation is not detected. **J1 (SIGBUS backstop):** `MAP_PRIVATE`
+  truncation does not trigger SIGBUS on macOS; a file truncated while being
+  viewed does not trigger the backstop but reads as zeroes. **J6:** If the
+  target file is replaced between the check and the write, the write is
+  refused on macOS (the race is detected), not transparently continued on
+  the original file as on Linux via `O_PATH`.
 - **Tests with real mount points** (`dirops_mount`, 13 tests) do
   not run automatically; they need a user namespace:
   `unshare -rm cargo test -p tzw-core --test dirops_mount -- --ignored`.
@@ -953,3 +968,18 @@ Result of `cargo test --workspace` on 2026-12-21 (all passed):
 Ignored are the 10 mount tests from “Limits” and 3 timing measurements with
 200 000 files. The 10 mount tests ran on the same day with
 `unshare -rm` and all passed.
+
+Result of `cargo test --workspace` on macOS (2026-12-23, version 0.14.0, all passed):
+
+| Crate | passed | ignored |
+|---|---:|---:|
+| `tzreewin` | 6 | 0 |
+| `tzw-archive` | 51 | 0 |
+| `tzw-core` | 1138 | 2 |
+| `tzw-ui` | 296 | 1 |
+| **total** | **1491** | **3** |
+
+The 3 ignored tests are timing measurements. Linux-only tests (non-UTF-8
+filenames on APFS, `O_PATH` race tests, `renameat2 RENAME_EXCHANGE`,
+`SIGBUS`-on-truncation) are skipped with `#[cfg(target_os = “linux”)]`;
+macOS-specific tests have been added for Mach-O detection and Terminal.app.

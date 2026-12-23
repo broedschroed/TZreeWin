@@ -688,7 +688,7 @@ bekommen ein Sprungziel.
 <Name>?  Yes  No“, bei mehreren markierten „Run <n> programs?  Yes  No“.
 Nur Y startet, N und Esc starten nichts, jede andere Taste piept und lässt
 die Frage stehen. Als Programm gilt eine ausführbare Datei, die mit `#!`
-oder als ELF-Programm beginnt, und eine Datei, die der Desktop ausführen
+oder als ELF-Binary (Linux) bzw. Mach-O-Binary (macOS) beginnt, und eine Datei, die der Desktop ausführen
 statt anzeigen würde: Programmtypen (Desktop-Einträge, Skripte,
 Windows-Programme, Java-Archive, AppImages) mit einer anderen Anwendung
 als dem Texteditor, und jede Datei, deren Anwendung ein Interpreter oder
@@ -850,6 +850,7 @@ Was TZreeWin nicht schützt oder nicht erhält:
   die Mount-Liste nicht lesen, und alle schreibenden Befehle außer dem
   Speichern im Hex-Editor lehnen ab (F2);
   Attribute und Datum erreichen die Datei zudem über `/proc/self/fd`.
+  Auf macOS wird stattdessen `getfsstat` genutzt, das immer verfügbar ist; `/proc` ist dort nicht nötig.
 - **Packen liest seine Quellen über den Pfad.** Ein Ordner auf dem Weg, der
   inzwischen ein Link ist, wird dabei gefolgt; es wird nur gelesen, nichts
   geändert.
@@ -943,6 +944,22 @@ Was TZreeWin nicht schützt oder nicht erhält:
 - **Der Betrachter** fängt gekürzte Dateien mit einem Signal-Handler ab
   (unsicherer Code, `unsafe`); eine Datei, die während des Ansehens durch
   Umbenennen ersetzt wird, bemerkt er nicht.
+- **macOS (TZreeMac):** Der macOS-Port führt dieselben Schutzmaßnahmen mit
+  folgenden Unterschieden aus. **G1, G2:** `fchmodat` und `utimensat`
+  arbeiten über Elternverzeichnis und Eintragsname (kein `O_PATH` auf
+  macOS); wird ein Eintrag zwischen letzter Prüfung und Änderung umbenannt
+  und nimmt eine andere Datei den Namen ein, trifft die Änderung die neue
+  Datei. Der Wegschutz B16 gilt weiterhin. **E9:** `openat2` steht auf
+  macOS nicht zur Verfügung; Prune erkennt ein fremdes Dateisystem nur
+  anhand der Gerätenummer (wie Linux vor Kernel 5.6); ein Bind-Mount
+  desselben Dateisystems, der erst während der Operation erscheint, wird
+  nicht erkannt. **J1 (SIGBUS-Backstop):** `MAP_PRIVATE`-Truncation löst
+  auf macOS kein SIGBUS aus; eine während der Anzeige gekürzte Datei löst
+  den Backstop nicht aus, sondern liefert Nullbytes. **J6:** Wird die
+  Zieldatei zwischen Prüfung und Schreibvorgang ausgetauscht, wird der
+  Schreibvorgang auf macOS verweigert (der Race-Zustand wird erkannt), statt
+  wie auf Linux via `O_PATH` transparent an die Originaldatei weitergeleitet
+  zu werden.
 - **Tests mit echten Einhängepunkten** (`dirops_mount`, 13 Tests) laufen
   nicht automatisch; sie brauchen einen Benutzer-Namensraum:
   `unshare -rm cargo test -p tzw-core --test dirops_mount -- --ignored`.
@@ -960,6 +977,22 @@ Ergebnis von `cargo test --workspace` am 21.12.2026 (alle bestanden):
 | `tzw-ui` | 290 | 1 |
 | **gesamt** | **1483** | **13** |
 
-Ignoriert sind die 10 Mount-Tests aus „Grenzen“ und 3 Zeitmessungen mit
+Ignoriert sind die 10 Mount-Tests aus „Grenzen” und 3 Zeitmessungen mit
 200 000 Dateien. Die 10 Mount-Tests liefen am selben Tag mit
 `unshare -rm` und bestanden alle.
+
+Ergebnis von `cargo test --workspace` auf macOS (23.12.2026, Version 0.14.0, alle bestanden):
+
+| Crate | bestanden | ignoriert |
+|---|---:|---:|
+| `tzreewin` | 6 | 0 |
+| `tzw-archive` | 51 | 0 |
+| `tzw-core` | 1138 | 2 |
+| `tzw-ui` | 296 | 1 |
+| **gesamt** | **1491** | **3** |
+
+Die 3 ignorierten Tests sind Zeitmessungen. Linux-spezifische Tests
+(Nicht-UTF-8-Dateinamen auf APFS, `O_PATH`-Race-Tests, `renameat2
+RENAME_EXCHANGE`, `SIGBUS`-bei-Truncation) sind mit
+`#[cfg(target_os = “linux”)]` abgeschirmt; macOS-spezifische Tests für
+Mach-O-Erkennung und Terminal.app wurden hinzugefügt.
