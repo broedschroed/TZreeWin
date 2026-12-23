@@ -934,20 +934,50 @@ What TZreeWin does not protect or does not preserve:
 - **The viewer** catches truncated files with a signal handler
   (unsafe code, `unsafe`); a file that is replaced by
   renaming while it is being viewed goes unnoticed.
-- **macOS (TZreeMac):** The macOS port runs the same protections with the
-  following differences. **G1, G2:** `fchmodat` and `utimensat` act by
-  parent directory and entry name (no `O_PATH` on macOS); if the entry is
+- **macOS:** On macOS the protections are kept with the differences
+  below. They come from reading the code (the `cfg(target_os = "macos")`
+  modules of `tzw-sys` and `tzw-ui/src/platform`); nothing here was run on
+  macOS, and the Linux race tests are not compiled there.
+  **B16:** folders are opened with `O_RDONLY | O_DIRECTORY` and, below the
+  root, `O_NOFOLLOW` (there is no `O_PATH`; `tzw-sys/src/fd.rs:694`,
+  `:732-743`); a folder that may only be entered but not read is refused.
+  **G1, G2:** the target is held as the opened parent folder plus the entry
+  name, and `fchmodat` / `utimensat` act on that name with
+  `AT_SYMLINK_NOFOLLOW` (`tzw-sys/src/target.rs:119-246`); if the entry is
   renamed away and another file takes the name between the last check and
-  the change, the change reaches the new file. The path-traversal protection
-  of B16 still applies. **E9:** `openat2` is not available on macOS; Prune
-  detects a different file system only by device number (same as Linux before
-  kernel 5.6); a bind mount of the same file system that appears only during
-  the operation is not detected. **J1 (SIGBUS backstop):** `MAP_PRIVATE`
-  truncation does not trigger SIGBUS on macOS; a file truncated while being
-  viewed does not trigger the backstop but reads as zeroes. **J6:** If the
-  target file is replaced between the check and the write, the write is
-  refused on macOS (the race is detected), not transparently continued on
-  the original file as on Linux via `O_PATH`.
+  the change, the change reaches the new file. The Linux race tests for this
+  are not built on macOS (`tzw-sys/tests/target.rs:72`, `:102`, `:124`,
+  `tzw-core/tests/target_race.rs:2`). **E9:** there is no `openat2`; Prune
+  recognises another file system only by its device number
+  (`tzw-sys/src/fd.rs:818-822`), as on Linux before 5.6: a bind mount of
+  the same file system that appears only during the operation is not
+  detected. **J1:** the SIGBUS backstop is compiled for macOS
+  (`tzw-sys/src/sigbus.rs:20`), but its test runs on Linux only
+  (`tzw-sys/tests/sigbus.rs:4`). The port's author reports that truncating a
+  privately mapped file raises no `SIGBUS` on macOS and the viewer then
+  shows zero bytes; no test here covers this. **J6:** the file is opened
+  by its path with `O_NONBLOCK | O_NOCTTY` (no `O_PATH` handle), and only
+  then are device and inode compared with those that were checked; a
+  replaced file is refused (`tzw-sys/src/write_open.rs:101-171`), but a
+  device or FIFO swapped in at that moment is opened (never written to)
+  before it is refused. **B4, B5, E13:** no-replace renames use
+  `renameatx_np(RENAME_EXCL)` with the same fallbacks as on Linux
+  (`tzw-sys/src/noreplace.rs:88-125`, `tzw-sys/src/at.rs:440-500`,
+  `tzw-sys/src/fd.rs:787-816`). Where Linux uses `syncfs`, macOS calls
+  `fcntl(F_FULLFSYNC)` on the destination folder
+  (`tzw-sys/src/durable.rs:120-127`); that this flushes every earlier copy
+  of the batch is not established, and a failure keeps the sources, as on
+  Linux. **F2, F3:** the mount list comes from `getfsstat`
+  (`tzw-sys/src/mounts.rs:36-100`); a mount point whose path contains a
+  space (for example a volume named “My Disk”) is left out of it
+  (`:79`), so F1 to F3 do not see that mount, and there is no never-reused
+  mount id (`:104`). **I7:** an executable file is recognised by its
+  Mach-O or `#!` header (`tzw-ui/src/platform/programs.rs:13-26`). A
+  command started in a terminal runs through Terminal.app: the program
+  writes the file `tzw-launch.command` in the user's temporary folder and
+  opens it (`tzw-ui/src/launch.rs:549-564`, `:612-628`); the name is fixed,
+  the file is overwritten by the next such start and is not created
+  exclusively.
 - **Tests with real mount points** (`dirops_mount`, 13 tests) do
   not run automatically; they need a user namespace:
   `unshare -rm cargo test -p tzw-core --test dirops_mount -- --ignored`.
@@ -955,21 +985,25 @@ What TZreeWin does not protect or does not preserve:
 
 ## Test counts
 
-Result of `cargo test --workspace` on 2026-12-21 (all passed):
+Result of `cargo test --workspace` on Linux on 2026-12-23 (version 0.15.0, all passed):
 
 | Crate | passed | ignored |
 |---|---:|---:|
 | `tzreewin` | 6 | 0 |
 | `tzw-archive` | 52 | 0 |
-| `tzw-core` | 1135 | 12 |
-| `tzw-ui` | 290 | 1 |
-| **total** | **1483** | **13** |
+| `tzw-core` | 1141 | 15 |
+| `tzw-sys` | 52 | 0 |
+| `tzw-ui` | 304 | 1 |
+| **total** | **1555** | **16** |
 
-Ignored are the 10 mount tests from “Limits” and 3 timing measurements with
-200 000 files. The 10 mount tests ran on the same day with
-`unshare -rm` and all passed.
+Ignored are the 13 mount tests from “Limits” and 3 timing measurements with
+200 000 files. The 13 mount tests ran on the same day with
+`unshare -rm` and all passed; the 3 timing measurements were not run.
 
-Result of `cargo test --workspace` on macOS (2026-12-23, version 0.15.0, all passed):
+Result of `cargo test --workspace` on macOS (2026-12-23, version 0.15.0, all passed),
+as reported by the macOS run; it was not repeated or checked here, and it has
+no row for `tzw-sys` (the row counts differ from the Linux ones, partly
+because Linux-only tests are not built on macOS):
 
 | Crate | passed | ignored |
 |---|---:|---:|
@@ -981,5 +1015,5 @@ Result of `cargo test --workspace` on macOS (2026-12-23, version 0.15.0, all pas
 
 The 3 ignored tests are timing measurements. Linux-only tests (non-UTF-8
 filenames on APFS, `O_PATH` race tests, `renameat2 RENAME_EXCHANGE`,
-`SIGBUS`-on-truncation) are skipped with `#[cfg(target_os = “linux”)]`;
+`SIGBUS`-on-truncation) are skipped with `#[cfg(target_os = "linux")]`;
 macOS-specific tests have been added for Mach-O detection and Terminal.app.

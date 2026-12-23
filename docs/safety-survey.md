@@ -944,22 +944,51 @@ Was TZreeWin nicht schützt oder nicht erhält:
 - **Der Betrachter** fängt gekürzte Dateien mit einem Signal-Handler ab
   (unsicherer Code, `unsafe`); eine Datei, die während des Ansehens durch
   Umbenennen ersetzt wird, bemerkt er nicht.
-- **macOS (TZreeMac):** Der macOS-Port führt dieselben Schutzmaßnahmen mit
-  folgenden Unterschieden aus. **G1, G2:** `fchmodat` und `utimensat`
-  arbeiten über Elternverzeichnis und Eintragsname (kein `O_PATH` auf
-  macOS); wird ein Eintrag zwischen letzter Prüfung und Änderung umbenannt
-  und nimmt eine andere Datei den Namen ein, trifft die Änderung die neue
-  Datei. Der Wegschutz B16 gilt weiterhin. **E9:** `openat2` steht auf
-  macOS nicht zur Verfügung; Prune erkennt ein fremdes Dateisystem nur
-  anhand der Gerätenummer (wie Linux vor Kernel 5.6); ein Bind-Mount
-  desselben Dateisystems, der erst während der Operation erscheint, wird
-  nicht erkannt. **J1 (SIGBUS-Backstop):** `MAP_PRIVATE`-Truncation löst
-  auf macOS kein SIGBUS aus; eine während der Anzeige gekürzte Datei löst
-  den Backstop nicht aus, sondern liefert Nullbytes. **J6:** Wird die
-  Zieldatei zwischen Prüfung und Schreibvorgang ausgetauscht, wird der
-  Schreibvorgang auf macOS verweigert (der Race-Zustand wird erkannt), statt
-  wie auf Linux via `O_PATH` transparent an die Originaldatei weitergeleitet
-  zu werden.
+- **macOS:** Auf macOS gelten die Schutzmaßnahmen mit den folgenden
+  Unterschieden. Sie stammen aus dem Lesen des Codes (die Module mit
+  `cfg(target_os = "macos")` in `tzw-sys` und `tzw-ui/src/platform`); hier
+  wurde nichts auf macOS ausgeführt, und die Linux-Race-Tests werden dort
+  nicht gebaut. **B16:** Ordner werden mit `O_RDONLY | O_DIRECTORY` und
+  unterhalb der Wurzel mit `O_NOFOLLOW` geöffnet (es gibt kein `O_PATH`;
+  `tzw-sys/src/fd.rs:694`, `:732-743`); ein Ordner, der nur betreten, aber
+  nicht gelesen werden darf, wird abgelehnt. **G1, G2:** das Ziel wird als
+  geöffneter Elternordner plus Eintragsname gehalten, und `fchmodat` /
+  `utimensat` wirken auf diesen Namen mit `AT_SYMLINK_NOFOLLOW`
+  (`tzw-sys/src/target.rs:119-246`); wird der Eintrag zwischen letzter
+  Prüfung und Änderung umbenannt und nimmt eine andere Datei den Namen ein,
+  trifft die Änderung die neue Datei. Die Linux-Race-Tests dazu werden auf
+  macOS nicht gebaut (`tzw-sys/tests/target.rs:72`, `:102`, `:124`,
+  `tzw-core/tests/target_race.rs:2`). **E9:** es gibt kein `openat2`; Prune
+  erkennt ein fremdes Dateisystem nur an der Gerätenummer
+  (`tzw-sys/src/fd.rs:818-822`), wie Linux vor 5.6: ein Bind-Mount desselben
+  Dateisystems, der erst während der Operation erscheint, wird nicht
+  erkannt. **J1:** der SIGBUS-Backstop ist für macOS mitübersetzt
+  (`tzw-sys/src/sigbus.rs:20`), sein Test läuft aber nur unter Linux
+  (`tzw-sys/tests/sigbus.rs:4`). Der Autor des Ports berichtet, dass das
+  Kürzen einer privat eingeblendeten Datei auf macOS kein `SIGBUS` auslöst
+  und der Betrachter dann Nullbytes zeigt; ein Test dazu liegt hier nicht
+  vor. **J6:** die Datei wird über ihren Pfad mit `O_NONBLOCK | O_NOCTTY`
+  geöffnet (kein `O_PATH`-Handle), erst danach werden Gerät und Inode mit den
+  geprüften verglichen; eine ersetzte Datei wird abgelehnt
+  (`tzw-sys/src/write_open.rs:101-171`), ein im selben Augenblick
+  untergeschobenes Gerät oder eine FIFO wird aber geöffnet (nie
+  beschrieben), bevor sie abgelehnt wird. **B4, B5, E13:** Umbenennen ohne
+  Ersetzen nutzt `renameatx_np(RENAME_EXCL)` mit denselben Ausweichwegen wie
+  unter Linux (`tzw-sys/src/noreplace.rs:88-125`, `tzw-sys/src/at.rs:440-500`,
+  `tzw-sys/src/fd.rs:787-816`). Wo Linux `syncfs` nutzt, ruft macOS
+  `fcntl(F_FULLFSYNC)` auf dem Zielordner auf (`tzw-sys/src/durable.rs:120-127`);
+  dass dies alle früheren Kopien des Stapels sichert, ist nicht belegt, und
+  ein Fehler lässt die Quellen stehen, wie unter Linux. **F2, F3:** die
+  Mount-Liste kommt aus `getfsstat` (`tzw-sys/src/mounts.rs:36-100`); ein
+  Einhängepunkt, dessen Pfad ein Leerzeichen enthält (etwa ein Volume „My
+  Disk“), fehlt darin (`:79`), F1 bis F3 sehen diesen Mount also nicht; eine
+  nie wiederverwendete Mount-Kennung gibt es nicht (`:104`). **I7:** eine
+  ausführbare Datei wird am Mach-O- oder `#!`-Kopf erkannt
+  (`tzw-ui/src/platform/programs.rs:13-26`). Ein Befehl im Terminal läuft über
+  Terminal.app: das Programm schreibt die Datei `tzw-launch.command` in den
+  temporären Ordner des Benutzers und öffnet sie (`tzw-ui/src/launch.rs:549-564`,
+  `:612-628`); der Name ist fest, die Datei wird vom nächsten solchen Start
+  überschrieben und nicht exklusiv angelegt.
 - **Tests mit echten Einhängepunkten** (`dirops_mount`, 13 Tests) laufen
   nicht automatisch; sie brauchen einen Benutzer-Namensraum:
   `unshare -rm cargo test -p tzw-core --test dirops_mount -- --ignored`.
@@ -967,21 +996,26 @@ Was TZreeWin nicht schützt oder nicht erhält:
 
 ## Testzahlen
 
-Ergebnis von `cargo test --workspace` am 21.12.2026 (alle bestanden):
+Ergebnis von `cargo test --workspace` unter Linux am 23.12.2026 (Version 0.15.0, alle bestanden):
 
 | Crate | bestanden | ignoriert |
 |---|---:|---:|
 | `tzreewin` | 6 | 0 |
 | `tzw-archive` | 52 | 0 |
-| `tzw-core` | 1135 | 12 |
-| `tzw-ui` | 290 | 1 |
-| **gesamt** | **1483** | **13** |
+| `tzw-core` | 1141 | 15 |
+| `tzw-sys` | 52 | 0 |
+| `tzw-ui` | 304 | 1 |
+| **gesamt** | **1555** | **16** |
 
-Ignoriert sind die 10 Mount-Tests aus „Grenzen” und 3 Zeitmessungen mit
-200 000 Dateien. Die 10 Mount-Tests liefen am selben Tag mit
-`unshare -rm` und bestanden alle.
+Ignoriert sind die 13 Mount-Tests aus „Grenzen” und 3 Zeitmessungen mit
+200 000 Dateien. Die 13 Mount-Tests liefen am selben Tag mit
+`unshare -rm` und bestanden alle; die 3 Zeitmessungen wurden nicht
+ausgeführt.
 
-Ergebnis von `cargo test --workspace` auf macOS (23.12.2026, Version 0.15.0, alle bestanden):
+Ergebnis von `cargo test --workspace` auf macOS (23.12.2026, Version 0.15.0, alle bestanden),
+wie vom macOS-Lauf gemeldet; es wurde hier nicht wiederholt oder geprüft, und
+es hat keine Zeile für `tzw-sys` (die Zahlen weichen von den Linux-Zahlen ab,
+auch weil Linux-only-Tests auf macOS nicht gebaut werden):
 
 | Crate | bestanden | ignoriert |
 |---|---:|---:|
@@ -994,5 +1028,5 @@ Ergebnis von `cargo test --workspace` auf macOS (23.12.2026, Version 0.15.0, all
 Die 3 ignorierten Tests sind Zeitmessungen. Linux-spezifische Tests
 (Nicht-UTF-8-Dateinamen auf APFS, `O_PATH`-Race-Tests, `renameat2
 RENAME_EXCHANGE`, `SIGBUS`-bei-Truncation) sind mit
-`#[cfg(target_os = “linux”)]` abgeschirmt; macOS-spezifische Tests für
+`#[cfg(target_os = "linux")]` abgeschirmt; macOS-spezifische Tests für
 Mach-O-Erkennung und Terminal.app wurden hinzugefügt.
