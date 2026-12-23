@@ -131,8 +131,6 @@ What differs from Linux:
   and runner names are Linux ones that GLib on macOS does not match, so a
   Java archive or a `.command` file without `#!` may open without the
   question; the cleaned `PATH` (I3) does not reach desktop applications.
-  The mount list misses mount points with a space in the path, and a space
-  in a device name (such as `map auto_home`) can overwrite the entry of `/`.
   The viewer's protection against a file truncated meanwhile is not tested
   on macOS. `F1` jumps to the right place only in Xreader and Evince.
   The details, with code references, are in the "Limits" of
