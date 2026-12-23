@@ -86,6 +86,54 @@ impl Stat {
                 .unwrap_or(UNIX_EPOCH)
         }
     }
+
+    /// The modification time exactly as the standard library's
+    /// `Metadata::modified` gives it (before the epoch the nanoseconds count
+    /// too), so that times from both sources compare equal.
+    pub fn modified_exact(&self) -> SystemTime {
+        exact_time(self.mtime)
+    }
+
+    /// The access time, like [`Stat::modified_exact`].
+    pub fn accessed_exact(&self) -> SystemTime {
+        exact_time(self.atime)
+    }
+}
+
+/// `(seconds, nanoseconds)` since the epoch as a `SystemTime`, the way the
+/// standard library builds it from a `stat` (the nanoseconds always count
+/// forward); the epoch if `SystemTime` cannot hold it.
+fn exact_time((secs, nanos): (i64, i64)) -> SystemTime {
+    let nanos = Duration::from_nanos(nanos.clamp(0, 999_999_999) as u64);
+    let whole = if secs >= 0 {
+        UNIX_EPOCH.checked_add(Duration::from_secs(secs as u64))
+    } else {
+        UNIX_EPOCH.checked_sub(Duration::from_secs(secs.unsigned_abs()))
+    };
+    whole
+        .and_then(|t| t.checked_add(nanos))
+        .unwrap_or(UNIX_EPOCH)
+}
+
+/// The same fields from the standard library's metadata (taken with `statx`
+/// or `fstat` by it), with the casts of its `MetadataExt`.
+#[cfg(unix)]
+impl From<&std::fs::Metadata> for Stat {
+    fn from(m: &std::fs::Metadata) -> Stat {
+        use std::os::unix::fs::MetadataExt;
+        Stat {
+            dev: m.dev(),
+            ino: m.ino(),
+            mode: m.mode(),
+            nlink: m.nlink(),
+            size: m.size(),
+            uid: m.uid(),
+            gid: m.gid(),
+            atime: (m.atime(), m.atime_nsec()),
+            mtime: (m.mtime(), m.mtime_nsec()),
+            ctime: (m.ctime(), m.ctime_nsec()),
+        }
+    }
 }
 
 #[cfg(target_os = "linux")]
@@ -208,6 +256,54 @@ mod tests {
         );
         st.st_mtime = i64::MIN;
         let _ = Stat::from_raw(&st).modified(); // no panic
+    }
+
+    #[test]
+    fn exact_times_equal_those_of_the_standard_library() {
+        let t = tempfile::tempdir().unwrap();
+        let file = t.path().join("f");
+        std::fs::write(&file, b"x").unwrap();
+        let f = std::fs::File::options().write(true).open(&file).unwrap();
+        for (secs, nanos) in [
+            (1_000_000_000i64, 123_456_789u32),
+            (0, 0),
+            (-1, 500_000_000),
+            (-620_423_695, 999_999_999),
+        ] {
+            let when = if secs >= 0 {
+                UNIX_EPOCH + Duration::new(secs as u64, nanos)
+            } else {
+                UNIX_EPOCH - Duration::from_secs(secs.unsigned_abs()) + Duration::new(0, nanos)
+            };
+            f.set_times(
+                std::fs::FileTimes::new()
+                    .set_modified(when)
+                    .set_accessed(when),
+            )
+            .unwrap();
+            let meta = std::fs::symlink_metadata(&file).unwrap();
+            let s = crate::fd::lstat_at(
+                std::os::fd::AsRawFd::as_raw_fd(&crate::fd::locate(t.path()).unwrap()),
+                std::ffi::OsStr::new("f"),
+            )
+            .unwrap()
+            .unwrap();
+            assert_eq!(
+                s.modified_exact(),
+                meta.modified().unwrap(),
+                "{secs} {nanos}"
+            );
+            assert_eq!(
+                s.accessed_exact(),
+                meta.accessed().unwrap(),
+                "{secs} {nanos}"
+            );
+            assert_eq!(s.modified_exact(), when);
+            assert_eq!(Stat::from(&meta), s);
+        }
+        let mut st = raw(S_IFREG);
+        st.st_mtime = i64::MIN;
+        let _ = Stat::from_raw(&st).modified_exact(); // no panic
     }
 
     #[test]

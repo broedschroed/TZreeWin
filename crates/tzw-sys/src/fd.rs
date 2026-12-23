@@ -8,10 +8,12 @@
 #[cfg(target_os = "linux")]
 mod imp {
     use std::ffi::{CStr, CString, OsStr, OsString};
+    use std::fs::File;
     use std::io;
-    use std::os::fd::{AsRawFd, FromRawFd, IntoRawFd, OwnedFd, RawFd};
-    use std::os::unix::ffi::OsStrExt;
-    use std::path::Path;
+    use std::marker::PhantomData;
+    use std::os::fd::{AsFd, AsRawFd, BorrowedFd, FromRawFd, IntoRawFd, OwnedFd, RawFd};
+    use std::os::unix::ffi::{OsStrExt, OsStringExt};
+    use std::path::{Path, PathBuf};
 
     use crate::stat::Stat;
 
@@ -285,6 +287,313 @@ mod imp {
         unsafe {
             libc::fchmod(fd, st.permissions() as libc::mode_t);
             libc::futimens(fd, times.as_ptr());
+        }
+    }
+
+    /// An opened directory. The file commands act on its entries by
+    /// descriptor and name ([`Loc`]), never by a path through it.
+    #[derive(Debug)]
+    pub struct Dir(OwnedFd);
+
+    impl Dir {
+        /// Takes over an open directory descriptor.
+        pub fn from_fd(fd: OwnedFd) -> Dir {
+            Dir(fd)
+        }
+
+        /// Opens the directory `path` for reading (see [`open_path`]: links
+        /// are followed, only for paths the user chose).
+        pub fn open_path(path: &Path) -> io::Result<Dir> {
+            open_path(path).map(Dir)
+        }
+
+        /// Opens the directory `path` to look names up in (see [`locate`]).
+        pub fn locate_path(path: &Path) -> io::Result<Dir> {
+            locate(path).map(Dir)
+        }
+
+        /// The subdirectory `name`, opened for reading; a link is never
+        /// followed (see [`open_child`]).
+        pub fn open_child(&self, name: &OsStr) -> io::Result<Dir> {
+            open_child(self.0.as_raw_fd(), name).map(Dir)
+        }
+
+        /// The subdirectory `name` to look names up in (see
+        /// [`locate_child`]).
+        pub fn locate_child(&self, name: &OsStr) -> io::Result<Dir> {
+            locate_child(self.0.as_raw_fd(), name).map(Dir)
+        }
+
+        /// Creates the directory `name`; `false` if something of that name
+        /// exists (see [`mkdir_at`]).
+        pub fn mkdir(&self, name: &OsStr, mode: u32) -> io::Result<bool> {
+            mkdir_at(self.0.as_raw_fd(), name, mode as libc::mode_t)
+        }
+
+        /// The status of the directory itself.
+        pub fn stat(&self) -> io::Result<Stat> {
+            fstat(self.0.as_raw_fd())
+        }
+
+        /// The names in the directory (see [`list`]).
+        pub fn list(&self) -> io::Result<Vec<OsString>> {
+            list(self.0.as_raw_fd())
+        }
+
+        /// The directory opened once more for reading, as a `File` that can
+        /// be flushed (`fsync`, `syncfs`): `openat(dir, ".")`.
+        pub fn open_for_sync(&self) -> io::Result<File> {
+            let c = cstr(OsStr::new("."))?;
+            let flags = libc::O_RDONLY | libc::O_DIRECTORY | libc::O_CLOEXEC;
+            // SAFETY: `c` is a live NUL-terminated string, the descriptor is open.
+            cvt(unsafe { libc::openat(self.0.as_raw_fd(), c.as_ptr(), flags) })
+                .map(|fd| File::from(owned(fd)))
+        }
+
+        /// The entry `name` of the directory.
+        pub fn at<'a>(&'a self, name: &'a OsStr) -> Loc<'a> {
+            Loc::new(self.0.as_fd(), name)
+        }
+    }
+
+    impl AsFd for Dir {
+        fn as_fd(&self) -> BorrowedFd<'_> {
+            self.0.as_fd()
+        }
+    }
+
+    impl AsRawFd for Dir {
+        fn as_raw_fd(&self) -> RawFd {
+            self.0.as_raw_fd()
+        }
+    }
+
+    /// One entry of an open directory: the directory's descriptor and a
+    /// single name. Every call is the `*at` system call on that descriptor,
+    /// so it reaches exactly the entry of the opened directory, whatever
+    /// happens to the directory's path meanwhile. A [`Loc::path`] is a path
+    /// relative to the working directory instead (`AT_FDCWD`).
+    ///
+    /// Errors are those the system reports (errno), as the standard
+    /// library's path functions give them.
+    #[derive(Debug, Clone, Copy)]
+    pub struct Loc<'a> {
+        dir: RawFd,
+        name: &'a OsStr,
+        _dir: PhantomData<BorrowedFd<'a>>,
+    }
+
+    /// The error of a name with a NUL byte, as the standard library gives it.
+    fn nul_error() -> io::Error {
+        io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "file name contained an unexpected NUL byte",
+        )
+    }
+
+    impl<'a> Loc<'a> {
+        /// The entry `name` of the open directory `dir`.
+        pub fn new(dir: BorrowedFd<'a>, name: &'a OsStr) -> Loc<'a> {
+            Loc {
+                dir: dir.as_raw_fd(),
+                name,
+                _dir: PhantomData,
+            }
+        }
+
+        /// The path `path`, relative to the working directory if not
+        /// absolute (where no directory is open).
+        pub fn path(path: &'a Path) -> Loc<'a> {
+            Loc {
+                dir: libc::AT_FDCWD,
+                name: path.as_os_str(),
+                _dir: PhantomData,
+            }
+        }
+
+        /// The name (for a [`Loc::path`]: the path).
+        pub fn name(&self) -> &'a OsStr {
+            self.name
+        }
+
+        /// The entry `name` of the same directory.
+        pub fn sibling<'b>(&self, name: &'b OsStr) -> Loc<'b>
+        where
+            'a: 'b,
+        {
+            Loc {
+                dir: self.dir,
+                name,
+                _dir: PhantomData,
+            }
+        }
+
+        fn c(&self) -> io::Result<CString> {
+            CString::new(self.name.as_bytes()).map_err(|_| nul_error())
+        }
+
+        fn stat_flags(&self, flags: libc::c_int) -> io::Result<Stat> {
+            let c = self.c()?;
+            // SAFETY: a plain C struct of integers; all-zero bytes are a valid value.
+            let mut st: libc::stat = unsafe { std::mem::zeroed() };
+            // SAFETY: `c` is a live string, `st` a local of the right type, the
+            // directory is open (or `AT_FDCWD`).
+            cvt(unsafe { libc::fstatat(self.dir, c.as_ptr(), &mut st, flags) })?;
+            Ok(Stat::from_raw(&st))
+        }
+
+        /// The status of the entry itself (a link is not followed); a
+        /// missing entry is the system's `ENOENT` error (`NotFound`).
+        pub fn symlink_metadata(&self) -> io::Result<Stat> {
+            self.stat_flags(libc::AT_SYMLINK_NOFOLLOW)
+        }
+
+        /// [`Loc::symlink_metadata`], `None` if there is no such entry.
+        pub fn lstat(&self) -> io::Result<Option<Stat>> {
+            match self.symlink_metadata() {
+                Ok(st) => Ok(Some(st)),
+                Err(e) if e.raw_os_error() == Some(libc::ENOENT) => Ok(None),
+                Err(e) => Err(e),
+            }
+        }
+
+        /// The status of what the entry leads to (a link is followed).
+        pub fn stat_follow(&self) -> io::Result<Stat> {
+            self.stat_flags(0)
+        }
+
+        fn open(&self, flags: libc::c_int, mode: libc::c_uint) -> io::Result<File> {
+            let c = self.c()?;
+            // SAFETY: `c` is a live string, the directory is open (or `AT_FDCWD`).
+            cvt(unsafe { libc::openat(self.dir, c.as_ptr(), flags, mode) })
+                .map(|fd| File::from(owned(fd)))
+        }
+
+        /// Opens the entry for reading without following a link, without
+        /// blocking on a FIFO and without becoming its controlling terminal.
+        pub fn open_read_nofollow_nonblock(&self) -> io::Result<File> {
+            let flags = libc::O_RDONLY
+                | libc::O_NOFOLLOW
+                | libc::O_NONBLOCK
+                | libc::O_NOCTTY
+                | libc::O_CLOEXEC;
+            self.open(flags, 0o666)
+        }
+
+        /// Creates the entry as a new, empty file for writing with the
+        /// permissions `mode` (less the umask); `AlreadyExists` if anything
+        /// of that name is there (a link too, which is never followed).
+        pub fn create_new(&self, mode: u32) -> io::Result<File> {
+            let flags = libc::O_WRONLY | libc::O_CREAT | libc::O_EXCL | libc::O_CLOEXEC;
+            self.open(flags, mode as libc::c_uint)
+        }
+
+        /// Writes `data` as the whole content of the entry, creating it if
+        /// needed (as `std::fs::write`; a link is followed).
+        pub fn write_file(&self, data: &[u8]) -> io::Result<()> {
+            use std::io::Write;
+            let flags = libc::O_WRONLY | libc::O_CREAT | libc::O_TRUNC | libc::O_CLOEXEC;
+            self.open(flags, 0o666)?.write_all(data)
+        }
+
+        fn unlink_flags(&self, flags: libc::c_int) -> io::Result<()> {
+            let c = self.c()?;
+            // SAFETY: `c` is a live string, the directory is open (or `AT_FDCWD`).
+            cvt(unsafe { libc::unlinkat(self.dir, c.as_ptr(), flags) }).map(|_| ())
+        }
+
+        /// Removes the entry; never a directory.
+        pub fn unlink(&self) -> io::Result<()> {
+            self.unlink_flags(0)
+        }
+
+        /// Removes the entry if it is an empty directory.
+        pub fn rmdir(&self) -> io::Result<()> {
+            self.unlink_flags(libc::AT_REMOVEDIR)
+        }
+
+        /// Renames the entry to `to`, replacing what is there (`renameat`).
+        pub fn rename_to(&self, to: &Loc) -> io::Result<()> {
+            let (f, t) = (self.c()?, to.c()?);
+            // SAFETY: both strings are live, both directories open (or `AT_FDCWD`).
+            cvt(unsafe { libc::renameat(self.dir, f.as_ptr(), to.dir, t.as_ptr()) }).map(|_| ())
+        }
+
+        /// Renames the entry to `to` atomically and never replaces `to`
+        /// (`renameat2` with `RENAME_NOREPLACE`): `AlreadyExists` if it is
+        /// there. `EINVAL` or `ENOSYS` mean the file system or kernel cannot
+        /// do it (see [`crate::noreplace::noreplace_unsupported`]).
+        pub fn rename_noreplace_to(&self, to: &Loc) -> io::Result<()> {
+            let (f, t) = (self.c()?, to.c()?);
+            // SAFETY: both strings are live, both directories open (or `AT_FDCWD`).
+            cvt(unsafe {
+                libc::renameat2(
+                    self.dir,
+                    f.as_ptr(),
+                    to.dir,
+                    t.as_ptr(),
+                    libc::RENAME_NOREPLACE,
+                )
+            })
+            .map(|_| ())
+        }
+
+        /// Makes `to` another name of the entry (`linkat` without following
+        /// a link); never replaces `to`.
+        pub fn hard_link_to(&self, to: &Loc) -> io::Result<()> {
+            let (f, t) = (self.c()?, to.c()?);
+            // SAFETY: both strings are live, both directories open (or `AT_FDCWD`).
+            cvt(unsafe { libc::linkat(self.dir, f.as_ptr(), to.dir, t.as_ptr(), 0) }).map(|_| ())
+        }
+
+        /// Creates the entry as a symbolic link to `target`.
+        pub fn symlink(&self, target: &Path) -> io::Result<()> {
+            let t = CString::new(target.as_os_str().as_bytes()).map_err(|_| nul_error())?;
+            let c = self.c()?;
+            // SAFETY: both strings are live, the directory is open (or `AT_FDCWD`).
+            cvt(unsafe { libc::symlinkat(t.as_ptr(), self.dir, c.as_ptr()) }).map(|_| ())
+        }
+
+        /// The target of the link the entry is (the buffer grows as in
+        /// `std::fs::read_link`).
+        pub fn read_link(&self) -> io::Result<PathBuf> {
+            let c = self.c()?;
+            let mut buf: Vec<u8> = Vec::with_capacity(256);
+            loop {
+                // SAFETY: `c` is a live string, `buf` has room for `capacity`
+                // bytes, the directory is open (or `AT_FDCWD`).
+                let n = unsafe {
+                    libc::readlinkat(
+                        self.dir,
+                        c.as_ptr(),
+                        buf.as_mut_ptr().cast(),
+                        buf.capacity(),
+                    )
+                };
+                if n < 0 {
+                    return Err(io::Error::last_os_error());
+                }
+                let n = n as usize;
+                // SAFETY: the kernel wrote `n <= capacity` bytes.
+                unsafe { buf.set_len(n) };
+                if n != buf.capacity() {
+                    buf.shrink_to_fit();
+                    return Ok(PathBuf::from(OsString::from_vec(buf)));
+                }
+                buf.reserve(1);
+            }
+        }
+
+        /// True if the file system holding the entry makes inode numbers up
+        /// (see [`crate::durable::synthetic_inodes_at`]); false if that
+        /// cannot be found out.
+        pub fn synthetic_inodes(&self) -> bool {
+            if self.dir == libc::AT_FDCWD {
+                let p = Path::new(self.name);
+                crate::durable::synthetic_inodes_at(p.parent().unwrap_or(Path::new(".")))
+            } else {
+                crate::durable::synthetic_inodes_fd(self.dir)
+            }
         }
     }
 

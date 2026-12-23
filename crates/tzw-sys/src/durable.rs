@@ -70,6 +70,21 @@ mod imp {
         if unsafe { libc::statfs(c.as_ptr(), &mut st) } < 0 {
             return false;
         }
+        synthetic(&st)
+    }
+
+    /// [`synthetic_inodes_at`] for the open directory `fd` (`fstatfs`).
+    pub fn synthetic_inodes_fd(fd: RawFd) -> bool {
+        // SAFETY: an all-zero statfs is a valid value of the plain C struct.
+        let mut st: libc::statfs = unsafe { std::mem::zeroed() };
+        // SAFETY: the descriptor is open for the call, `st` is a local.
+        if unsafe { libc::fstatfs(fd, &mut st) } < 0 {
+            return false;
+        }
+        synthetic(&st)
+    }
+
+    fn synthetic(st: &libc::statfs) -> bool {
         #[allow(clippy::unnecessary_cast)] // f_type differs between targets.
         let t = st.f_type as i64 & 0xffff_ffff;
         SYNTHETIC_INODES.contains(&t)

@@ -21,4 +21,6 @@ pub mod noreplace;
 pub mod space;
 pub mod stat;
 
+#[cfg(target_os = "linux")]
+pub use fd::{Dir, Loc};
 pub use stat::Stat;
