@@ -195,14 +195,14 @@ impl Source {
     pub(crate) fn open_for_write(&self, path: &Path, before_open: fn(&Path)) -> io::Result<File> {
         self.check_path(path)?;
         before_open(path);
-        let f = tzw_sys::write_open::open_existing_for_write(
+        let w = tzw_sys::write_open::open_existing_for_write(
             path,
             &|meta| self.check_meta(meta),
             &changed_since_read,
         )?;
-        self.check_meta(&f.metadata()?)?;
+        self.check_meta(&w.file().metadata()?)?;
         self.check_unchanged()?;
-        Ok(f)
+        Ok(w.into_file())
     }
 
     /// Marks the source as changed on disk (F3 reloads).

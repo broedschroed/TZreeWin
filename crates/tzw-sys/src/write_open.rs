@@ -33,21 +33,44 @@ mod imp {
         path: &Path,
         proof: &dyn Fn(&Metadata) -> io::Result<()>,
         missing: &dyn Fn() -> io::Error,
-    ) -> io::Result<File> {
+    ) -> io::Result<WriteHandle> {
         let gone = |e: io::Error| match e.kind() {
             io::ErrorKind::NotFound => missing(),
             _ => e,
         };
-        let handle = open_path_only(path).map_err(gone)?;
-        proof(&handle.metadata()?)?;
-        match open_for_writing(&fd_path(&handle)) {
-            Ok(f) => Ok(f),
+        let checked = open_path_only(path).map_err(gone)?;
+        proof(&checked.metadata()?)?;
+        let file = match open_for_writing(&fd_path(&checked)) {
+            Ok(f) => f,
             Err(e)
                 if e.kind() == io::ErrorKind::NotFound && !Path::new("/proc/self/fd").is_dir() =>
             {
-                open_for_writing(path).map_err(gone)
+                open_for_writing(path).map_err(gone)?
             }
-            Err(e) => Err(e),
+            Err(e) => return Err(e),
+        };
+        Ok(WriteHandle { file, checked })
+    }
+
+    /// The write handle of [`open_existing_for_write`], with the handle the
+    /// proof checked, which stays open until [`WriteHandle::into_file`]
+    /// (the caller's own checks of the write handle come first).
+    #[derive(Debug)]
+    pub struct WriteHandle {
+        file: File,
+        checked: File,
+    }
+
+    impl WriteHandle {
+        /// The file opened for writing.
+        pub fn file(&self) -> &File {
+            &self.file
+        }
+
+        /// The file opened for writing; the checked handle is closed.
+        pub fn into_file(self) -> File {
+            drop(self.checked);
+            self.file
         }
     }
 

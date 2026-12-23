@@ -757,7 +757,7 @@ Datei ist, werden abgelehnt; die Änderungen bleiben im Editor
 („Not saved: …“).
 Verhindert: Schreiben in eine andere, ersetzte oder inzwischen geänderte Datei,
 ein Wachsen oder Kürzen der Datei.
-`tzw-core/src/viewer/hexedit.rs:336-365`, `:613-725`, `tzw-core/src/viewer/source.rs:157-206`, `tzw-sys/src/write_open.rs:16-75` –
+`tzw-core/src/viewer/hexedit.rs:336-365`, `:613-725`, `tzw-core/src/viewer/source.rs:157-206`, `tzw-sys/src/write_open.rs:16-98` –
 Test: `a_file_replaced_by_rename_is_refused_and_the_changes_kept`, `a_file_swapped_in_after_the_check_is_refused`, `a_fifo_swapped_in_after_the_check_is_not_opened`, `a_rewrite_at_the_edited_offset_with_the_time_restored_is_refused`, `only_the_runs_of_changed_bytes_are_written`, `a_failed_flush_is_not_reported_as_success`, `an_archive_listing_is_not_editable`.
 
 **J7. Der Hex-Editor ist für ein Mitglied eines Archivs nicht zugelassen,**

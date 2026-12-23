@@ -32,7 +32,8 @@ fn the_write_handle_is_the_file_the_proof_saw_even_if_the_name_is_taken_meanwhil
         },
         &missing,
     )
-    .unwrap();
+    .unwrap()
+    .into_file();
     assert_eq!(f.metadata().unwrap().ino(), want);
     f.write_all(b"AB").unwrap();
     drop(f);
@@ -77,7 +78,9 @@ fn the_file_is_not_truncated_and_a_link_leads_to_its_target() {
     let p = t.path().join("f");
     fs::write(&p, b"0123456789").unwrap();
     std::os::unix::fs::symlink("f", t.path().join("l")).unwrap();
-    let f = open_existing_for_write(&t.path().join("l"), &|_| Ok(()), &missing).unwrap();
+    let f = open_existing_for_write(&t.path().join("l"), &|_| Ok(()), &missing)
+        .unwrap()
+        .into_file();
     assert_eq!(f.metadata().unwrap().len(), 10);
     assert_eq!(f.metadata().unwrap().ino(), fs::metadata(&p).unwrap().ino());
     assert_eq!(fs::read(&p).unwrap(), b"0123456789");
