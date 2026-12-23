@@ -81,7 +81,7 @@ use std::fmt;
 use std::fs::{self, File};
 use std::io::{self, Read, Seek, SeekFrom};
 use std::os::unix::ffi::OsStrExt;
-use std::os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt};
+use std::os::unix::fs::{MetadataExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::SystemTime;
@@ -1393,10 +1393,7 @@ fn open_source<'a>(s: &Source, cancel: &'a dyn Cancel) -> io::Result<Box<dyn Rea
     if s.is_dir {
         return Ok(Box::new(io::empty()));
     }
-    let f = fs::OpenOptions::new()
-        .read(true)
-        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
-        .open(&s.path)
+    let f = tzw_sys::at::open_path_nofollow_nonblock(&s.path)
         .map_err(|e| io::Error::new(e.kind(), format!("{}: {e}", s.path.display())))?;
     let m = f.metadata()?;
     if !m.is_file() || m.dev() != s.dev || m.ino() != s.ino {

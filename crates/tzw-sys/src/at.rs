@@ -6,6 +6,7 @@
 #[cfg(target_os = "linux")]
 mod imp {
     use std::ffi::{CString, OsStr};
+    use std::fs::File;
     use std::io;
     use std::os::fd::{FromRawFd, OwnedFd, RawFd};
     use std::os::unix::ffi::OsStrExt;
@@ -53,6 +54,77 @@ mod imp {
         // SAFETY: `fd` was just returned by a successful open call and
         // nothing else owns it.
         Ok(unsafe { OwnedFd::from_raw_fd(fd) })
+    }
+
+    /// Opens the directory `path` for reading, following links (only for
+    /// a path the user chose: the destination of an extraction, the
+    /// directory of a new archive). A NUL byte in `path` is `InvalidInput`;
+    /// the error of the open itself goes through `on_error`.
+    pub fn open_dir_path(
+        path: &Path,
+        on_error: impl FnOnce(io::Error) -> io::Error,
+    ) -> io::Result<OwnedFd> {
+        let c = cstr(path.as_os_str())?;
+        // SAFETY: path arguments are live NUL-terminated CStrings, the
+        // descriptors stay open for the call, out-pointers point to locals.
+        let fd = cvt(unsafe {
+            libc::open(
+                c.as_ptr(),
+                libc::O_RDONLY | libc::O_DIRECTORY | libc::O_CLOEXEC,
+            )
+        })
+        .map_err(on_error)?;
+        // SAFETY: `fd` was just returned by a successful open call and
+        // nothing else owns it.
+        Ok(unsafe { OwnedFd::from_raw_fd(fd) })
+    }
+
+    /// Opens `name` in `dir` for reading: a link is not followed, a FIFO
+    /// does not block. The caller checks the type.
+    pub fn open_file_at(dir: RawFd, name: &OsStr) -> io::Result<File> {
+        let c = cstr(name)?;
+        // SAFETY: path arguments are live NUL-terminated CStrings, the
+        // descriptors stay open for the call, out-pointers point to locals.
+        let fd = cvt(unsafe {
+            libc::openat(
+                dir,
+                c.as_ptr(),
+                libc::O_RDONLY | libc::O_NOFOLLOW | libc::O_NONBLOCK | libc::O_CLOEXEC,
+            )
+        })?;
+        // SAFETY: `fd` was just returned by a successful open call and
+        // nothing else owns it.
+        Ok(unsafe { File::from_raw_fd(fd) })
+    }
+
+    /// Creates `name` in `dir` as a new file for writing with the
+    /// permissions `mode & 0o777` (less the umask): never follows a link,
+    /// `AlreadyExists` if anything of that name is there.
+    pub fn create_excl_at(dir: RawFd, name: &OsStr, mode: u32) -> io::Result<File> {
+        let c = cstr(name)?;
+        // SAFETY: path arguments are live NUL-terminated CStrings, the
+        // descriptors stay open for the call, out-pointers point to locals.
+        let fd = cvt(unsafe {
+            libc::openat(
+                dir,
+                c.as_ptr(),
+                libc::O_WRONLY | libc::O_CREAT | libc::O_EXCL | libc::O_NOFOLLOW | libc::O_CLOEXEC,
+                (mode & 0o777) as libc::c_uint,
+            )
+        })?;
+        // SAFETY: `fd` was just returned by a successful open call and
+        // nothing else owns it.
+        Ok(unsafe { File::from_raw_fd(fd) })
+    }
+
+    /// Opens the file `path` for reading: a link (as the last component)
+    /// is not followed, a FIFO does not block.
+    pub fn open_path_nofollow_nonblock(path: &Path) -> io::Result<File> {
+        use std::os::unix::fs::OpenOptionsExt;
+        std::fs::OpenOptions::new()
+            .read(true)
+            .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+            .open(path)
     }
 
     pub fn mkdirat(dir: RawFd, name: &OsStr, mode: libc::mode_t) -> io::Result<bool> {
