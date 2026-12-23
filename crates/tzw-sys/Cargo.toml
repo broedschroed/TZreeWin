@@ -1,0 +1,12 @@
+[package]
+name = "tzw-sys"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "System-call layer of TZreeWin (Linux today)"
+
+[dependencies]
+libc = "0.2"
+
+[dev-dependencies]
+tempfile = "3"

@@ -10,7 +10,7 @@
 //! followed below the tree root.
 
 mod prune;
-pub(crate) mod sys;
+pub(crate) use tzw_sys::fd as sys;
 mod transfer;
 
 use std::ffi::{OsStr, OsString};

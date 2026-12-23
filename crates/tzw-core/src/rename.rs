@@ -57,11 +57,11 @@ use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 
 use crate::durable::{self, Stamp};
-use crate::fsutil::noreplace_unsupported;
 use crate::listed::Dirs;
 use crate::ops::{copy_one, link_unsupported, OpEnv, OpProgress, OpReport, Phase};
 use crate::tree::{CancelToken, DirId, Tree};
 use crate::view::FileRef;
+use tzw_sys::noreplace::noreplace_unsupported;
 
 /// Target case for [`change_case`] (manual 3.3.3 and the `L`, `U` and `W`
 /// find-and-replace codes).

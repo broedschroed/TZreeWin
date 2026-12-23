@@ -18,10 +18,10 @@
 //!   removed again; one that replaced a file stays and is reported as
 //!   possibly incomplete.
 
-use std::fs::{self, File, Metadata, OpenOptions};
+use std::fs::{self, File, Metadata};
 use std::io;
 use std::os::fd::AsRawFd;
-use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
+use std::os::unix::fs::MetadataExt;
 use std::path::Path;
 use std::time::SystemTime;
 
@@ -37,27 +37,17 @@ pub struct FsInfo {
     pub fuse: bool,
 }
 
-/// `f_type` of FUSE file systems (`FUSE_SUPER_MAGIC`).
-const FUSE_SUPER_MAGIC: i64 = 0x6573_5546;
-
 /// Device and FUSE-ness of the file system of the open directory `dir`.
 pub(crate) fn real_fs_info(dir: &File) -> io::Result<FsInfo> {
     let dev = dir.metadata()?.dev();
-    // SAFETY: an all-zero statfs is a valid value of the plain C struct.
-    let mut st: libc::statfs = unsafe { std::mem::zeroed() };
-    // SAFETY: the descriptor is open for the call, `st` is a local.
-    if unsafe { libc::fstatfs(dir.as_raw_fd(), &mut st) } < 0 {
-        return Err(io::Error::last_os_error());
-    }
-    #[allow(clippy::unnecessary_cast)] // f_type differs between targets.
-    let fuse = st.f_type as i64 == FUSE_SUPER_MAGIC;
+    let fuse = tzw_sys::durable::is_fuse(dir.as_raw_fd())?;
     Ok(FsInfo { dev, fuse })
 }
 
 /// `syncfs` on the file system of the open directory `dir`. It reports
 /// write-back errors since `dir` was opened (Linux 5.8 and later).
 pub(crate) fn real_syncfs(dir: &File) -> io::Result<()> {
-    crate::dirops::sys::syncfs(dir.as_raw_fd())
+    tzw_sys::durable::syncfs(dir.as_raw_fd())
 }
 
 /// `fsync` of a file or directory.
@@ -66,12 +56,7 @@ pub(crate) fn real_fsync(f: &File) -> io::Result<()> {
 }
 
 /// Opens a directory for `fsync`/`syncfs`.
-pub(crate) fn open_dir(dir: &Path) -> io::Result<File> {
-    OpenOptions::new()
-        .read(true)
-        .custom_flags(libc::O_DIRECTORY | libc::O_CLOEXEC)
-        .open(dir)
-}
+pub(crate) use tzw_sys::durable::open_dir;
 
 /// Device and inode number of a file.
 pub(crate) type FileId = (u64, u64);
@@ -193,34 +178,9 @@ fn same_time(a: SystemTime, b: SystemTime) -> bool {
     }
 }
 
-/// `f_type` values of file systems whose inode numbers are made up and may
-/// change while the file stays: vfat, exFAT, CIFS/SMB (without server
-/// inode numbers), SMB2 and FUSE (without `use_ino`, as sshfs).
-const SYNTHETIC_INODES: [i64; 6] = [
-    0x4d44,      // MSDOS_SUPER_MAGIC
-    0x2011_bab0, // EXFAT_SUPER_MAGIC
-    0xff53_4d42, // CIFS_SUPER_MAGIC
-    0xfe53_4d42, // SMB2_SUPER_MAGIC
-    0x517b,      // SMB_SUPER_MAGIC
-    FUSE_SUPER_MAGIC,
-];
-
 /// True if the file system of the directory `dir` has synthetic inode
-/// numbers (see [`SYNTHETIC_INODES`]); false if that cannot be found out.
-pub(crate) fn real_synthetic_inodes(dir: &Path) -> bool {
-    let Ok(c) = std::ffi::CString::new(dir.as_os_str().as_encoded_bytes()) else {
-        return false;
-    };
-    // SAFETY: an all-zero statfs is a valid value of the plain C struct.
-    let mut st: libc::statfs = unsafe { std::mem::zeroed() };
-    // SAFETY: `c` is a live NUL-terminated string, `st` a local.
-    if unsafe { libc::statfs(c.as_ptr(), &mut st) } < 0 {
-        return false;
-    }
-    #[allow(clippy::unnecessary_cast)] // f_type differs between targets.
-    let t = st.f_type as i64 & 0xffff_ffff;
-    SYNTHETIC_INODES.contains(&t)
-}
+/// numbers (vfat, exFAT, CIFS/SMB, FUSE); false if that cannot be found out.
+pub(crate) use tzw_sys::durable::synthetic_inodes_at as real_synthetic_inodes;
 
 /// The reason a file is refused because it is not what the tree lists:
 /// replaced, rewritten, or reached through a directory that is not the
@@ -270,11 +230,7 @@ pub(crate) fn remove_if_is(path: &Path, id: FileId) -> io::Result<()> {
     fs::remove_file(path)
 }
 
-/// Errors of `fsync` on a directory that mean "not supported here".
-fn dir_fsync_unsupported(e: &io::Error) -> bool {
-    e.raw_os_error()
-        .is_some_and(|n| n == libc::EINVAL || n == libc::EOPNOTSUPP || n == libc::ENOSYS)
-}
+use tzw_sys::durable::dir_fsync_unsupported;
 
 /// Flushes one copy: `fsync` of the copied file (none for a symlink),
 /// then of its directory `dir`. A directory that refuses `fsync` is

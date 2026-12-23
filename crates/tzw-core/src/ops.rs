@@ -68,10 +68,10 @@ use std::time::SystemTime;
 
 pub use crate::durable::FsInfo;
 use crate::durable::{self, Copy, FileId, Stamp};
-use crate::fsutil::noreplace_unsupported;
 use crate::listed::{Anchor, DestDirs, Dirs};
 use crate::tree::{CancelToken, DirId, FileEntry, Tree};
 use crate::view::FileRef;
+use tzw_sys::noreplace::noreplace_unsupported;
 
 /// First number used by [`Conflict::Rename`] ("Rename Seq", manual 3.1.1
 /// and 3.1.2: the copy gets a free name with a counter in brackets added
@@ -334,7 +334,7 @@ impl Default for OpEnv {
             rename: real_rename,
             copy_file: real_copy,
             hard_link: real_hard_link,
-            rename_noreplace: crate::fsutil::rename_noreplace,
+            rename_noreplace: tzw_sys::noreplace::rename_noreplace,
             fs_info: crate::durable::real_fs_info,
             syncfs: crate::durable::real_syncfs,
             fsync: crate::durable::real_fsync,
@@ -1308,7 +1308,7 @@ fn commit(work: &Path, target: &Path, replace: bool) -> io::Result<()> {
     if replace {
         return fs::rename(work, target);
     }
-    match crate::fsutil::rename_noreplace(work, target) {
+    match tzw_sys::noreplace::rename_noreplace(work, target) {
         Err(e) if noreplace_unsupported(&e) => {
             // No RENAME_NOREPLACE here: claim the name exclusively with an
             // empty file, then rename the finished copy over that claim.

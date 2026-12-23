@@ -122,7 +122,7 @@ impl Mounts {
     /// cannot be read.
     pub fn system() -> Mounts {
         Mounts::identified(Arc::new(|| {
-            let Ok(text) = std::fs::read("/proc/self/mountinfo") else {
+            let Ok(text) = tzw_sys::mounts::read_mountinfo() else {
                 return Vec::new();
             };
             let shares = GVFS_SHARES.lock().map(|s| s.clone()).unwrap_or_default();
@@ -434,25 +434,11 @@ pub fn parse_mountinfo_ids(text: &[u8]) -> Vec<(PathBuf, String)> {
 /// asked of network and FUSE filesystems, which may not answer, and never
 /// mounting anything on the way.
 fn unique_mount_id(path: &Path, id: &str) -> Option<u64> {
-    use std::os::unix::ffi::OsStrExt;
     let fstype = id.rsplit(' ').next().unwrap_or_default();
     if fstype.starts_with("fuse") || REMOTE.contains(&fstype) {
         return None;
     }
-    let c = std::ffi::CString::new(path.as_os_str().as_bytes()).ok()?;
-    // SAFETY: zeroed is a valid statx buffer.
-    let mut buf: libc::statx = unsafe { std::mem::zeroed() };
-    // SAFETY: a live string and buffer.
-    let r = unsafe {
-        libc::statx(
-            libc::AT_FDCWD,
-            c.as_ptr(),
-            libc::AT_STATX_DONT_SYNC | libc::AT_NO_AUTOMOUNT | libc::AT_SYMLINK_NOFOLLOW,
-            libc::STATX_MNT_ID_UNIQUE,
-            &mut buf,
-        )
-    };
-    (r == 0 && buf.stx_mask & libc::STATX_MNT_ID_UNIQUE != 0).then_some(buf.stx_mnt_id)
+    tzw_sys::mounts::unique_mount_id_of(path)
 }
 
 /// Undoes the `\ooo` escapes of a mountinfo field.

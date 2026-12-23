@@ -414,7 +414,8 @@ fn copy_and_delete(
     let mut complete = walk.complete && !job.cancel.is_cancelled();
     if complete {
         job.env.verifying(path);
-        let checked = verify(&target, &copied, 0).and_then(|()| sys::syncfs(target.as_raw_fd()));
+        let checked =
+            verify(&target, &copied, 0).and_then(|()| tzw_sys::durable::syncfs(target.as_raw_fd()));
         if let Err(e) = checked {
             job.report.failed.push((dest.join(name), e));
             complete = false;

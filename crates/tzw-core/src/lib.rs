@@ -11,7 +11,6 @@ pub mod compare;
 pub mod dirops;
 pub(crate) mod durable;
 pub mod filter;
-pub(crate) mod fsutil;
 pub mod hidden;
 pub mod input;
 pub mod keys;

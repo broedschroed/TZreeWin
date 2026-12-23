@@ -964,6 +964,7 @@ dependencies = [
  "sevenz-rust2",
  "tar",
  "tempfile",
+ "tzw-sys",
  "zip",
 ]
 
@@ -976,6 +977,15 @@ dependencies = [
  "memmap2",
  "tempfile",
  "tzw-archive",
+ "tzw-sys",
+]
+
+[[package]]
+name = "tzw-sys"
+version = "0.14.0"
+dependencies = [
+ "libc",
+ "tempfile",
 ]
 
 [[package]]

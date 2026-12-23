@@ -385,8 +385,7 @@ fn make(tm: &mut libc::tm) -> Option<i64> {
     tm.tm_isdst = -1;
     // `mktime` gives -1 both for an error and for one second before the
     // epoch: only errno tells them apart.
-    // SAFETY: errno is a thread-local int.
-    unsafe { *libc::__errno_location() = 0 };
+    tzw_sys::errno::clear_errno();
     // SAFETY: `tm` is a valid, exclusive reference.
     let t = unsafe { libc::mktime(tm) };
     if t == -1 && io::Error::last_os_error().raw_os_error() != Some(0) {
