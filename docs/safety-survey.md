@@ -947,8 +947,9 @@ Was TZreeWin nicht schützt oder nicht erhält:
 - **macOS:** Auf macOS gelten die Schutzmaßnahmen mit den folgenden
   Unterschieden. Sie stammen aus dem Lesen des Codes (die Module mit
   `cfg(target_os = "macos")` in `tzw-sys` und `tzw-ui/src/platform` und den
-  macOS-Code von GLib); hier wurde nichts auf macOS ausgeführt, und die
-  Linux-Race-Tests werden dort nicht gebaut. **B16:** Ordner werden mit
+  macOS-Code von GLib); das Programm lief dort beim Eigentümer (auf einem Intel- und einem
+  Apple-Silicon-Mac), die hier genannten Unterschiede wurden dort aber nicht
+  getestet, und die Linux-Race-Tests werden dort nicht gebaut. **B16:** Ordner werden mit
   `O_RDONLY | O_DIRECTORY` und unterhalb der Wurzel mit `O_NOFOLLOW`
   geöffnet (es gibt kein `O_PATH`; `tzw-sys/src/fd.rs:694`, `:732-743`);
   ein Ordner, der nur betreten, aber nicht gelesen werden darf, wird
@@ -992,7 +993,7 @@ Was TZreeWin nicht schützt oder nicht erhält:
   sie dann an den falschen Stellen und liest das feste Feld `/` als
   Einhängepunkt, sodass nach dem Code ein solcher Eintrag den Eintrag von `/`
   überschreiben kann und sein eigener Einhängepunkt fehlt (ein Nachspielen
-  des Formats durch Lesen, kein Lauf auf einem Mac). Die Kennung enthält
+  des Formats durch Lesen, kein Test auf einem Mac). Die Kennung enthält
   die Stelle in der Liste (`:84`); wird ein Volume ausgehängt, können
   andere als geändert gelten und ein Befehl ablehnen (sichere Richtung).
   Eine nie wiederverwendete Mount-Kennung gibt es nicht (`:104`). **I7:**
@@ -1049,7 +1050,9 @@ Ignoriert sind die 13 Mount-Tests aus „Grenzen” und 3 Zeitmessungen mit
 ausgeführt.
 
 Ergebnis von `cargo test --workspace` auf macOS (23.12.2026, Version 0.15.0, alle bestanden),
-wie vom macOS-Lauf gemeldet; es wurde hier nicht wiederholt oder geprüft, und
+wie vom macOS-Lauf gemeldet (der Eigentümer nutzt einen Intel- und einen
+Apple-Silicon-Mac; es ist nicht festgehalten, auf welchem er lief); es wurde
+hier nicht wiederholt oder geprüft, und
 es hat keine Zeile für `tzw-sys` (die Zahlen weichen von den Linux-Zahlen ab,
 auch weil Linux-only-Tests auf macOS nicht gebaut werden):
 

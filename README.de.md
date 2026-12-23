@@ -70,10 +70,12 @@ Desktops; danach ist die Dateiliste wieder da. Das Paket hängt von
 
 ## macOS
 
-TZreeWin baut und läuft auch auf macOS, mit GTK 4 aus Homebrew. Der Port
-wurde auf einem Mac gebaut und seine Tests dort ausgeführt (1491 Tests
-bestanden, laut diesem Lauf; ich habe sie nicht wiederholt, und das
-Repository hält nicht fest, welchen Prozessor der Mac hatte). Der
+TZreeWin baut und läuft auch auf macOS, mit GTK 4 aus Homebrew. Der Eigentümer
+hat es mit Homebrew installiert und auf zwei Macs betrieben, einem mit
+Intel-Prozessor und einem mit Apple Silicon. Ein `cargo test`-Lauf auf einem
+Mac ist festgehalten (1491 Tests bestanden, laut diesem Lauf; ich habe sie
+nicht wiederholt, und es ist nicht festgehalten, auf welchem der beiden er
+lief). Der
 GitHub-Workflow für macOS (`.github/workflows/macos.yml`) läuft derzeit nicht, und
 kein Lauf kam bisher bis zum Bauen oder Testen (der eine Lauf, der einen
 Runner bekam, endete bei `cargo fmt --check`); auf macOS wird also nichts
@@ -99,8 +101,9 @@ Die Datei `Formula/tzreewin.rb` ist eine Homebrew-Formel, die in diesem
 Repository liegt; sie ist **nicht** in einem Homebrew-Tap, `brew install
 tzreewin` findet sie also nicht. Sie baut das getaggte Release v0.15.0 mit
 `cargo install` und hängt von `gtk4`, `pkg-config` und `rust` ab. Der
-Eigentümer hat `brew install` aus dieser Datei noch nicht geprüft; nutze sie
-auf eigene Gefahr oder baue wie oben mit cargo.
+Eigentümer berichtet, TZreeWin auf beiden Macs mit Homebrew installiert zu
+haben; der genaue Befehl ist hier nicht festgehalten. Ausführlich belegt ist
+der Bau mit cargo wie oben.
 
 Was anders ist als unter Linux:
 
@@ -127,7 +130,7 @@ Was anders ist als unter Linux:
   gekürzten Datei ist auf macOS nicht getestet. `F1` springt nur in Xreader
   und Evince an die richtige Stelle. Die Einzelheiten mit Fundstellen im Code
   stehen unter „Grenzen“ in `docs/safety-survey.md`. Diese Angaben stammen aus
-  dem Lesen des Codes (und von GLib), nicht aus Versuchen auf einem Mac.
+  dem Lesen des Codes (und von GLib), nicht aus Tests auf einem Mac.
 - Einstellungen liegen wie unter Linux in `~/.config/tzreewin/`. Für die
   Tasten Command und Option gibt es keine besondere Abbildung; wie sie in GTK
   ankommen, wurde nicht untersucht (Tasten: `docs/keymap-v1.md`).

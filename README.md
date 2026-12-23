@@ -68,10 +68,11 @@ desktop editor; afterwards the file list is back. The package depends on
 
 ## macOS
 
-TZreeWin also builds and runs on macOS, with GTK 4 from Homebrew. The port
-was built and its tests were run on one Mac (1491 tests passed, as reported
-by that run; I have not re-run them, and the repository does not record which
-processor the Mac had). The GitHub workflow for macOS (`.github/workflows/macos.yml`)
+TZreeWin also builds and runs on macOS, with GTK 4 from Homebrew. The owner
+installed it with Homebrew and ran it on two Macs, one with an Intel
+processor and one with Apple Silicon. A `cargo test` run on a Mac is
+recorded (1491 tests passed, as reported by that run; I have not re-run
+them, and it is not recorded on which of the two it ran). The GitHub workflow for macOS (`.github/workflows/macos.yml`)
 is not running at the moment, and no run of it has reached the build or the
 tests (the one run that got a runner stopped at `cargo fmt --check`), so
 nothing on macOS is tested automatically.
@@ -95,9 +96,9 @@ test run is recorded, a `--release` build is not.
 The file `Formula/tzreewin.rb` is a Homebrew formula that lives in this
 repository; it is **not** in a Homebrew tap, so `brew install tzreewin` does
 not find it. It builds the tagged release v0.15.0 with `cargo install`
-and depends on `gtk4`, `pkg-config` and `rust`. The owner has not yet
-verified `brew install` from this file; use it at your own risk or build with
-cargo as above.
+and depends on `gtk4`, `pkg-config` and `rust`. The owner reports installing
+TZreeWin with Homebrew on both Macs; the exact command is not recorded here.
+The way recorded in detail is building with cargo as above.
 
 What differs from Linux:
 
@@ -123,7 +124,7 @@ What differs from Linux:
   on macOS. `F1` jumps to the right place only in Xreader and Evince.
   The details, with code references, are in the "Limits" of
   `docs/safety-survey.en.md`. These statements come from reading the code
-  (and GLib's), not from experiments on a Mac.
+  (and GLib's), not from tests on a Mac.
 - Settings stay in `~/.config/tzreewin/` as on Linux. There is no special
   key mapping for the Command and Option keys; how they arrive in GTK was
   not examined (see `docs/keymap-v1.md` for the keys).

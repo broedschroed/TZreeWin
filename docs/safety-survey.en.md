@@ -937,8 +937,9 @@ What TZreeWin does not protect or does not preserve:
 - **macOS:** On macOS the protections are kept with the differences
   below. They come from reading the code (the `cfg(target_os = "macos")`
   modules of `tzw-sys` and `tzw-ui/src/platform`, and GLib's macOS code);
-  nothing here was run on macOS, and the Linux race tests are not compiled
-  there.
+  the program itself ran on macOS for the owner (an Intel and an Apple
+  Silicon Mac), but the differences listed here were not tested there, and
+  the Linux race tests are not compiled there.
   **B16:** folders are opened with `O_RDONLY | O_DIRECTORY` and, below the
   root, `O_NOFOLLOW` (there is no `O_PATH`; `tzw-sys/src/fd.rs:694`,
   `:732-743`); a folder that may only be entered but not read is refused.
@@ -979,7 +980,7 @@ What TZreeWin does not protect or does not preserve:
   the parser (`tzw-core/src/mounts.rs:436-458`) then splits the line at the
   wrong places and reads the literal `/` field as the mount point, so by the
   code such an entry can overwrite the entry of `/` and its own mount point
-  is missing (a replay of the format by reading, not a run on a Mac). The
+  is missing (a replay of the format by reading, not a test on a Mac). The
   identity contains the position in the list (`:84`), so unmounting one
   volume can make others count as changed and a command refuse (safe
   direction). There is no never-reused mount id (`:104`). **I7:** an
@@ -1033,7 +1034,9 @@ Ignored are the 13 mount tests from “Limits” and 3 timing measurements with
 `unshare -rm` and all passed; the 3 timing measurements were not run.
 
 Result of `cargo test --workspace` on macOS (2026-12-23, version 0.15.0, all passed),
-as reported by the macOS run; it was not repeated or checked here, and it has
+as reported by the macOS run (the owner uses an Intel and an Apple Silicon
+Mac; it is not recorded on which one it ran); it was not repeated or checked
+here, and it has
 no row for `tzw-sys` (the row counts differ from the Linux ones, partly
 because Linux-only tests are not built on macOS):
 
