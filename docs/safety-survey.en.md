@@ -843,7 +843,7 @@ What TZreeWin does not protect or does not preserve:
   list cannot be read, and every writing command except saving in the hex
   editor refuses (F2); changing
   attributes and dates also reaches the file via `/proc/self/fd`.
-  On macOS, `getfsstat` is used instead and is used and needs no `/proc` (if it fails, the list counts as unreadable, F2).
+  On macOS, `getfsstat` is used instead and needs no `/proc` (if it fails, the list counts as unreadable, F2).
 - **Packing reads its sources by path.** A folder on the way that
   has become a link in the meantime is followed; it is only read, nothing
   changed.
