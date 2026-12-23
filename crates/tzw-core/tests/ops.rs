@@ -2098,10 +2098,9 @@ fn deleting_and_moving_many_files_of_one_directory_is_fast() {
     assert_eq!((r.done, r.failed.len()), (N, 0));
     assert!(tree.files(root).is_empty());
     eprintln!("Delete of {N} files: {took:?}");
-    assert!(
-        took < Duration::from_secs(5),
-        "Delete of {N} files took {took:?}"
-    );
+    // macOS CI runners are slower; 30 s still catches O(n²) regressions.
+    let limit = Duration::from_secs(if cfg!(target_os = "linux") { 5 } else { 30 });
+    assert!(took < limit, "Delete of {N} files took {took:?}");
 
     // Move into a logged subdirectory: removals and sorted inserts.
     let (_b, src, dst) = many_files(N);
@@ -2119,10 +2118,7 @@ fn deleting_and_moving_many_files_of_one_directory_is_fast() {
     assert_eq!(names.len(), N);
     assert!(names.windows(2).all(|w| w[0] < w[1]), "not sorted");
     eprintln!("Move of {N} files: {took:?}");
-    assert!(
-        took < Duration::from_secs(5),
-        "Move of {N} files took {took:?}"
-    );
+    assert!(took < limit, "Move of {N} files took {took:?}");
 }
 
 /// The times and sizes of a link say nothing about a file, so "newer" and
