@@ -108,8 +108,7 @@ impl Stat {
         }
     }
 
-    /// The times and permission bits as the C struct for `futimens`/`fchmod`
-    /// callers: access time, modification time.
+    /// The access and modification time as the two timespecs `futimens` takes.
     pub(crate) fn timespecs(&self) -> [libc::timespec; 2] {
         [
             libc::timespec {
@@ -213,16 +212,18 @@ mod tests {
 
     #[test]
     fn a_real_file_agrees_with_the_standard_library() {
-        let dir = std::env::temp_dir().join(format!("tzw-stat-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let t = tempfile::tempdir().unwrap();
+        let dir = t.path();
         let file = dir.join("f");
         std::fs::write(&file, b"hello").unwrap();
+        std::fs::hard_link(&file, dir.join("g")).unwrap();
         let meta = std::fs::metadata(&file).unwrap();
         let f = std::fs::File::open(&file).unwrap();
         let s = crate::fd::fstat(std::os::fd::AsRawFd::as_raw_fd(&f)).unwrap();
         assert_eq!(s.ident(), (meta.dev(), meta.ino()));
         assert_eq!(s.mode, meta.mode());
         assert_eq!(s.nlink, meta.nlink());
+        assert_eq!(s.nlink, 2);
         assert_eq!(s.size, 5);
         assert_eq!((s.uid, s.gid), (meta.uid(), meta.gid()));
         assert_eq!(s.mtime, (meta.mtime(), meta.mtime_nsec()));
@@ -234,6 +235,5 @@ mod tests {
             std::ffi::OsStr::new("x"),
         );
         assert!(d.is_err()); // not a directory
-        std::fs::remove_dir_all(&dir).unwrap();
     }
 }

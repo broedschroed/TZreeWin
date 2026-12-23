@@ -226,7 +226,7 @@ pub(crate) fn is_target(tree: &Tree, t: &Target, st: &Stat, fd: &OwnedFd) -> boo
     Stamp::listed(e).holds(&meta, &|| durable::real_synthetic_inodes(&proc))
 }
 
-/// Changes one target; the new `st_mode`, or `None` for a symbolic link.
+/// Changes one target; the new mode, or `None` for a symbolic link.
 fn change(tree: &Tree, t: &Target, spec: &ModeSpec) -> io::Result<Option<u32>> {
     let fd = open_target(tree, t.dir, t.name.as_ref())?;
     let st = sys::fstat(fd.as_raw_fd())?;

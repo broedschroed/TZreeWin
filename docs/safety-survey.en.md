@@ -479,7 +479,7 @@ Test: `a_on_a_link_is_refused_and_its_target_left_alone`, `a_file_swapped_for_a_
 
 **G2. Changing the date follows the same principle:** no link is followed or
 changed, the target must be the same file.
-`tzw-core/src/newdate.rs:445-497` –
+`tzw-core/src/newdate.rs:445-504` –
 Test: `a_symbolic_link_is_skipped_with_the_reason`, `a_target_not_identified_at_the_start_says_so`, `a_vanished_file_is_reported_and_the_run_goes_on`, `the_date_of_a_file_replaced_since_the_listing_is_left_alone`.
 
 **G3. Enter on the unchanged time changes nothing** (the line cannot
@@ -487,7 +487,7 @@ show fractions of a second and would otherwise delete them).
 `tzw-core/src/app/newdate.rs:330` – Test: `enter_on_the_unchanged_time_changes_nothing`.
 
 **G4. A time that cannot be represented is an error for that file only.**
-`tzw-core/src/newdate.rs:431-443` – Test: `an_overflow_is_an_error_for_that_file_only`.
+`tzw-core/src/newdate.rs:431-441` – Test: `an_overflow_is_an_error_for_that_file_only`.
 
 ## H. Archives (pack, unpack, view)
 
