@@ -3,8 +3,8 @@
 //! The system-call layer of TZreeWin: everything that talks to the operating
 //! system through `libc` (descriptors and names, no-replace renames, durability,
 //! mounts, free space, errno). The other crates call these functions; further
-//! system-call code (fd paths, chmod/date targets, viewer, archive opens) is
-//! still in them and moves here in later stages.
+//! system-call code (chmod/date targets, viewer, archive opens) is still in
+//! them and moves here in later stages.
 //!
 //! Each module holds the code of one operating system in an `imp` module and
 //! re-exports it. Only Linux is written today.

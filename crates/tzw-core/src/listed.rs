@@ -8,10 +8,11 @@
 //! perhaps through a link) one name at a time, never following a symbolic
 //! link ([`open_dir`]). A directory that was replaced by a link since the
 //! listing is not entered; a mount point below the top is entered as
-//! before. The commands then act on `/proc/self/fd/<n>/<name>`
-//! ([`Anchor::join`]): every step from there on is the system call on the
-//! opened directory (`unlinkat`, `renameat`, `fstatat` with the directory
-//! descriptor), whatever happens to the directory's path meanwhile.
+//! before. The commands then act on the entry by descriptor and name
+//! ([`Anchor::at`], a [`Loc`]): every step from there on is the system call
+//! on the opened directory (`fstatat`, `openat`, `unlinkat`, `renameat`,
+//! `linkat` with the directory descriptor), whatever happens to the
+//! directory's path meanwhile.
 //!
 //! Whether the name still holds the listed file is told by
 //! [`crate::durable::Stamp::listed`].
@@ -32,26 +33,9 @@ pub(crate) struct Anchor {
     dir: Dir,
 }
 
-/// Where open descriptors are reached by path.
-const FD_DIR: &str = "/proc/self/fd";
-
-/// `Ok` if `fd_dir` (`/proc/self/fd`) is there; else an error that says
-/// the files cannot be reached safely without it.
-fn fd_dir_available(fd_dir: &Path) -> io::Result<()> {
-    if fd_dir.is_dir() {
-        Ok(())
-    } else {
-        Err(io::Error::other(format!(
-            "{} is not available (/proc not mounted): files are only reached through it, left alone",
-            fd_dir.display()
-        )))
-    }
-}
-
 impl Anchor {
-    fn new(dir: Dir) -> io::Result<Anchor> {
-        fd_dir_available(Path::new(FD_DIR))?;
-        Ok(Anchor { dir })
+    fn new(dir: Dir) -> Anchor {
+        Anchor { dir }
     }
 
     /// The entry `name` of the directory.
@@ -66,7 +50,7 @@ impl Anchor {
 
     /// Opens the directory `path` (following links: a path the user chose).
     pub(crate) fn open_path(path: &Path) -> io::Result<Anchor> {
-        Anchor::new(Dir::locate_path(path)?)
+        Ok(Anchor::new(Dir::locate_path(path)?))
     }
 
     /// Opens (with `create`: makes first) the subdirectory `name` without
@@ -77,14 +61,14 @@ impl Anchor {
         if create {
             if let Err(e) = self.dir.mkdir(name, 0o777) {
                 return match self.dir.locate_child(name) {
-                    Ok(child) => Anchor::new(child),
+                    Ok(child) => Ok(Anchor::new(child)),
                     // Something that is no directory is there: say what.
                     Err(l) if e.kind() == io::ErrorKind::AlreadyExists => Err(l),
                     Err(_) => Err(e),
                 };
             }
         }
-        Anchor::new(self.dir.locate_child(name)?)
+        Ok(Anchor::new(self.dir.locate_child(name)?))
     }
 }
 
@@ -206,12 +190,5 @@ mod tests {
         let e = a.child(OsStr::new("new"), true).unwrap_err();
         assert_eq!(e.kind(), io::ErrorKind::PermissionDenied, "{e}");
         std::fs::set_permissions(&ro, std::fs::Permissions::from_mode(0o755)).unwrap();
-    }
-
-    #[test]
-    fn without_proc_the_message_says_so() {
-        let e = fd_dir_available(Path::new("/no/such/proc/self/fd")).unwrap_err();
-        assert!(e.to_string().contains("/proc"), "{e}");
-        assert!(fd_dir_available(Path::new("/proc/self/fd")).is_ok());
     }
 }
