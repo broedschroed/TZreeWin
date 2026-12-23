@@ -299,7 +299,7 @@ Test: `the_copy_fallback_flushes_before_the_old_name_is_removed`, `a_failed_flus
 no symbolic link below the tree root.**
 Prevents: a folder that has been replaced by a link in the meantime
 redirecting the action to another place.
-`tzw-core/src/dirops/mod.rs:394-409`, `tzw-sys/src/fd.rs:68-90` –
+`tzw-core/src/dirops/mod.rs:394-409`, `tzw-sys/src/fd.rs:70-92` –
 Test: `make_does_not_go_through_a_symlink`, `delete_of_a_directory_replaced_by_a_symlink_is_refused`, `neither_a_symlink`.
 
 **E2. The prompt is bound to the directory** (tree id, name, device
@@ -316,7 +316,7 @@ Test: `make_refuses_absolute_parent_and_empty_names`, `make_of_an_existing_name_
 (`RENAME_NOREPLACE`; where the file system cannot do that, it is checked
 beforehand, and then only an empty folder created at that very moment
 could be replaced).
-`tzw-core/src/dirops/mod.rs:102-109`, `:446-451`, `tzw-sys/src/fd.rs:148-182` –
+`tzw-core/src/dirops/mod.rs:102-109`, `:446-451`, `tzw-sys/src/fd.rs:146-180` –
 Test: `rename_refuses_bad_names_and_never_replaces`, `rename_does_not_replace_a_directory_that_appeared_after_the_prompt`.
 
 **E5. Delete (D) removes only empty directories;** whether a directory is
@@ -340,7 +340,7 @@ Test: `prune_deletes_the_branch_after_the_word`, `prune_is_cancelled_by_anything
 **E8. `/`, the home directory and every directory above it are never
 pruned or moved** – checked in the dialog and once more in the
 operation, by device and inode (other spellings do not help).
-`tzw-core/src/dirops/mod.rs:116-138`, `tzw-core/src/dirops/prune.rs:21-25`, `tzw-core/src/dirops/transfer.rs:340-342` –
+`tzw-core/src/dirops/mod.rs:116-138`, `tzw-core/src/dirops/prune.rs:21-25`, `tzw-core/src/dirops/transfer.rs:342-344` –
 Test: `prune_refuses_the_root_the_home_directory_and_its_ancestors`, `the_operation_itself_refuses_the_home_directory_too`, `the_protected_list_is_checked_against_the_identity_too`, `graft_refuses_the_home_directory_and_its_ancestors`.
 
 **E9. Prune removes entry by entry**, enters only the directory it has
@@ -353,7 +353,7 @@ during the operation is then not detected (earlier ones are detected by the
 mount list at the start, F2).
 Prevents: deleting beyond the branch shown, on mounted
 media or through links.
-`tzw-core/src/dirops/prune.rs:45-84`, `tzw-sys/src/fd.rs:184-242` –
+`tzw-core/src/dirops/prune.rs:45-84`, `tzw-sys/src/fd.rs:182-240` –
 Test: `prune_removes_links_and_never_what_they_point_to`, `a_directory_swapped_for_a_symlink_during_the_walk_is_not_entered`, `a_directory_swapped_for_another_one_during_the_walk_is_left`, `a_mounted_file_system_is_not_entered`, `another_device_is_not_entered_even_without_a_mount`, `prune_does_not_enter_a_bind_mount` (ignored).
 
 **E10. Whatever lies deeper than 256 levels is left untouched with a message;**
@@ -364,7 +364,7 @@ file system then keeps the whole source).
 **E11. Graft and Mirror detect a destination inside the source by device
 and inode**, also through links and bind mounts, and check every opened
 directory.
-`tzw-core/src/dirops/transfer.rs:285-307`, `:346-357`, `:392-397`, `:560-577` –
+`tzw-core/src/dirops/transfer.rs:287-309`, `:348-359`, `:394-399`, `:560-577` –
 Test: `graft_refuses_itself_its_parent_an_existing_name_and_the_root`, `a_destination_inside_the_source_is_refused`, `the_operation_itself_creates_nothing_inside_the_source`, `a_destination_that_is_a_bind_mount_of_the_branch_is_refused` (ignored).
 
 **E12. A destination with `..` after a level that does not exist yet is
@@ -374,7 +374,7 @@ Test: `dot_dot_after_a_missing_level_is_refused_and_nothing_is_made` (Graft and 
 
 **E13. Graft never replaces an existing target** (`RENAME_NOREPLACE`; without
 support for it the same restriction as for E4 applies).
-`tzw-core/src/dirops/transfer.rs:358-368` –
+`tzw-core/src/dirops/transfer.rs:360-370` –
 Test: `graft_does_not_replace_what_appeared_after_the_prompt`.
 
 **E14. Graft to another file system deletes only when everything is copied,
@@ -382,21 +382,21 @@ checked at the destination (type and size of every entry) and written to the
 disk with `syncfs`** – and then only what it has copied itself, each
 file only if it is unchanged since then (inode, size, times). It
 never deletes recursively. If the copy is incomplete, the whole source remains.
-`tzw-core/src/dirops/transfer.rs:381-527` –
+`tzw-core/src/dirops/transfer.rs:383-527` –
 Test: `an_abort_keeps_the_whole_source_and_leaves_no_partial_file`, `a_damaged_copy_keeps_the_whole_source`, `what_changed_or_appeared_after_it_was_copied_is_not_deleted`, `a_special_file_keeps_the_whole_source`, `an_unreadable_file_keeps_the_whole_source`, `a_directory_swapped_for_a_symlink_is_neither_copied_nor_deleted`, `a_copying_graft_does_not_enter_a_bind_mount_and_keeps_the_source` (ignored).
 
 **E15. Mirror never writes into the source:** no source file is replaced,
 a link is never written through to its target file, a file and a directory
 are never exchanged, a file and a link only under “Always”, hard links of
 the source are left untouched.
-`tzw-core/src/dirops/transfer.rs:183-266` –
+`tzw-core/src/dirops/transfer.rs:185-268` –
 Test: `a_file_of_the_source_is_never_replaced`, `a_link_never_replaces_the_file_it_points_to`, `links_are_copied_as_links_and_never_written_through`, `a_file_and_a_directory_are_never_exchanged`, `a_file_and_a_link_are_only_exchanged_under_always`, `a_hard_link_to_a_source_file_is_left_alone`.
 
 **E16. Mirror copies only what is logged, and says so in the
 question;** if the disk differs from the display (file instead of folder),
 the entry is not copied but reported. Mount points in the branch are
 skipped.
-`tzw-core/src/dirops/transfer.rs:80-104`, `:144-149` –
+`tzw-core/src/dirops/transfer.rs:82-106`, `:146-151` –
 Test: `only_logged_directories_are_copied_and_the_prompt_says_so`, `mirror_does_not_copy_across_a_mount_point`.
 
 **E17. Cancelling Graft or Mirror leaves no partial file and a
@@ -474,12 +474,12 @@ is changed through exactly this descriptor; links
 are skipped; no recursion into subfolders.
 Prevents: changing the permissions of a foreign file that a link points to
 or that has taken the place in the meantime.
-`tzw-core/src/chmod.rs:176-248`, `:208-226` –
+`tzw-core/src/chmod.rs:177-246`, `:209-227` –
 Test: `a_on_a_link_is_refused_and_its_target_left_alone`, `a_file_swapped_for_a_link_after_the_prompt_is_not_followed`, `a_directory_on_the_way_swapped_for_a_link_is_not_followed`, `another_file_of_the_same_name_is_not_changed`, `ctrl_a_changes_the_tagged_files_and_skips_links`, `attributes_of_a_file_replaced_since_the_listing_are_left_alone`.
 
 **G2. Changing the date follows the same principle:** no link is followed or
 changed, the target must be the same file.
-`tzw-core/src/newdate.rs:444-496` –
+`tzw-core/src/newdate.rs:445-497` –
 Test: `a_symbolic_link_is_skipped_with_the_reason`, `a_target_not_identified_at_the_start_says_so`, `a_vanished_file_is_reported_and_the_run_goes_on`, `the_date_of_a_file_replaced_since_the_listing_is_left_alone`.
 
 **G3. Enter on the unchanged time changes nothing** (the line cannot
@@ -487,7 +487,7 @@ show fractions of a second and would otherwise delete them).
 `tzw-core/src/app/newdate.rs:330` – Test: `enter_on_the_unchanged_time_changes_nothing`.
 
 **G4. A time that cannot be represented is an error for that file only.**
-`tzw-core/src/newdate.rs:430-442` – Test: `an_overflow_is_an_error_for_that_file_only`.
+`tzw-core/src/newdate.rs:431-443` – Test: `an_overflow_is_an_error_for_that_file_only`.
 
 ## H. Archives (pack, unpack, view)
 
@@ -509,7 +509,7 @@ Test: `zip_symlink_member_is_not_created`, `tar_symlink_escape_is_neutralised`, 
 
 **H3. A link that already lies in the destination folder is never followed:** every
 level is entered with `openat(O_NOFOLLOW | O_DIRECTORY)`.
-`tzw-sys/src/at.rs:27-54`, `tzw-archive/src/safe.rs:219-237` – Test: `existing_symlink_in_dest_is_not_followed`.
+`tzw-sys/src/at.rs:29-56`, `tzw-archive/src/safe.rs:219-237` – Test: `existing_symlink_in_dest_is_not_followed`.
 
 **H4. Unpacked files are created as a temporary file** (`O_CREAT | O_EXCL
 | O_NOFOLLOW`) and get their name without overwriting, unless the

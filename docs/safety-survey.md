@@ -299,7 +299,7 @@ Test: `the_copy_fallback_flushes_before_the_old_name_is_removed`, `a_failed_flus
 unterhalb der Baumwurzel keinem symbolischen Link.**
 Verhindert: dass ein inzwischen durch einen Link ersetzter Ordner die
 Aktion an einen anderen Ort umlenkt.
-`tzw-core/src/dirops/mod.rs:394-409`, `tzw-sys/src/fd.rs:68-90` –
+`tzw-core/src/dirops/mod.rs:394-409`, `tzw-sys/src/fd.rs:70-92` –
 Test: `make_does_not_go_through_a_symlink`, `delete_of_a_directory_replaced_by_a_symlink_is_refused`, `neither_a_symlink`.
 
 **E2. Die Rückfrage ist an das Verzeichnis gebunden** (Baum-ID, Name, Gerät
@@ -316,7 +316,7 @@ Test: `make_refuses_absolute_parent_and_empty_names`, `make_of_an_existing_name_
 (`RENAME_NOREPLACE`; wo das Dateisystem es nicht kann, wird vorher
 geprüft, dann könnte nur ein in diesem Augenblick entstandener leerer
 Ordner ersetzt werden).
-`tzw-core/src/dirops/mod.rs:102-109`, `:446-451`, `tzw-sys/src/fd.rs:148-182` –
+`tzw-core/src/dirops/mod.rs:102-109`, `:446-451`, `tzw-sys/src/fd.rs:146-180` –
 Test: `rename_refuses_bad_names_and_never_replaces`, `rename_does_not_replace_a_directory_that_appeared_after_the_prompt`.
 
 **E5. Löschen (D) entfernt nur leere Verzeichnisse;** ob leer, wird auf der
@@ -339,7 +339,7 @@ Test: `prune_deletes_the_branch_after_the_word`, `prune_is_cancelled_by_anything
 **E8. `/`, das Home-Verzeichnis und jedes Verzeichnis darüber werden nie
 beschnitten oder verschoben** – geprüft im Dialog und noch einmal im
 Auftrag, nach Gerät und Inode (andere Schreibweisen helfen nicht).
-`tzw-core/src/dirops/mod.rs:116-138`, `tzw-core/src/dirops/prune.rs:21-25`, `tzw-core/src/dirops/transfer.rs:340-342` –
+`tzw-core/src/dirops/mod.rs:116-138`, `tzw-core/src/dirops/prune.rs:21-25`, `tzw-core/src/dirops/transfer.rs:342-344` –
 Test: `prune_refuses_the_root_the_home_directory_and_its_ancestors`, `the_operation_itself_refuses_the_home_directory_too`, `the_protected_list_is_checked_against_the_identity_too`, `graft_refuses_the_home_directory_and_its_ancestors`.
 
 **E9. Prune entfernt Eintrag für Eintrag**, betritt nur das Verzeichnis,
@@ -352,7 +352,7 @@ Auftrags entsteht, wird dann nicht erkannt (frühere erkennt die
 Mount-Liste beim Start, F2).
 Verhindert: Löschen jenseits des gezeigten Zweigs, auf eingehängten
 Datenträgern oder über Links.
-`tzw-core/src/dirops/prune.rs:45-84`, `tzw-sys/src/fd.rs:184-242` –
+`tzw-core/src/dirops/prune.rs:45-84`, `tzw-sys/src/fd.rs:182-240` –
 Test: `prune_removes_links_and_never_what_they_point_to`, `a_directory_swapped_for_a_symlink_during_the_walk_is_not_entered`, `a_directory_swapped_for_another_one_during_the_walk_is_left`, `a_mounted_file_system_is_not_entered`, `another_device_is_not_entered_even_without_a_mount`, `prune_does_not_enter_a_bind_mount` (ignoriert).
 
 **E10. Was tiefer als 256 Ebenen liegt, bleibt mit Meldung unberührt;**
@@ -363,7 +363,7 @@ Dateisystem behält dann die ganze Quelle).
 **E11. Graft und Mirror erkennen ein Ziel innerhalb der Quelle nach Gerät
 und Inode**, auch über Links und Bind-Mounts, und prüfen jedes geöffnete
 Verzeichnis.
-`tzw-core/src/dirops/transfer.rs:285-307`, `:346-357`, `:392-397`, `:560-577` –
+`tzw-core/src/dirops/transfer.rs:287-309`, `:348-359`, `:394-399`, `:560-577` –
 Test: `graft_refuses_itself_its_parent_an_existing_name_and_the_root`, `a_destination_inside_the_source_is_refused`, `the_operation_itself_creates_nothing_inside_the_source`, `a_destination_that_is_a_bind_mount_of_the_branch_is_refused` (ignoriert).
 
 **E12. Ein Ziel mit `..` hinter einer noch nicht vorhandenen Ebene wird
@@ -373,7 +373,7 @@ Test: `dot_dot_after_a_missing_level_is_refused_and_nothing_is_made` (Graft und 
 
 **E13. Graft ersetzt nie ein vorhandenes Ziel** (`RENAME_NOREPLACE`; ohne
 Unterstützung dafür gilt dieselbe Einschränkung wie bei E4).
-`tzw-core/src/dirops/transfer.rs:358-368` –
+`tzw-core/src/dirops/transfer.rs:360-370` –
 Test: `graft_does_not_replace_what_appeared_after_the_prompt`.
 
 **E14. Graft auf ein anderes Dateisystem löscht erst, wenn alles kopiert,
@@ -381,21 +381,21 @@ am Ziel geprüft (Art und Größe jedes Eintrags) und mit `syncfs` auf die
 Platte geschrieben ist** – und dann nur, was es selbst kopiert hat, jede
 Datei nur, wenn sie seitdem unverändert ist (Inode, Größe, Zeiten). Es
 löscht nie rekursiv. Ist die Kopie unvollständig, bleibt die ganze Quelle.
-`tzw-core/src/dirops/transfer.rs:381-527` –
+`tzw-core/src/dirops/transfer.rs:383-527` –
 Test: `an_abort_keeps_the_whole_source_and_leaves_no_partial_file`, `a_damaged_copy_keeps_the_whole_source`, `what_changed_or_appeared_after_it_was_copied_is_not_deleted`, `a_special_file_keeps_the_whole_source`, `an_unreadable_file_keeps_the_whole_source`, `a_directory_swapped_for_a_symlink_is_neither_copied_nor_deleted`, `a_copying_graft_does_not_enter_a_bind_mount_and_keeps_the_source` (ignoriert).
 
 **E15. Mirror schreibt nie in die Quelle:** keine Quelldatei wird ersetzt,
 ein Link nie über seine Zieldatei, Datei und Verzeichnis werden nie
 getauscht, Datei und Link nur unter „Always“, harte Links der Quelle bleiben
 unberührt.
-`tzw-core/src/dirops/transfer.rs:183-266` –
+`tzw-core/src/dirops/transfer.rs:185-268` –
 Test: `a_file_of_the_source_is_never_replaced`, `a_link_never_replaces_the_file_it_points_to`, `links_are_copied_as_links_and_never_written_through`, `a_file_and_a_directory_are_never_exchanged`, `a_file_and_a_link_are_only_exchanged_under_always`, `a_hard_link_to_a_source_file_is_left_alone`.
 
 **E16. Mirror kopiert nur, was eingelesen ist, und sagt das in der
 Frage;** weicht die Platte von der Anzeige ab (Datei statt Ordner), wird der
 Eintrag nicht kopiert, sondern gemeldet. Einhängepunkte im Zweig werden
 ausgelassen.
-`tzw-core/src/dirops/transfer.rs:80-104`, `:144-149` –
+`tzw-core/src/dirops/transfer.rs:82-106`, `:146-151` –
 Test: `only_logged_directories_are_copied_and_the_prompt_says_so`, `mirror_does_not_copy_across_a_mount_point`.
 
 **E17. Abbrechen hinterlässt bei Graft und Mirror keine Teildatei und einen
@@ -473,12 +473,12 @@ genau diesen Deskriptor geändert; Links
 werden übersprungen; keine Rekursion in Unterordner.
 Verhindert: Rechteänderung an einer fremden Datei, auf die ein Link zeigt
 oder die inzwischen an die Stelle getreten ist.
-`tzw-core/src/chmod.rs:176-248`, `:208-226` –
+`tzw-core/src/chmod.rs:177-246`, `:209-227` –
 Test: `a_on_a_link_is_refused_and_its_target_left_alone`, `a_file_swapped_for_a_link_after_the_prompt_is_not_followed`, `a_directory_on_the_way_swapped_for_a_link_is_not_followed`, `another_file_of_the_same_name_is_not_changed`, `ctrl_a_changes_the_tagged_files_and_skips_links`, `attributes_of_a_file_replaced_since_the_listing_are_left_alone`.
 
 **G2. Datum ändern nach demselben Prinzip:** kein Link wird gefolgt oder
 geändert, das Ziel muss dieselbe Datei sein.
-`tzw-core/src/newdate.rs:444-496` –
+`tzw-core/src/newdate.rs:445-497` –
 Test: `a_symbolic_link_is_skipped_with_the_reason`, `a_target_not_identified_at_the_start_says_so`, `a_vanished_file_is_reported_and_the_run_goes_on`, `the_date_of_a_file_replaced_since_the_listing_is_left_alone`.
 
 **G3. Enter auf der unveränderten Zeit ändert nichts** (die Zeile kann
@@ -486,7 +486,7 @@ Sekundenbruchteile nicht zeigen und würde sie sonst löschen).
 `tzw-core/src/app/newdate.rs:330` – Test: `enter_on_the_unchanged_time_changes_nothing`.
 
 **G4. Eine nicht darstellbare Zeit ist ein Fehler nur für diese Datei.**
-`tzw-core/src/newdate.rs:430-442` – Test: `an_overflow_is_an_error_for_that_file_only`.
+`tzw-core/src/newdate.rs:431-443` – Test: `an_overflow_is_an_error_for_that_file_only`.
 
 ## H. Archive (Packen, Entpacken, Ansehen)
 
@@ -508,7 +508,7 @@ Test: `zip_symlink_member_is_not_created`, `tar_symlink_escape_is_neutralised`, 
 
 **H3. Ein Link, der im Zielordner schon liegt, wird nie gefolgt:** jede
 Ebene wird mit `openat(O_NOFOLLOW | O_DIRECTORY)` betreten.
-`tzw-sys/src/at.rs:27-54`, `tzw-archive/src/safe.rs:219-237` – Test: `existing_symlink_in_dest_is_not_followed`.
+`tzw-sys/src/at.rs:29-56`, `tzw-archive/src/safe.rs:219-237` – Test: `existing_symlink_in_dest_is_not_followed`.
 
 **H4. Entpackte Dateien entstehen als temporäre Datei** (`O_CREAT | O_EXCL
 | O_NOFOLLOW`) und bekommen ihren Namen ohne Überschreiben, außer die
