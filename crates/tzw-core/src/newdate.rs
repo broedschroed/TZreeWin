@@ -26,13 +26,10 @@
 //! descriptor.
 
 use std::collections::HashMap;
-use std::ffi::CString;
 use std::io;
-use std::os::fd::AsRawFd;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use crate::chmod::{open_target, path_of, Target, LINK_REASON};
-use crate::dirops::sys;
 use crate::ops::{untag_entry, OpProgress, OpReport, Phase};
 use crate::tree::{CancelToken, Tree};
 use tzw_sys::Stat;
@@ -428,14 +425,6 @@ pub struct DatePlan {
     pub untag: bool,
 }
 
-fn timespec((secs, nanos): (i64, u32)) -> io::Result<libc::timespec> {
-    // SAFETY: a plain C struct of integers; all-zero bytes are a valid value.
-    let mut ts: libc::timespec = unsafe { std::mem::zeroed() };
-    ts.tv_sec = libc::time_t::try_from(secs).map_err(|_| out_of_range())?;
-    ts.tv_nsec = nanos as _;
-    Ok(ts)
-}
-
 fn out_of_range() -> io::Error {
     io::Error::other("date out of range")
 }
@@ -443,8 +432,8 @@ fn out_of_range() -> io::Error {
 /// Changes one target (number `k` of the plan); its status afterwards, or
 /// `None` for a symbolic link.
 fn change(tree: &Tree, t: &Target, plan: &DatePlan, k: usize) -> io::Result<Option<Stat>> {
-    let fd = open_target(tree, t.dir, t.name.as_ref())?;
-    let st = sys::fstat(fd.as_raw_fd())?;
+    let h = open_target(tree, t.dir, t.name.as_ref())?;
+    let st = h.stat()?;
     if st.is_symlink() {
         return Ok(None);
     }
@@ -454,50 +443,38 @@ fn change(tree: &Tree, t: &Target, plan: &DatePlan, k: usize) -> io::Result<Opti
                 "could not be opened when the command was given, left alone",
             ))
         }
-        Some(_) if !crate::chmod::is_target(tree, t, &st, &fd) => return Err(changed(t)),
+        Some(_) if !crate::chmod::is_target(tree, t, &st, &h) => return Err(changed(t)),
         Some(_) => {}
     }
     let new = |secs: i64, nanos: i64| {
         plan.spec
             .value((secs, nanos as u32), k)
             .ok_or_else(out_of_range)
-            .and_then(timespec)
     };
-    // SAFETY: as in `timespec`.
-    let mut omit: libc::timespec = unsafe { std::mem::zeroed() };
-    omit.tv_nsec = libc::UTIME_OMIT;
     let accessed = if plan.which.accessed() {
-        new(st.atime.0, st.atime.1)?
+        Some(new(st.atime.0, st.atime.1)?)
     } else {
-        omit
+        None
     };
     let written = if plan.which.written() {
-        new(st.mtime.0, st.mtime.1)?
+        Some(new(st.mtime.0, st.mtime.1)?)
     } else {
-        omit
+        None
     };
-    // The magic link of the descriptor leads to the file it was opened on,
-    // whatever happened to its name since (`futimens` refuses a descriptor
-    // opened only to name a file).
-    let proc =
-        CString::new(format!("/proc/self/fd/{}", fd.as_raw_fd())).expect("no NUL in a number");
-    let times = [accessed, written];
-    // SAFETY: `proc` is a live NUL-terminated string, `times` two timespecs.
-    if unsafe { libc::utimensat(libc::AT_FDCWD, proc.as_ptr(), times.as_ptr(), 0) } < 0 {
-        return Err(io::Error::last_os_error());
-    }
-    let after = sys::fstat(fd.as_raw_fd())?;
+    // Through the checked handle: it reaches the file it was opened on,
+    // whatever happened to its name since.
+    h.set_times(accessed, written)?;
+    let after = h.stat()?;
     // The times the tree keeps are those of a fresh look after the file is
     // closed: some file systems (GVfs) round them only then.
-    drop(fd);
+    drop(h);
     // Only the same file counts (another inode number only where the file
     // system makes them up).
     let fresh = open_target(tree, t.dir, t.name.as_ref())
         .ok()
         .and_then(|f| {
-            let n = sys::fstat(f.as_raw_fd()).ok()?;
-            let proc = std::path::PathBuf::from(format!("/proc/self/fd/{}", f.as_raw_fd()));
-            let same = n.ident() == after.ident() || crate::durable::real_synthetic_inodes(&proc);
+            let n = f.stat().ok()?;
+            let same = n.ident() == after.ident() || f.synthetic_inodes();
             (same && n.file_type() == after.file_type()).then_some(n)
         });
     Ok(Some(fresh.unwrap_or(after)))

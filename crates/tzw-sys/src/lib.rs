@@ -20,6 +20,7 @@ pub mod mounts;
 pub mod noreplace;
 pub mod space;
 pub mod stat;
+pub mod target;
 
 #[cfg(target_os = "linux")]
 pub use fd::{Dir, Loc};
