@@ -18,6 +18,7 @@ use crate::dirops::{sys, Ident};
 use crate::durable::{self, Stamp};
 use crate::ops::{untag_entry, OpProgress, OpReport, Phase};
 use crate::tree::{CancelToken, DirId, Tree};
+use tzw_sys::Stat;
 
 pub(crate) const LINK_REASON: &str = "symbolic link not changed";
 
@@ -208,8 +209,8 @@ pub(crate) fn ident_of(tree: &Tree, dir: DirId, name: Option<&OsString>) -> io::
 /// True if the opened `fd` (status `st`) is the target `t`: its identity,
 /// or for a file the one the tree lists by type, size and time where the
 /// file system makes inode numbers up (see `durable::Stamp::holds`).
-pub(crate) fn is_target(tree: &Tree, t: &Target, st: &libc::stat, fd: &OwnedFd) -> bool {
-    if Some(sys::ident_of(st)) == t.ident {
+pub(crate) fn is_target(tree: &Tree, t: &Target, st: &Stat, fd: &OwnedFd) -> bool {
+    if Some(st.ident()) == t.ident {
         return true;
     }
     let (Some(name), Some(_)) = (&t.name, t.ident) else {
@@ -229,7 +230,7 @@ pub(crate) fn is_target(tree: &Tree, t: &Target, st: &libc::stat, fd: &OwnedFd) 
 fn change(tree: &Tree, t: &Target, spec: &ModeSpec) -> io::Result<Option<u32>> {
     let fd = open_target(tree, t.dir, t.name.as_ref())?;
     let st = sys::fstat(fd.as_raw_fd())?;
-    if st.st_mode & libc::S_IFMT == libc::S_IFLNK {
+    if st.is_symlink() {
         return Ok(None);
     }
     if !is_target(tree, t, &st, &fd) {
@@ -240,11 +241,8 @@ fn change(tree: &Tree, t: &Target, spec: &ModeSpec) -> io::Result<Option<u32>> {
     // opened only to name a file, and opening for reading would fail for a
     // file without read permission.)
     let proc = format!("/proc/self/fd/{}", fd.as_raw_fd());
-    std::fs::set_permissions(
-        proc,
-        std::fs::Permissions::from_mode(spec.apply(st.st_mode)),
-    )?;
-    Ok(Some(sys::fstat(fd.as_raw_fd())?.st_mode))
+    std::fs::set_permissions(proc, std::fs::Permissions::from_mode(spec.apply(st.mode)))?;
+    Ok(Some(sys::fstat(fd.as_raw_fd())?.mode))
 }
 
 /// Puts the new mode of a changed target into the tree.

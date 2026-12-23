@@ -13,6 +13,8 @@ mod imp {
     use std::os::unix::ffi::OsStrExt;
     use std::path::Path;
 
+    use crate::stat::Stat;
+
     /// Device and inode number.
     pub type Ident = (u64, u64);
 
@@ -91,32 +93,28 @@ mod imp {
 
     /// The status of `name` in `dir` (of the link itself), `None` if there is
     /// no such entry.
-    pub fn lstat_at(dir: RawFd, name: &OsStr) -> io::Result<Option<libc::stat>> {
+    pub fn lstat_at(dir: RawFd, name: &OsStr) -> io::Result<Option<Stat>> {
         let c = cstr(name)?;
         // SAFETY: a plain C struct of integers; all-zero bytes are a valid value.
         let mut st: libc::stat = unsafe { std::mem::zeroed() };
         // SAFETY: `c` is a live string, `st` a local of the right type.
         match cvt(unsafe { libc::fstatat(dir, c.as_ptr(), &mut st, libc::AT_SYMLINK_NOFOLLOW) }) {
-            Ok(_) => Ok(Some(st)),
+            Ok(_) => Ok(Some(Stat::from_raw(&st))),
             Err(e) if e.raw_os_error() == Some(libc::ENOENT) => Ok(None),
             Err(e) => Err(e),
         }
     }
 
-    pub fn fstat(fd: RawFd) -> io::Result<libc::stat> {
+    pub fn fstat(fd: RawFd) -> io::Result<Stat> {
         // SAFETY: a plain C struct of integers; all-zero bytes are a valid value.
         let mut st: libc::stat = unsafe { std::mem::zeroed() };
         // SAFETY: `st` is a local of the right type.
         cvt(unsafe { libc::fstat(fd, &mut st) })?;
-        Ok(st)
-    }
-
-    pub fn ident_of(st: &libc::stat) -> Ident {
-        (st.st_dev, st.st_ino)
+        Ok(Stat::from_raw(&st))
     }
 
     pub fn ident(fd: &OwnedFd) -> io::Result<Ident> {
-        Ok(ident_of(&fstat(fd.as_raw_fd())?))
+        Ok(fstat(fd.as_raw_fd())?.ident())
     }
 
     /// Creates the directory `name` in `dir`; `false` if something of that
@@ -171,7 +169,7 @@ mod imp {
         if !crate::noreplace::noreplace_unsupported(&e) {
             return Err(e);
         }
-        if !lstat_at(from, from_name)?.is_some_and(|st| is_dir(&st)) {
+        if !lstat_at(from, from_name)?.is_some_and(|st| st.is_dir()) {
             return Err(io::Error::other("not a directory"));
         }
         if lstat_at(to, to_name)?.is_some() {
@@ -186,7 +184,7 @@ mod imp {
     /// A directory on another device (a btrfs subvolume) is not entered either.
     /// Kernels without `openat2` only compare the device numbers.
     pub fn open_child_same_mount(dir: RawFd, name: &OsStr) -> io::Result<OwnedFd> {
-        open_child_same_device(dir, name, |fd| Ok(fstat(fd)?.st_dev))
+        open_child_same_device(dir, name, |fd| Ok(fstat(fd)?.dev))
     }
 
     /// [`open_child_same_mount`] with the device numbers as `device` reports
@@ -281,26 +279,13 @@ mod imp {
 
     /// Gives the open directory the permissions and times of `st` (best
     /// effort: not every file system can store them).
-    pub fn copy_attributes(fd: RawFd, st: &libc::stat) {
-        let times = [
-            libc::timespec {
-                tv_sec: st.st_atime,
-                tv_nsec: st.st_atime_nsec,
-            },
-            libc::timespec {
-                tv_sec: st.st_mtime,
-                tv_nsec: st.st_mtime_nsec,
-            },
-        ];
+    pub fn copy_attributes(fd: RawFd, st: &Stat) {
+        let times = st.timespecs();
         // SAFETY: `fd` is open, `times` holds the two entries futimens reads.
         unsafe {
-            libc::fchmod(fd, st.st_mode & 0o7777);
+            libc::fchmod(fd, st.permissions() as libc::mode_t);
             libc::futimens(fd, times.as_ptr());
         }
-    }
-
-    pub fn is_dir(st: &libc::stat) -> bool {
-        st.st_mode & libc::S_IFMT == libc::S_IFDIR
     }
 
     #[cfg(test)]

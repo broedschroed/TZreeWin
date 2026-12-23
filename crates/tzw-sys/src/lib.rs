@@ -19,3 +19,6 @@ pub mod fd;
 pub mod mounts;
 pub mod noreplace;
 pub mod space;
+pub mod stat;
+
+pub use stat::Stat;

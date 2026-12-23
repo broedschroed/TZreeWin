@@ -96,7 +96,7 @@ impl Stamp {
         Stamp {
             id: e.id,
             mode: e.mode,
-            mode_mask: libc::S_IFMT,
+            mode_mask: tzw_sys::stat::S_IFMT,
             size: e.size,
             mtime: e.mtime,
             ctime: None,
@@ -108,7 +108,7 @@ impl Stamp {
     /// "changed since it was read").
     pub(crate) fn content(m: &Metadata) -> Stamp {
         Stamp {
-            mode_mask: libc::S_IFMT,
+            mode_mask: tzw_sys::stat::S_IFMT,
             ctime: None,
             ..Stamp::of(m)
         }

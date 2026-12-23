@@ -425,7 +425,7 @@ fn open_parent(tree: &Tree, op: &DirOp) -> io::Result<OwnedFd> {
     };
     let fd = open_dir(tree, parent)?;
     match sys::lstat_at(fd.as_raw_fd(), &op.name)? {
-        Some(st) if sys::is_dir(&st) && sys::ident_of(&st) == op.ident => Ok(fd),
+        Some(st) if st.is_dir() && st.ident() == op.ident => Ok(fd),
         _ => Err(changed()),
     }
 }

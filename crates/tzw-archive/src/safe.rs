@@ -89,8 +89,8 @@ pub fn safe_member_path(raw: &[u8]) -> Result<PathBuf, ArchiveError> {
 
 pub(crate) use tzw_sys::at::rename_noreplace;
 use tzw_sys::at::{
-    cstr, cvt, is_dir, lstatat, mkdirat, mtime_of, openat_dir, renameat_noreplace,
-    renameat_replace, set_times, unlinkat,
+    cstr, cvt, lstatat, mkdirat, mtime_of, openat_dir, renameat_noreplace, renameat_replace,
+    set_times, unlinkat,
 };
 use tzw_sys::space::free_space;
 
@@ -408,7 +408,7 @@ impl Sink {
         // Decide before reading any data.
         let mut replace = false;
         if let Some(st) = existing.as_ref() {
-            if is_dir(st) {
+            if st.is_dir() {
                 self.report.failed.push((
                     rel.to_path_buf(),
                     io::Error::new(
@@ -419,10 +419,10 @@ impl Sink {
                 return Ok(());
             }
             let older = m.mtime.is_some_and(|t| mtime_of(st) < t);
-            let differs = st.st_size as u64 != m.size
+            let differs = st.size != m.size
                 || m.mtime.is_some_and(|t| {
                     t.duration_since(UNIX_EPOCH).map(|d| d.as_secs()).ok()
-                        != Some(st.st_mtime as u64)
+                        != Some(st.mtime.0 as u64)
                 });
             match self.conflict {
                 Conflict::Ask => {

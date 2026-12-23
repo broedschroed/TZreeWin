@@ -10,7 +10,9 @@ mod imp {
     use std::os::fd::{FromRawFd, OwnedFd, RawFd};
     use std::os::unix::ffi::OsStrExt;
     use std::path::Path;
-    use std::time::{Duration, SystemTime, UNIX_EPOCH};
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    use crate::stat::Stat;
 
     pub fn cstr(name: &OsStr) -> io::Result<CString> {
         CString::new(name.as_bytes()).map_err(|_| io::Error::from(io::ErrorKind::InvalidInput))
@@ -64,14 +66,14 @@ mod imp {
         }
     }
 
-    pub fn lstatat(dir: RawFd, name: &OsStr) -> io::Result<Option<libc::stat>> {
+    pub fn lstatat(dir: RawFd, name: &OsStr) -> io::Result<Option<Stat>> {
         let c = cstr(name)?;
         // SAFETY: a plain C struct of integers; all-zero bytes are a valid value.
         let mut st: libc::stat = unsafe { std::mem::zeroed() };
         // SAFETY: path arguments are live NUL-terminated CStrings, the
         // descriptors stay open for the call, out-pointers point to locals.
         match cvt(unsafe { libc::fstatat(dir, c.as_ptr(), &mut st, libc::AT_SYMLINK_NOFOLLOW) }) {
-            Ok(_) => Ok(Some(st)),
+            Ok(_) => Ok(Some(Stat::from_raw(&st))),
             Err(e) if e.raw_os_error() == Some(libc::ENOENT) => Ok(None),
             Err(e) => Err(e),
         }
@@ -195,23 +197,14 @@ mod imp {
         }
     }
 
-    pub fn mtime_of(st: &libc::stat) -> SystemTime {
-        if st.st_mtime >= 0 {
-            UNIX_EPOCH + Duration::new(st.st_mtime as u64, st.st_mtime_nsec as u32)
-        } else {
-            UNIX_EPOCH
-                .checked_sub(Duration::from_secs(st.st_mtime.unsigned_abs()))
-                .unwrap_or(UNIX_EPOCH)
-        }
-    }
-
-    pub fn is_dir(st: &libc::stat) -> bool {
-        st.st_mode & libc::S_IFMT == libc::S_IFDIR
+    pub fn mtime_of(st: &Stat) -> SystemTime {
+        st.modified()
     }
 
     #[cfg(test)]
     mod tests {
         use super::*;
+        use std::time::Duration;
 
         #[test]
         fn timespec_extremes_saturate() {

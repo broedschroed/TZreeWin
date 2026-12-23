@@ -35,6 +35,7 @@ use crate::chmod::{open_target, path_of, Target, LINK_REASON};
 use crate::dirops::sys;
 use crate::ops::{untag_entry, OpProgress, OpReport, Phase};
 use crate::tree::{CancelToken, Tree};
+use tzw_sys::Stat;
 
 /// Which time of the targets is changed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -441,10 +442,10 @@ fn out_of_range() -> io::Error {
 
 /// Changes one target (number `k` of the plan); its status afterwards, or
 /// `None` for a symbolic link.
-fn change(tree: &Tree, t: &Target, plan: &DatePlan, k: usize) -> io::Result<Option<libc::stat>> {
+fn change(tree: &Tree, t: &Target, plan: &DatePlan, k: usize) -> io::Result<Option<Stat>> {
     let fd = open_target(tree, t.dir, t.name.as_ref())?;
     let st = sys::fstat(fd.as_raw_fd())?;
-    if st.st_mode & libc::S_IFMT == libc::S_IFLNK {
+    if st.is_symlink() {
         return Ok(None);
     }
     match t.ident {
@@ -466,12 +467,12 @@ fn change(tree: &Tree, t: &Target, plan: &DatePlan, k: usize) -> io::Result<Opti
     let mut omit: libc::timespec = unsafe { std::mem::zeroed() };
     omit.tv_nsec = libc::UTIME_OMIT;
     let accessed = if plan.which.accessed() {
-        new(st.st_atime, st.st_atime_nsec)?
+        new(st.atime.0, st.atime.1)?
     } else {
         omit
     };
     let written = if plan.which.written() {
-        new(st.st_mtime, st.st_mtime_nsec)?
+        new(st.mtime.0, st.mtime.1)?
     } else {
         omit
     };
@@ -496,9 +497,8 @@ fn change(tree: &Tree, t: &Target, plan: &DatePlan, k: usize) -> io::Result<Opti
         .and_then(|f| {
             let n = sys::fstat(f.as_raw_fd()).ok()?;
             let proc = std::path::PathBuf::from(format!("/proc/self/fd/{}", f.as_raw_fd()));
-            let same = sys::ident_of(&n) == sys::ident_of(&after)
-                || crate::durable::real_synthetic_inodes(&proc);
-            (same && n.st_mode & libc::S_IFMT == after.st_mode & libc::S_IFMT).then_some(n)
+            let same = n.ident() == after.ident() || crate::durable::real_synthetic_inodes(&proc);
+            (same && n.file_type() == after.file_type()).then_some(n)
         });
     Ok(Some(fresh.unwrap_or(after)))
 }
@@ -509,17 +509,17 @@ fn change(tree: &Tree, t: &Target, plan: &DatePlan, k: usize) -> io::Result<Opti
 fn record(
     tree: &mut Tree,
     t: &Target,
-    st: &libc::stat,
+    st: &Stat,
     plan: &DatePlan,
 ) -> Option<((u64, u64), SystemTime)> {
     let name = t.name.as_ref()?;
     let i = tree.files(t.dir).iter().position(|f| f.name == *name)?;
     let mut linked = None;
     if plan.which.written() {
-        if let Some(m) = join(st.st_mtime, st.st_mtime_nsec as u32) {
+        if let Some(m) = join(st.mtime.0, st.mtime.1 as u32) {
             let e = &mut tree.files_mut(t.dir)[i];
             e.mtime = m;
-            linked = (st.st_nlink > 1).then_some((e.id, m));
+            linked = (st.nlink > 1).then_some((e.id, m));
         }
     }
     if plan.untag {
