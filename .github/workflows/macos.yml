@@ -22,7 +22,8 @@ on:
 jobs:
   test:
     name: cargo test (macOS)
-    runs-on: macos-latest
+    # macos-13 (Intel x86_64) has better runner availability than macos-latest (ARM64).
+    runs-on: macos-13
 
     steps:
       - uses: actions/checkout@v4
