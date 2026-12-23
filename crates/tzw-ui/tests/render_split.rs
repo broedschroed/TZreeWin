@@ -279,6 +279,7 @@ fn viewer_covers_the_whole_split_screen() {
 }
 
 #[test]
+#[cfg(target_os = "linux")] // macOS APFS rejects non-UTF-8 byte sequences in filenames
 fn non_utf8_names_in_both_sides() {
     let (t, _) = sample();
     fs::write(t.path().join(OsStr::from_bytes(b"n\xffu.txt")), "x").unwrap();

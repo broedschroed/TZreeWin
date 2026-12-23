@@ -300,5 +300,239 @@ mod imp {
     }
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(target_os = "macos")]
+mod imp {
+    use std::ffi::{CString, OsStr};
+    use std::fs::File;
+    use std::io;
+    use std::os::fd::{FromRawFd, OwnedFd, RawFd};
+    use std::os::unix::ffi::OsStrExt;
+    use std::path::Path;
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    use crate::stat::Stat;
+
+    pub fn cstr(name: &OsStr) -> io::Result<CString> {
+        CString::new(name.as_bytes()).map_err(|_| io::Error::from(io::ErrorKind::InvalidInput))
+    }
+
+    pub fn cvt(r: libc::c_int) -> io::Result<libc::c_int> {
+        if r < 0 {
+            Err(io::Error::last_os_error())
+        } else {
+            Ok(r)
+        }
+    }
+
+    pub fn openat_dir(dir: RawFd, name: &OsStr) -> io::Result<OwnedFd> {
+        let c = cstr(name)?;
+        // SAFETY: path arguments are live NUL-terminated CStrings, the
+        // descriptors stay open for the call, out-pointers point to locals.
+        let fd = cvt(unsafe {
+            libc::openat(
+                dir,
+                c.as_ptr(),
+                libc::O_RDONLY | libc::O_DIRECTORY | libc::O_NOFOLLOW | libc::O_CLOEXEC,
+            )
+        })
+        .map_err(|e| {
+            if e.raw_os_error() == Some(libc::ELOOP) || e.raw_os_error() == Some(libc::ENOTDIR) {
+                io::Error::new(
+                    io::ErrorKind::InvalidInput,
+                    format!(
+                        "{} is not a directory (symbolic links are not followed)",
+                        name.to_string_lossy()
+                    ),
+                )
+            } else {
+                e
+            }
+        })?;
+        // SAFETY: `fd` was just returned by a successful open call.
+        Ok(unsafe { OwnedFd::from_raw_fd(fd) })
+    }
+
+    pub fn open_dir_path(
+        path: &Path,
+        on_error: impl FnOnce(io::Error) -> io::Error,
+    ) -> io::Result<OwnedFd> {
+        let c = cstr(path.as_os_str())?;
+        // SAFETY: path arguments are live NUL-terminated CStrings.
+        let fd = cvt(unsafe {
+            libc::open(
+                c.as_ptr(),
+                libc::O_RDONLY | libc::O_DIRECTORY | libc::O_CLOEXEC,
+            )
+        })
+        .map_err(on_error)?;
+        // SAFETY: `fd` was just returned by a successful open call.
+        Ok(unsafe { OwnedFd::from_raw_fd(fd) })
+    }
+
+    pub fn open_file_at(dir: RawFd, name: &OsStr) -> io::Result<File> {
+        let c = cstr(name)?;
+        // SAFETY: path arguments are live NUL-terminated CStrings.
+        let fd = cvt(unsafe {
+            libc::openat(
+                dir,
+                c.as_ptr(),
+                libc::O_RDONLY | libc::O_NOFOLLOW | libc::O_NONBLOCK | libc::O_CLOEXEC,
+            )
+        })?;
+        // SAFETY: `fd` was just returned by a successful open call.
+        Ok(unsafe { File::from_raw_fd(fd) })
+    }
+
+    pub fn create_excl_at(dir: RawFd, name: &OsStr, mode: u32) -> io::Result<File> {
+        let c = cstr(name)?;
+        // SAFETY: path arguments are live NUL-terminated CStrings.
+        let fd = cvt(unsafe {
+            libc::openat(
+                dir,
+                c.as_ptr(),
+                libc::O_WRONLY | libc::O_CREAT | libc::O_EXCL | libc::O_NOFOLLOW | libc::O_CLOEXEC,
+                (mode & 0o777) as libc::c_uint,
+            )
+        })?;
+        // SAFETY: `fd` was just returned by a successful open call.
+        Ok(unsafe { File::from_raw_fd(fd) })
+    }
+
+    pub fn open_path_nofollow_nonblock(path: &Path) -> io::Result<File> {
+        use std::os::unix::fs::OpenOptionsExt;
+        std::fs::OpenOptions::new()
+            .read(true)
+            .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+            .open(path)
+    }
+
+    pub fn mkdirat(dir: RawFd, name: &OsStr, mode: libc::mode_t) -> io::Result<bool> {
+        let c = cstr(name)?;
+        // SAFETY: path arguments are live NUL-terminated CStrings.
+        match cvt(unsafe { libc::mkdirat(dir, c.as_ptr(), mode) }) {
+            Ok(_) => Ok(true),
+            Err(e) if e.raw_os_error() == Some(libc::EEXIST) => Ok(false),
+            Err(e) => Err(e),
+        }
+    }
+
+    pub fn lstatat(dir: RawFd, name: &OsStr) -> io::Result<Option<Stat>> {
+        let c = cstr(name)?;
+        // SAFETY: a plain C struct; all-zero bytes are valid.
+        let mut st: libc::stat = unsafe { std::mem::zeroed() };
+        // SAFETY: path arguments are live NUL-terminated CStrings.
+        match cvt(unsafe { libc::fstatat(dir, c.as_ptr(), &mut st, libc::AT_SYMLINK_NOFOLLOW) }) {
+            Ok(_) => Ok(Some(Stat::from_raw(&st))),
+            Err(e) if e.raw_os_error() == Some(libc::ENOENT) => Ok(None),
+            Err(e) => Err(e),
+        }
+    }
+
+    pub fn unlinkat(dir: RawFd, name: &OsStr) {
+        if let Ok(c) = cstr(name) {
+            // SAFETY: path arguments are live NUL-terminated CStrings.
+            unsafe {
+                libc::unlinkat(dir, c.as_ptr(), 0);
+            }
+        }
+    }
+
+    /// No-replace rename in `dir`: `renameatx_np(RENAME_EXCL)`, or
+    /// `linkat` + `unlinkat` where the file system lacks it. `AlreadyExists`
+    /// if `to` exists.
+    pub fn renameat_noreplace(dir: RawFd, from: &OsStr, to: &OsStr) -> io::Result<()> {
+        let f = cstr(from)?;
+        let t = cstr(to)?;
+        // SAFETY: path arguments are live NUL-terminated CStrings.
+        let r = unsafe {
+            libc::renameatx_np(dir, f.as_ptr(), dir, t.as_ptr(), libc::RENAME_EXCL)
+        };
+        if r == 0 {
+            return Ok(());
+        }
+        let e = io::Error::last_os_error();
+        match e.raw_os_error() {
+            Some(libc::EINVAL) | Some(libc::ENOSYS) | Some(libc::ENOTSUP) | Some(libc::EOPNOTSUPP) => {
+                // SAFETY: path arguments are live NUL-terminated CStrings.
+                cvt(unsafe { libc::linkat(dir, f.as_ptr(), dir, t.as_ptr(), 0) })?;
+                // SAFETY: path arguments are live NUL-terminated CStrings.
+                unsafe {
+                    libc::unlinkat(dir, f.as_ptr(), 0);
+                }
+                Ok(())
+            }
+            _ => Err(e),
+        }
+    }
+
+    pub fn renameat_replace(dir: RawFd, from: &OsStr, to: &OsStr) -> io::Result<()> {
+        let f = cstr(from)?;
+        let t = cstr(to)?;
+        // SAFETY: path arguments are live NUL-terminated CStrings.
+        cvt(unsafe { libc::renameat(dir, f.as_ptr(), dir, t.as_ptr()) }).map(|_| ())
+    }
+
+    pub fn rename_noreplace(from: &Path, to: &Path) -> io::Result<()> {
+        let f = cstr(from.as_os_str())?;
+        let t = cstr(to.as_os_str())?;
+        // SAFETY: path arguments are live NUL-terminated CStrings.
+        let r = unsafe {
+            libc::renameatx_np(
+                libc::AT_FDCWD,
+                f.as_ptr(),
+                libc::AT_FDCWD,
+                t.as_ptr(),
+                libc::RENAME_EXCL,
+            )
+        };
+        if r == 0 {
+            return Ok(());
+        }
+        let e = io::Error::last_os_error();
+        match e.raw_os_error() {
+            Some(libc::EINVAL) | Some(libc::ENOSYS) | Some(libc::ENOTSUP) | Some(libc::EOPNOTSUPP) => {
+                std::fs::hard_link(from, to)?;
+                let _ = std::fs::remove_file(from);
+                Ok(())
+            }
+            _ => Err(e),
+        }
+    }
+
+    pub fn timespec(t: SystemTime) -> libc::timespec {
+        let (sec, nsec) = match t.duration_since(UNIX_EPOCH) {
+            Ok(d) => (d.as_secs().min(i64::MAX as u64) as i64, d.subsec_nanos()),
+            Err(e) => {
+                let d = e.duration();
+                let s = i64::try_from(d.as_secs())
+                    .unwrap_or(i64::MAX)
+                    .saturating_add(i64::from(d.subsec_nanos() > 0));
+                let n = if d.subsec_nanos() > 0 {
+                    1_000_000_000 - d.subsec_nanos()
+                } else {
+                    0
+                };
+                (-s, n)
+            }
+        };
+        libc::timespec {
+            tv_sec: sec as libc::time_t,
+            tv_nsec: nsec as _,
+        }
+    }
+
+    pub fn set_times(fd: RawFd, mtime: SystemTime) {
+        let ts = [timespec(mtime), timespec(mtime)];
+        // SAFETY: `fd` is open, `ts` holds two timespecs.
+        unsafe {
+            libc::futimens(fd, ts.as_ptr());
+        }
+    }
+
+    pub fn mtime_of(st: &Stat) -> SystemTime {
+        st.modified()
+    }
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 pub use imp::*;

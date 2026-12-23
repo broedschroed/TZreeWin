@@ -19,6 +19,7 @@ fn label(app: &App) -> String {
 }
 
 #[test]
+#[cfg(target_os = "linux")] // macOS APFS is case-insensitive by default; Abc.txt and abc.txt are the same file
 fn f2_makes_the_filter_case_sensitive() {
     let t = tempfile::tempdir().unwrap();
     make(t.path(), &["Abc.txt", "abc.txt", "ABD.TXT"]);

@@ -24,6 +24,6 @@ pub mod stat;
 pub mod target;
 pub mod write_open;
 
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 pub use fd::{Dir, Loc};
 pub use stat::Stat;

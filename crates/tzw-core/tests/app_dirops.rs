@@ -216,6 +216,7 @@ fn rename_of_the_tree_root_is_refused() {
 }
 
 #[test]
+#[cfg(target_os = "linux")] // APFS enforces UTF-8; non-UTF-8 bytes are rejected
 fn rename_with_a_non_utf8_name() {
     let t = tempfile::tempdir().unwrap();
     let raw = OsString::from_vec(b"n\xff".to_vec());
@@ -403,6 +404,7 @@ fn rename_and_make_over_what_is_gone_from_the_disk() {
 }
 
 #[test]
+#[cfg(target_os = "linux")] // macOS requires read+execute to resolve ".." through a parent directory
 fn an_execute_only_directory_above_the_tree_is_no_obstacle() {
     let t = tempfile::tempdir().unwrap();
     make(t.path(), &["locked/root/a/", "locked/root/dst/"]);

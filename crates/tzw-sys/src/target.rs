@@ -116,5 +116,137 @@ mod imp {
     }
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(target_os = "macos")]
+mod imp {
+    use std::ffi::{CString, OsStr};
+    use std::io;
+    use std::os::fd::AsRawFd;
+    use std::path::Path;
+
+    use crate::fd;
+    use crate::stat::Stat;
+
+    /// A handle naming the target on macOS: the opened parent directory
+    /// (`Dir`), the entry name, and the status at open time (for identity
+    /// checks). No `O_PATH` on macOS: `fchmodat`/`utimensat` on the parent
+    /// fd + name are used instead, leaving a short race on the final name
+    /// (macOS Limit, documented in the safety survey).
+    #[derive(Debug)]
+    pub struct Target {
+        parent: fd::Dir,
+        name: std::ffi::OsString,
+        stat_at_open: Stat,
+    }
+
+    pub fn open_target(root: &Path, dirs: &[&OsStr], name: Option<&OsStr>) -> io::Result<Target> {
+        let (walk, entry_name): (&[&OsStr], &OsStr) = match (name, dirs.split_last()) {
+            (Some(n), _) => (dirs, n),
+            (None, Some((d, rest))) => (rest, *d),
+            (None, None) => {
+                // The root itself is the target: open its parent.
+                let parent_path = root.parent().unwrap_or(Path::new("."));
+                let entry = root
+                    .file_name()
+                    .unwrap_or_else(|| OsStr::new("."));
+                let parent = fd::Dir::open_path(parent_path)?;
+                let st = parent.at(entry).symlink_metadata()?;
+                return Ok(Target {
+                    name: entry.to_owned(),
+                    stat_at_open: st,
+                    parent,
+                });
+            }
+        };
+        let mut dir = fd::Dir::locate_path(root)?;
+        for d in walk {
+            dir = dir.locate_child(d)?;
+        }
+        let st = dir.at(entry_name).symlink_metadata()?;
+        Ok(Target {
+            name: entry_name.to_owned(),
+            stat_at_open: st,
+            parent: dir,
+        })
+    }
+
+    impl Target {
+        pub fn stat(&self) -> io::Result<Stat> {
+            self.parent.at(self.name.as_os_str()).symlink_metadata()
+        }
+
+        pub fn ident(&self) -> io::Result<fd::Ident> {
+            Ok(self.stat_at_open.ident())
+        }
+
+        pub fn stat_through(&self) -> io::Result<Stat> {
+            self.stat()
+        }
+
+        pub fn synthetic_inodes(&self) -> bool {
+            crate::durable::synthetic_inodes_fd(self.parent.as_raw_fd())
+        }
+
+        pub fn set_mode(&self, mode: u32) -> io::Result<()> {
+            let c = cstr(&self.name)?;
+            // SAFETY: `c` is a live NUL-terminated string, the parent is open.
+            if unsafe {
+                libc::fchmodat(
+                    self.parent.as_raw_fd(),
+                    c.as_ptr(),
+                    mode as libc::mode_t,
+                    libc::AT_SYMLINK_NOFOLLOW,
+                )
+            } < 0
+            {
+                return Err(io::Error::last_os_error());
+            }
+            Ok(())
+        }
+
+        pub fn set_times(
+            &self,
+            accessed: Option<(i64, u32)>,
+            written: Option<(i64, u32)>,
+        ) -> io::Result<()> {
+            let times = [timespec(accessed)?, timespec(written)?];
+            let c = cstr(&self.name)?;
+            // SAFETY: `c` is a live NUL-terminated string, the parent is open,
+            // `times` holds two timespecs.
+            if unsafe {
+                libc::utimensat(
+                    self.parent.as_raw_fd(),
+                    c.as_ptr(),
+                    times.as_ptr(),
+                    libc::AT_SYMLINK_NOFOLLOW,
+                )
+            } < 0
+            {
+                return Err(io::Error::last_os_error());
+            }
+            Ok(())
+        }
+    }
+
+    fn cstr(name: &OsStr) -> io::Result<CString> {
+        use std::os::unix::ffi::OsStrExt;
+        CString::new(name.as_bytes())
+            .map_err(|_| io::Error::from(io::ErrorKind::InvalidInput))
+    }
+
+    fn timespec(t: Option<(i64, u32)>) -> io::Result<libc::timespec> {
+        // SAFETY: a plain C struct; all-zero bytes are a valid value.
+        let mut ts: libc::timespec = unsafe { std::mem::zeroed() };
+        match t {
+            None => ts.tv_nsec = libc::UTIME_OMIT,
+            Some((secs, nanos)) => {
+                ts.tv_sec = libc::time_t::try_from(secs)
+                    .map_err(|_| io::Error::other("date out of range"))?;
+                ts.tv_nsec = nanos as _;
+            }
+        }
+        Ok(ts)
+    }
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 pub use imp::*;

@@ -136,10 +136,11 @@ impl From<&std::fs::Metadata> for Stat {
     }
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 impl Stat {
     /// Converts the C struct (the only place that knows its field types).
-    /// The casts are no-ops on Linux and needed elsewhere.
+    /// On macOS `st_dev` is `i32`, `st_mode`/`st_nlink` are narrower; we
+    /// cast them the same way `std::os::unix::fs::MetadataExt` does.
     #[allow(clippy::unnecessary_cast)]
     pub(crate) fn from_raw(st: &libc::stat) -> Stat {
         Stat {
@@ -171,7 +172,7 @@ impl Stat {
     }
 }
 
-#[cfg(all(test, target_os = "linux"))]
+#[cfg(all(test, any(target_os = "linux", target_os = "macos")))]
 mod tests {
     #![allow(clippy::unnecessary_cast)] // the casts matter on other targets
 

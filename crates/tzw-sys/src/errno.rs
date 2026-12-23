@@ -12,5 +12,13 @@ mod imp {
     }
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(target_os = "macos")]
+mod imp {
+    pub fn clear_errno() {
+        // SAFETY: errno is a thread-local int.
+        unsafe { *libc::__error() = 0 };
+    }
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 pub use imp::*;

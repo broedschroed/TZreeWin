@@ -265,6 +265,7 @@ fn a_relog_while_the_prompt_is_open_cancels_it() {
 }
 
 #[test]
+#[cfg(target_os = "linux")] // APFS enforces UTF-8; non-UTF-8 bytes are rejected
 fn names_that_are_not_utf8_can_be_changed() {
     let t = tempfile::tempdir().unwrap();
     let odd = OsStr::from_bytes(b"caf\xe9");

@@ -544,6 +544,24 @@ fn terminal_run_args(
     dir: &Path,
     run: Option<(&str, Vec<OsString>)>,
 ) -> Vec<OsString> {
+    // macOS: `open` launches Terminal.app. Without a command open the
+    // directory directly; with a command write a .command file and open it.
+    #[cfg(target_os = "macos")]
+    if terminal
+        .first()
+        .and_then(|p| Path::new(p).file_name())
+        .and_then(OsStr::to_str)
+        .unwrap_or_default()
+        == "open"
+    {
+        if let Some((script, words)) = run {
+            if let Some(path) = macos_command_file(dir, script, &words) {
+                return vec![path.into()];
+            }
+        }
+        // No command (or failed to write script): open Terminal.app at dir.
+        return vec!["-a".into(), "Terminal".into(), dir.into()];
+    }
     let name = terminal
         .first()
         .and_then(|p| Path::new(p).file_name())
@@ -581,6 +599,32 @@ fn terminal_run_args(
         args.extend(words);
     }
     args
+}
+
+/// Quotes `s` for a POSIX shell single-quoted argument.
+#[cfg(target_os = "macos")]
+fn sh_quote(s: &str) -> String {
+    format!("'{}'", s.replace('\'', r"'\''"))
+}
+
+/// Writes a macOS `.command` file (chmod +x) that runs `script $words` in
+/// `dir` and waits for Enter; returns its path, or `None` on write error.
+#[cfg(target_os = "macos")]
+fn macos_command_file(dir: &Path, script: &str, words: &[OsString]) -> Option<PathBuf> {
+    use std::os::unix::fs::PermissionsExt;
+    let wait = "; s=$?; printf '\\n[exit status %s - press Enter to close] ' \"$s\"; read dummy";
+    let combined = format!("{script}{wait}");
+    let dir_q = sh_quote(&dir.to_string_lossy());
+    let script_q = sh_quote(&combined);
+    let words_q: String = words
+        .iter()
+        .map(|w| format!(" {}", sh_quote(&w.to_string_lossy())))
+        .collect();
+    let content = format!("#!/bin/sh\ncd {dir_q}\nsh -c {script_q} tzw{words_q}\n");
+    let path = std::env::temp_dir().join("tzw-launch.command");
+    std::fs::write(&path, content.as_bytes()).ok()?;
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).ok()?;
+    Some(path)
 }
 
 /// [`terminal_args`] for a program and its arguments, each passed on as

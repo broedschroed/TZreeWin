@@ -94,6 +94,7 @@ fn the_system_language_reads_the_environment() {
     );
 }
 
+#[cfg(not(target_os = "macos"))]
 #[test]
 fn elf_and_shebang_are_programs_and_nothing_else_is() {
     assert!(programs::is_executable_magic(b"\x7fELF"));
@@ -112,6 +113,39 @@ fn elf_and_shebang_are_programs_and_nothing_else_is() {
         b"\xcf\xfa\xed\xfe",
         b"\xca\xfe\xba\xbe",
         b"\xfe\xed\xfa\xcf",
+        b"PK\x03\x04",
+    ] {
+        assert!(!programs::is_executable_magic(head), "{head:?}");
+    }
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn macho_and_shebang_are_programs_and_nothing_else_is() {
+    // All six Mach-O variants are recognised.
+    for head in [
+        b"\xfe\xed\xfa\xce",
+        b"\xce\xfa\xed\xfe",
+        b"\xfe\xed\xfa\xcf",
+        b"\xcf\xfa\xed\xfe",
+        b"\xca\xfe\xba\xbe",
+        b"\xbe\xba\xfe\xca",
+    ] {
+        assert!(programs::is_executable_magic(head), "{head:?}");
+    }
+    // Shebangs work too.
+    assert!(programs::is_executable_magic(b"#!/b"));
+    assert!(programs::is_executable_magic(b"#!\0\0"));
+    assert!(programs::is_executable_magic(b"#!pe"));
+    // Non-executables are not recognised.
+    for head in [
+        b"\x7fELF",  // ELF belongs to the Linux variant.
+        b"\x7fELG",
+        b"ELF\x7f",
+        b"# !/",
+        b"!#/b",
+        b"\0\0\0\0",
+        b"MZ\x90\0",
         b"PK\x03\x04",
     ] {
         assert!(!programs::is_executable_magic(head), "{head:?}");
@@ -148,6 +182,7 @@ fn the_lists_hold_what_the_launcher_relies_on() {
     assert_eq!(programs::WINE_TYPE_PREFIX, "application/x-wine-extension-");
 }
 
+#[cfg(not(target_os = "macos"))]
 #[test]
 fn terminals_are_tried_in_the_fixed_order_ending_with_xterm() {
     let t = terminal::terminal_candidates();
@@ -157,6 +192,14 @@ fn terminals_are_tried_in_the_fixed_order_ending_with_xterm() {
     assert_eq!(t[7], "xterm");
 }
 
+#[cfg(target_os = "macos")]
+#[test]
+fn terminal_candidate_is_open_on_macos() {
+    let t = terminal::terminal_candidates();
+    assert_eq!(t, ["open"]);
+}
+
+#[cfg(not(target_os = "macos"))]
 #[test]
 fn the_lists_are_pinned_in_full_and_in_order() {
     assert_eq!(

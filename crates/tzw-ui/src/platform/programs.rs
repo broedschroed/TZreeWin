@@ -2,12 +2,27 @@
 
 //! What counts as a program: the magic numbers of executables, the programs that run the
 //! file they are given, the programs that compare files and the content types of programs.
-//! Linux variants.
 
 /// True if a file starting with `head` is a program Open runs: an ELF binary or a script
 /// (`#!`).
+#[cfg(not(target_os = "macos"))]
 pub fn is_executable_magic(head: &[u8; 4]) -> bool {
     *head == *b"\x7fELF" || head.starts_with(b"#!")
+}
+
+/// True if a file starting with `head` is a program Open runs: a Mach-O
+/// binary (32/64-bit, little/big-endian, Universal), or a script (`#!`).
+#[cfg(target_os = "macos")]
+pub fn is_executable_magic(head: &[u8; 4]) -> bool {
+    matches!(
+        head,
+        b"\xfe\xed\xfa\xce"  // Mach-O 32-bit big-endian
+        | b"\xce\xfa\xed\xfe"  // Mach-O 32-bit little-endian
+        | b"\xfe\xed\xfa\xcf"  // Mach-O 64-bit big-endian
+        | b"\xcf\xfa\xed\xfe"  // Mach-O 64-bit little-endian (ARM64/x86_64)
+        | b"\xca\xfe\xba\xbe"  // Universal Binary (fat)
+        | b"\xbe\xba\xfe\xca"  // Universal Binary (fat, reverse byte order)
+    ) || head.starts_with(b"#!")
 }
 
 /// Programs that run the file they are given: interpreters, Wine, Java, .NET, shells, and

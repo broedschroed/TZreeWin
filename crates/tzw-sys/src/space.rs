@@ -62,5 +62,51 @@ mod imp {
     }
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(target_os = "macos")]
+mod imp {
+    use super::Space;
+    use std::os::fd::RawFd;
+    use std::path::Path;
+
+    // macOS statvfs has 32-bit block counts (unreliable on large volumes);
+    // fstatfs/statfs have u64 f_bavail, f_blocks, f_files, f_ffree and u32 f_bsize.
+
+    pub fn free_space(fd: RawFd) -> Option<Space> {
+        // SAFETY: a plain C struct of integers; all-zero bytes are a valid value.
+        let mut s: libc::statfs = unsafe { std::mem::zeroed() };
+        // SAFETY: `fd` is open for the call, `s` is a local.
+        if unsafe { libc::fstatfs(fd, &mut s) } != 0 {
+            return None;
+        }
+        let bsize = s.f_bsize as u64;
+        Some(Space {
+            avail: s.f_bavail.saturating_mul(bsize),
+            total: s.f_blocks.saturating_mul(bsize),
+            block: bsize,
+            files_avail: s.f_ffree,
+            files_total: s.f_files,
+        })
+    }
+
+    pub fn space_at(path: &Path) -> Option<Space> {
+        use std::os::unix::ffi::OsStrExt;
+        let c = std::ffi::CString::new(path.as_os_str().as_bytes()).ok()?;
+        // SAFETY: a plain C struct of integers; all-zero bytes are a valid value.
+        let mut s: libc::statfs = unsafe { std::mem::zeroed() };
+        // SAFETY: `c` is a live NUL-terminated string, `s` a local.
+        if unsafe { libc::statfs(c.as_ptr(), &mut s) } != 0 {
+            return None;
+        }
+        let bsize = s.f_bsize as u64;
+        Some(Space {
+            avail: s.f_bavail.saturating_mul(bsize),
+            total: s.f_blocks.saturating_mul(bsize),
+            block: bsize,
+            files_avail: s.f_ffree,
+            files_total: s.f_files,
+        })
+    }
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 pub use imp::*;

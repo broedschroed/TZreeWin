@@ -353,6 +353,7 @@ fn no_links(_: &Loc, _: &Loc) -> std::io::Result<()> {
 }
 
 #[test]
+#[cfg(target_os = "linux")] // macOS APFS is case-insensitive; a.txt and A.TXT are the same file
 fn a_file_renamed_by_the_program_can_then_be_deleted() {
     // Both ways of renaming: in place, and by copy where the file system
     // has neither RENAME_NOREPLACE nor hard links (a new file).
@@ -634,6 +635,7 @@ fn swapping_fsync(f: &fs::File) -> std::io::Result<()> {
 }
 
 #[test]
+#[cfg(target_os = "linux")] // macOS APFS is case-insensitive; a.txt and A.TXT are the same file
 fn a_rename_by_copy_records_only_its_own_copy() {
     for (policy, deleted) in [(strict as fn(&Loc) -> bool, 0), (synthetic, 1)] {
         let env = OpEnv {

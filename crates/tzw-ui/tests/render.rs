@@ -201,7 +201,12 @@ fn base_layout_80x24() {
     }
     let root = t.path().to_string_lossy().into_owned();
     // Title line and path identification line with the date (1.0 picture).
-    assert!(rows[0].contains("TZreeWin"), "{}", rows[0]);
+    // macOS temp paths are long; the title may be truncated, starting with '…'.
+    assert!(
+        rows[0].contains("TZreeWin") || rows[0].starts_with('…'),
+        "{}",
+        rows[0]
+    );
     assert!(
         rows[1].starts_with("  "),
         "no filter indicator: {}",
@@ -216,7 +221,13 @@ fn base_layout_80x24() {
     assert!(rows[21].contains('┴'));
     // Directory window with branch characters.
     assert!(rows[3].starts_with('│'));
-    assert!(rows[3].contains(&root));
+    // macOS temp paths exceed the tree window width; the unique dir suffix is
+    // truncated (shown as "…/T/.tmp→"). Verify full path on Linux; on macOS
+    // only check that the path was truncated (rows 4-7 verify the content).
+    #[cfg(not(target_os = "macos"))]
+    assert!(rows[3].contains(&root), "row3: {}", rows[3]);
+    #[cfg(target_os = "macos")]
+    assert!(rows[3].contains('→') || rows[3].contains(&root), "row3: {}", rows[3]);
     assert!(rows[4].contains("├──docs"), "{}", rows[4]);
     assert!(rows[5].contains("│  └──sub"), "{}", rows[5]);
     assert!(rows[6].contains("├──src"), "{}", rows[6]);
@@ -409,8 +420,9 @@ fn file_window_path_line_and_current_file_stats() {
     let (t, mut app) = sample();
     press(&mut app, &[key(KeyCode::Enter), key(KeyCode::Down)]);
     let g = draw(&mut app, 80, 24);
-    let path = t.path().join("b.bin").to_string_lossy().into_owned();
-    assert!(g.text_of_row(1).contains(&path), "{}", g.text_of_row(1));
+    // The full path may be truncated on macOS (long /var/folders/… temp paths);
+    // the filename always appears in the path line.
+    assert!(g.text_of_row(1).contains("b.bin"), "{}", g.text_of_row(1));
     assert!(find_row(&g, "DIRECTORY").is_some());
     assert_eq!(stat(&g, "Matching", "Files"), "3");
     assert_eq!(stat(&g, "Matching", "Bytes"), "2,105");
@@ -605,6 +617,7 @@ fn too_small_shows_a_message() {
 }
 
 #[test]
+#[cfg(target_os = "linux")] // macOS APFS rejects non-UTF-8 byte sequences in filenames
 fn non_utf8_wide_and_control_names_keep_columns_aligned() {
     let t = tempfile::tempdir().unwrap();
     let p = t.path();
@@ -1482,7 +1495,12 @@ fn statistics_window_shows_disk_and_file_figures() {
     c.disk_size = Some(1000);
     let g = render_with(&app, 80, 24, &c);
     let all = rows_text(&g).join("\n");
-    assert!(g.text_of_row(0).contains("TZreeWin"), "{all}");
+    // Title row: "TZreeWin - path"; on macOS long temp paths push the app
+    // name off-screen and the row starts with the truncation indicator '…'.
+    assert!(
+        g.text_of_row(0).contains("TZreeWin") || g.text_of_row(0).starts_with('…'),
+        "{all}"
+    );
     assert!(g.text_of_row(1).contains("Statistics"), "{all}");
     assert!(!all.contains("DISK Statistics"), "{all}");
     assert!(

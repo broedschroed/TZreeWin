@@ -33,5 +33,74 @@ mod imp {
     }
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(target_os = "macos")]
+mod imp {
+    use std::io;
+    use std::path::Path;
+
+    /// The mount table via `getfsstat`, formatted as mountinfo-compatible
+    /// lines so `mounts::parse_mountinfo_ids` can parse it unchanged.
+    ///
+    /// Each line: `<index> 0 <fsid0>:<fsid1> / <mountpoint> rw - <fstype> <device> rw`
+    /// Identity: `"<index> <fsid0>:<fsid1> / <fstype>"` (index changes on remount).
+    pub fn read_mountinfo() -> io::Result<Vec<u8>> {
+        // SAFETY: null buffer is valid; returns the count.
+        let n = unsafe { libc::getfsstat(std::ptr::null_mut(), 0, libc::MNT_NOWAIT) };
+        if n < 0 {
+            return Err(io::Error::last_os_error());
+        }
+        let n = n as usize;
+        if n == 0 {
+            return Ok(Vec::new());
+        }
+        let mut buf: Vec<libc::statfs> = Vec::with_capacity(n);
+        let size = (n * std::mem::size_of::<libc::statfs>()) as libc::c_int;
+        // SAFETY: buf has capacity n, size matches; getfsstat fills at most n entries.
+        let got = unsafe { libc::getfsstat(buf.as_mut_ptr(), size, libc::MNT_NOWAIT) };
+        if got < 0 {
+            return Err(io::Error::last_os_error());
+        }
+        // SAFETY: getfsstat wrote `got` entries.
+        unsafe { buf.set_len(got as usize) };
+
+        let mut out = Vec::new();
+        for (i, st) in buf.iter().enumerate() {
+            let mp = c_chars_to_bytes(&st.f_mntonname);
+            let dev = c_chars_to_bytes(&st.f_mntfromname);
+            let fst = c_chars_to_bytes(&st.f_fstypename);
+            // Use flags (read-only bit) + mntfromname + fstypename as identity:
+            // differs when another volume is mounted at the same path.
+            let rdonly = if st.f_flags & (libc::MNT_RDONLY as u32) != 0 { "ro" } else { "rw" };
+            // Skip mount points that contain spaces (unusual, but safe).
+            if mp.contains(&b' ') {
+                continue;
+            }
+            let line = format!(
+                "{} 0 {}_{} / {} rw - {} {} {}\n",
+                i + 1,
+                String::from_utf8_lossy(dev),
+                String::from_utf8_lossy(fst),
+                String::from_utf8_lossy(mp),
+                String::from_utf8_lossy(fst),
+                String::from_utf8_lossy(dev),
+                rdonly,
+            );
+            out.extend_from_slice(line.as_bytes());
+        }
+        Ok(out)
+    }
+
+    fn c_chars_to_bytes(s: &[libc::c_char]) -> &[u8] {
+        let bytes: &[u8] = unsafe { std::slice::from_raw_parts(s.as_ptr().cast(), s.len()) };
+        let nul = bytes.iter().position(|&b| b == 0).unwrap_or(bytes.len());
+        &bytes[..nul]
+    }
+
+    /// macOS has no `statx` and no never-reused mount id; always returns `None`.
+    pub fn unique_mount_id_of(_path: &Path) -> Option<u64> {
+        None
+    }
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 pub use imp::*;

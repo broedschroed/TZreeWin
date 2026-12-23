@@ -143,6 +143,7 @@ mod tests {
     use super::is_program_type;
 
     #[test]
+    #[cfg(target_os = "linux")] // macOS GIO may not have the freedesktop.org MIME hierarchy
     fn program_types_include_scripts_and_desktop_entries() {
         for t in [
             "application/x-executable",

@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+#![cfg(target_os = "linux")]
 
 //! Prune and a copying Graft against a real bind mount inside the branch,
 //! and file operations after a filesystem was mounted where files were

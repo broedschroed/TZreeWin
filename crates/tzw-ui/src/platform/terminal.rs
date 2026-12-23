@@ -4,6 +4,7 @@
 //! settings name.
 
 /// Terminals looked for when nothing else says which one to use (Linux).
+#[cfg(not(target_os = "macos"))]
 const CANDIDATES: [&str; 8] = [
     "x-terminal-emulator",
     "gnome-terminal",
@@ -14,6 +15,11 @@ const CANDIDATES: [&str; 8] = [
     "kitty",
     "xterm",
 ];
+
+/// On macOS the system-provided `open` command opens Terminal.app; the
+/// terminal logic in [`crate::launch`] handles the Terminal.app specifics.
+#[cfg(target_os = "macos")]
+const CANDIDATES: [&str; 1] = ["open"];
 
 /// The terminals tried in this order, the first one in the search path wins.
 pub fn terminal_candidates() -> &'static [&'static str] {

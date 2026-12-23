@@ -182,6 +182,7 @@ fn f3_in_a_split_screen_brings_both_sides_up_to_date() {
 }
 
 #[test]
+#[cfg(target_os = "linux")] // APFS enforces UTF-8; non-UTF-8 bytes are rejected
 fn f3_keeps_names_that_are_not_utf8() {
     let t = tempfile::tempdir().unwrap();
     let odd = OsStr::from_bytes(b"caf\xe9");

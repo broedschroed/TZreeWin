@@ -98,5 +98,74 @@ mod imp {
     }
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(target_os = "macos")]
+mod imp {
+    use std::fs::{File, Metadata, OpenOptions};
+    use std::io;
+    use std::os::unix::fs::OpenOptionsExt;
+    use std::path::Path;
+
+    /// Opens the existing file `path` for writing (macOS, no `O_PATH`).
+    ///
+    /// 1. `stat(path)` + `proof` checks the metadata before opening.
+    /// 2. The write handle is opened with `O_NONBLOCK|O_NOCTTY` (a swapped-in
+    ///    FIFO or device never sees a write; a device opened for a brief moment
+    ///    is a macOS Limit, documented in the safety survey J6).
+    /// 3. `fstat` on the write handle confirms the same inode and device.
+    pub fn open_existing_for_write(
+        path: &Path,
+        proof: &dyn Fn(&Metadata) -> io::Result<()>,
+        missing: &dyn Fn() -> io::Error,
+    ) -> io::Result<WriteHandle> {
+        let gone = |e: io::Error| match e.kind() {
+            io::ErrorKind::NotFound => missing(),
+            _ => e,
+        };
+        // Follow symlinks: proof compares against the target's inode (the
+        // file that was opened for reading); symlink_metadata would return
+        // the link's inode and cause a false "file changed" mismatch.
+        let meta_before = std::fs::metadata(path).map_err(gone)?;
+        proof(&meta_before)?;
+        let file = open_for_writing(path).map_err(|e| match e.kind() {
+            io::ErrorKind::NotFound => missing(),
+            _ => e,
+        })?;
+        // Confirm same inode / device after opening (identity check).
+        let meta_after = file.metadata()?;
+        {
+            use std::os::unix::fs::MetadataExt;
+            if meta_before.ino() != meta_after.ino() || meta_before.dev() != meta_after.dev() {
+                return Err(io::Error::new(
+                    io::ErrorKind::Other,
+                    "file replaced between stat and open",
+                ));
+            }
+        }
+        Ok(WriteHandle { file })
+    }
+
+    #[derive(Debug)]
+    pub struct WriteHandle {
+        file: File,
+    }
+
+    impl WriteHandle {
+        pub fn file(&self) -> &File {
+            &self.file
+        }
+
+        pub fn into_file(self) -> File {
+            self.file
+        }
+    }
+
+    fn open_for_writing(path: &Path) -> io::Result<File> {
+        OpenOptions::new()
+            .write(true)
+            .custom_flags(libc::O_NONBLOCK | libc::O_NOCTTY)
+            .open(path)
+    }
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 pub use imp::*;

@@ -490,7 +490,21 @@ fn fake_log() -> Vec<String> {
 
 fn fd_path(f: &fs::File) -> PathBuf {
     use std::os::fd::AsRawFd;
-    fs::read_link(format!("/proc/self/fd/{}", f.as_raw_fd())).unwrap()
+    #[cfg(target_os = "linux")]
+    {
+        fs::read_link(format!("/proc/self/fd/{}", f.as_raw_fd())).unwrap()
+    }
+    #[cfg(target_os = "macos")]
+    {
+        let mut buf = [0u8; libc::PATH_MAX as usize];
+        // SAFETY: buf is PATH_MAX bytes; F_GETPATH fills a NUL-terminated path.
+        let r = unsafe { libc::fcntl(f.as_raw_fd(), libc::F_GETPATH, buf.as_mut_ptr()) };
+        assert!(r == 0, "F_GETPATH failed: {}", io::Error::last_os_error());
+        let nul = buf.iter().position(|&b| b == 0).unwrap_or(buf.len());
+        PathBuf::from(std::ffi::OsString::from(
+            String::from_utf8_lossy(&buf[..nul]).into_owned(),
+        ))
+    }
 }
 
 fn has_part(p: &Path, part: &str) -> bool {
@@ -1281,6 +1295,7 @@ fn an_existing_directory_is_never_replaced_by_a_file() {
 }
 
 #[test]
+#[cfg(target_os = "linux")] // APFS enforces UTF-8; non-UTF-8 bytes are rejected
 fn non_utf8_names_are_copied_and_moved() {
     let f = fixture();
     let name = OsStr::from_bytes(b"\xff.txt");
@@ -1429,7 +1444,7 @@ fn einval_rename(_: &Loc, _: &Loc) -> io::Result<()> {
 }
 
 fn unsupported_link(_: &Loc, _: &Loc) -> io::Result<()> {
-    Err(io::Error::from_raw_os_error(95)) // EOPNOTSUPP
+    Err(io::Error::from_raw_os_error(libc::EOPNOTSUPP))
 }
 
 fn eperm_link(_: &Loc, _: &Loc) -> io::Result<()> {

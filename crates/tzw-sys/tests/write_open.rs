@@ -16,6 +16,7 @@ fn missing() -> io::Error {
 }
 
 #[test]
+#[cfg(target_os = "linux")] // macOS Limit: without O_PATH the name race is detected and refused, not bypassed
 fn the_write_handle_is_the_file_the_proof_saw_even_if_the_name_is_taken_meanwhile() {
     let t = tempfile::tempdir().unwrap();
     let p = t.path().join("f");

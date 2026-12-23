@@ -1020,6 +1020,7 @@ fn non_utf8_sample() -> (tempfile::TempDir, App, PathBuf) {
 }
 
 #[test]
+#[cfg(target_os = "linux")] // APFS enforces UTF-8; non-UTF-8 bytes are rejected
 fn unchanged_default_in_a_non_utf8_directory_targets_the_real_directory() {
     let (_t, mut app, odd) = non_utf8_sample();
     press(&mut app, "c");
@@ -1035,6 +1036,7 @@ fn unchanged_default_in_a_non_utf8_directory_targets_the_real_directory() {
 }
 
 #[test]
+#[cfg(target_os = "linux")] // APFS enforces UTF-8; non-UTF-8 bytes are rejected
 fn edited_destination_uses_the_typed_text_and_tab_keeps_raw_paths() {
     let (t, mut app, odd) = non_utf8_sample();
     press(&mut app, "c");
@@ -1061,6 +1063,7 @@ fn edited_destination_uses_the_typed_text_and_tab_keeps_raw_paths() {
 }
 
 #[test]
+#[cfg(target_os = "linux")] // APFS enforces UTF-8; non-UTF-8 bytes are rejected
 fn history_keeps_the_raw_destination_in_memory() {
     let (_t, mut app, odd) = non_utf8_sample();
     press(&mut app, "c Enter Esc"); // accepts the <0xff> dir as destination
@@ -1279,6 +1282,7 @@ fn ctrl_move_relative_text_follows_the_current_directory() {
 // ---- Final review I2: non-UTF-8 names and the lossy prefill ---------------
 
 #[test]
+#[cfg(target_os = "linux")] // APFS enforces UTF-8; non-UTF-8 bytes are rejected
 fn rename_enter_on_an_unchanged_non_utf8_name_starts_nothing() {
     use std::os::unix::ffi::OsStrExt;
     let t = tempfile::tempdir().unwrap();

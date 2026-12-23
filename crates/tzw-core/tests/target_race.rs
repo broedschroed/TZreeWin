@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+#![cfg(target_os = "linux")]
 
 //! G1/G2: a permission or date change goes through exactly the handle that
 //! was checked, never through a fresh lookup of the name. A helper thread

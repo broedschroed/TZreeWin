@@ -69,6 +69,7 @@ fn a_link_on_the_way_is_refused() {
 }
 
 #[test]
+#[cfg(target_os = "linux")] // macOS Limit: no O_PATH; fchmodat uses the name and can hit an intruder
 fn the_mode_goes_to_the_opened_file_after_its_name_was_taken() {
     let t = tempfile::tempdir().unwrap();
     fs::write(t.path().join("f"), "f").unwrap();
@@ -98,6 +99,7 @@ fn a_file_without_read_permission_gets_its_mode_and_times() {
 }
 
 #[test]
+#[cfg(target_os = "linux")] // macOS Limit: no O_PATH; utimensat uses the name and can hit an intruder
 fn the_times_go_to_the_opened_file_and_none_leaves_one_alone() {
     let t = tempfile::tempdir().unwrap();
     fs::write(t.path().join("f"), "f").unwrap();
@@ -119,6 +121,7 @@ fn the_times_go_to_the_opened_file_and_none_leaves_one_alone() {
 }
 
 #[test]
+#[cfg(target_os = "linux")] // macOS Limit: stat_through uses the name; after rename it names the intruder
 fn the_status_through_the_handle_is_that_of_the_opened_file() {
     let t = tempfile::tempdir().unwrap();
     fs::write(t.path().join("f"), "four").unwrap();

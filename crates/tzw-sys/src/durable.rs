@@ -87,5 +87,81 @@ mod imp {
     }
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(target_os = "macos")]
+mod imp {
+    use std::io;
+    use std::os::fd::RawFd;
+    use std::path::Path;
+
+    // File system type names whose mount points are FUSE (macFUSE / FUSE-T).
+    const FUSE_TYPES: &[&str] = &["macfuse", "osxfuse"];
+
+    // File system type names with synthetic (unstable) inode numbers.
+    const SYNTHETIC_TYPES: &[&str] = &["msdos", "exfat", "smbfs", "webdav", "macfuse", "osxfuse"];
+
+    fn fstypename(st: &libc::statfs) -> Option<&str> {
+        let bytes: &[u8] = unsafe {
+            std::slice::from_raw_parts(
+                st.f_fstypename.as_ptr().cast(),
+                st.f_fstypename.len(),
+            )
+        };
+        let nul = bytes.iter().position(|&b| b == 0).unwrap_or(bytes.len());
+        std::str::from_utf8(&bytes[..nul]).ok()
+    }
+
+    pub fn is_fuse(fd: RawFd) -> io::Result<bool> {
+        // SAFETY: an all-zero statfs is a valid value.
+        let mut st: libc::statfs = unsafe { std::mem::zeroed() };
+        // SAFETY: the descriptor is open, `st` is a local.
+        if unsafe { libc::fstatfs(fd, &mut st) } < 0 {
+            return Err(io::Error::last_os_error());
+        }
+        Ok(fstypename(&st).is_some_and(|t| FUSE_TYPES.contains(&t)))
+    }
+
+    /// Flushes the directory `fd` to the drive (Q4: F_FULLFSYNC per batch).
+    pub fn syncfs(fd: RawFd) -> io::Result<()> {
+        // SAFETY: `fd` is open.
+        if unsafe { libc::fcntl(fd, libc::F_FULLFSYNC) } < 0 {
+            Err(io::Error::last_os_error())
+        } else {
+            Ok(())
+        }
+    }
+
+    pub fn synthetic_inodes_at(dir: &Path) -> bool {
+        let Ok(c) = std::ffi::CString::new(dir.as_os_str().as_encoded_bytes()) else {
+            return false;
+        };
+        // SAFETY: an all-zero statfs is a valid value.
+        let mut st: libc::statfs = unsafe { std::mem::zeroed() };
+        // SAFETY: `c` is a live NUL-terminated string, `st` a local.
+        if unsafe { libc::statfs(c.as_ptr(), &mut st) } < 0 {
+            return false;
+        }
+        fstypename(&st).is_some_and(|t| SYNTHETIC_TYPES.contains(&t))
+    }
+
+    pub fn synthetic_inodes_fd(fd: RawFd) -> bool {
+        // SAFETY: an all-zero statfs is a valid value.
+        let mut st: libc::statfs = unsafe { std::mem::zeroed() };
+        // SAFETY: the descriptor is open, `st` a local.
+        if unsafe { libc::fstatfs(fd, &mut st) } < 0 {
+            return false;
+        }
+        fstypename(&st).is_some_and(|t| SYNTHETIC_TYPES.contains(&t))
+    }
+
+    pub fn dir_fsync_unsupported(e: &io::Error) -> bool {
+        e.raw_os_error().is_some_and(|n| {
+            matches!(
+                n,
+                libc::EINVAL | libc::EOPNOTSUPP | libc::ENOSYS | libc::ENOTSUP
+            )
+        })
+    }
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 pub use imp::*;

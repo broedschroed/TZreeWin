@@ -242,6 +242,7 @@ fn create_skips_symlinks_and_specials_and_refuses_unsafe_names() {
 }
 
 #[test]
+#[cfg(target_os = "linux")] // APFS enforces UTF-8; non-UTF-8 bytes are rejected
 fn non_utf8_names() {
     let tmp = tempfile::tempdir().unwrap();
     let src = tmp.path().join("src");
