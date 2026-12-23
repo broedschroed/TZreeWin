@@ -972,15 +972,10 @@ What TZreeWin does not protect or does not preserve:
   of the batch is not established, and a failure keeps the sources, as on
   Linux. **F2, F3:** the mount list comes from `getfsstat`
   (`tzw-sys/src/mounts.rs:36-100`); if that call fails, the list counts as
-  unreadable and writing commands refuse (F2). A mount point whose path
-  contains a space (for example a volume named “My Disk”) is left out of
-  the list (`:79`), so F1 to F3 do not see that mount. A space in the
-  device name (an automounter entry such as `map auto_home` is typical on
-  macOS, not checked here) is written unescaped into the line (`:82-91`);
-  the parser (`tzw-core/src/mounts.rs:436-458`) then splits the line at the
-  wrong places and reads the literal `/` field as the mount point, so by the
-  code such an entry can overwrite the entry of `/` and its own mount point
-  is missing (a replay of the format by reading, not a test on a Mac). The
+  unreadable and writing commands refuse (F2). Spaces in mount points and
+  device names (an automounter entry such as `map auto_home` is typical on
+  macOS) are encoded as `\040` (`:78-91`) so the parser handles them
+  correctly; test: `mountinfo_macos_format_with_spaces`. The
   identity contains the position in the list (`:84`), so unmounting one
   volume can make others count as changed and a command refuse (safe
   direction). There is no never-reused mount id (`:104`). **I7:** an

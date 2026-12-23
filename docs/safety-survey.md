@@ -984,16 +984,11 @@ Was TZreeWin nicht schützt oder nicht erhält:
   Stapels sichert, ist nicht belegt, und ein Fehler lässt die Quellen
   stehen, wie unter Linux. **F2, F3:** die Mount-Liste kommt aus
   `getfsstat` (`tzw-sys/src/mounts.rs:36-100`); scheitert der Aufruf, gilt
-  die Liste als unlesbar, und schreibende Befehle lehnen ab (F2). Ein
-  Einhängepunkt, dessen Pfad ein Leerzeichen enthält (etwa ein Volume „My
-  Disk“), fehlt in der Liste (`:79`), F1 bis F3 sehen diesen Mount also
-  nicht. Ein Leerzeichen im Gerätenamen (ein Automounter-Eintrag wie `map
-  auto_home` ist auf macOS typisch, hier nicht geprüft) steht ungeschützt in
-  der Zeile (`:82-91`); der Parser (`tzw-core/src/mounts.rs:436-458`) teilt
-  sie dann an den falschen Stellen und liest das feste Feld `/` als
-  Einhängepunkt, sodass nach dem Code ein solcher Eintrag den Eintrag von `/`
-  überschreiben kann und sein eigener Einhängepunkt fehlt (ein Nachspielen
-  des Formats durch Lesen, kein Test auf einem Mac). Die Kennung enthält
+  die Liste als unlesbar, und schreibende Befehle lehnen ab (F2). Leerzeichen
+  in Einhängepunkten und Gerätenamen (ein Automounter-Eintrag wie `map
+  auto_home` ist auf macOS typisch) werden als `\040` kodiert (`:78-91`),
+  sodass der Parser sie korrekt verarbeitet; Test:
+  `mountinfo_macos_format_with_spaces`. Die Kennung enthält
   die Stelle in der Liste (`:84`); wird ein Volume ausgehängt, können
   andere als geändert gelten und ein Befehl ablehnen (sichere Richtung).
   Eine nie wiederverwendete Mount-Kennung gibt es nicht (`:104`). **I7:**
