@@ -5,14 +5,18 @@ Deutsche Fassung: [CHANGELOG.de.md](CHANGELOG.de.md)
 What is new in which version, newest first. The entries up to v0.7.0 are
 summarised from the version-control history.
 
-## Unreleased
+## v0.15.0 (2026-12-23)
 
+- **macOS port:** TZreeWin builds and runs on macOS (Apple Silicon and Intel)
+  with GTK4 from Homebrew. Install via the included Homebrew formula
+  (`Formula/tzreewin.rb`). A few protections that rely on Linux-only interfaces
+  (`O_PATH`, `openat2`, `SIGBUS` on `MAP_PRIVATE`) are weaker or absent; the
+  safety survey documents the differences.
 - Internal restructuring: the system calls live in a new crate `tzw-sys`, the
   system-specific parts of the user interface in `tzw-ui`'s `platform` module;
   `vte4` (the embedded editor) is now a dependency on Linux only. Keys,
   messages, configuration and the .deb dependencies are unchanged. About 1550
-  tests (16 of them ignored by default); `CLAUDE.md`
-  describes the new layout.
+  tests on Linux (16 ignored by default), about 1491 on macOS.
 - The file commands no longer build `/proc/self/fd/...` paths: they act on the
   opened directory by descriptor and name. Attributes, dates and saving in the
   hex editor still go through `/proc/self/fd` internally (the hex editor falls

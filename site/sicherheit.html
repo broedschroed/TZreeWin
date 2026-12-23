@@ -283,12 +283,12 @@
 
 <h2 id="tests">Tests und wie geprüft wurde</h2>
 <h3>Automatische Tests</h3>
-<p>Stand Version 0.14.0, ermittelt am 21.12.2026 mit <code>cargo test --workspace</code>:</p>
+<p>Stand Version 0.15.0, ermittelt am 23.12.2026 mit <code>cargo test --workspace</code>:</p>
 <ul>
 <li><strong>1483 Tests bestanden, 0 fehlgeschlagen.</strong></li>
 <li><strong>13 Tests laufen nur auf Anfrage</strong> (in Rust „ignoriert“):
 <ul>
-<li>10 Tests brauchen echte Einhängepunkte. Dafür ist ein eigener Benutzer-Namensraum nötig, den ein normaler Testlauf nicht hat. Sie laufen mit <code>unshare -rm cargo test -p tzw-core --test dirops_mount -- --ignored</code> und haben am 21.12.2026 alle bestanden. Die übrigen Fälle mit Einhängepunkten sind mit nachgebildeten Mount-Listen getestet und laufen immer mit.</li>
+<li>10 Tests brauchen echte Einhängepunkte. Dafür ist ein eigener Benutzer-Namensraum nötig, den ein normaler Testlauf nicht hat. Sie laufen mit <code>unshare -rm cargo test -p tzw-core --test dirops_mount -- --ignored</code> und haben am 23.12.2026 alle bestanden. Die übrigen Fälle mit Einhängepunkten sind mit nachgebildeten Mount-Listen getestet und laufen immer mit.</li>
 <li>3 Tests sind Zeitmessungen mit 200 000 Dateien. Sie prüfen die Geschwindigkeit, nicht die Sicherheit, und würden jeden Testlauf verlangsamen.</li>
 </ul>
 </li>
@@ -336,7 +336,7 @@
 <p>Auch eine sorgfältige Durchsicht kann etwas übersehen. Was in der Liste nicht steht, ist nicht geschützt, und für Tests gilt: Sie zeigen, dass die geprüften Fälle funktionieren, nicht, dass es keine Fehler gibt.</p>
 </main>
 <footer>
-<p>TZreeWin Version 0.14.0 · Lizenz: GPL-3.0-or-later · Unabhängiges Projekt ohne Verbindung zu den Herstellern von ZTreeWin und XTGold; von ihnen weder unterstützt noch autorisiert. · <a href="https://github.com/broedschroed/TZreeWin">Quelltext auf GitHub</a></p>
+<p>TZreeWin Version 0.15.0 · Lizenz: GPL-3.0-or-later · Unabhängiges Projekt ohne Verbindung zu den Herstellern von ZTreeWin und XTGold; von ihnen weder unterstützt noch autorisiert. · <a href="https://github.com/broedschroed/TZreeWin">Quelltext auf GitHub</a></p>
 </footer>
 </body>
 </html>

@@ -1,6 +1,6 @@
 # Schutzmaßnahmen von TZreeWin – Bestandsaufnahme
 
-Stand: 21.12.2026, Version 0.14.0.
+Stand: 23.12.2026, Version 0.15.0.
 
 Diese Liste ist die Quelle für den Abschnitt „Funktionssicherheit“ der
 Projektwebseite. Sie entstand durch Durchsicht aller Stellen, die Dateien
@@ -981,7 +981,7 @@ Ignoriert sind die 10 Mount-Tests aus „Grenzen” und 3 Zeitmessungen mit
 200 000 Dateien. Die 10 Mount-Tests liefen am selben Tag mit
 `unshare -rm` und bestanden alle.
 
-Ergebnis von `cargo test --workspace` auf macOS (23.12.2026, Version 0.14.0, alle bestanden):
+Ergebnis von `cargo test --workspace` auf macOS (23.12.2026, Version 0.15.0, alle bestanden):
 
 | Crate | bestanden | ignoriert |
 |---|---:|---:|

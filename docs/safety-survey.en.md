@@ -1,6 +1,6 @@
 # TZreeWin protections – inventory
 
-As of: 2026-12-21, version 0.14.0.
+As of: 2026-12-23, version 0.15.0.
 
 English version of `docs/safety-survey.md`. The German file is the source of
 truth; both files must be kept in step (same ids, order, file references,
@@ -969,7 +969,7 @@ Ignored are the 10 mount tests from “Limits” and 3 timing measurements with
 200 000 files. The 10 mount tests ran on the same day with
 `unshare -rm` and all passed.
 
-Result of `cargo test --workspace` on macOS (2026-12-23, version 0.14.0, all passed):
+Result of `cargo test --workspace` on macOS (2026-12-23, version 0.15.0, all passed):
 
 | Crate | passed | ignored |
 |---|---:|---:|
