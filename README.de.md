@@ -2,7 +2,7 @@
 
 English version: [README.md](README.md)
 
-TZreeWin ist ein freier, tastaturgesteuerter Dateimanager für Linux mit
+TZreeWin ist ein freier, tastaturgesteuerter Dateimanager für Linux und macOS mit
 Verzeichnisbaum und geteiltem Bildschirm, geschrieben in Rust mit GTK 4. Er ist
 ein unabhängiger Nachbau des Windows-Dateimanagers ZTreeWin und wird von den
 Herstellern von ZTreeWin weder unterstützt noch autorisiert. Entstanden ist er
@@ -38,7 +38,7 @@ Debian-Paket: [Releases](https://github.com/broedschroed/TZreeWin/releases)
 
 ## Bauen und starten
 
-Voraussetzungen: Rust-Toolchain (rustup), ein C-Compiler als Linker und
+Unter Linux sind die Voraussetzungen die Rust-Toolchain (rustup), ein C-Compiler als Linker und
 `pkg-config` sowie die Systempakete
 `build-essential pkg-config libgtk-4-dev libglib2.0-dev libpango1.0-dev libcairo2-dev libvte-2.91-gtk4-dev`.
 Das letzte ist für den Editor im Fenster (Cargo-Funktion `embedded-editor`,
@@ -67,6 +67,57 @@ Editor im Fenster: Mit `editor = internal` (oder `internal:NAME ARGS`, auch für
 (`$VISUAL`, `$EDITOR`, nano, vim, vi) im ganzen Fenster statt des Editors des
 Desktops; danach ist die Dateiliste wieder da. Das Paket hängt von
 `libvte-2.91-gtk4-0` ab. Ohne die Einstellung ändert sich nichts.
+
+## macOS
+
+TZreeWin baut und läuft auch auf macOS, mit GTK 4 aus Homebrew. Der Port
+wurde auf einem Mac gebaut und seine Tests dort ausgeführt (1491 Tests
+bestanden, laut diesem Lauf; ich habe sie nicht wiederholt, und das
+Repository hält nicht fest, welchen Prozessor der Mac hatte). Der
+GitHub-Workflow für macOS (`.github/workflows/macos.yml`) läuft derzeit nicht,
+auf macOS wird also nichts automatisch getestet. macOS ist neuer und weniger
+geprüft als Linux.
+
+Voraussetzungen: Rust-Toolchain (rustup), ein C-Compiler als Linker (die
+Xcode Command Line Tools) und die Homebrew-Pakete `pkg-config` und `gtk4`
+(`brew install pkg-config gtk4`). Die Bibliotheken VTE, libadwaita und librsvg
+werden nicht gebraucht.
+
+```
+cargo build --release -p tzreewin
+./target/release/tzreewin VERZEICHNIS
+```
+
+Findet `pkg-config` GTK 4 nicht, hilft `PKG_CONFIG_PATH` auf
+`$(brew --prefix)/lib/pkgconfig`, wie es der macOS-Workflow setzt (dieser
+Workflow ist noch nicht gelaufen). Der Weg mit cargo ist der erprobte.
+
+Die Datei `Formula/tzreewin.rb` ist eine Homebrew-Formel, die in diesem
+Repository liegt; sie ist **nicht** in einem Homebrew-Tap, `brew install
+tzreewin` findet sie also nicht. Sie baut das getaggte Release v0.15.0 mit
+`cargo install` und hängt von `gtk4`, `pkg-config` und `rust` ab. Der
+Eigentümer hat `brew install` aus dieser Datei noch nicht geprüft; nutze sie
+auf eigene Gefahr oder baue wie oben mit cargo.
+
+Was anders ist als unter Linux:
+
+- Kein .deb-Paket und kein Menüeintrag über `packaging/install.sh`.
+- Kein Editor im Fenster (VTE gibt es nur unter Linux): mit
+  `editor = internal` antwortet `E` „This build has no embedded editor“. Nimm
+  eine andere Editor-Einstellung.
+- Befehle, die ein Terminal brauchen (etwa `Alt-X`), starten Terminal.app; für
+  einen Befehl schreibt das Programm eine Datei `tzw-launch.command` in den
+  temporären Ordner und öffnet sie.
+- Einige Schutzmaßnahmen sind schwächer, weil macOS kein `O_PATH`, kein
+  `openat2` und kein `/proc` hat: Rechte und Datum ändern, Prunes Prüfung auf
+  ein anderes Dateisystem, das Schreiben des Hex-Editors, der Schutz des
+  Betrachters vor einer zwischenzeitlich gekürzten Datei und die Mount-Liste
+  (Einhängepunkte mit Leerzeichen im Pfad fehlen darin). Die Einzelheiten mit
+  Fundstellen im Code stehen unter „Grenzen“ in `docs/safety-survey.md`. Diese
+  Angaben stammen aus dem Lesen des Codes, nicht aus Versuchen auf einem Mac.
+- Einstellungen liegen wie unter Linux in `~/.config/tzreewin/`. Für die
+  Tasten Command und Option gibt es keine besondere Abbildung; wie sie in GTK
+  ankommen, wurde nicht untersucht (Tasten: `docs/keymap-v1.md`).
 
 ## Dokumentation
 
@@ -107,6 +158,8 @@ Die ausführliche Liste steht im Handbuch (Kapitel „Grenzen“) und auf der Se
 - Graft auf ein anderes Dateisystem übernimmt Eigentümer, erweiterte Attribute
   und Hardlinks nicht.
 - Keine Maus; Windows-spezifische Funktionen sind nicht vorgesehen.
+- Auf macOS sind einige Schutzmaßnahmen schwächer, und der Editor im Fenster
+  fehlt (Abschnitt „macOS“); macOS wird nicht automatisch getestet.
 - `Alt-F5` fängt GNOME ab; `Shift-F5` öffnet ein Archiv überall.
 - Der Betrachter nutzt Memory-Mapping mit einem SIGBUS-Handler (`unsafe`).
 

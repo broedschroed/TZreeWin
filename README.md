@@ -2,7 +2,7 @@
 
 Deutsche Fassung: [README.de.md](README.de.md)
 
-TZreeWin is a free, keyboard-driven file manager for Linux with a directory
+TZreeWin is a free, keyboard-driven file manager for Linux and macOS with a directory
 tree and split screen, written in Rust with GTK 4. It is an independent
 reimplementation of the Windows file manager ZTreeWin and is neither supported
 nor authorised by the makers of ZTreeWin. It was created as a "Clean-room
@@ -36,7 +36,7 @@ Debian package: [Releases](https://github.com/broedschroed/TZreeWin/releases)
 
 ## Building and running
 
-Requirements: the Rust toolchain (rustup), a C compiler as linker and
+On Linux, the requirements are the Rust toolchain (rustup), a C compiler as linker and
 `pkg-config`, plus the system packages
 `build-essential pkg-config libgtk-4-dev libglib2.0-dev libpango1.0-dev libcairo2-dev libvte-2.91-gtk4-dev`.
 The last one is for the editor in the window (Cargo feature `embedded-editor`,
@@ -65,6 +65,56 @@ for `alt_editor`) in `~/.config/tzreewin/config`, `E` opens a console editor
 (`$VISUAL`, `$EDITOR`, nano, vim, vi) in the whole window instead of the
 desktop editor; afterwards the file list is back. The package depends on
 `libvte-2.91-gtk4-0`. Without the setting nothing changes.
+
+## macOS
+
+TZreeWin also builds and runs on macOS, with GTK 4 from Homebrew. The port
+was built and its tests were run on one Mac (1491 tests passed, as reported
+by that run; I have not re-run them, and the repository does not record which
+processor the Mac had). The GitHub workflow for macOS (`.github/workflows/macos.yml`)
+is not running at the moment, so nothing on macOS is tested automatically.
+Treat macOS as newer and less tested than Linux.
+
+Requirements: the Rust toolchain (rustup), a C compiler as linker (the Xcode
+Command Line Tools), and the Homebrew packages `pkg-config` and `gtk4`
+(`brew install pkg-config gtk4`). The libraries VTE, libadwaita and librsvg
+are not needed.
+
+```
+cargo build --release -p tzreewin
+./target/release/tzreewin DIRECTORY
+```
+
+If `pkg-config` does not find GTK 4, point `PKG_CONFIG_PATH` at
+`$(brew --prefix)/lib/pkgconfig`, as the macOS workflow does (that workflow
+has not run yet). Building with cargo is the way that was tried.
+
+The file `Formula/tzreewin.rb` is a Homebrew formula that lives in this
+repository; it is **not** in a Homebrew tap, so `brew install tzreewin` does
+not find it. It builds the tagged release v0.15.0 with `cargo install`
+and depends on `gtk4`, `pkg-config` and `rust`. The owner has not yet
+verified `brew install` from this file; use it at your own risk or build with
+cargo as above.
+
+What differs from Linux:
+
+- No .deb package and no `packaging/install.sh` menu entry.
+- No editor in the window (VTE is a Linux-only library): with
+  `editor = internal`, `E` answers "This build has no embedded editor". Use
+  another editor setting.
+- Commands that need a terminal (such as `Alt-X`) start Terminal.app; for a
+  command, the program writes a file `tzw-launch.command` in the temporary
+  folder and opens it.
+- Several protections are weaker, because macOS lacks `O_PATH`, `openat2`
+  and `/proc`: changing permissions and dates, Prune's check for another
+  file system, the hex editor's write, the viewer's protection against a file
+  that is truncated meanwhile, and the mount list (mount points with a space
+  in the path are missing from it). The details, with code references,
+  are in the "Limits" of `docs/safety-survey.en.md`. These statements
+  come from reading the code, not from experiments on a Mac.
+- Settings stay in `~/.config/tzreewin/` as on Linux. There is no special
+  key mapping for the Command and Option keys; how they arrive in GTK was
+  not examined (see `docs/keymap-v1.md` for the keys).
 
 ## Documentation
 
@@ -105,6 +155,8 @@ The detailed list is in the manual (chapter "Grenzen" (Limits)) and on the
 - Graft to another file system does not carry over owner, extended attributes
   and hard links.
 - No mouse; Windows-specific functions are not planned.
+- On macOS, several protections are weaker and the embedded editor is missing
+  (section "macOS"); macOS is not tested automatically.
 - `Alt-F5` is intercepted by GNOME; `Shift-F5` opens an archive everywhere.
 - The viewer uses memory mapping with a SIGBUS handler (`unsafe`).
 
