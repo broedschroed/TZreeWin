@@ -97,13 +97,26 @@ Findet `pkg-config` GTK 4 nicht, hilft `PKG_CONFIG_PATH` auf
 Schritt lief dort, aber kein Lauf kam weiter). Der Weg mit cargo ist der
 erprobte: belegt ist ein Testlauf, nicht ausdrücklich ein `--release`-Bau.
 
-Die Datei `Formula/tzreewin.rb` ist eine Homebrew-Formel, die in diesem
-Repository liegt; sie ist **nicht** in einem Homebrew-Tap, `brew install
-tzreewin` findet sie also nicht. Sie baut das getaggte Release v0.15.0 mit
-`cargo install` und hängt von `gtk4`, `pkg-config` und `rust` ab. Der
-Eigentümer berichtet, TZreeWin auf beiden Macs mit Homebrew installiert zu
-haben; der genaue Befehl ist hier nicht festgehalten. Ausführlich belegt ist
-der Bau mit cargo wie oben.
+Installation mit Homebrew: Das Repository selbst ist der Tap, weil es die
+Formel `Formula/tzreewin.rb` enthält; ein eigenes `homebrew-...`-Repository
+gibt es nicht. Der Eigentümer hat diesen Weg auf beiden Macs benutzt, einem
+Intel- und einem Apple-Silicon-Mac. Zuerst die Xcode Command Line Tools
+installieren (`xcode-select --install`), dann:
+
+```
+brew tap broedschroed/TZreeWin https://github.com/broedschroed/TZreeWin
+brew trust broedschroed/TZreeWin
+brew install tzreewin
+```
+
+Die Formel baut das getaggte Release v0.15.0 aus dem Quelltext mit Rust und
+cargo (Bau-Abhängigkeiten `rust` und `pkg-config`, Laufzeit-Abhängigkeit
+`gtk4`); die Formel installiert diese selbst. Der Eigentümer hat `brew trust`
+benutzt; laut dem Homebrew-Handbuch vertraut es Formeln, Casks oder Befehlen
+inoffizieller Taps, damit Homebrew sie laden darf (die Einträge stehen in
+`~/.homebrew/trust.json` oder unter `$XDG_CONFIG_HOME/homebrew/`). Ich habe
+diese Befehle nicht selbst ausgeführt. Die Alternative ist der Bau mit cargo
+wie oben.
 
 Was anders ist als unter Linux:
 
