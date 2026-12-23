@@ -641,11 +641,11 @@ characters they contain (`diff` in the terminal runs via `/bin/sh`,
 but gets the names as parameters `"$@"`).
 Prevents: a file name such as `;rm -rf ~` or `-x` being read as a command or
 option.
-`tzw-ui/src/launch.rs:125-151`, `:520-534`, `tzw-core/src/app/launch.rs:73-78` –
+`tzw-ui/src/launch.rs:157-184`, `:358-378`, `:531-539`, `:632-634`, `tzw-core/src/app/launch.rs:73-78` –
 Test: `names_with_spaces_and_dashes_stay_single_arguments`, `command_lines_are_split_without_a_shell`.
 
 **I2. `diff` gets the files after `--`.**
-`tzw-ui/src/launch.rs:578-583` – Test: `diff_in_terminal_is_the_last_resort`.
+`tzw-ui/src/launch.rs:763-766` – Test: `diff_in_terminal_is_the_last_resort`.
 
 **I3. Every program is started with its absolute path, searched only
 in the absolute `PATH` entries.** This holds for everything TZreeWin
@@ -664,7 +664,7 @@ Prevents: a program that TZreeWin itself starts being taken from the
 currently displayed folder because it has the same name, not even from a
 command line of X. (Desktop applications are looked up by GLib, see
 “Limits”.)
-`tzw-ui/src/launch.rs:113-208`, `:457-477`, `:578-583`, `tzw-ui/src/gtk/launcher.rs:84-93` –
+`tzw-ui/src/launch.rs:113-208`, `:457-477`, `:763-766`, `tzw-ui/src/gtk/launcher.rs:84-93` –
 Test: `programs_are_found_only_in_absolute_path_entries`, `programs_are_started_by_their_absolute_path`, `a_program_in_the_browsed_folder_is_not_started_through_a_relative_path_entry`, `started_programs_get_only_absolute_path_entries`, `diff_in_the_terminal_is_started_by_its_absolute_path`.
 
 **I4. Opening or editing more than five tagged files only after a
@@ -680,7 +680,7 @@ Test: `x_without_a_command_beeps_and_starts_nothing`, `x_in_a_file_window_offers
 
 **I6. F1 starts the PDF viewer without a shell;** only known viewers
 get a jump target.
-`tzw-ui/src/launch.rs:62-78` – Test: `f1_spawns_the_viewer_with_the_destination`, `unknown_viewer_has_no_jump`.
+`tzw-ui/src/launch.rs:62-78`, `:84-97` – Test: `f1_spawns_the_viewer_with_the_destination`, `unknown_viewer_has_no_jump`.
 
 **I7. Opening (O, Ctrl-O) asks before it starts a program:** “Run
 <Name>?  Yes  No”, with several tagged ones “Run <n> programs?  Yes  No”.
@@ -698,7 +698,7 @@ then has registered for it. Other files
 of the same command open at once; the question fits into 80 columns
 even with long names.
 Prevents: a program or script starting by merely opening it.
-`tzw-core/src/app/launch.rs:277-319`, `tzw-core/src/app/prompt.rs:155-156`, `tzw-ui/src/launch.rs:380-390`, `:392-455`, `:596-624`, `:740-763`, `tzw-ui/src/platform/programs.rs:7-11`, `:13-62`, `:80-106`, `tzw-ui/src/gtk/launcher.rs:36-65`, `:84-93` –
+`tzw-core/src/app/launch.rs:277-319`, `tzw-core/src/app/prompt.rs:155-156`, `tzw-ui/src/launch.rs:380-391`, `:393-455`, `:636-658`, `:784-807`, `tzw-ui/src/platform/programs.rs:6-26`, `:28-85`, `:95-121`, `tzw-ui/src/gtk/launcher.rs:36-65`, `:84-93` –
 Test: `a_program_runs_only_after_y`, `several_programs_are_one_question_with_their_count`, `files_without_an_application_are_asked_for_after_the_run_question`, `programs_are_run_in_their_directory_after_y`, `n_or_esc_runs_nothing`, `tagged_files_open_and_the_programs_wait_for_one_question`, `a_file_the_desktop_would_run_is_asked_for_too`, `the_run_question_keeps_its_answers_visible_in_80_columns`, `applications_that_run_the_file_are_told_from_viewers`, `program_types_include_scripts_and_desktop_entries`.
 
 **I8. A member of an archive is opened only as a read-only copy, and a
@@ -843,12 +843,12 @@ What TZreeWin does not protect or does not preserve:
   list cannot be read, and every writing command except saving in the hex
   editor refuses (F2); changing
   attributes and dates also reaches the file via `/proc/self/fd`.
-  On macOS, `getfsstat` is used instead and is always available; `/proc` is not required.
+  On macOS, `getfsstat` is used instead and is used and needs no `/proc` (if it fails, the list counts as unreadable, F2).
 - **Packing reads its sources by path.** A folder on the way that
   has become a link in the meantime is followed; it is only read, nothing
   changed.
 - **Whether opening starts a program is partly estimated.** Executable
-  files (`#!`, ELF) are recognised reliably. For other files the
+  files (`#!`, ELF; on macOS `#!`, Mach-O) are recognised reliably. For other files the
   program type or a list of known interpreters and launchers decides (I7). An
   unknown interpreter that the desktop has registered as the application for a type
   that does not count as a program type is not recognised; the
@@ -936,8 +936,9 @@ What TZreeWin does not protect or does not preserve:
   renaming while it is being viewed goes unnoticed.
 - **macOS:** On macOS the protections are kept with the differences
   below. They come from reading the code (the `cfg(target_os = "macos")`
-  modules of `tzw-sys` and `tzw-ui/src/platform`); nothing here was run on
-  macOS, and the Linux race tests are not compiled there.
+  modules of `tzw-sys` and `tzw-ui/src/platform`, and GLib's macOS code);
+  nothing here was run on macOS, and the Linux race tests are not compiled
+  there.
   **B16:** folders are opened with `O_RDONLY | O_DIRECTORY` and, below the
   root, `O_NOFOLLOW` (there is no `O_PATH`; `tzw-sys/src/fd.rs:694`,
   `:732-743`); a folder that may only be entered but not read is refused.
@@ -955,29 +956,60 @@ What TZreeWin does not protect or does not preserve:
   (`tzw-sys/src/sigbus.rs:20`), but its test runs on Linux only
   (`tzw-sys/tests/sigbus.rs:4`). The port's author reports that truncating a
   privately mapped file raises no `SIGBUS` on macOS and the viewer then
-  shows zero bytes; no test here covers this. **J6:** the file is opened
-  by its path with `O_NONBLOCK | O_NOCTTY` (no `O_PATH` handle), and only
-  then are device and inode compared with those that were checked; a
-  replaced file is refused (`tzw-sys/src/write_open.rs:101-171`), but a
-  device or FIFO swapped in at that moment is opened (never written to)
-  before it is refused. **B4, B5, E13:** no-replace renames use
-  `renameatx_np(RENAME_EXCL)` with the same fallbacks as on Linux
-  (`tzw-sys/src/noreplace.rs:88-125`, `tzw-sys/src/at.rs:440-500`,
-  `tzw-sys/src/fd.rs:787-816`). Where Linux uses `syncfs`, macOS calls
-  `fcntl(F_FULLFSYNC)` on the destination folder
+  shows zero bytes; no test here covers this. **J6:** the path is checked,
+  then the file is opened by its path with `O_NONBLOCK | O_NOCTTY` (no
+  `O_PATH` handle), and only then are device and inode compared with those
+  that were checked; a replaced file is refused
+  (`tzw-sys/src/write_open.rs:101-171`), but a device or FIFO swapped in at
+  that moment is opened (never written to) before it is refused. **B4, B5,
+  E13:** no-replace renames use `renameatx_np(RENAME_EXCL)` with the same
+  fallbacks as on Linux (`tzw-sys/src/noreplace.rs:88-125`,
+  `tzw-sys/src/at.rs:440-500`, `tzw-sys/src/fd.rs:787-816`). **B5, E14,
+  D6:** where Linux uses `syncfs` (D6: where a folder refuses `fsync`),
+  macOS calls `fcntl(F_FULLFSYNC)` on the destination folder
   (`tzw-sys/src/durable.rs:120-127`); that this flushes every earlier copy
   of the batch is not established, and a failure keeps the sources, as on
   Linux. **F2, F3:** the mount list comes from `getfsstat`
-  (`tzw-sys/src/mounts.rs:36-100`); a mount point whose path contains a
-  space (for example a volume named “My Disk”) is left out of it
-  (`:79`), so F1 to F3 do not see that mount, and there is no never-reused
-  mount id (`:104`). **I7:** an executable file is recognised by its
-  Mach-O or `#!` header (`tzw-ui/src/platform/programs.rs:13-26`). A
-  command started in a terminal runs through Terminal.app: the program
-  writes the file `tzw-launch.command` in the user's temporary folder and
-  opens it (`tzw-ui/src/launch.rs:549-564`, `:612-628`); the name is fixed,
+  (`tzw-sys/src/mounts.rs:36-100`); if that call fails, the list counts as
+  unreadable and writing commands refuse (F2). A mount point whose path
+  contains a space (for example a volume named “My Disk”) is left out of
+  the list (`:79`), so F1 to F3 do not see that mount. A space in the
+  device name (an automounter entry such as `map auto_home` is typical on
+  macOS, not checked here) is written unescaped into the line (`:82-91`);
+  the parser (`tzw-core/src/mounts.rs:436-458`) then splits the line at the
+  wrong places and reads the literal `/` field as the mount point, so by the
+  code such an entry can overwrite the entry of `/` and its own mount point
+  is missing (a replay of the format by reading, not a run on a Mac). The
+  identity contains the position in the list (`:84`), so unmounting one
+  volume can make others count as changed and a command refuse (safe
+  direction). There is no never-reused mount id (`:104`). **I7:** an
+  executable file is recognised by its Mach-O or `#!` header
+  (`tzw-ui/src/platform/programs.rs:13-26`). The rest of I7 does not carry
+  over: the program types are Linux MIME names
+  (`tzw-ui/src/platform/programs.rs:95-113`) compared with
+  `g_content_type_is_a` (`tzw-ui/src/gtk/launcher.rs:36-42`), which on macOS
+  asks `UTTypeConformsTo` (GLib `gio/gcontenttype-osx.m`) and so never
+  matches a MIME name, and GLib's macOS application info has no command line
+  (`gio/gosxappinfo.m`, `get_commandline` returns `NULL`), so the list of
+  runners (`tzw-ui/src/platform/programs.rs:28-77`) holds Linux program names
+  and the check falls back to the bundle's executable name
+  (`tzw-ui/src/gtk/launcher.rs:44-49`). On macOS only the header check
+  remains: a Java archive, or a `.command` file without `#!`, may open
+  without the question “Run <Name>?”. **I3:** `launch` of GLib's macOS
+  application info ignores the launch context (`gio/gosxappinfo.m`), so
+  the cleaned `PATH` that `tzw-ui/src/gtk/launcher.rs:84-93` sets does not
+  reach desktop applications there. (The GLib parts are read from GLib's
+  source, current `main`; the version Homebrew installs may differ.) A
+  command started in a terminal runs through Terminal.app only if no
+  terminal is set (`terminal` in the configuration, `$TERMINAL`): the
+  program writes the file `tzw-launch.command` in the user's temporary
+  folder and opens it, so the application registered for `.command` files
+  runs it (`tzw-ui/src/launch.rs:549-564`, `:612-628`); the name is fixed,
   the file is overwritten by the next such start and is not created
-  exclusively.
+  exclusively, and if it cannot be written, Terminal opens in the folder
+  without the command and without a message. **F1:** only Xreader and
+  Evince get a jump target (`tzw-ui/src/launch.rs:84-97`), so with another
+  viewer the manual opens at its beginning.
 - **Tests with real mount points** (`dirops_mount`, 13 tests) do
   not run automatically; they need a user namespace:
   `unshare -rm cargo test -p tzw-core --test dirops_mount -- --ignored`.
