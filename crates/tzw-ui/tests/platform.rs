@@ -156,3 +156,145 @@ fn terminals_are_tried_in_the_fixed_order_ending_with_xterm() {
     assert_eq!(t[1], "gnome-terminal");
     assert_eq!(t[7], "xterm");
 }
+
+#[test]
+fn the_lists_are_pinned_in_full_and_in_order() {
+    assert_eq!(
+        terminal::terminal_candidates(),
+        [
+            "x-terminal-emulator",
+            "gnome-terminal",
+            "konsole",
+            "xfce4-terminal",
+            "mate-terminal",
+            "alacritty",
+            "kitty",
+            "xterm"
+        ]
+    );
+    assert_eq!(
+        programs::runner_names(),
+        [
+            "wine",
+            "wine64",
+            "wineconsole",
+            "java",
+            "javaw",
+            "javaws",
+            "mono",
+            "dotnet",
+            "python",
+            "pypy",
+            "perl",
+            "ruby",
+            "node",
+            "nodejs",
+            "deno",
+            "bun",
+            "php",
+            "pwsh",
+            "powershell",
+            "lua",
+            "tclsh",
+            "wish",
+            "sh",
+            "bash",
+            "dash",
+            "zsh",
+            "ksh",
+            "mksh",
+            "fish",
+            "csh",
+            "tcsh",
+            "gio",
+            "xdg-open",
+            "gtk-launch",
+            "dex",
+            "exo-open",
+            "kioclient",
+            "kde-open",
+            "appimage-run",
+            "bottles-cli"
+        ]
+    );
+    assert_eq!(
+        programs::program_types(),
+        [
+            "application/x-executable",
+            "application/x-desktop",
+            "application/x-ms-dos-executable",
+            "application/x-msdownload",
+            "application/x-msi",
+            "application/x-ms-shortcut",
+            "application/x-bat",
+            "application/x-java-archive",
+            "application/x-java-jnlp-file",
+            "application/vnd.appimage",
+            "text/vbscript",
+            "application/x-powershell",
+            "application/x-php",
+            "text/tcl"
+        ]
+    );
+}
+
+#[test]
+fn the_environment_variants_read_their_own_variables() {
+    let env = std::env::var_os;
+    assert_eq!(
+        dirs::config_dir_from_env(),
+        dirs::config_dir(env("XDG_CONFIG_HOME"), env("HOME"))
+    );
+    assert_eq!(
+        dirs::cache_dir_from_env(),
+        dirs::cache_dir(env("XDG_CACHE_HOME"), env("HOME"))
+    );
+    assert_eq!(
+        dirs::state_dir_from_env(),
+        dirs::state_dir(env("XDG_STATE_HOME"), env("HOME"))
+    );
+}
+
+/// The `*_from_env` functions read distinct variables: run them in a child with known
+/// values (the test harness shares one environment, so the child is a separate process).
+#[test]
+fn the_environment_variants_use_distinct_variables_in_a_child() {
+    if std::env::var_os("TZW_PLATFORM_CHILD").is_some() {
+        assert_eq!(dirs::config_dir_from_env(), want("/xc/tzreewin"));
+        assert_eq!(dirs::cache_dir_from_env(), want("/xk/tzreewin"));
+        assert_eq!(dirs::state_dir_from_env(), want("/xs/tzreewin"));
+        return;
+    }
+    let exe = std::env::current_exe().unwrap();
+    let out = std::process::Command::new(exe)
+        .args([
+            "--exact",
+            "the_environment_variants_use_distinct_variables_in_a_child",
+            "--nocapture",
+        ])
+        .env("TZW_PLATFORM_CHILD", "1")
+        .env("XDG_CONFIG_HOME", "/xc")
+        .env("XDG_CACHE_HOME", "/xk")
+        .env("XDG_STATE_HOME", "/xs")
+        .env("HOME", "/h")
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stdout)
+    );
+}
+
+#[test]
+fn only_a_language_starting_with_de_is_german() {
+    for (l, want) in [
+        ("da_DK.UTF-8", Language::English),
+        ("d", Language::English),
+        ("de", Language::German),
+        ("de_CH", Language::German),
+        ("nl_NL", Language::English),
+    ] {
+        assert_eq!(language_of(None, os(l)), want, "{l}");
+    }
+}

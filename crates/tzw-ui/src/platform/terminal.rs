@@ -22,7 +22,7 @@ pub fn terminal_candidates() -> &'static [&'static str] {
 
 /// The settings schemas that name the desktop's terminal (Cinnamon, GNOME), key `exec`.
 #[cfg(feature = "gtk")]
-const DESKTOP_SCHEMAS: [&str; 2] = [
+pub(crate) const DESKTOP_SCHEMAS: [&str; 2] = [
     "org.cinnamon.desktop.default-applications.terminal",
     "org.gnome.desktop.default-applications.terminal",
 ];
@@ -37,4 +37,18 @@ pub fn desktop_terminal() -> Option<String> {
         source.lookup(schema, true)?;
         Some(gio::Settings::new(schema).string("exec").to_string())
     })
+}
+
+#[cfg(all(test, feature = "gtk"))]
+mod tests {
+    #[test]
+    fn the_desktop_schemas_are_asked_in_order_cinnamon_first() {
+        assert_eq!(
+            super::DESKTOP_SCHEMAS,
+            [
+                "org.cinnamon.desktop.default-applications.terminal",
+                "org.gnome.desktop.default-applications.terminal"
+            ]
+        );
+    }
 }

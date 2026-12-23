@@ -21,7 +21,7 @@ manual, site and README.de are German with an English counterpart each.
   no-replace renames, flush/fs-kind queries, mount table, free space, errno, the chmod/date
   target handle (`target`), the hex editor's write open (`write_open`), the viewer's SIGBUS
   backstop (`sigbus`) and the archive opens (`at`). Linux `imp` modules today; new
-  system-call code belongs here. `/proc/self/fd` appears only inside tzw-sys (`target`,
+  system-call code belongs here. `/proc/self/fd` appears only inside tzw-sys (outside tests: `target`,
   `write_open`: an O_PATH handle cannot be chmod'ed, utimes'ed or reopened otherwise).
 - `crates/tzreewin` – the binary. `packaging/` – .deb, installer, checkers and
   smoke scripts. `docs/` – manuals (`handbuch/`, German + English .fodt → PDF),
@@ -76,8 +76,8 @@ manual, site and README.de are German with an English counterpart each.
 
 ## Platform note
 
-The program runs on Linux only (GTK 4, `/proc/self/mountinfo`, `O_PATH`, `renameat2`,
-`sync_file_range`). The system-specific code sits in two places, so that a macOS port has
+The program runs on Linux only (GTK 4, `/proc/self/mountinfo`, `O_PATH`, `openat2`, `renameat2`,
+`statx`, `syncfs`). The system-specific code sits in two places, so that a macOS port has
 few places to change: `crates/tzw-sys` (system calls: directory descriptors and names,
 renames, mounts, free space, chmod/date targets, hex-editor write open, SIGBUS backstop,
 archive opens) and `crates/tzw-ui/src/platform/` (XDG directories, system language, executable
