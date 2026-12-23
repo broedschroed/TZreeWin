@@ -21,6 +21,7 @@ pub mod noreplace;
 pub mod space;
 pub mod stat;
 pub mod target;
+pub mod write_open;
 
 #[cfg(target_os = "linux")]
 pub use fd::{Dir, Loc};

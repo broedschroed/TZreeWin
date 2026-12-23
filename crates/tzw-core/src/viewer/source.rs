@@ -177,15 +177,16 @@ impl Source {
     /// or truncates.
     ///
     /// 1. The path's status is checked (a quick refusal).
-    /// 2. The path is opened with `O_PATH`, which opens no object (no
-    ///    FIFO, device or terminal sees an open), and that handle's status
-    ///    is checked: from here on it is the file that was read.
-    /// 3. The write handle is opened through `/proc/self/fd/<O_PATH fd>`,
-    ///    which reaches exactly that inode whatever the path names now.
-    ///    Without `/proc` the path itself is opened (`O_NONBLOCK`,
-    ///    `O_NOCTTY`); in the short window between 2 and that open a
-    ///    swapped-in device or FIFO could then see an open, though never a
-    ///    write.
+    /// 2. The path is opened without opening the object (no FIFO, device or
+    ///    terminal sees an open), and that handle's status is checked: from
+    ///    here on it is the file that was read.
+    /// 3. The write handle is opened through that checked handle, which
+    ///    reaches exactly that inode whatever the path names now
+    ///    (`tzw_sys::write_open::open_existing_for_write`, also for the
+    ///    fallback where the system cannot do that: then the path itself is
+    ///    opened with `O_NONBLOCK` and `O_NOCTTY`, and in the short window
+    ///    between 2 and that open a swapped-in device or FIFO could see an
+    ///    open, though never a write).
     /// 4. The write handle's status is checked again (the proof), and the
     ///    read handle's.
     ///
@@ -193,21 +194,11 @@ impl Source {
     pub(crate) fn open_for_write(&self, path: &Path, before_open: fn(&Path)) -> io::Result<File> {
         self.check_path(path)?;
         before_open(path);
-        let gone = |e: io::Error| match e.kind() {
-            io::ErrorKind::NotFound => changed_since_read(),
-            _ => e,
-        };
-        let handle = open_path_only(path).map_err(gone)?;
-        self.check_meta(&handle.metadata()?)?;
-        let f = match open_for_writing(&fd_path(&handle)) {
-            Ok(f) => f,
-            Err(e)
-                if e.kind() == io::ErrorKind::NotFound && !Path::new("/proc/self/fd").is_dir() =>
-            {
-                open_for_writing(path).map_err(gone)?
-            }
-            Err(e) => return Err(e),
-        };
+        let f = tzw_sys::write_open::open_existing_for_write(
+            path,
+            &|meta| self.check_meta(meta),
+            &changed_since_read,
+        )?;
         self.check_meta(&f.metadata()?)?;
         self.check_unchanged()?;
         Ok(f)
@@ -314,34 +305,6 @@ fn open_nonblocking(path: &Path) -> io::Result<File> {
         .read(true)
         .custom_flags(libc::O_NONBLOCK)
         .open(path)
-}
-
-/// Opens an existing file for writing: no `O_CREAT`, no `O_TRUNC`;
-/// `O_NONBLOCK` and `O_NOCTTY` so that a FIFO or terminal swapped in after
-/// the check neither blocks nor becomes the controlling terminal (the
-/// handle is checked right after and dropped).
-fn open_for_writing(path: &Path) -> io::Result<File> {
-    use std::os::unix::fs::OpenOptionsExt;
-    std::fs::OpenOptions::new()
-        .write(true)
-        .custom_flags(libc::O_NONBLOCK | libc::O_NOCTTY)
-        .open(path)
-}
-
-/// An `O_PATH` handle of `path` (links followed): it names the inode
-/// without opening the object.
-fn open_path_only(path: &Path) -> io::Result<File> {
-    use std::os::unix::fs::OpenOptionsExt;
-    std::fs::OpenOptions::new()
-        .read(true)
-        .custom_flags(libc::O_PATH)
-        .open(path)
-}
-
-/// `/proc/self/fd/<fd>` of an open handle.
-fn fd_path(f: &File) -> std::path::PathBuf {
-    use std::os::fd::AsRawFd;
-    format!("/proc/self/fd/{}", f.as_raw_fd()).into()
 }
 
 /// The reason a save is refused: the file is not the one that was read.
