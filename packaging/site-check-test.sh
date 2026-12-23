@@ -56,7 +56,7 @@ mutf "deutscher Satz auf englischer Seite" en/motivation.html '<h2>Goals</h2>' '
 mutf "deutsche Menübeschriftung auf englischer Seite" en/index.html '>Requirements</a>' '>Systemvoraussetzungen</a>'
 mutf "Menübeschriftung weicht ab" en/motivation.html '>Features</a>' '>Functions</a>'
 mutf "deutsche Fußzeile auf englischer Seite" en/index.html 'License: GPL' 'Lizenz: GPL'
-mutf "falsche Version in englischer Fußzeile" en/index.html 'TZreeWin version 0.15.0 ·' 'TZreeWin version 0.14.0 ·'
+mutf "falsche Version in englischer Fußzeile" en/index.html 'TZreeWin version 0.15.1 ·' 'TZreeWin version 0.15.0 ·'
 mutf "englische Fußzeile ohne XTGold" en/motivation.html 'ZTreeWin and XTGold; neither' 'ZTreeWin; neither'
 mutf "Zahl in einer Zeile geändert" en/funktionen.html 'jump to 10 % to 90 %' 'jump to 20 % to 90 %'
 mutf "Zahl in Code geändert" en/funktionen.html '(<code>644</code>)' '(<code>755</code>)'
@@ -114,7 +114,7 @@ mutf "englische Zahl der Tests auf Anfrage" en/sicherheit.html '16 tests run onl
 mutf "englische Grenze mit anderer Kernversion" en/sicherheit.html 'Before Linux 5.8, the collected' 'Before Linux 5.9, the collected'
 mutf "englischer Anker grenzen fehlt" en/sicherheit.html '<h2 id="grenzen">' '<h2 id="limits">'
 mutf "englische Grenze fehlt" en/sicherheit.html '<li><strong>No trash.</strong> Deleting, Prune and overwriting are final.</li>' ''
-mutf "englisches Datum weicht ab" en/sicherheit.html 'all passed on 2026-12-23' 'all passed on 2026-12-18'
+mutf "englisches Datum weicht ab" en/sicherheit.html 'all passed on 2026-12-24' 'all passed on 2026-12-18'
 # Englische Durchsicht weicht von der deutschen ab
 mutd() {
   reset; cp "$ROOT/docs/safety-survey.en.md" "$T/docs/safety-survey.en.md"

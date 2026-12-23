@@ -5,6 +5,14 @@ Deutsche Fassung: [CHANGELOG.de.md](CHANGELOG.de.md)
 What is new in which version, newest first. The entries up to v0.7.0 are
 summarised from the version-control history.
 
+## v0.15.1 (2026-12-24)
+
+- **macOS fix:** Mount points and device names with spaces (such as `map auto_home`)
+  are now encoded as `\040` in the mount table so the parser handles them
+  correctly. In v0.15.0, mount points with a space in the path were silently
+  omitted from the list, and a space in the device name could corrupt the entry
+  of `/`.
+
 ## v0.15.0 (2026-12-23)
 
 - **macOS port:** TZreeWin builds and runs on macOS (Apple Silicon and Intel)

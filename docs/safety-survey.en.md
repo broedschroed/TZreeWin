@@ -1,6 +1,6 @@
 # TZreeWin protections – inventory
 
-As of: 2026-12-23, version 0.15.0.
+As of: 2026-12-24, version 0.15.1.
 
 English version of `docs/safety-survey.md`. The German file is the source of
 truth; both files must be kept in step (same ids, order, file references,
