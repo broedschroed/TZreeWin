@@ -21,19 +21,19 @@ steht unter „Grenzen“.
 brechen ab; die Frage nennt Pfad bzw. Anzahl und Größe der markierten
 Dateien und sagt „This cannot be undone“.
 Verhindert: Löschen durch versehentlichen Tastendruck.
-`tzw-core/src/app/fileops.rs:1228-1256`, `:1751-1785` –
+`tzw-core/src/app/fileops.rs:1231-1259`, `:1754-1788` –
 Test: `delete_needs_a_confirmation`, `ctrl_delete_confirms_the_number_of_tagged_files`.
 
 **A2. Ctrl-D fragt standardmäßig für jede Datei einzeln** (Y, N, A für alle
 übrigen, Esc für nichts). Gelöscht wird erst nach der letzten Antwort.
 Verhindert: Mitlöschen einer übersehenen markierten Datei.
-`tzw-core/src/app/mod.rs:393`, `tzw-core/src/app/fileops.rs:1867-1920` –
+`tzw-core/src/app/mod.rs:393`, `tzw-core/src/app/fileops.rs:1870-1923` –
 Test: `ctrl_d_asks_for_each_file_by_default`, `yes_no_all_decide_which_files_are_deleted`, `esc_in_a_question_deletes_nothing`.
 
 **A3. Befehle für markierte Dateien wirken nur auf angezeigte Dateien.**
 Markierte Dateien, die der Filter oder Ctrl-H ausblendet, bleiben unberührt.
 Verhindert: Löschen, Verschieben usw. von Dateien, die man nicht sieht.
-`tzw-core/src/app/fileops.rs:955-976` –
+`tzw-core/src/app/fileops.rs:958-979` –
 Test: `ctrl_delete_never_includes_filter_hidden_tagged_files`.
 
 **A4. Eine offene Rückfrage gehört zu genau der Anzeige, aus der sie kam.**
@@ -43,19 +43,19 @@ inzwischen neu eingelesen oder ändert sich ein Name, wird der Befehl mit
 bestätigenden Schritt erneut geprüft.
 Verhindert: dass eine Bestätigung auf eine andere Datei wirkt als die
 gezeigte, weil sich die Liste darunter verschoben hat.
-`tzw-core/src/app/fileops.rs:1040-1075`, `:1109-1129` –
+`tzw-core/src/app/fileops.rs:1043-1078`, `:1112-1132` –
 Test: `stale_draft_is_refused_at_every_consuming_step`, `relog_during_delete_confirmation_cancels_via_install_log`, `a_relog_during_the_questions_cancels`, `a_graft_that_moves_an_approved_file_cancels_everything`.
 
 **A5. Das Ersetzen-Menü ersetzt im Zweifel nichts.** Enter bedeutet „nein“:
 vorhandene Ziele bleiben, die Dateien bleiben markiert und werden als
 Konflikt gezählt.
 Verhindert: Überschreiben durch bloßes Enter.
-`tzw-core/src/app/fileops.rs:1711-1729` – Test: `replace_menu_choices`.
+`tzw-core/src/app/fileops.rs:1714-1732` – Test: `replace_menu_choices`.
 
 **A6. Ein fehlendes Ziel wird nur nach Rückfrage angelegt** („Make new
 path?“).
 Verhindert: Kopien in einen falsch getippten, neu entstehenden Ordner.
-`tzw-core/src/app/fileops.rs:1528-1532` –
+`tzw-core/src/app/fileops.rs:1531-1535` –
 Test: `missing_destination_asks_to_make_the_new_path`, `esc_at_make_path_and_file_exists_changes_nothing`.
 
 **A7. Beenden nur nach Rückfrage; laufende Aufträge werden sauber
@@ -68,7 +68,7 @@ Test: `q_quits_after_confirmation`, `quit_cancels_a_running_job`, `closing_the_w
 
 **A8. Während eines Auftrags gelten nur Esc, Q und F1.**
 Verhindert: neue Befehle auf einen Baum, der gerade geändert wird.
-`tzw-core/src/app/fileops.rs:939-953`, `tzw-core/src/app/mod.rs:951-962` (F1 öffnet nur das Handbuch) – Test: `busy_app_only_accepts_quit`.
+`tzw-core/src/app/fileops.rs:942-956`, `tzw-core/src/app/mod.rs:951-962` (F1 öffnet nur das Handbuch) – Test: `busy_app_only_accepts_quit`.
 
 **A9. Ein Fehler bei einer Datei bricht die übrigen nicht ab;** was nicht
 erledigt wurde, bleibt markiert und wird gemeldet.
@@ -170,7 +170,7 @@ Verglichen werden Gerät und Inode, also auch über verlinkte Zielpfade und
 harte Links; ein Link wird nie auf seine eigene Zieldatei kopiert. Kopieren
 bietet dann eine nummerierte Kopie an, Verschieben verweigert.
 Verhindert: das Leeren einer Datei durch Kopie auf sich selbst.
-`tzw-core/src/ops.rs:1021-1030`, `:1153-1159`, `tzw-core/src/app/fileops.rs:1619-1650` –
+`tzw-core/src/ops.rs:1021-1030`, `:1153-1159`, `tzw-core/src/app/fileops.rs:1622-1653` –
 Test: `copy_onto_itself_never_truncates_the_file`, `copy_onto_itself_through_a_symlinked_dest_is_detected`, `move_onto_itself_through_a_symlinked_dest_is_detected`, `a_hard_link_of_the_source_counts_as_the_same_file`, `a_symlink_is_never_copied_or_moved_onto_its_own_target`, `move_onto_itself_fails_and_keeps_the_file`, `copy_into_itself_offers_rename_seq_and_move_refuses`.
 
 **B7. Ein Auftrag überschreibt nie, was er selbst geschrieben hat, und nie
@@ -252,7 +252,7 @@ Test: `a_replaced_file_is_neither_deleted_nor_moved_nor_renamed`, `a_rewritten_f
 
 **C1. Datei-Löschen entfernt nie ein Verzeichnis;** ein Link wird als Link
 entfernt, sein Ziel bleibt.
-`tzw-core/src/ops.rs:982-990`, `tzw-core/src/app/fileops.rs:1055-1061` – kein Test.
+`tzw-core/src/ops.rs:982-990`, `tzw-core/src/app/fileops.rs:1058-1064` – kein Test.
 
 ## D. Umbenennen von Dateien
 
@@ -277,7 +277,7 @@ Test: `invalid_new_names_fail_and_run_continues`, `dot_new_name_is_rejected`.
 **D4. Vorschau mit Rückfrage je Datei** (F4 in der Umbenennen-Zeile): jede
 Namensänderung `alt -> neu` wird einzeln bestätigt, vor dem ersten
 Umbenennen.
-`tzw-core/src/app/fileops.rs:1996-2028` – Test: `f4_previews_each_rename`.
+`tzw-core/src/app/fileops.rs:1999-2031` – Test: `f4_previews_each_rename`.
 
 **D5. Namen, die kein UTF-8 sind, bleiben Byte für Byte erhalten.**
 `tzw-core/src/rename.rs:8-14` –
@@ -419,8 +419,8 @@ nicht lesen (kein `/proc`), tut er ebenfalls nichts: eine unlesbare Liste
 gilt nicht als leere.
 Verhindert: Löschen auf einem Datenträger, der nach der Frage dort
 eingehängt wurde.
-`tzw-core/src/app/fileops.rs:340-359`, `tzw-core/src/dirops/mod.rs:252-265`, `tzw-core/src/tree.rs:772-791`, `tzw-core/src/mounts.rs:194-201` –
-Test: `delete_confirmed_after_another_filesystem_was_mounted_deletes_nothing`, `a_mount_swapped_between_the_question_and_the_work_stops_the_work`, `a_copy_is_refused_while_the_mount_list_cannot_be_read`, `a_delete_is_refused_while_the_mount_list_cannot_be_read`, `a_mount_list_that_stops_being_readable_refuses_the_next_command`, `delete_after_a_filesystem_was_mounted_over_the_directory_deletes_nothing` (ignoriert), `delete_after_another_filesystem_replaced_the_mount_deletes_nothing` (ignoriert), `copy_after_a_filesystem_was_mounted_over_the_destination_copies_nothing` (ignoriert), `without_proc_a_copy_is_refused_because_the_mount_list_cannot_be_read` (ignoriert).
+`tzw-core/src/app/fileops.rs:343-362`, `tzw-core/src/dirops/mod.rs:252-265`, `tzw-core/src/tree.rs:772-791`, `tzw-core/src/mounts.rs:194-201` –
+Test: `delete_confirmed_after_another_filesystem_was_mounted_deletes_nothing`, `a_mount_swapped_between_the_question_and_the_work_stops_the_work`, `a_copy_is_refused_while_the_mount_list_cannot_be_read`, `a_delete_is_refused_while_the_mount_list_cannot_be_read`, `a_mount_list_that_stops_being_readable_refuses_the_next_command`, `every_writing_request_is_refused_while_the_mount_list_cannot_be_read`, `delete_after_a_filesystem_was_mounted_over_the_directory_deletes_nothing` (ignoriert), `delete_after_another_filesystem_replaced_the_mount_deletes_nothing` (ignoriert), `copy_after_a_filesystem_was_mounted_over_the_destination_copies_nothing` (ignoriert), `without_proc_a_copy_is_refused_because_the_mount_list_cannot_be_read` (ignoriert).
 
 **F3. Ein Einhängepunkt wird an seiner Identität erkannt** (Mount-ID,
 Gerät, Verzeichnis, Dateisystemtyp und, ab Linux 6.8, die nie wieder
@@ -847,7 +847,8 @@ Was TZreeWin nicht schützt oder nicht erhält:
   Sekunden verglichen, wenn eine Seite keine Sekundenbruchteile hat.
   Kopieren prüft den Stand nicht, es nimmt die Datei, wie sie jetzt ist.
 - **`/proc` muss eingehängt sein.** Ohne `/proc/self/mountinfo` lässt sich
-  die Mount-Liste nicht lesen, und alle schreibenden Befehle lehnen ab (F2);
+  die Mount-Liste nicht lesen, und alle schreibenden Befehle außer dem
+  Speichern im Hex-Editor lehnen ab (F2);
   Attribute und Datum erreichen die Datei zudem über `/proc/self/fd`.
 - **Packen liest seine Quellen über den Pfad.** Ein Ordner auf dem Weg, der
   inzwischen ein Link ist, wird dabei gefolgt; es wird nur gelesen, nichts

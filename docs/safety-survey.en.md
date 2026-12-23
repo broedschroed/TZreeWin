@@ -25,19 +25,19 @@ listed under “Limits”.
 cancel; the question names the path or the number and size of the tagged
 files and says “This cannot be undone”.
 Prevents: deleting by an accidental keystroke.
-`tzw-core/src/app/fileops.rs:1228-1256`, `:1751-1785` –
+`tzw-core/src/app/fileops.rs:1231-1259`, `:1754-1788` –
 Test: `delete_needs_a_confirmation`, `ctrl_delete_confirms_the_number_of_tagged_files`.
 
 **A2. Ctrl-D asks for each file separately by default** (Y, N, A for all
 remaining, Esc for none). Nothing is deleted before the last answer.
 Prevents: deleting an overlooked tagged file along with the others.
-`tzw-core/src/app/mod.rs:393`, `tzw-core/src/app/fileops.rs:1867-1920` –
+`tzw-core/src/app/mod.rs:393`, `tzw-core/src/app/fileops.rs:1870-1923` –
 Test: `ctrl_d_asks_for_each_file_by_default`, `yes_no_all_decide_which_files_are_deleted`, `esc_in_a_question_deletes_nothing`.
 
 **A3. Commands for tagged files act only on displayed files.**
 Tagged files hidden by the filter or by Ctrl-H are left untouched.
 Prevents: deleting, moving etc. of files one cannot see.
-`tzw-core/src/app/fileops.rs:955-976` –
+`tzw-core/src/app/fileops.rs:958-979` –
 Test: `ctrl_delete_never_includes_filter_hidden_tagged_files`.
 
 **A4. An open prompt belongs to exactly the display it came from.**
@@ -47,19 +47,19 @@ cancelled with “Directory list changed - operation cancelled”; this is
 checked again at every confirming step.
 Prevents: a confirmation acting on a different file than the one shown,
 because the list has shifted underneath.
-`tzw-core/src/app/fileops.rs:1040-1075`, `:1109-1129` –
+`tzw-core/src/app/fileops.rs:1043-1078`, `:1112-1132` –
 Test: `stale_draft_is_refused_at_every_consuming_step`, `relog_during_delete_confirmation_cancels_via_install_log`, `a_relog_during_the_questions_cancels`, `a_graft_that_moves_an_approved_file_cancels_everything`.
 
 **A5. When in doubt, the replace menu replaces nothing.** Enter means “no”:
 existing targets remain, the files stay tagged and are counted as
 conflicts.
 Prevents: overwriting by a mere Enter.
-`tzw-core/src/app/fileops.rs:1711-1729` – Test: `replace_menu_choices`.
+`tzw-core/src/app/fileops.rs:1714-1732` – Test: `replace_menu_choices`.
 
 **A6. A missing destination is created only after a prompt** (“Make new
 path?”).
 Prevents: copies into a mistyped, newly created folder.
-`tzw-core/src/app/fileops.rs:1528-1532` –
+`tzw-core/src/app/fileops.rs:1531-1535` –
 Test: `missing_destination_asks_to_make_the_new_path`, `esc_at_make_path_and_file_exists_changes_nothing`.
 
 **A7. Quitting only after a prompt; running operations are cancelled
@@ -72,7 +72,7 @@ Test: `q_quits_after_confirmation`, `quit_cancels_a_running_job`, `closing_the_w
 
 **A8. While an operation runs, only Esc, Q and F1 are accepted.**
 Prevents: new commands on a tree that is being changed.
-`tzw-core/src/app/fileops.rs:939-953`, `tzw-core/src/app/mod.rs:951-962` (F1 only opens the manual) – Test: `busy_app_only_accepts_quit`.
+`tzw-core/src/app/fileops.rs:942-956`, `tzw-core/src/app/mod.rs:951-962` (F1 only opens the manual) – Test: `busy_app_only_accepts_quit`.
 
 **A9. An error on one file does not cancel the others;** whatever was not
 done stays tagged and is reported.
@@ -172,7 +172,7 @@ Device and inode are compared, so this also holds across linked destination
 paths and hard links; a link is never copied onto its own target file.
 Copying then offers a numbered copy, moving refuses.
 Prevents: emptying a file by copying it onto itself.
-`tzw-core/src/ops.rs:1021-1030`, `:1153-1159`, `tzw-core/src/app/fileops.rs:1619-1650` –
+`tzw-core/src/ops.rs:1021-1030`, `:1153-1159`, `tzw-core/src/app/fileops.rs:1622-1653` –
 Test: `copy_onto_itself_never_truncates_the_file`, `copy_onto_itself_through_a_symlinked_dest_is_detected`, `move_onto_itself_through_a_symlinked_dest_is_detected`, `a_hard_link_of_the_source_counts_as_the_same_file`, `a_symlink_is_never_copied_or_moved_onto_its_own_target`, `move_onto_itself_fails_and_keeps_the_file`, `copy_into_itself_offers_rename_seq_and_move_refuses`.
 
 **B7. An operation never overwrites what it has written itself, and never
@@ -252,7 +252,7 @@ Test: `a_replaced_file_is_neither_deleted_nor_moved_nor_renamed`, `a_rewritten_f
 
 **C1. Deleting files never removes a directory;** a link is removed as a
 link, its target remains.
-`tzw-core/src/ops.rs:982-990`, `tzw-core/src/app/fileops.rs:1055-1061` – no test.
+`tzw-core/src/ops.rs:982-990`, `tzw-core/src/app/fileops.rs:1058-1064` – no test.
 
 ## D. Renaming files
 
@@ -277,7 +277,7 @@ Test: `invalid_new_names_fail_and_run_continues`, `dot_new_name_is_rejected`.
 **D4. Preview with a question per file** (F4 in the rename line): every
 name change `old -> new` is confirmed individually, before the first
 rename.
-`tzw-core/src/app/fileops.rs:1996-2028` – Test: `f4_previews_each_rename`.
+`tzw-core/src/app/fileops.rs:1999-2031` – Test: `f4_previews_each_rename`.
 
 **D5. Names that are not UTF-8 are kept byte for byte.**
 `tzw-core/src/rename.rs:8-14` –
@@ -420,8 +420,8 @@ be read (no `/proc`), it does nothing either: an unreadable list does not
 count as an empty one.
 Prevents: deleting on a medium that was mounted there after the
 question.
-`tzw-core/src/app/fileops.rs:340-359`, `tzw-core/src/dirops/mod.rs:252-265`, `tzw-core/src/tree.rs:772-791`, `tzw-core/src/mounts.rs:194-201` –
-Test: `delete_confirmed_after_another_filesystem_was_mounted_deletes_nothing`, `a_mount_swapped_between_the_question_and_the_work_stops_the_work`, `a_copy_is_refused_while_the_mount_list_cannot_be_read`, `a_delete_is_refused_while_the_mount_list_cannot_be_read`, `a_mount_list_that_stops_being_readable_refuses_the_next_command`, `delete_after_a_filesystem_was_mounted_over_the_directory_deletes_nothing` (ignored), `delete_after_another_filesystem_replaced_the_mount_deletes_nothing` (ignored), `copy_after_a_filesystem_was_mounted_over_the_destination_copies_nothing` (ignored), `without_proc_a_copy_is_refused_because_the_mount_list_cannot_be_read` (ignored).
+`tzw-core/src/app/fileops.rs:343-362`, `tzw-core/src/dirops/mod.rs:252-265`, `tzw-core/src/tree.rs:772-791`, `tzw-core/src/mounts.rs:194-201` –
+Test: `delete_confirmed_after_another_filesystem_was_mounted_deletes_nothing`, `a_mount_swapped_between_the_question_and_the_work_stops_the_work`, `a_copy_is_refused_while_the_mount_list_cannot_be_read`, `a_delete_is_refused_while_the_mount_list_cannot_be_read`, `a_mount_list_that_stops_being_readable_refuses_the_next_command`, `every_writing_request_is_refused_while_the_mount_list_cannot_be_read`, `delete_after_a_filesystem_was_mounted_over_the_directory_deletes_nothing` (ignored), `delete_after_another_filesystem_replaced_the_mount_deletes_nothing` (ignored), `copy_after_a_filesystem_was_mounted_over_the_destination_copies_nothing` (ignored), `without_proc_a_copy_is_refused_because_the_mount_list_cannot_be_read` (ignored).
 
 **F3. A mount point is recognised by its identity** (mount id,
 device, directory, file system type and, from Linux 6.8, the mount id
@@ -840,7 +840,8 @@ What TZreeWin does not protect or does not preserve:
   seconds if one side has no fractions of a second.
   Copying does not check the state; it takes the file as it is now.
 - **`/proc` must be mounted.** Without `/proc/self/mountinfo` the mount
-  list cannot be read, and every writing command refuses (F2); changing
+  list cannot be read, and every writing command except saving in the hex
+  editor refuses (F2); changing
   attributes and dates also reaches the file via `/proc/self/fd`.
 - **Packing reads its sources by path.** A folder on the way that
   has become a link in the meantime is followed; it is only read, nothing

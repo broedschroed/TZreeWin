@@ -225,16 +225,19 @@ impl OpRequest {
         }
     }
 
-    /// False for the commands that only read (Refresh, Compare, Search):
-    /// every other one is refused while the mount list cannot be read.
+    /// False for the commands that only read (Refresh, Compare, Search) and
+    /// for the private copy of an archive member for V and O (into
+    /// TZreeWin's own directory, nothing of the user's is written): every
+    /// other one is refused while the mount list cannot be read.
     pub fn writes(&self) -> bool {
-        !matches!(
-            self,
+        match self {
             OpRequest::Refresh(_)
-                | OpRequest::Compare(_)
-                | OpRequest::CompareFilter(_)
-                | OpRequest::Search { .. }
-        )
+            | OpRequest::Compare(_)
+            | OpRequest::CompareFilter(_)
+            | OpRequest::Search { .. } => false,
+            OpRequest::Extract(p) => p.purpose == super::ExtractPurpose::Copy,
+            _ => true,
+        }
     }
 
     /// The paths the request reads or writes: the directories of its files
