@@ -13,7 +13,8 @@ manual, site and README.de are German with an English counterpart each.
   (`dirops/`), viewer model, archive tree, tags, filters, `App` state machine.
 - `crates/tzw-ui` – rendering onto a text grid (`render/`), key handling, GTK
   window (`gtk/`, cargo feature `gtk`), embedded console editor (VTE, feature
-  `embedded-editor`), manual access (`manual.rs`), settings.
+  `embedded-editor`, Linux only), manual access (`manual.rs`), settings, and the
+  system-specific places (`platform/`).
 - `crates/tzw-archive` – zip, tar(.gz/.xz/.bz2), 7z reading and safe extraction.
 - `crates/tzw-sys` – the system-call layer (libc only): directory descriptors and names
   (`Dir`, `Loc`: the file commands act by descriptor and name, never by `/proc` paths),
@@ -28,7 +29,7 @@ manual, site and README.de are German with an English counterpart each.
 
 ## Build and check
 
-- `cargo build`, `cargo test --workspace` (about 1480 tests, 13 ignored),
+- `cargo build`, `cargo test --workspace` (about 1550 tests, 16 ignored),
   `cargo fmt --check`, `cargo clippy --workspace --all-targets` (no warnings).
 - `bash packaging/site-check.sh` (website DE↔EN pairing, footers, PDFs, version),
   `bash packaging/site-check-test.sh` (mutation tests of the checker),
@@ -75,6 +76,14 @@ manual, site and README.de are German with an English counterpart each.
 
 ## Platform note
 
-The code is Linux-only today (`/proc`, `O_PATH`, `renameat2`, mountinfo,
-`sync_file_range`, XDG paths). A macOS port is planned: see the platform layer
-work in `docs/` once it exists.
+The program runs on Linux only (GTK 4, `/proc/self/mountinfo`, `O_PATH`, `renameat2`,
+`sync_file_range`). The system-specific code sits in two places, so that a macOS port has
+few places to change: `crates/tzw-sys` (system calls: directory descriptors and names,
+renames, mounts, free space, chmod/date targets, hex-editor write open, SIGBUS backstop,
+archive opens) and `crates/tzw-ui/src/platform/` (XDG directories, system language, executable
+magic numbers, runner/compare/terminal/program-type lists, desktop terminal setting, key
+normalisation, default font). Only the Linux variants exist; nothing was built or run
+on macOS. `vte4` is a Linux-only dependency and the embedded editor is compiled under
+`cfg(all(feature = "embedded-editor", target_os = "linux"))`, so another system builds
+without VTE (checked only by reading the cfg structure, not by a build). New
+system-specific code belongs into one of these two places.

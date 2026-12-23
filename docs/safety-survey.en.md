@@ -102,7 +102,7 @@ discarded (no tagging, no file command on the old list); only the
 next keystroke acts on the new list.
 Prevents: commands for tagged files (A3) acting on files the filter
 does not mean to show at all, or on the list of a past day.
-`tzw-core/src/filter.rs:112-131`, `:187`, `tzw-core/src/localtime.rs:37-60`, `tzw-core/src/app/mod.rs:811-851`, `:982-986`, `:1281-1300`, `tzw-ui/src/gtk/mod.rs:284-300` –
+`tzw-core/src/filter.rs:112-131`, `:187`, `tzw-core/src/localtime.rs:37-60`, `tzw-core/src/app/mod.rs:811-851`, `:982-986`, `:1281-1300`, `tzw-ui/src/gtk/mod.rs:281-297` –
 Test: `a_date_spec_matches_the_local_date`, `today_is_the_local_date`, `a_tag_key_after_midnight_does_not_act_on_yesterdays_list`, `ctrl_t_after_midnight_tags_nothing`, `cursor_movement_after_midnight_moves_on_the_new_list`, `the_clock_tick_follows_midnight`, `the_tick_waits_while_a_prompt_is_open`, `rebasing_today_groups_the_specs_anew`.
 
 ## B. Copying and moving
@@ -641,11 +641,11 @@ characters they contain (`diff` in the terminal runs via `/bin/sh`,
 but gets the names as parameters `"$@"`).
 Prevents: a file name such as `;rm -rf ~` or `-x` being read as a command or
 option.
-`tzw-ui/src/launch.rs:124-150`, `:580-594`, `tzw-core/src/app/launch.rs:73-78` –
+`tzw-ui/src/launch.rs:125-151`, `:520-534`, `tzw-core/src/app/launch.rs:73-78` –
 Test: `names_with_spaces_and_dashes_stay_single_arguments`, `command_lines_are_split_without_a_shell`.
 
 **I2. `diff` gets the files after `--`.**
-`tzw-ui/src/launch.rs:638-643` – Test: `diff_in_terminal_is_the_last_resort`.
+`tzw-ui/src/launch.rs:578-583` – Test: `diff_in_terminal_is_the_last_resort`.
 
 **I3. Every program is started with its absolute path, searched only
 in the absolute `PATH` entries.** This holds for everything TZreeWin
@@ -664,7 +664,7 @@ Prevents: a program that TZreeWin itself starts being taken from the
 currently displayed folder because it has the same name, not even from a
 command line of X. (Desktop applications are looked up by GLib, see
 “Limits”.)
-`tzw-ui/src/launch.rs:93-179`, `:414-434`, `:638-643`, `tzw-ui/src/gtk/launcher.rs:105-114` –
+`tzw-ui/src/launch.rs:113-208`, `:457-477`, `:578-583`, `tzw-ui/src/gtk/launcher.rs:83-92` –
 Test: `programs_are_found_only_in_absolute_path_entries`, `programs_are_started_by_their_absolute_path`, `a_program_in_the_browsed_folder_is_not_started_through_a_relative_path_entry`, `started_programs_get_only_absolute_path_entries`, `diff_in_the_terminal_is_started_by_its_absolute_path`.
 
 **I4. Opening or editing more than five tagged files only after a
@@ -680,7 +680,7 @@ Test: `x_without_a_command_beeps_and_starts_nothing`, `x_in_a_file_window_offers
 
 **I6. F1 starts the PDF viewer without a shell;** only known viewers
 get a jump target.
-`tzw-ui/src/launch.rs:61-77` – Test: `f1_spawns_the_viewer_with_the_destination`, `unknown_viewer_has_no_jump`.
+`tzw-ui/src/launch.rs:62-78` – Test: `f1_spawns_the_viewer_with_the_destination`, `unknown_viewer_has_no_jump`.
 
 **I7. Opening (O, Ctrl-O) asks before it starts a program:** “Run
 <Name>?  Yes  No”, with several tagged ones “Run <n> programs?  Yes  No”.
@@ -698,7 +698,7 @@ then has registered for it. Other files
 of the same command open at once; the question fits into 80 columns
 even with long names.
 Prevents: a program or script starting by merely opening it.
-`tzw-core/src/app/launch.rs:277-319`, `tzw-core/src/app/prompt.rs:155-156`, `tzw-ui/src/launch.rs:279-409`, `:656-684`, `tzw-ui/src/gtk/launcher.rs:16-74`, `:105-114` –
+`tzw-core/src/app/launch.rs:277-319`, `tzw-core/src/app/prompt.rs:155-156`, `tzw-ui/src/launch.rs:380-390`, `:392-455`, `:596-624`, `:740-763`, `tzw-ui/src/platform/programs.rs:7-11`, `:13-62`, `:80-106`, `tzw-ui/src/gtk/launcher.rs:36-65`, `:83-92` –
 Test: `a_program_runs_only_after_y`, `several_programs_are_one_question_with_their_count`, `files_without_an_application_are_asked_for_after_the_run_question`, `programs_are_run_in_their_directory_after_y`, `n_or_esc_runs_nothing`, `tagged_files_open_and_the_programs_wait_for_one_question`, `a_file_the_desktop_would_run_is_asked_for_too`, `the_run_question_keeps_its_answers_visible_in_80_columns`, `applications_that_run_the_file_are_told_from_viewers`, `program_types_include_scripts_and_desktop_entries`.
 
 **I8. A member of an archive is opened only as a read-only copy, and a
@@ -774,7 +774,7 @@ Test: `files_are_private_and_lossy_texts_are_not_stored`, `an_unwritable_store_i
 **K2. The crash log follows no link and is created private (0600)**
 (the permissions apply on creation; an already existing file
 keeps its own).
-`tzw-ui/src/crash.rs:31-54` – Test: `the_crash_log_is_appended_with_mode_0600`.
+`tzw-ui/src/crash.rs:23-46` – Test: `the_crash_log_is_appended_with_mode_0600`.
 
 **K3. Archive listings for the viewer lie in a private temporary
 folder (0700, file 0600) and are removed on closing.**

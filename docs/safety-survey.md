@@ -99,7 +99,7 @@ verworfen (kein Markieren, kein Datei-Befehl auf der alten Liste); erst der
 nächste Druck wirkt auf die neue Liste.
 Verhindert: dass markierte Befehle (A3) auf Dateien wirken, die der Filter
 gar nicht zeigen will, oder auf die Liste eines vergangenen Tages.
-`tzw-core/src/filter.rs:112-131`, `:187`, `tzw-core/src/localtime.rs:37-60`, `tzw-core/src/app/mod.rs:811-851`, `:982-986`, `:1281-1300`, `tzw-ui/src/gtk/mod.rs:284-300` –
+`tzw-core/src/filter.rs:112-131`, `:187`, `tzw-core/src/localtime.rs:37-60`, `tzw-core/src/app/mod.rs:811-851`, `:982-986`, `:1281-1300`, `tzw-ui/src/gtk/mod.rs:281-297` –
 Test: `a_date_spec_matches_the_local_date`, `today_is_the_local_date`, `a_tag_key_after_midnight_does_not_act_on_yesterdays_list`, `ctrl_t_after_midnight_tags_nothing`, `cursor_movement_after_midnight_moves_on_the_new_list`, `the_clock_tick_follows_midnight`, `the_tick_waits_while_a_prompt_is_open`, `rebasing_today_groups_the_specs_anew`.
 
 ## B. Kopieren und Verschieben
@@ -643,11 +643,11 @@ welche Zeichen sie enthalten (`diff` im Terminal läuft über `/bin/sh`,
 bekommt die Namen aber als Parameter `"$@"`).
 Verhindert: dass ein Dateiname wie `;rm -rf ~` oder `-x` als Befehl oder
 Option gelesen wird.
-`tzw-ui/src/launch.rs:124-150`, `:580-594`, `tzw-core/src/app/launch.rs:73-78` –
+`tzw-ui/src/launch.rs:125-151`, `:520-534`, `tzw-core/src/app/launch.rs:73-78` –
 Test: `names_with_spaces_and_dashes_stay_single_arguments`, `command_lines_are_split_without_a_shell`.
 
 **I2. `diff` bekommt die Dateien nach `--`.**
-`tzw-ui/src/launch.rs:638-643` – Test: `diff_in_terminal_is_the_last_resort`.
+`tzw-ui/src/launch.rs:578-583` – Test: `diff_in_terminal_is_the_last_resort`.
 
 **I3. Jedes Programm wird mit seinem absoluten Pfad gestartet, gesucht nur
 in den absoluten `PATH`-Einträgen.** Das gilt für alles, was TZreeWin
@@ -666,7 +666,7 @@ Verhindert: dass ein Programm, das TZreeWin selbst startet, unter gleichem
 Namen aus dem gerade angezeigten Ordner kommt, auch nicht aus einer
 Befehlszeile von X heraus. (Anwendungen des Desktops sucht GLib, siehe
 „Grenzen“.)
-`tzw-ui/src/launch.rs:93-179`, `:414-434`, `:638-643`, `tzw-ui/src/gtk/launcher.rs:105-114` –
+`tzw-ui/src/launch.rs:113-208`, `:457-477`, `:578-583`, `tzw-ui/src/gtk/launcher.rs:83-92` –
 Test: `programs_are_found_only_in_absolute_path_entries`, `programs_are_started_by_their_absolute_path`, `a_program_in_the_browsed_folder_is_not_started_through_a_relative_path_entry`, `started_programs_get_only_absolute_path_entries`, `diff_in_the_terminal_is_started_by_its_absolute_path`.
 
 **I4. Mehr als fünf markierte Dateien öffnen oder bearbeiten erst nach
@@ -682,7 +682,7 @@ Test: `x_without_a_command_beeps_and_starts_nothing`, `x_in_a_file_window_offers
 
 **I6. F1 startet den PDF-Betrachter ohne Shell;** nur bekannte Betrachter
 bekommen ein Sprungziel.
-`tzw-ui/src/launch.rs:61-77` – Test: `f1_spawns_the_viewer_with_the_destination`, `unknown_viewer_has_no_jump`.
+`tzw-ui/src/launch.rs:62-78` – Test: `f1_spawns_the_viewer_with_the_destination`, `unknown_viewer_has_no_jump`.
 
 **I7. Öffnen (O, Ctrl-O) fragt, bevor es ein Programm startet:** „Run
 <Name>?  Yes  No“, bei mehreren markierten „Run <n> programs?  Yes  No“.
@@ -700,7 +700,7 @@ für sie eingetragen hat. Andere Dateien
 desselben Befehls öffnen sofort; die Frage passt auch bei langen Namen in
 80 Spalten.
 Verhindert: dass ein Programm oder Skript durch bloßes Öffnen anläuft.
-`tzw-core/src/app/launch.rs:277-319`, `tzw-core/src/app/prompt.rs:155-156`, `tzw-ui/src/launch.rs:279-409`, `:656-684`, `tzw-ui/src/gtk/launcher.rs:16-74`, `:105-114` –
+`tzw-core/src/app/launch.rs:277-319`, `tzw-core/src/app/prompt.rs:155-156`, `tzw-ui/src/launch.rs:380-390`, `:392-455`, `:596-624`, `:740-763`, `tzw-ui/src/platform/programs.rs:7-11`, `:13-62`, `:80-106`, `tzw-ui/src/gtk/launcher.rs:36-65`, `:83-92` –
 Test: `a_program_runs_only_after_y`, `several_programs_are_one_question_with_their_count`, `files_without_an_application_are_asked_for_after_the_run_question`, `programs_are_run_in_their_directory_after_y`, `n_or_esc_runs_nothing`, `tagged_files_open_and_the_programs_wait_for_one_question`, `a_file_the_desktop_would_run_is_asked_for_too`, `the_run_question_keeps_its_answers_visible_in_80_columns`, `applications_that_run_the_file_are_told_from_viewers`, `program_types_include_scripts_and_desktop_entries`.
 
 **I8. Ein Mitglied eines Archivs wird nur als schreibgeschützte Kopie
@@ -780,7 +780,7 @@ Test: `files_are_private_and_lossy_texts_are_not_stored`, `an_unwritable_store_i
 **K2. Das Absturzprotokoll folgt keinem Link und wird privat (0600)
 angelegt** (die Rechte gelten beim Anlegen; eine schon vorhandene Datei
 behält ihre).
-`tzw-ui/src/crash.rs:31-54` – Test: `the_crash_log_is_appended_with_mode_0600`.
+`tzw-ui/src/crash.rs:23-46` – Test: `the_crash_log_is_appended_with_mode_0600`.
 
 **K3. Archivlisten für den Betrachter liegen in einem privaten temporären
 Ordner (0700, Datei 0600) und werden beim Schließen entfernt.**
