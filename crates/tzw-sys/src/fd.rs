@@ -795,9 +795,7 @@ mod imp {
         let f = cstr(from_name)?;
         let t = cstr(to_name)?;
         // SAFETY: both strings are live, both descriptors open.
-        let r = unsafe {
-            libc::renameatx_np(from, f.as_ptr(), to, t.as_ptr(), libc::RENAME_EXCL)
-        };
+        let r = unsafe { libc::renameatx_np(from, f.as_ptr(), to, t.as_ptr(), libc::RENAME_EXCL) };
         if r == 0 {
             return Ok(());
         }

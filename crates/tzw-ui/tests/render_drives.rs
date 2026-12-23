@@ -174,13 +174,12 @@ fn l_shows_the_list_above_the_input_line() {
     let one_key = {
         #[cfg(target_os = "macos")]
         {
-            format!(
-                "{}/one",
-                base.file_name().unwrap().to_string_lossy()
-            )
+            format!("{}/one", base.file_name().unwrap().to_string_lossy())
         }
         #[cfg(not(target_os = "macos"))]
-        { one_path.clone() }
+        {
+            one_path.clone()
+        }
     };
     assert!(at("Drives, volumes and shares") < at(&one_key));
     assert!(

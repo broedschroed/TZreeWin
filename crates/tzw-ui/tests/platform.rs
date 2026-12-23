@@ -139,7 +139,7 @@ fn macho_and_shebang_are_programs_and_nothing_else_is() {
     assert!(programs::is_executable_magic(b"#!pe"));
     // Non-executables are not recognised.
     for head in [
-        b"\x7fELF",  // ELF belongs to the Linux variant.
+        b"\x7fELF", // ELF belongs to the Linux variant.
         b"\x7fELG",
         b"ELF\x7f",
         b"# !/",

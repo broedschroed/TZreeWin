@@ -227,7 +227,11 @@ fn base_layout_80x24() {
     #[cfg(not(target_os = "macos"))]
     assert!(rows[3].contains(&root), "row3: {}", rows[3]);
     #[cfg(target_os = "macos")]
-    assert!(rows[3].contains('→') || rows[3].contains(&root), "row3: {}", rows[3]);
+    assert!(
+        rows[3].contains('→') || rows[3].contains(&root),
+        "row3: {}",
+        rows[3]
+    );
     assert!(rows[4].contains("├──docs"), "{}", rows[4]);
     assert!(rows[5].contains("│  └──sub"), "{}", rows[5]);
     assert!(rows[6].contains("├──src"), "{}", rows[6]);

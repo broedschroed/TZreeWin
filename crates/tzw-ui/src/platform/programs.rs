@@ -21,7 +21,7 @@ pub fn is_executable_magic(head: &[u8; 4]) -> bool {
         | b"\xfe\xed\xfa\xcf"  // Mach-O 64-bit big-endian
         | b"\xcf\xfa\xed\xfe"  // Mach-O 64-bit little-endian (ARM64/x86_64)
         | b"\xca\xfe\xba\xbe"  // Universal Binary (fat)
-        | b"\xbe\xba\xfe\xca"  // Universal Binary (fat, reverse byte order)
+        | b"\xbe\xba\xfe\xca" // Universal Binary (fat, reverse byte order)
     ) || head.starts_with(b"#!")
 }
 

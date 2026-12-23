@@ -70,7 +70,11 @@ mod imp {
             let fst = c_chars_to_bytes(&st.f_fstypename);
             // Use flags (read-only bit) + mntfromname + fstypename as identity:
             // differs when another volume is mounted at the same path.
-            let rdonly = if st.f_flags & (libc::MNT_RDONLY as u32) != 0 { "ro" } else { "rw" };
+            let rdonly = if st.f_flags & (libc::MNT_RDONLY as u32) != 0 {
+                "ro"
+            } else {
+                "rw"
+            };
             // Skip mount points that contain spaces (unusual, but safe).
             if mp.contains(&b' ') {
                 continue;

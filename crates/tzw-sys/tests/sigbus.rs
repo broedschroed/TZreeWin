@@ -88,11 +88,16 @@ fn fault_outside_every_registered_range(dir: &std::path::Path) {
     // No core dump of the expected crash.
     #[cfg(target_os = "linux")]
     // SAFETY: a plain prctl on this process.
-    unsafe { libc::prctl(libc::PR_SET_DUMPABLE, 0) };
+    unsafe {
+        libc::prctl(libc::PR_SET_DUMPABLE, 0)
+    };
     #[cfg(target_os = "macos")]
     // SAFETY: set RLIMIT_CORE to 0 to suppress core dump.
     unsafe {
-        let lim = libc::rlimit { rlim_cur: 0, rlim_max: 0 };
+        let lim = libc::rlimit {
+            rlim_cur: 0,
+            rlim_max: 0,
+        };
         libc::setrlimit(libc::RLIMIT_CORE, &lim);
     };
     let other = fs::File::open(std::env::current_exe().unwrap()).unwrap();

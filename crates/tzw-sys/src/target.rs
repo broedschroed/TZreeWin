@@ -145,9 +145,7 @@ mod imp {
             (None, None) => {
                 // The root itself is the target: open its parent.
                 let parent_path = root.parent().unwrap_or(Path::new("."));
-                let entry = root
-                    .file_name()
-                    .unwrap_or_else(|| OsStr::new("."));
+                let entry = root.file_name().unwrap_or_else(|| OsStr::new("."));
                 let parent = fd::Dir::open_path(parent_path)?;
                 let st = parent.at(entry).symlink_metadata()?;
                 return Ok(Target {
@@ -229,8 +227,7 @@ mod imp {
 
     fn cstr(name: &OsStr) -> io::Result<CString> {
         use std::os::unix::ffi::OsStrExt;
-        CString::new(name.as_bytes())
-            .map_err(|_| io::Error::from(io::ErrorKind::InvalidInput))
+        CString::new(name.as_bytes()).map_err(|_| io::Error::from(io::ErrorKind::InvalidInput))
     }
 
     fn timespec(t: Option<(i64, u32)>) -> io::Result<libc::timespec> {

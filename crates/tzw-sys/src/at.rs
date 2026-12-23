@@ -444,15 +444,16 @@ mod imp {
         let f = cstr(from)?;
         let t = cstr(to)?;
         // SAFETY: path arguments are live NUL-terminated CStrings.
-        let r = unsafe {
-            libc::renameatx_np(dir, f.as_ptr(), dir, t.as_ptr(), libc::RENAME_EXCL)
-        };
+        let r = unsafe { libc::renameatx_np(dir, f.as_ptr(), dir, t.as_ptr(), libc::RENAME_EXCL) };
         if r == 0 {
             return Ok(());
         }
         let e = io::Error::last_os_error();
         match e.raw_os_error() {
-            Some(libc::EINVAL) | Some(libc::ENOSYS) | Some(libc::ENOTSUP) | Some(libc::EOPNOTSUPP) => {
+            Some(libc::EINVAL)
+            | Some(libc::ENOSYS)
+            | Some(libc::ENOTSUP)
+            | Some(libc::EOPNOTSUPP) => {
                 // SAFETY: path arguments are live NUL-terminated CStrings.
                 cvt(unsafe { libc::linkat(dir, f.as_ptr(), dir, t.as_ptr(), 0) })?;
                 // SAFETY: path arguments are live NUL-terminated CStrings.
@@ -490,7 +491,10 @@ mod imp {
         }
         let e = io::Error::last_os_error();
         match e.raw_os_error() {
-            Some(libc::EINVAL) | Some(libc::ENOSYS) | Some(libc::ENOTSUP) | Some(libc::EOPNOTSUPP) => {
+            Some(libc::EINVAL)
+            | Some(libc::ENOSYS)
+            | Some(libc::ENOTSUP)
+            | Some(libc::EOPNOTSUPP) => {
                 std::fs::hard_link(from, to)?;
                 let _ = std::fs::remove_file(from);
                 Ok(())
