@@ -10,7 +10,7 @@ gtk = ["dep:gtk4"]
 # Console editor (nano, vim, ...) inside the window (VTE >= 0.65, tested with 0.76).
 # VTE exists on Linux only: the dependency is target-gated, and the code that uses it is
 # `cfg(all(feature = "embedded-editor", target_os = "linux"))`. On another OS the feature is
-# accepted but changes nothing (no VTE is built; the editor runs in a terminal instead).
+# accepted but changes nothing (no VTE is built; `editor = internal` then answers "This build has no embedded editor").
 embedded-editor = ["gtk", "dep:vte4"]
 
 [dependencies]
