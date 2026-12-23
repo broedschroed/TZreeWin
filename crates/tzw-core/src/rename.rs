@@ -50,18 +50,17 @@
 
 use std::collections::HashSet;
 use std::ffi::{OsStr, OsString};
-use std::fs::{self, Metadata};
 use std::io;
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
-use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 
 use crate::durable::{self, Stamp};
-use crate::fsutil::noreplace_unsupported;
 use crate::listed::Dirs;
 use crate::ops::{copy_one, link_unsupported, OpEnv, OpProgress, OpReport, Phase};
 use crate::tree::{CancelToken, DirId, Tree};
 use crate::view::FileRef;
+use tzw_sys::noreplace::noreplace_unsupported;
+use tzw_sys::{Dir, Loc, Stat};
 
 /// Target case for [`change_case`] (manual 3.3.3 and the `L`, `U` and `W`
 /// find-and-replace codes).
@@ -558,34 +557,35 @@ struct Job {
     action: Action,
 }
 
-/// The old and new name of a job in its opened directory.
-struct At {
-    src: PathBuf,
-    target: PathBuf,
+/// The old and new name of a job in its opened directory `dir`.
+struct At<'a> {
+    dir: &'a Dir,
+    src: Loc<'a>,
+    target: Loc<'a>,
 }
 
 enum Attempt {
     /// Renamed; the new file where it is another one (copied).
-    Done(Option<Metadata>),
+    Done(Option<Stat>),
     Conflict,
     Failed(io::Error),
 }
 
 /// True if the target is the old name of a file still to be renamed.
 fn waits(job: &Job, at: &At, pending: &HashSet<PathBuf>) -> bool {
-    pending.contains(&job.target) && fs::symlink_metadata(&at.target).is_ok()
+    pending.contains(&job.target) && at.target.symlink_metadata().is_ok()
 }
 
 fn attempt(job: &Job, at: &At, env: &OpEnv) -> Attempt {
-    let meta = match fs::symlink_metadata(&at.src) {
+    let meta = match at.src.symlink_metadata() {
         Ok(m) => m,
         Err(e) => return Attempt::Failed(e),
     };
-    let synthetic = || (env.synthetic_inodes)(crate::ops::parent(&at.src));
+    let synthetic = || (env.synthetic_inodes)(&at.src);
     if let Err(e) = job.stamp.check_listed(&meta, &synthetic) {
         return Attempt::Failed(e);
     }
-    match fs::symlink_metadata(&at.target) {
+    match at.target.symlink_metadata() {
         Ok(_) => return Attempt::Conflict,
         Err(e) if e.kind() == io::ErrorKind::NotFound => {}
         Err(e) => return Attempt::Failed(e),
@@ -601,13 +601,13 @@ fn attempt(job: &Job, at: &At, env: &OpEnv) -> Attempt {
     // Filesystem or kernel without RENAME_NOREPLACE: link + unlink is
     // just as safe (link never replaces).
     match (env.hard_link)(&at.src, &at.target) {
-        Ok(()) => match durable::remove_if_is(&at.src, (meta.dev(), meta.ino())) {
+        Ok(()) => match durable::remove_if_is(&at.src, meta.ident()) {
             Ok(()) => Attempt::Done(None),
             Err(e) => {
                 // If the source is gone, the new name is the only link:
                 // keep it.
                 if e.kind() != io::ErrorKind::NotFound {
-                    let _ = fs::remove_file(&at.target);
+                    let _ = at.target.unlink();
                 }
                 Attempt::Failed(e)
             }
@@ -630,8 +630,7 @@ fn attempt(job: &Job, at: &At, env: &OpEnv) -> Attempt {
                 // it is the file that was copied; otherwise the copy goes
                 // and the file keeps its name.
                 Ok(mut copy) => {
-                    let dir = crate::ops::parent(&at.target);
-                    let flushed = durable::open_dir(dir).and_then(|d| {
+                    let flushed = at.dir.open_for_sync().and_then(|d| {
                         let info = (env.fs_info)(&d)?;
                         durable::flush_one(env, copy.file.as_ref(), &d, info.fuse)
                     });
@@ -643,17 +642,14 @@ fn attempt(job: &Job, at: &At, env: &OpEnv) -> Attempt {
                             durable::unflushed(&e, &at.target, copy.id, false).0,
                         );
                     }
-                    match durable::remove_if_unchanged(&at.src, &copy.stamp, env.synthetic_inodes) {
+                    match durable::remove_if_unchanged(&at.src, &copy.stamp, &synthetic) {
                         // Only the copy itself gives the entry its stamp
                         // (another inode number counts only where the file
                         // system makes them up); else the old one stays and
                         // later commands refuse the file.
-                        Ok(()) => {
-                            Attempt::Done(fs::symlink_metadata(&at.target).ok().filter(|m| {
-                                (m.dev(), m.ino()) == copy.id
-                                    || (env.synthetic_inodes)(crate::ops::parent(&at.target))
-                            }))
-                        }
+                        Ok(()) => Attempt::Done(at.target.symlink_metadata().ok().filter(|m| {
+                            m.ident() == copy.id || (env.synthetic_inodes)(&at.target)
+                        })),
                         Err(e) => {
                             // If the old name is gone, the copy is the
                             // only one left: keep it.
@@ -673,17 +669,17 @@ fn attempt(job: &Job, at: &At, env: &OpEnv) -> Attempt {
 }
 
 /// Renames the entry; `copied` is the new file where it is another one.
-fn update_entry(tree: &mut Tree, job: &Job, copied: Option<Metadata>) {
+fn update_entry(tree: &mut Tree, job: &Job, copied: Option<Stat>) {
     let files = tree.files_mut(job.dir);
     if let Some(i) = files.iter().position(|f| f.name == job.name) {
         // The entry keeps its tag; it moves to its sorted position.
         let mut e = files.remove(i);
         e.name = job.new.clone();
         if let Some(m) = copied {
-            e.size = m.len();
-            e.mtime = m.modified().unwrap_or(std::time::SystemTime::UNIX_EPOCH);
-            e.mode = m.mode();
-            e.id = (m.dev(), m.ino());
+            e.size = m.size;
+            e.mtime = m.modified_exact();
+            e.mode = m.mode;
+            e.id = m.ident();
         }
         match files.binary_search_by(|f| f.name.as_os_str().cmp(&job.new)) {
             Ok(j) => files[j] = e,
@@ -808,8 +804,9 @@ pub fn rename_numbered(
             // The directory opened without following links.
             let at = matches!(job.action, Action::Rename).then(|| {
                 dirs.get(tree, job.dir).map(|d| At {
-                    src: d.join(&job.name),
-                    target: d.join(&job.new),
+                    dir: d.dir(),
+                    src: d.at(&job.name),
+                    target: d.at(&job.new),
                 })
             });
             if let Some(Ok(at)) = &at {

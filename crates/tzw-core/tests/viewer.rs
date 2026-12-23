@@ -337,6 +337,7 @@ fn file_truncated_underneath_does_not_crash() {
 }
 
 #[test]
+#[cfg(target_os = "linux")] // APFS enforces UTF-8; non-UTF-8 bytes are rejected
 fn non_utf8_file_names_open() {
     let t = tempfile::tempdir().unwrap();
     let p = t.path().join(OsStr::from_bytes(b"caf\xe9.txt"));

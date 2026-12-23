@@ -5,6 +5,32 @@ Deutsche Fassung: [CHANGELOG.de.md](CHANGELOG.de.md)
 What is new in which version, newest first. The entries up to v0.7.0 are
 summarised from the version-control history.
 
+## v0.15.0 (2026-12-23)
+
+- **macOS port:** TZreeWin builds and runs on macOS (Apple Silicon and Intel)
+  with GTK4 from Homebrew. Install via the included Homebrew formula
+  (`Formula/tzreewin.rb`). A few protections that rely on Linux-only interfaces
+  (`O_PATH`, `openat2`, `SIGBUS` on `MAP_PRIVATE`) are weaker or absent; the
+  safety survey documents the differences.
+- Internal restructuring: the system calls live in a new crate `tzw-sys`, the
+  system-specific parts of the user interface in `tzw-ui`'s `platform` module;
+  `vte4` (the embedded editor) is now a dependency on Linux only. Keys,
+  messages, configuration and the .deb dependencies are unchanged. About 1550
+  tests on Linux (16 ignored by default), about 1491 on macOS.
+- The file commands no longer build `/proc/self/fd/...` paths: they act on the
+  opened directory by descriptor and name. Attributes, dates and saving in the
+  hex editor still go through `/proc/self/fd` internally (the hex editor falls
+  back to the path without `/proc`, as before).
+- Without a readable mount list (`/proc/self/mountinfo`, e.g. `/proc` not
+  mounted) every writing command now refuses with "Not done: the mount list
+  cannot be read (/proc/self/mountinfo; /proc not mounted?)". In 0.14.0 Copy,
+  Move, Delete and Rename refused file by file, but directory commands, Pack
+  and Extract ran with an empty mount list, that is without the protection
+  against a mount changing under the command (F2).
+- A mount list that becomes unreadable during a session keeps the last list
+  read (it no longer counts as "all mounts gone"); writing is refused until it
+  can be read again.
+
 ## v0.14.0 (2026-12-21)
 
 - English manual (70 pages), with the same chapters as the German one.

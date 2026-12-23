@@ -98,6 +98,7 @@ fn a_reset_leaves_no_case_state_for_a_tagged_rename() {
 }
 
 #[test]
+#[cfg(target_os = "linux")] // APFS enforces UTF-8; non-UTF-8 bytes are rejected
 fn tab_beeps_on_a_non_utf8_name() {
     use std::os::unix::ffi::OsStrExt;
     let t = tempfile::tempdir().unwrap();

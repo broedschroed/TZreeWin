@@ -242,6 +242,7 @@ fn create_skips_symlinks_and_specials_and_refuses_unsafe_names() {
 }
 
 #[test]
+#[cfg(target_os = "linux")] // APFS enforces UTF-8; non-UTF-8 bytes are rejected
 fn non_utf8_names() {
     let tmp = tempfile::tempdir().unwrap();
     let src = tmp.path().join("src");
@@ -829,6 +830,47 @@ fn conflict_policies() {
     );
     assert_eq!(read(&tmp, "old.txt"), "disk");
     assert_eq!(read(&tmp, "old(2).txt"), "archive old");
+}
+
+/// `Conflict::Diff` replaces a file unless size and whole-second time are the
+/// member's.
+#[test]
+fn conflict_diff_skips_only_the_same_size_and_time() {
+    let tmp = tempfile::tempdir().unwrap();
+    let src = tmp.path().join("src");
+    fs::create_dir(&src).unwrap();
+    let names = ["same.txt", "size.txt", "time.txt"];
+    let mut pairs = Vec::new();
+    for n in names {
+        write_file(&src.join(n), b"archive", 1_500_000_000);
+        pairs.push((src.join(n), PathBuf::from(n)));
+    }
+    let out = tmp.path().join("c.tar");
+    create(Format::Tar, &out, &pairs, &NoCancel).unwrap();
+    let dest = tmp.path().join("dest");
+    fs::create_dir(&dest).unwrap();
+    write_file(&dest.join("same.txt"), b"on disk", 1_500_000_000); // 7 bytes: same size
+    write_file(&dest.join("size.txt"), b"longer on disk", 1_500_000_000);
+    write_file(&dest.join("time.txt"), b"on disk", 1_500_000_001);
+    let r = extract_with(
+        &out,
+        None,
+        &dest,
+        &ExtractOptions {
+            conflict: Conflict::Diff,
+            max_bytes: None,
+            ..Default::default()
+        },
+        &NoCancel,
+        &mut |_| {},
+    )
+    .unwrap();
+    assert_eq!(r.skipped.len(), 1, "{:?}", r.skipped);
+    assert_eq!(r.files.len(), 2, "{:?}", r.files);
+    let read = |n: &str| fs::read_to_string(dest.join(n)).unwrap();
+    assert_eq!(read("same.txt"), "on disk");
+    assert_eq!(read("size.txt"), "archive");
+    assert_eq!(read("time.txt"), "archive");
 }
 
 #[test]

@@ -80,6 +80,7 @@ fn b_non_recursive_logs_one_level() {
 }
 
 #[test]
+#[cfg(target_os = "linux")] // APFS enforces UTF-8; non-UTF-8 bytes are rejected
 fn c_non_utf8_name_is_logged() {
     let t = tempfile::tempdir().unwrap();
     let name = OsStr::from_bytes(b"\xff\xfe");

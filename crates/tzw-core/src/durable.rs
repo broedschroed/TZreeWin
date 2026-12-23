@@ -18,15 +18,15 @@
 //!   removed again; one that replaced a file stays and is reported as
 //!   possibly incomplete.
 
-use std::fs::{self, File, Metadata, OpenOptions};
+use std::fs::File;
 use std::io;
 use std::os::fd::AsRawFd;
-use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
-use std::path::Path;
+use std::os::unix::fs::MetadataExt;
 use std::time::SystemTime;
 
 use crate::ops::OpEnv;
 use crate::tree::FileEntry;
+use tzw_sys::{Loc, Stat};
 
 /// What a flush needs to know about a destination file system.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -37,40 +37,22 @@ pub struct FsInfo {
     pub fuse: bool,
 }
 
-/// `f_type` of FUSE file systems (`FUSE_SUPER_MAGIC`).
-const FUSE_SUPER_MAGIC: i64 = 0x6573_5546;
-
 /// Device and FUSE-ness of the file system of the open directory `dir`.
 pub(crate) fn real_fs_info(dir: &File) -> io::Result<FsInfo> {
     let dev = dir.metadata()?.dev();
-    // SAFETY: an all-zero statfs is a valid value of the plain C struct.
-    let mut st: libc::statfs = unsafe { std::mem::zeroed() };
-    // SAFETY: the descriptor is open for the call, `st` is a local.
-    if unsafe { libc::fstatfs(dir.as_raw_fd(), &mut st) } < 0 {
-        return Err(io::Error::last_os_error());
-    }
-    #[allow(clippy::unnecessary_cast)] // f_type differs between targets.
-    let fuse = st.f_type as i64 == FUSE_SUPER_MAGIC;
+    let fuse = tzw_sys::durable::is_fuse(dir.as_raw_fd())?;
     Ok(FsInfo { dev, fuse })
 }
 
 /// `syncfs` on the file system of the open directory `dir`. It reports
 /// write-back errors since `dir` was opened (Linux 5.8 and later).
 pub(crate) fn real_syncfs(dir: &File) -> io::Result<()> {
-    crate::dirops::sys::syncfs(dir.as_raw_fd())
+    tzw_sys::durable::syncfs(dir.as_raw_fd())
 }
 
 /// `fsync` of a file or directory.
 pub(crate) fn real_fsync(f: &File) -> io::Result<()> {
     f.sync_all()
-}
-
-/// Opens a directory for `fsync`/`syncfs`.
-pub(crate) fn open_dir(dir: &Path) -> io::Result<File> {
-    OpenOptions::new()
-        .read(true)
-        .custom_flags(libc::O_DIRECTORY | libc::O_CLOEXEC)
-        .open(dir)
 }
 
 /// Device and inode number of a file.
@@ -95,14 +77,14 @@ pub(crate) struct Stamp {
 
 impl Stamp {
     /// The file as it is now (`m`), for a copy.
-    pub(crate) fn of(m: &Metadata) -> Stamp {
+    pub(crate) fn of(m: &Stat) -> Stamp {
         Stamp {
-            id: (m.dev(), m.ino()),
-            mode: m.mode(),
+            id: m.ident(),
+            mode: m.mode,
             mode_mask: u32::MAX,
-            size: m.len(),
-            mtime: m.modified().unwrap_or(SystemTime::UNIX_EPOCH),
-            ctime: (m.nlink() == 1).then(|| (m.ctime(), m.ctime_nsec())),
+            size: m.size,
+            mtime: m.modified_exact(),
+            ctime: (m.nlink == 1).then_some(m.ctime),
         }
     }
 
@@ -111,7 +93,7 @@ impl Stamp {
         Stamp {
             id: e.id,
             mode: e.mode,
-            mode_mask: libc::S_IFMT,
+            mode_mask: tzw_sys::stat::S_IFMT,
             size: e.size,
             mtime: e.mtime,
             ctime: None,
@@ -121,9 +103,9 @@ impl Stamp {
     /// The file as it is now (`m`), compared like [`Stamp::listed`]:
     /// device, inode, file type, size and modification time (the viewer's
     /// "changed since it was read").
-    pub(crate) fn content(m: &Metadata) -> Stamp {
+    pub(crate) fn content(m: &Stat) -> Stamp {
         Stamp {
-            mode_mask: libc::S_IFMT,
+            mode_mask: tzw_sys::stat::S_IFMT,
             ctime: None,
             ..Stamp::of(m)
         }
@@ -141,25 +123,19 @@ impl Stamp {
     /// `synthetic()` says the file system makes inode numbers up (vfat,
     /// exFAT, CIFS without server inodes, FUSE): there they change when the
     /// file drops out of the cache.
-    pub(crate) fn holds(&self, now: &Metadata, synthetic: &dyn Fn() -> bool) -> bool {
+    pub(crate) fn holds(&self, now: &Stat, synthetic: &dyn Fn() -> bool) -> bool {
         let n = Stamp::of(now);
         let same_id = self.id == n.id || (self.id.0 == n.id.0 && synthetic());
         same_id
             && self.size == n.size
             && same_time(self.mtime, n.mtime)
             && (self.mode ^ n.mode) & self.mode_mask == 0
-            && self
-                .ctime
-                .is_none_or(|c| c == (now.ctime(), now.ctime_nsec()))
+            && self.ctime.is_none_or(|c| c == now.ctime)
     }
 
     /// `Ok` if `now` is still the file the tree lists, else the error that
     /// says so (for a stamp of [`Stamp::listed`]).
-    pub(crate) fn check_listed(
-        &self,
-        now: &Metadata,
-        synthetic: &dyn Fn() -> bool,
-    ) -> io::Result<()> {
+    pub(crate) fn check_listed(&self, now: &Stat, synthetic: &dyn Fn() -> bool) -> io::Result<()> {
         if self.holds(now, synthetic) {
             Ok(())
         } else {
@@ -193,34 +169,9 @@ fn same_time(a: SystemTime, b: SystemTime) -> bool {
     }
 }
 
-/// `f_type` values of file systems whose inode numbers are made up and may
-/// change while the file stays: vfat, exFAT, CIFS/SMB (without server
-/// inode numbers), SMB2 and FUSE (without `use_ino`, as sshfs).
-const SYNTHETIC_INODES: [i64; 6] = [
-    0x4d44,      // MSDOS_SUPER_MAGIC
-    0x2011_bab0, // EXFAT_SUPER_MAGIC
-    0xff53_4d42, // CIFS_SUPER_MAGIC
-    0xfe53_4d42, // SMB2_SUPER_MAGIC
-    0x517b,      // SMB_SUPER_MAGIC
-    FUSE_SUPER_MAGIC,
-];
-
 /// True if the file system of the directory `dir` has synthetic inode
-/// numbers (see [`SYNTHETIC_INODES`]); false if that cannot be found out.
-pub(crate) fn real_synthetic_inodes(dir: &Path) -> bool {
-    let Ok(c) = std::ffi::CString::new(dir.as_os_str().as_encoded_bytes()) else {
-        return false;
-    };
-    // SAFETY: an all-zero statfs is a valid value of the plain C struct.
-    let mut st: libc::statfs = unsafe { std::mem::zeroed() };
-    // SAFETY: `c` is a live NUL-terminated string, `st` a local.
-    if unsafe { libc::statfs(c.as_ptr(), &mut st) } < 0 {
-        return false;
-    }
-    #[allow(clippy::unnecessary_cast)] // f_type differs between targets.
-    let t = st.f_type as i64 & 0xffff_ffff;
-    SYNTHETIC_INODES.contains(&t)
-}
+/// numbers (vfat, exFAT, CIFS/SMB, FUSE); false if that cannot be found out.
+pub(crate) use tzw_sys::durable::synthetic_inodes_at as real_synthetic_inodes;
 
 /// The reason a file is refused because it is not what the tree lists:
 /// replaced, rewritten, or reached through a directory that is not the
@@ -243,38 +194,34 @@ pub(crate) struct Copy {
     pub file: Option<File>,
 }
 
-/// Removes `src` only while it is still the file that was copied.
+/// Removes `src` (an entry of its opened directory) only while it is
+/// still the file that was copied.
 ///
 /// `synthetic` tells for the directory of `src` whether its inode numbers
 /// are made up (see [`Stamp::holds`]).
 pub(crate) fn remove_if_unchanged(
-    src: &Path,
+    src: &Loc,
     stamp: &Stamp,
-    synthetic: fn(&Path) -> bool,
+    synthetic: &dyn Fn() -> bool,
 ) -> io::Result<()> {
-    let now = fs::symlink_metadata(src)?;
-    let dir = src.parent().unwrap_or(Path::new("."));
-    if !stamp.holds(&now, &|| synthetic(dir)) {
+    let now = src.symlink_metadata()?;
+    if !stamp.holds(&now, synthetic) {
         return Err(io::Error::other("source changed after it was copied; kept"));
     }
-    fs::remove_file(src)
+    src.unlink()
 }
 
 /// Removes `path` only while it is the file `id` (a copy, or a source
 /// that has another name now).
-pub(crate) fn remove_if_is(path: &Path, id: FileId) -> io::Result<()> {
-    let m = fs::symlink_metadata(path)?;
-    if (m.dev(), m.ino()) != id {
+pub(crate) fn remove_if_is(path: &Loc, id: FileId) -> io::Result<()> {
+    let m = path.symlink_metadata()?;
+    if m.ident() != id {
         return Err(io::Error::other("replaced meanwhile, left alone"));
     }
-    fs::remove_file(path)
+    path.unlink()
 }
 
-/// Errors of `fsync` on a directory that mean "not supported here".
-fn dir_fsync_unsupported(e: &io::Error) -> bool {
-    e.raw_os_error()
-        .is_some_and(|n| n == libc::EINVAL || n == libc::EOPNOTSUPP || n == libc::ENOSYS)
-}
+use tzw_sys::durable::dir_fsync_unsupported;
 
 /// Flushes one copy: `fsync` of the copied file (none for a symlink),
 /// then of its directory `dir`. A directory that refuses `fsync` is
@@ -305,12 +252,7 @@ pub(crate) fn flush_one(
 /// failed, after cleaning up: a copy that replaced nothing is removed
 /// (while it is still the copy `id`). Returns the error and whether the
 /// copy is still there.
-pub(crate) fn unflushed(
-    e: &io::Error,
-    path: &Path,
-    id: FileId,
-    replace: bool,
-) -> (io::Error, bool) {
+pub(crate) fn unflushed(e: &io::Error, path: &Loc, id: FileId, replace: bool) -> (io::Error, bool) {
     let removed = !replace && remove_if_is(path, id).is_ok();
     let what = if removed {
         "was removed"
@@ -324,7 +266,13 @@ pub(crate) fn unflushed(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::fs;
+    use std::path::Path;
     use std::time::Duration;
+
+    fn lstat(p: &Path) -> Stat {
+        Stat::from(&fs::symlink_metadata(p).unwrap())
+    }
 
     fn at(secs: u64, nanos: u32) -> SystemTime {
         SystemTime::UNIX_EPOCH + Duration::new(secs, nanos)
@@ -340,12 +288,30 @@ mod tests {
     }
 
     #[test]
+    fn a_name_that_holds_another_file_now_is_left_alone() {
+        let t = tempfile::tempdir().unwrap();
+        let p = t.path().join("f");
+        fs::write(&p, "one").unwrap();
+        let id = lstat(&p).ident();
+        // Replaced by another file (written first, so the inode differs).
+        fs::write(t.path().join("g"), "two").unwrap();
+        fs::rename(t.path().join("g"), &p).unwrap();
+        let dir = tzw_sys::Dir::locate_path(t.path()).unwrap();
+        let e = remove_if_is(&dir.at("f".as_ref()), id).unwrap_err();
+        assert_eq!(e.to_string(), "replaced meanwhile, left alone");
+        assert_eq!(fs::read_to_string(&p).unwrap(), "two");
+        let now = lstat(&p).ident();
+        remove_if_is(&dir.at("f".as_ref()), now).unwrap();
+        assert!(!p.exists());
+    }
+
+    #[test]
     fn whole_second_times_match_any_nanoseconds_of_that_second() {
         let t = tempfile::tempdir().unwrap();
         let a = t.path().join("a");
         fs::write(&a, "a").unwrap();
         set_mtime(&a, at(1_000_000_000, 123_456_789));
-        let m = fs::symlink_metadata(&a).unwrap();
+        let m = lstat(&a);
         let mut s = Stamp::of(&m);
         s.ctime = None;
         s.mtime = at(1_000_000_000, 0);
@@ -363,19 +329,19 @@ mod tests {
         let a = t.path().join("a");
         fs::write(&a, "same").unwrap();
         set_mtime(&a, at(1_000_000_000, 0));
-        let mut s = Stamp::of(&fs::symlink_metadata(&a).unwrap());
+        let mut s = Stamp::of(&lstat(&a));
         s.ctime = None;
         // Another file of the same size and time (a new inode).
         let b = t.path().join("b");
         fs::write(&b, "SAME").unwrap();
         set_mtime(&b, at(1_000_000_000, 0));
         fs::rename(&b, &a).unwrap();
-        let m = fs::symlink_metadata(&a).unwrap();
+        let m = lstat(&a);
         assert!(!s.holds(&m, &|| false));
         assert!(s.holds(&m, &|| true));
         fs::write(&a, "longer").unwrap();
         set_mtime(&a, at(1_000_000_000, 0));
-        let m = fs::symlink_metadata(&a).unwrap();
+        let m = lstat(&a);
         assert!(!s.holds(&m, &|| true));
     }
 }

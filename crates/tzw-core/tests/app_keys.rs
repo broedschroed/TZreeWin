@@ -732,6 +732,7 @@ fn backslash_in_showall_goes_to_directory_of_highlighted_file() {
 // ---------------------------------------------------------------------------
 
 #[test]
+#[cfg(target_os = "linux")] // APFS enforces UTF-8; non-UTF-8 bytes are rejected
 fn non_utf8_names_do_not_panic() {
     use std::ffi::OsStr;
     use std::os::unix::ffi::OsStrExt;

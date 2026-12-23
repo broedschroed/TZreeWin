@@ -54,12 +54,12 @@ fn empty(dir: &OwnedFd, path: &Path, depth: usize, job: &mut Job) -> io::Result<
         let child = path.join(&name);
         let res = match sys::lstat_at(fd, &name) {
             Ok(None) => continue,
-            Ok(Some(st)) if sys::is_dir(&st) => {
+            Ok(Some(st)) if st.is_dir() => {
                 job.env.entering(&child);
                 let failed = job.report.failed.len();
                 let res = sys::open_child_same_mount(fd, &name).and_then(|sub| {
                     // Only the directory that was just looked at.
-                    super::same(&sub, sys::ident_of(&st))?;
+                    super::same(&sub, st.ident())?;
                     empty(&sub, &child, depth + 1, job)
                 });
                 match res {

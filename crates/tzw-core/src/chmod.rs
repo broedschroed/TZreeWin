@@ -8,16 +8,16 @@
 //! file the command was given for, and changed through that open descriptor,
 //! so renaming or replacing anything in between cannot redirect the change.
 
-use std::ffi::OsString;
+use std::ffi::{OsStr, OsString};
 use std::io;
-use std::os::fd::{AsRawFd, OwnedFd};
-use std::os::unix::fs::PermissionsExt;
 use std::path::PathBuf;
 
-use crate::dirops::{sys, Ident};
-use crate::durable::{self, Stamp};
+use crate::dirops::Ident;
+use crate::durable::Stamp;
 use crate::ops::{untag_entry, OpProgress, OpReport, Phase};
 use crate::tree::{CancelToken, DirId, Tree};
+use tzw_sys::target;
+use tzw_sys::Stat;
 
 pub(crate) const LINK_REASON: &str = "symbolic link not changed";
 
@@ -175,41 +175,34 @@ pub(crate) fn path_of(tree: &Tree, t: &Target) -> PathBuf {
 
 /// The target itself (also a symbolic link), reached from the tree root
 /// without following any link below it.
-pub(crate) fn open_target(tree: &Tree, dir: DirId, name: Option<&OsString>) -> io::Result<OwnedFd> {
+pub(crate) fn open_target(
+    tree: &Tree,
+    dir: DirId,
+    name: Option<&OsString>,
+) -> io::Result<target::Target> {
     let mut chain = Vec::new();
     let mut top = dir;
     while let Some(p) = tree.parent(top) {
         chain.push(top);
         top = p;
     }
-    let root = tree.path(top);
-    if chain.is_empty() && name.is_none() {
-        return sys::open_entry(None, root.as_os_str());
-    }
     // The root is where the user started: its own path is followed.
-    let mut fd = sys::locate(&root)?;
-    for &d in chain.iter().rev() {
-        if d == dir && name.is_none() {
-            return sys::open_entry(Some(fd.as_raw_fd()), tree.dir_name(d));
-        }
-        fd = sys::locate_child(fd.as_raw_fd(), tree.dir_name(d))?;
-    }
-    match name {
-        Some(n) => sys::open_entry(Some(fd.as_raw_fd()), n),
-        None => Ok(fd),
-    }
+    let root = tree.path(top);
+    let dirs: Vec<&OsStr> = chain.iter().rev().map(|&d| tree.dir_name(d)).collect();
+    target::open_target(&root, &dirs, name.map(|n| n.as_os_str()))
 }
 
 /// Device and inode of a target, as it is now.
 pub(crate) fn ident_of(tree: &Tree, dir: DirId, name: Option<&OsString>) -> io::Result<Ident> {
-    sys::ident(&open_target(tree, dir, name)?)
+    open_target(tree, dir, name)?.ident()
 }
 
-/// True if the opened `fd` (status `st`) is the target `t`: its identity,
-/// or for a file the one the tree lists by type, size and time where the
-/// file system makes inode numbers up (see `durable::Stamp::holds`).
-pub(crate) fn is_target(tree: &Tree, t: &Target, st: &libc::stat, fd: &OwnedFd) -> bool {
-    if Some(sys::ident_of(st)) == t.ident {
+/// True if the opened target `h` (status `st`) is the target `t`: its
+/// identity, or for a file the one the tree lists by type, size and time
+/// where the file system makes inode numbers up (see
+/// `durable::Stamp::holds`).
+pub(crate) fn is_target(tree: &Tree, t: &Target, st: &Stat, h: &target::Target) -> bool {
+    if Some(st.ident()) == t.ident {
         return true;
     }
     let (Some(name), Some(_)) = (&t.name, t.ident) else {
@@ -218,33 +211,26 @@ pub(crate) fn is_target(tree: &Tree, t: &Target, st: &libc::stat, fd: &OwnedFd) 
     let Some(e) = tree.file_named(t.dir, name) else {
         return false;
     };
-    let proc = PathBuf::from(format!("/proc/self/fd/{}", fd.as_raw_fd()));
-    let Ok(meta) = std::fs::metadata(&proc) else {
+    let Ok(now) = h.stat_through() else {
         return false;
     };
-    Stamp::listed(e).holds(&meta, &|| durable::real_synthetic_inodes(&proc))
+    Stamp::listed(e).holds(&now, &|| h.synthetic_inodes())
 }
 
-/// Changes one target; the new `st_mode`, or `None` for a symbolic link.
+/// Changes one target; the new mode, or `None` for a symbolic link.
 fn change(tree: &Tree, t: &Target, spec: &ModeSpec) -> io::Result<Option<u32>> {
-    let fd = open_target(tree, t.dir, t.name.as_ref())?;
-    let st = sys::fstat(fd.as_raw_fd())?;
-    if st.st_mode & libc::S_IFMT == libc::S_IFLNK {
+    let h = open_target(tree, t.dir, t.name.as_ref())?;
+    let st = h.stat()?;
+    if st.is_symlink() {
         return Ok(None);
     }
-    if !is_target(tree, t, &st, &fd) {
+    if !is_target(tree, t, &st, &h) {
         return Err(changed(t));
     }
-    // The magic link of the descriptor leads to the file it was opened on,
-    // whatever happened to its name since. (`fchmod` refuses a descriptor
-    // opened only to name a file, and opening for reading would fail for a
-    // file without read permission.)
-    let proc = format!("/proc/self/fd/{}", fd.as_raw_fd());
-    std::fs::set_permissions(
-        proc,
-        std::fs::Permissions::from_mode(spec.apply(st.st_mode)),
-    )?;
-    Ok(Some(sys::fstat(fd.as_raw_fd())?.st_mode))
+    // Through the checked handle: it reaches the file it was opened on,
+    // whatever happened to its name since.
+    h.set_mode(spec.apply(st.mode))?;
+    Ok(Some(h.stat()?.mode))
 }
 
 /// Puts the new mode of a changed target into the tree.

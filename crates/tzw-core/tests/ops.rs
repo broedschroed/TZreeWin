@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
 use tzw_core::ops::{
-    rename_seq, run, run_with, validate, Conflict, DestLayout, FsInfo, OpEnv, OpError, OpKind,
+    rename_seq, run, run_with, validate, Conflict, DestLayout, FsInfo, Loc, OpEnv, OpError, OpKind,
     OpPlan, OpProgress, OpReport, Phase, RENAME_SEQ_FIRST,
 };
 use tzw_core::tree::{log_dir, CancelToken, DirId, LogOptions, Tree};
@@ -371,7 +371,7 @@ fn stale_file_refs_are_rejected() {
 
 // --- Review Focus 4: move across filesystems ----------------------------
 
-fn exdev_rename(_: &Path, _: &Path) -> io::Result<()> {
+fn exdev_rename(_: &Loc, _: &Loc) -> io::Result<()> {
     Err(io::Error::from_raw_os_error(18)) // EXDEV
 }
 
@@ -490,7 +490,21 @@ fn fake_log() -> Vec<String> {
 
 fn fd_path(f: &fs::File) -> PathBuf {
     use std::os::fd::AsRawFd;
-    fs::read_link(format!("/proc/self/fd/{}", f.as_raw_fd())).unwrap()
+    #[cfg(target_os = "linux")]
+    {
+        fs::read_link(format!("/proc/self/fd/{}", f.as_raw_fd())).unwrap()
+    }
+    #[cfg(target_os = "macos")]
+    {
+        let mut buf = [0u8; libc::PATH_MAX as usize];
+        // SAFETY: buf is PATH_MAX bytes; F_GETPATH fills a NUL-terminated path.
+        let r = unsafe { libc::fcntl(f.as_raw_fd(), libc::F_GETPATH, buf.as_mut_ptr()) };
+        assert!(r == 0, "F_GETPATH failed: {}", io::Error::last_os_error());
+        let nul = buf.iter().position(|&b| b == 0).unwrap_or(buf.len());
+        PathBuf::from(std::ffi::OsString::from(
+            String::from_utf8_lossy(&buf[..nul]).into_owned(),
+        ))
+    }
 }
 
 fn has_part(p: &Path, part: &str) -> bool {
@@ -1281,6 +1295,7 @@ fn an_existing_directory_is_never_replaced_by_a_file() {
 }
 
 #[test]
+#[cfg(target_os = "linux")] // APFS enforces UTF-8; non-UTF-8 bytes are rejected
 fn non_utf8_names_are_copied_and_moved() {
     let f = fixture();
     let name = OsStr::from_bytes(b"\xff.txt");
@@ -1418,30 +1433,30 @@ fn a_symlink_is_never_copied_or_moved_onto_its_own_target() {
     }
 }
 
-fn no_rename(_: &Path, _: &Path) -> io::Result<()> {
+fn no_rename(_: &Loc, _: &Loc) -> io::Result<()> {
     Err(io::Error::other(
         "rename must not be used without replacement",
     ))
 }
 
-fn einval_rename(_: &Path, _: &Path) -> io::Result<()> {
+fn einval_rename(_: &Loc, _: &Loc) -> io::Result<()> {
     Err(io::Error::from_raw_os_error(22)) // EINVAL: no RENAME_NOREPLACE here
 }
 
-fn unsupported_link(_: &Path, _: &Path) -> io::Result<()> {
-    Err(io::Error::from_raw_os_error(95)) // EOPNOTSUPP
+fn unsupported_link(_: &Loc, _: &Loc) -> io::Result<()> {
+    Err(io::Error::from_raw_os_error(libc::EOPNOTSUPP))
 }
 
-fn eperm_link(_: &Path, _: &Path) -> io::Result<()> {
+fn eperm_link(_: &Loc, _: &Loc) -> io::Result<()> {
     Err(io::Error::from_raw_os_error(1)) // EPERM, e.g. vfat
 }
 
 /// Simulates another process creating the target just before the link.
-fn racing_link(from: &Path, to: &Path) -> io::Result<()> {
-    if !to.exists() && to.file_name() == Some(OsStr::new("a.txt")) {
-        fs::write(to, b"intruder")?;
+fn racing_link(from: &Loc, to: &Loc) -> io::Result<()> {
+    if to.stat_follow().is_err() && to.name() == "a.txt" {
+        to.write_file(b"intruder")?;
     }
-    fs::hard_link(from, to)
+    from.hard_link_to(to)
 }
 
 #[test]
@@ -1466,7 +1481,7 @@ fn move_without_replacement_does_not_use_rename() {
 #[test]
 fn move_falls_back_to_copy_when_hard_links_are_unsupported() {
     for link in [
-        unsupported_link as fn(&Path, &Path) -> io::Result<()>,
+        unsupported_link as fn(&Loc, &Loc) -> io::Result<()>,
         eperm_link,
     ] {
         let f = fixture();
@@ -1698,15 +1713,15 @@ fn progress_is_sent_for_skipped_and_failed_files_too() {
 
 // --- renameat2 (RENAME_NOREPLACE) in Move -----------------------------------
 
-fn real_noreplace_after_intruder(from: &Path, to: &Path) -> io::Result<()> {
+fn real_noreplace_after_intruder(from: &Loc, to: &Loc) -> io::Result<()> {
     // Another process creates the target after the existence check.
-    fs::write(to, b"intruder")?;
+    to.write_file(b"intruder")?;
     (OpEnv::default().rename_noreplace)(from, to)
 }
 
-fn count_calls_link(from: &Path, to: &Path) -> io::Result<()> {
+fn count_calls_link(from: &Loc, to: &Loc) -> io::Result<()> {
     LINK_CALLS.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-    fs::hard_link(from, to)
+    from.hard_link_to(to)
 }
 
 static LINK_CALLS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
@@ -1958,21 +1973,24 @@ fn cancel_during_a_copy_removes_the_partial_file() {
 
 /// Swaps the source for a FIFO between the planning lstat and the copy,
 /// then reports another filesystem so Move copies.
-fn fifo_swapping_rename(from: &Path, _: &Path) -> io::Result<()> {
-    fs::remove_file(from)?;
-    // In this process: `from` may be a path below /proc/self.
-    let c = std::ffi::CString::new(from.as_os_str().as_bytes()).unwrap();
-    // SAFETY: `c` is a live NUL-terminated string.
-    assert_eq!(unsafe { libc::mkfifo(c.as_ptr(), 0o644) }, 0);
+fn fifo_swapping_rename(from: &Loc, _: &Loc) -> io::Result<()> {
+    from.unlink()?;
+    let c = std::ffi::CString::new(from.name().as_bytes()).unwrap();
+    // SAFETY: `c` is a live NUL-terminated string, the directory is open.
+    assert_eq!(
+        unsafe { libc::mkfifoat(from.dir_fd(), c.as_ptr(), 0o644) },
+        0
+    );
     Err(io::Error::from_raw_os_error(18))
 }
 
 /// Swaps the source for another regular file of the same size.
 /// (Written before the old one goes, so the inode number differs.)
-fn file_swapping_rename(from: &Path, _: &Path) -> io::Result<()> {
-    let tmp = from.with_extension("swap");
-    fs::write(&tmp, b"swapped")?;
-    fs::rename(&tmp, from)?;
+fn file_swapping_rename(from: &Loc, _: &Loc) -> io::Result<()> {
+    let name = Path::new(from.name()).with_extension("swap");
+    let tmp = from.sibling(name.as_os_str())?;
+    tmp.write_file(b"swapped")?;
+    tmp.rename_to(from)?;
     Err(io::Error::from_raw_os_error(18))
 }
 
@@ -2080,10 +2098,9 @@ fn deleting_and_moving_many_files_of_one_directory_is_fast() {
     assert_eq!((r.done, r.failed.len()), (N, 0));
     assert!(tree.files(root).is_empty());
     eprintln!("Delete of {N} files: {took:?}");
-    assert!(
-        took < Duration::from_secs(5),
-        "Delete of {N} files took {took:?}"
-    );
+    // macOS CI runners are slower; 30 s still catches O(n²) regressions.
+    let limit = Duration::from_secs(if cfg!(target_os = "linux") { 5 } else { 30 });
+    assert!(took < limit, "Delete of {N} files took {took:?}");
 
     // Move into a logged subdirectory: removals and sorted inserts.
     let (_b, src, dst) = many_files(N);
@@ -2101,10 +2118,7 @@ fn deleting_and_moving_many_files_of_one_directory_is_fast() {
     assert_eq!(names.len(), N);
     assert!(names.windows(2).all(|w| w[0] < w[1]), "not sorted");
     eprintln!("Move of {N} files: {took:?}");
-    assert!(
-        took < Duration::from_secs(5),
-        "Move of {N} files took {took:?}"
-    );
+    assert!(took < limit, "Move of {N} files took {took:?}");
 }
 
 /// The times and sizes of a link say nothing about a file, so "newer" and
@@ -2144,4 +2158,67 @@ fn older_and_diff_do_not_exchange_a_link_and_a_file() {
             std::path::Path::new("target")
         );
     }
+}
+
+thread_local! {
+    /// The permissions of the temporary copy while its contents are written.
+    static TEMP_MODE: Cell<Option<u32>> = const { Cell::new(None) };
+}
+
+/// Notes the permissions of the copy being written, then copies.
+fn mode_noting_copy(from: &fs::File, to: &fs::File, _: &CancelToken) -> io::Result<u64> {
+    use std::os::unix::fs::PermissionsExt;
+    let mode = to.metadata()?.permissions().mode() & 0o777;
+    TEMP_MODE.with(|m| m.set(Some(mode)));
+    let (mut from, mut to) = (from, to);
+    io::copy(&mut from, &mut to)
+}
+
+#[test]
+fn only_the_owner_can_read_a_copy_while_it_is_written() {
+    use std::os::unix::fs::PermissionsExt;
+    let f = fixture();
+    write(&f.src.join("a.txt"), b"payload");
+    fs::set_permissions(f.src.join("a.txt"), fs::Permissions::from_mode(0o644)).unwrap();
+    let mut tree = logged(&f.src);
+    let items = tag(&mut tree, &[("", "a.txt")]);
+    let p = plan(OpKind::Copy, items, &f.dst, Conflict::Ask);
+    let env = OpEnv {
+        copy_file: mode_noting_copy,
+        ..OpEnv::default()
+    };
+    TEMP_MODE.with(|m| m.set(None));
+    let r = run_with(&mut tree, &p, &CancelToken::default(), &mut |_| {}, &env);
+    assert_eq!((r.done, r.failed.len()), (1, 0), "{:?}", r.failed);
+    assert_eq!(TEMP_MODE.with(Cell::get), Some(0o600));
+    let done = fs::metadata(f.dst.join("a.txt"))
+        .unwrap()
+        .permissions()
+        .mode();
+    assert_eq!(done & 0o777, 0o644);
+}
+
+/// No `RENAME_NOREPLACE` here (`EINVAL`), and another program puts a file
+/// under the final name just before the copy would get it.
+fn intruding_einval(_: &Loc, to: &Loc) -> io::Result<()> {
+    to.write_file(b"intruder")?;
+    Err(io::Error::from_raw_os_error(22))
+}
+
+#[test]
+fn without_noreplace_a_file_appearing_under_the_final_name_is_kept() {
+    let f = fixture();
+    write(&f.src.join("a.txt"), b"payload");
+    let mut tree = logged(&f.src);
+    let items = tag(&mut tree, &[("", "a.txt")]);
+    let p = plan(OpKind::Copy, items, &f.dst, Conflict::Ask);
+    let env = OpEnv {
+        commit_noreplace: intruding_einval,
+        ..OpEnv::default()
+    };
+    let r = run_with(&mut tree, &p, &CancelToken::default(), &mut |_| {}, &env);
+    assert_eq!(r.done, 0, "{:?}", r.failed);
+    assert_eq!(fs::read(f.dst.join("a.txt")).unwrap(), b"intruder");
+    assert_eq!(listing(&f.dst), ["a.txt"], "no temporary file left");
+    assert_eq!(fs::read(f.src.join("a.txt")).unwrap(), b"payload");
 }

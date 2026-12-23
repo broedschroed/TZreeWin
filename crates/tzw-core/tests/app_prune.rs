@@ -176,6 +176,7 @@ fn prune_removes_links_and_never_what_they_point_to() {
 }
 
 #[test]
+#[cfg(target_os = "linux")] // APFS enforces UTF-8; non-UTF-8 bytes are rejected
 fn prune_handles_non_utf8_names() {
     let t = tempfile::tempdir().unwrap();
     let d = t.path().join(OsString::from_vec(b"d\xfe".to_vec()));

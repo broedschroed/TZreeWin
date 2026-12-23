@@ -220,8 +220,16 @@ fn programs_are_run_in_their_directory_after_y() {
 #[test]
 fn n_or_esc_runs_nothing() {
     let t = tempfile::tempdir().unwrap();
-    // A binary as well as a script.
-    file(t.path(), "a.out", "\x7fELF\x02\x01", 0o755);
+    // A binary (ELF on Linux, Mach-O on macOS) as well as a script.
+    {
+        let p = t.path().join("a.out");
+        #[cfg(not(target_os = "macos"))]
+        let magic: &[u8] = b"\x7fELF\x02\x01";
+        #[cfg(target_os = "macos")]
+        let magic: &[u8] = b"\xcf\xfa\xed\xfe\x01\x02";
+        fs::write(&p, magic).unwrap();
+        fs::set_permissions(&p, fs::Permissions::from_mode(0o755)).unwrap();
+    }
     let (mut s, calls) = session(t.path(), "");
     for answer in [Key::char('n'), Key::plain(KeyCode::Esc)] {
         ch(&mut s, 'o');
@@ -319,6 +327,7 @@ fn a_file_without_an_application_asks_for_a_command() {
 }
 
 #[test]
+#[cfg(target_os = "linux")] // APFS enforces UTF-8; non-UTF-8 bytes are rejected
 fn editors_come_from_the_configuration() {
     let t = tempfile::tempdir().unwrap();
     // A name that is not UTF-8 and looks like shell syntax: passed as is.
@@ -803,6 +812,7 @@ fn diff_in_terminal_is_the_last_resort() {
 }
 
 #[test]
+#[cfg(target_os = "linux")] // APFS enforces UTF-8; non-UTF-8 bytes are rejected
 fn names_with_spaces_and_dashes_stay_single_arguments() {
     let t = tempfile::tempdir().unwrap();
     let a = file(t.path(), "-a b.txt", "a", 0o644);
@@ -1203,6 +1213,7 @@ fn the_end_of_the_embedded_editor_shows_the_file_and_its_status() {
 }
 
 #[test]
+#[cfg(target_os = "linux")] // APFS enforces UTF-8; non-UTF-8 bytes are rejected
 fn all_tagged_files_reach_the_embedded_editor_as_exact_arguments() {
     let t = tempfile::tempdir().unwrap();
     let a = file(t.path(), "a b.txt", "x", 0o644);

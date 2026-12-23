@@ -1,0 +1,64 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Baut und testet TZreeMac auf einem GitHub macOS-Runner (Apple Silicon).
+name: macOS CI
+
+on:
+  push:
+    branches: [main, 'feature/macos-prep']
+    paths-ignore:
+      - 'site/**'
+      - 'docs/**'
+      - 'packaging/**'
+      - '*.md'
+  pull_request:
+    branches: [main]
+    paths-ignore:
+      - 'site/**'
+      - 'docs/**'
+      - 'packaging/**'
+      - '*.md'
+  workflow_dispatch:
+
+jobs:
+  test:
+    name: cargo test (macOS)
+    # macos-13 (Intel x86_64) has better runner availability than macos-latest (ARM64).
+    runs-on: macos-13
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy, rustfmt
+
+      - name: Cache cargo registry and target
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: ${{ runner.os }}-cargo-${{ hashFiles('**/Cargo.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-cargo-
+
+      - name: Install GTK4
+        run: brew install gtk4
+
+      # Homebrew on Apple Silicon uses /opt/homebrew; on Intel /usr/local.
+      # pkg-config must find the Homebrew-installed GTK4 headers.
+      - name: Set PKG_CONFIG_PATH for Homebrew
+        run: echo "PKG_CONFIG_PATH=$(brew --prefix)/lib/pkgconfig" >> "$GITHUB_ENV"
+
+      - name: cargo fmt --check
+        run: cargo fmt --check
+
+      - name: cargo test --workspace
+        run: cargo test --workspace
+        env:
+          RUST_BACKTRACE: 1
+
+      - name: cargo clippy --workspace --all-targets
+        run: cargo clippy --workspace --all-targets -- -D warnings

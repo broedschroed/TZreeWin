@@ -15,7 +15,7 @@ use std::path::{Path, PathBuf};
 use common::{act, app_on, press};
 use tzw_core::chmod::Target;
 use tzw_core::newdate::{self, parse_input, DatePlan, Mode, Which};
-use tzw_core::ops::{run, run_with, Conflict, DestLayout, OpEnv, OpKind, OpPlan, OpReport};
+use tzw_core::ops::{run, run_with, Conflict, DestLayout, Loc, OpEnv, OpKind, OpPlan, OpReport};
 use tzw_core::rename::{rename_numbered, rename_tagged_with};
 use tzw_core::tree::{log_dir, CancelToken, DirId, LogOptions, Tree};
 use tzw_core::view::FileRef;
@@ -344,15 +344,16 @@ fn upper(n: &OsStr) -> std::ffi::OsString {
     n.to_ascii_uppercase()
 }
 
-fn unsupported(_: &Path, _: &Path) -> std::io::Result<()> {
+fn unsupported(_: &Loc, _: &Loc) -> std::io::Result<()> {
     Err(std::io::Error::from_raw_os_error(libc::EINVAL))
 }
 
-fn no_links(_: &Path, _: &Path) -> std::io::Result<()> {
+fn no_links(_: &Loc, _: &Loc) -> std::io::Result<()> {
     Err(std::io::Error::from_raw_os_error(libc::EPERM))
 }
 
 #[test]
+#[cfg(target_os = "linux")] // macOS APFS is case-insensitive; a.txt and A.TXT are the same file
 fn a_file_renamed_by_the_program_can_then_be_deleted() {
     // Both ways of renaming: in place, and by copy where the file system
     // has neither RENAME_NOREPLACE nor hard links (a new file).
@@ -411,7 +412,7 @@ fn a_file_dated_by_the_program_can_then_be_moved() {
 fn a_move_by_copy_checks_the_listing_too() {
     // Across file systems (simulated): the copy is made only of the file
     // that was listed.
-    fn exdev(_: &Path, _: &Path) -> std::io::Result<()> {
+    fn exdev(_: &Loc, _: &Loc) -> std::io::Result<()> {
         Err(std::io::Error::from_raw_os_error(libc::EXDEV))
     }
     let env = OpEnv {
@@ -523,11 +524,11 @@ fn the_date_of_a_file_replaced_since_the_listing_is_left_alone() {
 
 // --- File systems with synthetic inodes or whole-second times --------------
 
-fn synthetic(_: &Path) -> bool {
+fn synthetic(_: &Loc) -> bool {
     true
 }
 
-fn strict(_: &Path) -> bool {
+fn strict(_: &Loc) -> bool {
     false
 }
 
@@ -559,7 +560,7 @@ fn renumbered() -> (tempfile::TempDir, Tree) {
 
 #[test]
 fn another_inode_is_accepted_only_on_file_systems_with_synthetic_inodes() {
-    for (policy, done) in [(strict as fn(&Path) -> bool, 0), (synthetic, 1)] {
+    for (policy, done) in [(strict as fn(&Loc) -> bool, 0), (synthetic, 1)] {
         let (_t, mut tree) = renumbered();
         let items = vec![tag(&mut tree, "", "a.txt")];
         let env = OpEnv {
@@ -634,8 +635,9 @@ fn swapping_fsync(f: &fs::File) -> std::io::Result<()> {
 }
 
 #[test]
+#[cfg(target_os = "linux")] // macOS APFS is case-insensitive; a.txt and A.TXT are the same file
 fn a_rename_by_copy_records_only_its_own_copy() {
-    for (policy, deleted) in [(strict as fn(&Path) -> bool, 0), (synthetic, 1)] {
+    for (policy, deleted) in [(strict as fn(&Loc) -> bool, 0), (synthetic, 1)] {
         let env = OpEnv {
             rename_noreplace: unsupported,
             hard_link: no_links,

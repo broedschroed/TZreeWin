@@ -26,15 +26,13 @@
 //! descriptor.
 
 use std::collections::HashMap;
-use std::ffi::CString;
 use std::io;
-use std::os::fd::AsRawFd;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use crate::chmod::{open_target, path_of, Target, LINK_REASON};
-use crate::dirops::sys;
 use crate::ops::{untag_entry, OpProgress, OpReport, Phase};
 use crate::tree::{CancelToken, Tree};
+use tzw_sys::Stat;
 
 /// Which time of the targets is changed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -385,8 +383,7 @@ fn make(tm: &mut libc::tm) -> Option<i64> {
     tm.tm_isdst = -1;
     // `mktime` gives -1 both for an error and for one second before the
     // epoch: only errno tells them apart.
-    // SAFETY: errno is a thread-local int.
-    unsafe { *libc::__errno_location() = 0 };
+    tzw_sys::errno::clear_errno();
     // SAFETY: `tm` is a valid, exclusive reference.
     let t = unsafe { libc::mktime(tm) };
     if t == -1 && io::Error::last_os_error().raw_os_error() != Some(0) {
@@ -428,24 +425,16 @@ pub struct DatePlan {
     pub untag: bool,
 }
 
-fn timespec((secs, nanos): (i64, u32)) -> io::Result<libc::timespec> {
-    // SAFETY: a plain C struct of integers; all-zero bytes are a valid value.
-    let mut ts: libc::timespec = unsafe { std::mem::zeroed() };
-    ts.tv_sec = libc::time_t::try_from(secs).map_err(|_| out_of_range())?;
-    ts.tv_nsec = nanos as _;
-    Ok(ts)
-}
-
 fn out_of_range() -> io::Error {
     io::Error::other("date out of range")
 }
 
 /// Changes one target (number `k` of the plan); its status afterwards, or
 /// `None` for a symbolic link.
-fn change(tree: &Tree, t: &Target, plan: &DatePlan, k: usize) -> io::Result<Option<libc::stat>> {
-    let fd = open_target(tree, t.dir, t.name.as_ref())?;
-    let st = sys::fstat(fd.as_raw_fd())?;
-    if st.st_mode & libc::S_IFMT == libc::S_IFLNK {
+fn change(tree: &Tree, t: &Target, plan: &DatePlan, k: usize) -> io::Result<Option<Stat>> {
+    let h = open_target(tree, t.dir, t.name.as_ref())?;
+    let st = h.stat()?;
+    if st.is_symlink() {
         return Ok(None);
     }
     match t.ident {
@@ -454,52 +443,39 @@ fn change(tree: &Tree, t: &Target, plan: &DatePlan, k: usize) -> io::Result<Opti
                 "could not be opened when the command was given, left alone",
             ))
         }
-        Some(_) if !crate::chmod::is_target(tree, t, &st, &fd) => return Err(changed(t)),
+        Some(_) if !crate::chmod::is_target(tree, t, &st, &h) => return Err(changed(t)),
         Some(_) => {}
     }
     let new = |secs: i64, nanos: i64| {
         plan.spec
             .value((secs, nanos as u32), k)
             .ok_or_else(out_of_range)
-            .and_then(timespec)
     };
-    // SAFETY: as in `timespec`.
-    let mut omit: libc::timespec = unsafe { std::mem::zeroed() };
-    omit.tv_nsec = libc::UTIME_OMIT;
     let accessed = if plan.which.accessed() {
-        new(st.st_atime, st.st_atime_nsec)?
+        Some(new(st.atime.0, st.atime.1)?)
     } else {
-        omit
+        None
     };
     let written = if plan.which.written() {
-        new(st.st_mtime, st.st_mtime_nsec)?
+        Some(new(st.mtime.0, st.mtime.1)?)
     } else {
-        omit
+        None
     };
-    // The magic link of the descriptor leads to the file it was opened on,
-    // whatever happened to its name since (`futimens` refuses a descriptor
-    // opened only to name a file).
-    let proc =
-        CString::new(format!("/proc/self/fd/{}", fd.as_raw_fd())).expect("no NUL in a number");
-    let times = [accessed, written];
-    // SAFETY: `proc` is a live NUL-terminated string, `times` two timespecs.
-    if unsafe { libc::utimensat(libc::AT_FDCWD, proc.as_ptr(), times.as_ptr(), 0) } < 0 {
-        return Err(io::Error::last_os_error());
-    }
-    let after = sys::fstat(fd.as_raw_fd())?;
+    // Through the checked handle: it reaches the file it was opened on,
+    // whatever happened to its name since.
+    h.set_times(accessed, written)?;
+    let after = h.stat()?;
     // The times the tree keeps are those of a fresh look after the file is
     // closed: some file systems (GVfs) round them only then.
-    drop(fd);
+    drop(h);
     // Only the same file counts (another inode number only where the file
     // system makes them up).
     let fresh = open_target(tree, t.dir, t.name.as_ref())
         .ok()
         .and_then(|f| {
-            let n = sys::fstat(f.as_raw_fd()).ok()?;
-            let proc = std::path::PathBuf::from(format!("/proc/self/fd/{}", f.as_raw_fd()));
-            let same = sys::ident_of(&n) == sys::ident_of(&after)
-                || crate::durable::real_synthetic_inodes(&proc);
-            (same && n.st_mode & libc::S_IFMT == after.st_mode & libc::S_IFMT).then_some(n)
+            let n = f.stat().ok()?;
+            let same = n.ident() == after.ident() || f.synthetic_inodes();
+            (same && n.file_type() == after.file_type()).then_some(n)
         });
     Ok(Some(fresh.unwrap_or(after)))
 }
@@ -510,17 +486,17 @@ fn change(tree: &Tree, t: &Target, plan: &DatePlan, k: usize) -> io::Result<Opti
 fn record(
     tree: &mut Tree,
     t: &Target,
-    st: &libc::stat,
+    st: &Stat,
     plan: &DatePlan,
 ) -> Option<((u64, u64), SystemTime)> {
     let name = t.name.as_ref()?;
     let i = tree.files(t.dir).iter().position(|f| f.name == *name)?;
     let mut linked = None;
     if plan.which.written() {
-        if let Some(m) = join(st.st_mtime, st.st_mtime_nsec as u32) {
+        if let Some(m) = join(st.mtime.0, st.mtime.1 as u32) {
             let e = &mut tree.files_mut(t.dir)[i];
             e.mtime = m;
-            linked = (st.st_nlink > 1).then_some((e.id, m));
+            linked = (st.nlink > 1).then_some((e.id, m));
         }
     }
     if plan.untag {

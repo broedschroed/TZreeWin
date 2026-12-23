@@ -225,6 +225,21 @@ impl OpRequest {
         }
     }
 
+    /// False for the commands that only read (Refresh, Compare, Search) and
+    /// for the private copy of an archive member for V and O (into
+    /// TZreeWin's own directory, nothing of the user's is written): every
+    /// other one is refused while the mount list cannot be read.
+    pub fn writes(&self) -> bool {
+        match self {
+            OpRequest::Refresh(_)
+            | OpRequest::Compare(_)
+            | OpRequest::CompareFilter(_)
+            | OpRequest::Search { .. } => false,
+            OpRequest::Extract(p) => p.purpose == super::ExtractPurpose::Copy,
+            _ => true,
+        }
+    }
+
     /// The paths the request reads or writes: the directories of its files
     /// and its destination.
     pub fn paths(&self, tree: &Tree) -> Vec<PathBuf> {
@@ -330,7 +345,12 @@ pub fn run_request(
     // filesystem now.
     if !matches!(req, OpRequest::Refresh(_)) {
         let paths = req.paths(tree);
-        if let Some(why) = tree.reload_mounts_for(&paths) {
+        let refusal = if req.writes() {
+            tree.reload_mounts_for(&paths)
+        } else {
+            tree.reload_mounts_for_reading(&paths)
+        };
+        if let Some(why) = refusal {
             let mut report = OpReport {
                 refused: true,
                 ..OpReport::default()

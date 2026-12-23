@@ -412,6 +412,7 @@ fn copy_to_the_opposite_side_runs_and_refreshes_both_sides() {
 }
 
 #[test]
+#[cfg(target_os = "linux")] // APFS enforces UTF-8; non-UTF-8 bytes are rejected
 fn non_utf8_opposite_directory_keeps_its_raw_path() {
     let (t, mut app) = sample();
     let raw = OsStr::from_bytes(b"n\xffu");

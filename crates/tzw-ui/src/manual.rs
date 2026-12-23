@@ -7,7 +7,7 @@
 use std::ffi::OsString;
 use std::fs;
 use std::io;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 const PDF_DE: &[u8] = include_bytes!("../../../docs/handbuch/TZreeWin-Handbuch.pdf");
 const PDF_EN: &[u8] = include_bytes!("../../../docs/handbuch/TZreeWin-Manual.pdf");
@@ -36,34 +36,34 @@ impl Language {
     }
 }
 
-/// The setting `manual` of the configuration wins; without it the first
-/// non-empty of `LC_ALL`, `LC_MESSAGES` and `LANG` decides: German if it
-/// starts with `de`, else English.
+/// The setting `manual` of the configuration wins; without it the system's language
+/// ([`crate::platform::locale::system_language`]) decides: German if it starts with `de`,
+/// else English.
+pub fn language_of(config: Option<Language>, system: Option<OsString>) -> Language {
+    config.unwrap_or_else(|| match system {
+        Some(v) if v.as_encoded_bytes().starts_with(b"de") => Language::German,
+        _ => Language::English,
+    })
+}
+
+/// [`language_of`] with the system's language chosen from the three locale variables
+/// (`LC_ALL`, `LC_MESSAGES`, `LANG`: the first non-empty one).
 pub fn language(
     config: Option<Language>,
     lc_all: Option<OsString>,
     lc_messages: Option<OsString>,
     lang: Option<OsString>,
 ) -> Language {
-    config.unwrap_or_else(|| {
-        let locale = [lc_all, lc_messages, lang]
-            .into_iter()
-            .flatten()
-            .find(|v| !v.is_empty());
-        match locale {
-            Some(v) if v.as_encoded_bytes().starts_with(b"de") => Language::German,
-            _ => Language::English,
-        }
-    })
+    language_of(
+        config,
+        crate::platform::locale::system_language_of(lc_all, lc_messages, lang),
+    )
 }
 
 /// `$XDG_CACHE_HOME/tzreewin` (default `~/.cache`); relative or empty
-/// values are ignored (XDG base directory rules).
-pub fn cache_dir(xdg_cache_home: Option<OsString>, home: Option<OsString>) -> Option<PathBuf> {
-    let absolute = |v: Option<OsString>| v.map(PathBuf::from).filter(|p| p.is_absolute());
-    let base = absolute(xdg_cache_home).or_else(|| Some(absolute(home)?.join(".cache")))?;
-    Some(base.join("tzreewin"))
-}
+/// values are ignored (XDG base directory rules;
+/// [`crate::platform::dirs::cache_dir`]).
+pub use crate::platform::dirs::cache_dir;
 
 /// Makes `file` hold the manual of this version in `language`.
 pub fn put(file: &Path, language: Language) -> io::Result<()> {

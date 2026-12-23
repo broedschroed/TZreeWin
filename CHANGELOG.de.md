@@ -5,6 +5,34 @@ English version: [CHANGELOG.md](CHANGELOG.md)
 Was in welcher Version neu ist, die neueste zuerst. Die Einträge bis v0.7.0
 sind aus dem Verlauf der Versionsverwaltung zusammengefasst.
 
+## v0.15.0 (23.12.2026)
+
+- **macOS-Port:** TZreeWin baut und läuft auf macOS (Apple Silicon und Intel)
+  mit GTK4 aus Homebrew. Installation über die mitgelieferte Homebrew-Formel
+  (`Formula/tzreewin.rb`). Einige Schutzmaßnahmen, die auf Linux-spezifischen
+  Schnittstellen beruhen (`O_PATH`, `openat2`, `SIGBUS` bei `MAP_PRIVATE`),
+  sind schwächer oder nicht vorhanden; die Sicherheitsdurchsicht dokumentiert
+  die Unterschiede.
+- Interner Umbau: Die Systemaufrufe liegen in einem neuen Crate `tzw-sys`, die
+  systemabhängigen Teile der Oberfläche im Modul `platform` von `tzw-ui`;
+  `vte4` (der eingebettete Editor) ist nur noch unter Linux eine Abhängigkeit.
+  Tasten, Meldungen, Einstellungen und die .deb-Abhängigkeiten bleiben gleich.
+  Rund 1550 Tests unter Linux (16 davon standardmäßig übersprungen),
+  rund 1491 unter macOS.
+- Die Dateibefehle bilden keine Pfade `/proc/self/fd/...` mehr: Sie arbeiten
+  mit dem geöffneten Verzeichnis über Deskriptor und Namen. Attribute, Datum
+  und das Speichern im Hex-Editor laufen intern weiter über `/proc/self/fd`
+  (der Hex-Editor fällt ohne `/proc` wie bisher auf den Pfad zurück).
+- Ohne lesbare Mount-Liste (`/proc/self/mountinfo`, z. B. `/proc` nicht
+  eingehängt) lehnt jeder schreibende Befehl jetzt ab mit „Not done: the mount
+  list cannot be read (/proc/self/mountinfo; /proc not mounted?)”. In 0.14.0
+  lehnten Copy, Move, Delete und Rename Datei für Datei ab, aber
+  Verzeichnisbefehle, Pack und Extract liefen mit leerer Mount-Liste, also ohne
+  den Schutz davor, dass sich unter dem Befehl ein Mount ändert (F2).
+- Eine Mount-Liste, die im Lauf einer Sitzung unlesbar wird, behält die zuletzt
+  gelesene Liste (sie gilt nicht mehr als „alle Mounts weg”); geschrieben wird
+  erst wieder, wenn sie lesbar ist.
+
 ## v0.14.0 (2026-12-21)
 
 - Englisches Handbuch (70 Seiten) mit denselben Kapiteln wie das deutsche.

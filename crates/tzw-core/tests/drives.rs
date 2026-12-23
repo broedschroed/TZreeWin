@@ -342,6 +342,7 @@ fn a_mount_above_one_of_several_drives_releases_that_drive() {
 }
 
 #[test]
+#[cfg(target_os = "linux")] // APFS enforces UTF-8; non-UTF-8 bytes are rejected
 fn a_drive_path_can_hold_non_utf8_names() {
     use std::ffi::OsStr;
     use std::os::unix::ffi::OsStrExt;

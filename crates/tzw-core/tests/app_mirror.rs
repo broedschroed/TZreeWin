@@ -393,6 +393,7 @@ fn a_link_never_replaces_the_file_it_points_to() {
 }
 
 #[test]
+#[cfg(target_os = "linux")] // APFS enforces UTF-8; non-UTF-8 bytes are rejected
 fn mirror_keeps_non_utf8_names() {
     let t = tempfile::tempdir().unwrap();
     let name = OsString::from_vec(b"f\xff".to_vec());

@@ -5,7 +5,7 @@ use std::fs;
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use std::path::Path;
 
-use tzw_core::ops::OpEnv;
+use tzw_core::ops::{Loc, OpEnv};
 use tzw_core::rename::{
     apply_mask, change_case, find_replace, find_replace_ops, rename_tagged, rename_tagged_with,
     CaseMode,
@@ -265,6 +265,7 @@ fn setup(files: &[(&str, &str)]) -> (tempfile::TempDir, Tree) {
 }
 
 #[test]
+#[cfg(target_os = "linux")] // macOS APFS is case-insensitive; a.txt and A.TXT are the same file
 fn renames_files_and_keeps_tags() {
     let (t, mut tree) = setup(&[("a.txt", "A"), ("b.txt", "B")]);
     let items = [fref(&tree, "a.txt"), fref(&tree, "b.txt")];
@@ -303,6 +304,7 @@ fn unchanged_name_is_skipped() {
 }
 
 #[test]
+#[cfg(target_os = "linux")] // macOS APFS is case-insensitive; a.txt and A.TXT are the same file
 fn existing_target_is_a_conflict_not_overwritten() {
     let (t, mut tree) = setup(&[("a.txt", "A"), ("A.TXT", "other")]);
     let items = [fref(&tree, "a.txt")];
@@ -398,6 +400,7 @@ fn dot_new_name_is_rejected() {
 }
 
 #[test]
+#[cfg(target_os = "linux")] // macOS APFS is case-insensitive; a→A and b→B are same-name renames
 fn missing_file_is_reported_failed() {
     let (t, mut tree) = setup(&[("a", ""), ("b", "")]);
     let items = [fref(&tree, "a"), fref(&tree, "b")];
@@ -409,6 +412,7 @@ fn missing_file_is_reported_failed() {
 }
 
 #[test]
+#[cfg(target_os = "linux")] // APFS enforces UTF-8; non-UTF-8 bytes are rejected
 fn non_utf8_name_is_unchanged_when_nothing_changes() {
     let t = tempfile::tempdir().unwrap();
     let raw = OsString::from_vec(b"\xff.txt".to_vec());
@@ -446,6 +450,7 @@ fn cancel_leaves_everything_untouched() {
 }
 
 #[test]
+#[cfg(target_os = "linux")] // macOS APFS is case-insensitive; a and A are the same file
 fn duplicate_items_are_renamed_once() {
     let (_t, mut tree) = setup(&[("a", "")]);
     let r = fref(&tree, "a");
@@ -469,16 +474,16 @@ fn mask_through_rename_tagged() {
 
 // --- atomic no-replace (renameat2) ------------------------------------------
 
-fn eperm(_: &Path, _: &Path) -> std::io::Result<()> {
+fn eperm(_: &Loc, _: &Loc) -> std::io::Result<()> {
     Err(std::io::Error::from_raw_os_error(1))
 }
 
-fn einval(_: &Path, _: &Path) -> std::io::Result<()> {
+fn einval(_: &Loc, _: &Loc) -> std::io::Result<()> {
     Err(std::io::Error::from_raw_os_error(22))
 }
 
-fn intruder_then_real(from: &Path, to: &Path) -> std::io::Result<()> {
-    fs::write(to, b"intruder")?;
+fn intruder_then_real(from: &Loc, to: &Loc) -> std::io::Result<()> {
+    to.write_file(b"intruder")?;
     (OpEnv::default().rename_noreplace)(from, to)
 }
 
@@ -493,6 +498,7 @@ fn run_env(
 }
 
 #[test]
+#[cfg(target_os = "linux")] // macOS APFS is case-insensitive; a and A are the same file
 fn rename_is_atomic_when_hard_links_are_refused() {
     // protected_hardlinks: link() gives EPERM for files of other users.
     use std::os::unix::fs::MetadataExt;
@@ -512,6 +518,7 @@ fn rename_is_atomic_when_hard_links_are_refused() {
 }
 
 #[test]
+#[cfg(target_os = "linux")] // macOS APFS is case-insensitive; a and A are the same file
 fn rename_falls_back_to_hard_link_when_noreplace_is_unsupported() {
     let env = OpEnv {
         rename_noreplace: einval,
@@ -524,6 +531,7 @@ fn rename_falls_back_to_hard_link_when_noreplace_is_unsupported() {
 }
 
 #[test]
+#[cfg(target_os = "linux")] // macOS APFS is case-insensitive; a and A are the same file
 fn rename_without_noreplace_and_links_uses_the_exclusive_copy() {
     let env = OpEnv {
         rename_noreplace: einval,
@@ -589,6 +597,7 @@ fn copying_env() -> OpEnv {
 }
 
 #[test]
+#[cfg(target_os = "linux")] // macOS APFS is case-insensitive; a and A are the same file
 fn the_copy_fallback_flushes_before_the_old_name_is_removed() {
     let (t, mut tree) = setup(&[("a", "A")]);
     watch_flushes(t.path());
@@ -606,6 +615,7 @@ fn the_copy_fallback_flushes_before_the_old_name_is_removed() {
 }
 
 #[test]
+#[cfg(target_os = "linux")] // macOS APFS is case-insensitive; a and A are the same file
 fn a_failed_flush_keeps_the_old_name_and_removes_the_copy() {
     let env = OpEnv {
         fsync: |_| Err(std::io::Error::from_raw_os_error(5)),
@@ -621,6 +631,7 @@ fn a_failed_flush_keeps_the_old_name_and_removes_the_copy() {
 }
 
 #[test]
+#[cfg(target_os = "linux")] // macOS APFS is case-insensitive; a and A are the same file
 fn a_file_changed_while_it_was_copied_keeps_its_old_name() {
     thread_local! {
         static SRC: std::cell::RefCell<std::path::PathBuf> = Default::default();
@@ -650,6 +661,7 @@ fn a_file_changed_while_it_was_copied_keeps_its_old_name() {
 }
 
 #[test]
+#[cfg(target_os = "linux")] // macOS APFS is case-insensitive; a and A are the same file
 fn renames_without_a_copy_do_not_flush() {
     let (t, mut tree) = setup(&[("a", "A")]);
     watch_flushes(t.path());
@@ -665,9 +677,10 @@ fn renames_without_a_copy_do_not_flush() {
 }
 
 #[test]
+#[cfg(target_os = "linux")] // macOS APFS is case-insensitive; a and A are the same file
 fn exclusive_copy_fallback_never_replaces_an_intruder() {
-    fn link_and_intrude(_: &Path, to: &Path) -> std::io::Result<()> {
-        fs::write(to, b"intruder")?;
+    fn link_and_intrude(_: &Loc, to: &Loc) -> std::io::Result<()> {
+        to.write_file(b"intruder")?;
         Err(std::io::Error::from_raw_os_error(1))
     }
     let env = OpEnv {
@@ -682,6 +695,7 @@ fn exclusive_copy_fallback_never_replaces_an_intruder() {
 }
 
 #[test]
+#[cfg(target_os = "linux")] // macOS APFS is case-insensitive; a and A are the same file
 fn a_target_appearing_before_the_atomic_rename_is_never_replaced() {
     let env = OpEnv {
         rename_noreplace: intruder_then_real,
@@ -696,12 +710,13 @@ fn a_target_appearing_before_the_atomic_rename_is_never_replaced() {
 }
 
 #[test]
+#[cfg(target_os = "linux")] // macOS APFS is case-insensitive; a and A are the same file
 fn failed_unlink_after_link_keeps_the_only_link() {
     // The source vanishes between link and unlink: the new name is then
     // the only link and must not be removed by the cleanup.
-    fn link_then_steal(from: &Path, to: &Path) -> std::io::Result<()> {
-        fs::hard_link(from, to)?;
-        fs::remove_file(from)
+    fn link_then_steal(from: &Loc, to: &Loc) -> std::io::Result<()> {
+        from.hard_link_to(to)?;
+        from.unlink()
     }
     let env = OpEnv {
         rename_noreplace: einval,

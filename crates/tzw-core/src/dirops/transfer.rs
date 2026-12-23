@@ -4,8 +4,8 @@
 //!
 //! Both walk the source by directory descriptors. A file is copied with the
 //! file operations' [`copy_one`] (temporary file, then commit), addressed
-//! through `/proc/self/fd/<descriptor>/<name>`, so that it lands in exactly
-//! the directory opened, whatever happens to the paths.
+//! by descriptor and name ([`Loc`]), so that it lands in exactly the
+//! directory opened, whatever happens to the paths.
 //!
 //! A graft across file systems deletes nothing before every entry was
 //! copied, checked at the destination and flushed to disk, and then only
@@ -16,7 +16,7 @@ use std::collections::HashSet;
 use std::ffi::{OsStr, OsString};
 use std::fs;
 use std::io;
-use std::os::fd::{AsRawFd, OwnedFd};
+use std::os::fd::{AsFd, AsRawFd, OwnedFd};
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 
@@ -27,11 +27,13 @@ use super::{
 };
 use crate::ops::{copy_one, decide, Conflict, Decision, OpEnv};
 use crate::tree::{DirId, Tree};
+use tzw_sys::stat::{S_IFDIR, S_IFLNK, S_IFREG};
+use tzw_sys::{Loc, Stat};
 
 /// A source entry that was copied, as it was then.
 struct Copied {
     name: OsString,
-    st: libc::stat,
+    st: Stat,
     /// Entries of a directory.
     children: Option<Vec<Copied>>,
 }
@@ -51,13 +53,6 @@ struct Walk<'w, 'j, 'e> {
     written: HashSet<Ident>,
     /// Cleared by every entry that was not copied.
     complete: bool,
-}
-
-/// `name` in the open directory `dir`, as a path.
-fn at(dir: &OwnedFd, name: &OsStr) -> PathBuf {
-    let mut p = PathBuf::from(format!("/proc/self/fd/{}", dir.as_raw_fd()));
-    p.push(name);
-    p
 }
 
 fn other(msg: &str) -> io::Error {
@@ -142,12 +137,12 @@ impl Walk<'_, '_, '_> {
                 }
             };
             // The tree says what a mirror expects there.
-            let tree_differs = self.tree.is_some() && child.is_some() != sys::is_dir(&st);
+            let tree_differs = self.tree.is_some() && child.is_some() != st.is_dir();
             if tree_differs {
                 self.fail(shown, other("changed since it was logged"));
                 continue;
             }
-            let res = if sys::is_dir(&st) {
+            let res = if st.is_dir() {
                 self.directory(src, dst, &name, &st, &shown, child, depth)
             } else {
                 self.file(src, dst, &name, &st, &shown)
@@ -174,7 +169,7 @@ impl Walk<'_, '_, '_> {
         src: &OwnedFd,
         dst: &OwnedFd,
         name: &OsStr,
-        st: &libc::stat,
+        st: &Stat,
         path: &Path,
         d: Option<DirId>,
         depth: usize,
@@ -185,8 +180,8 @@ impl Walk<'_, '_, '_> {
         } else {
             sys::open_child(src.as_raw_fd(), name)?
         };
-        same(&from, sys::ident_of(st))?;
-        if self.dest_dirs.contains(&sys::ident_of(st)) {
+        same(&from, st.ident())?;
+        if self.dest_dirs.contains(&st.ident()) {
             return Err(other("the destination is inside the source"));
         }
         let made = sys::mkdir_at(dst.as_raw_fd(), name, 0o700)?;
@@ -214,13 +209,13 @@ impl Walk<'_, '_, '_> {
         src: &OwnedFd,
         dst: &OwnedFd,
         name: &OsStr,
-        st: &libc::stat,
+        st: &Stat,
         path: &Path,
     ) -> io::Result<bool> {
-        let from = at(src, name);
-        let to = at(dst, name);
-        let meta = fs::symlink_metadata(&from)?;
-        if (meta.dev(), meta.ino()) != sys::ident_of(st) {
+        let from = Loc::new(src.as_fd(), name);
+        let to = Loc::new(dst.as_fd(), name);
+        let meta = from.symlink_metadata()?;
+        if meta.ident() != st.ident() {
             return Err(other("changed while it was copied"));
         }
         let mut replace = false;
@@ -228,11 +223,10 @@ impl Walk<'_, '_, '_> {
             let Some(policy) = self.replace else {
                 return Err(io::Error::from(io::ErrorKind::AlreadyExists));
             };
-            let id = sys::ident_of(&there);
+            let id = there.ident();
             // A link must not replace what it points to.
-            let own_target = meta.file_type().is_symlink()
-                && fs::metadata(&from).is_ok_and(|m| (m.dev(), m.ino()) == id);
-            if id == sys::ident_of(st) || own_target {
+            let own_target = meta.is_symlink() && from.stat_follow().is_ok_and(|m| m.ident() == id);
+            if id == st.ident() || own_target {
                 self.skip("same file");
                 return Ok(false);
             }
@@ -243,21 +237,21 @@ impl Walk<'_, '_, '_> {
             if self.written.contains(&id) {
                 return Err(other("two names of the source are one at the destination"));
             }
-            match there.st_mode & libc::S_IFMT {
-                libc::S_IFREG | libc::S_IFLNK => {}
-                libc::S_IFDIR => return Err(other("the destination is a directory")),
+            match there.file_type() {
+                S_IFREG | S_IFLNK => {}
+                S_IFDIR => return Err(other("the destination is a directory")),
                 _ => return Err(other("the destination is a special file")),
             }
             // The times and sizes of a link say nothing about a file.
-            let link = there.st_mode & libc::S_IFMT == libc::S_IFLNK;
-            if meta.file_type().is_symlink() != link && policy != Conflict::Overwrite {
+            let link = there.is_symlink();
+            if meta.is_symlink() != link && policy != Conflict::Overwrite {
                 return Err(other(if link {
                     "the destination is a link"
                 } else {
                     "the destination is a file"
                 }));
             }
-            match decide(policy, &meta, &fs::symlink_metadata(&to)?) {
+            match decide(policy, &meta, &to.symlink_metadata()?) {
                 Decision::Replace => replace = true,
                 _ => {
                     self.skip("exists");
@@ -275,7 +269,7 @@ impl Walk<'_, '_, '_> {
         )?;
         // The graft flushes the whole destination with syncfs later.
         if let Some(st) = sys::lstat_at(dst.as_raw_fd(), name)? {
-            self.written.insert(sys::ident_of(&st));
+            self.written.insert(st.ident());
         }
         self.job.done(path.to_path_buf());
         Ok(true)
@@ -414,7 +408,8 @@ fn copy_and_delete(
     let mut complete = walk.complete && !job.cancel.is_cancelled();
     if complete {
         job.env.verifying(path);
-        let checked = verify(&target, &copied, 0).and_then(|()| sys::syncfs(target.as_raw_fd()));
+        let checked =
+            verify(&target, &copied, 0).and_then(|()| tzw_sys::durable::syncfs(target.as_raw_fd()));
         if let Err(e) = checked {
             job.report.failed.push((dest.join(name), e));
             complete = false;
@@ -459,8 +454,7 @@ fn verify(dst: &OwnedFd, copied: &[Copied], depth: usize) -> io::Result<()> {
     for c in copied {
         let there = sys::lstat_at(dst.as_raw_fd(), &c.name)?;
         let ok = there.is_some_and(|t| {
-            t.st_mode & libc::S_IFMT == c.st.st_mode & libc::S_IFMT
-                && (c.children.is_some() || t.st_size == c.st.st_size)
+            t.file_type() == c.st.file_type() && (c.children.is_some() || t.size == c.st.size)
         });
         if !ok {
             return Err(io::Error::other(format!(
@@ -479,14 +473,13 @@ fn verify(dst: &OwnedFd, copied: &[Copied], depth: usize) -> io::Result<()> {
     Ok(())
 }
 
-fn unchanged(now: &libc::stat, then: &libc::stat) -> bool {
-    sys::ident_of(now) == sys::ident_of(then)
-        && now.st_mode == then.st_mode
-        && now.st_size == then.st_size
-        && (now.st_mtime, now.st_mtime_nsec) == (then.st_mtime, then.st_mtime_nsec)
+fn unchanged(now: &Stat, then: &Stat) -> bool {
+    now.ident() == then.ident()
+        && now.mode == then.mode
+        && now.size == then.size
+        && now.mtime == then.mtime
         // Removing one hard link changes the others' status time.
-        && (then.st_nlink > 1
-            || (now.st_ctime, now.st_ctime_nsec) == (then.st_ctime, then.st_ctime_nsec))
+        && (then.nlink > 1 || now.ctime == then.ctime)
 }
 
 /// Removes from `dir` exactly the entries in `copied`, each only while it
@@ -501,7 +494,7 @@ fn remove_copied(dir: &OwnedFd, copied: &[Copied], path: &Path, job: &mut Job) {
         let failed = job.report.failed.len();
         let res = match &c.children {
             Some(children) => sys::open_child_same_mount(fd, &c.name).and_then(|sub| {
-                same(&sub, sys::ident_of(&c.st))?;
+                same(&sub, c.st.ident())?;
                 remove_copied(&sub, children, &shown, job);
                 if job.cancel.is_cancelled() {
                     return Ok(());

@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+#![cfg(target_os = "linux")]
 
 //! Prune and a copying Graft against a real bind mount inside the branch,
 //! and file operations after a filesystem was mounted where files were
@@ -347,4 +348,176 @@ fn files_on_a_mounted_drive_are_still_deleted() {
     );
     assert!(!outside.path().join("IMG_0001.JPG").exists());
     assert!(outside.path().join("IMG_0002.JPG").exists());
+}
+
+/// Tags `src/a.txt` of `root` (logged) and plans Copy to `root/dst`.
+fn copy_plan(tree: &Tree, root: &Path) -> tzw_core::app::OpRequest {
+    use tzw_core::ops::{Conflict, DestLayout, OpKind, OpPlan};
+    use tzw_core::view::FileRef;
+    let src = *tree
+        .children(tree.root())
+        .iter()
+        .find(|c| tree.dir_name(**c) == "src")
+        .unwrap();
+    let idx = tree
+        .files(src)
+        .iter()
+        .position(|f| f.name == "a.txt")
+        .unwrap();
+    tzw_core::app::OpRequest::Files(OpPlan {
+        kind: OpKind::Copy,
+        items: vec![FileRef { dir: src, idx }],
+        dest: root.join("dst"),
+        layout: DestLayout::Flat,
+        conflict: Conflict::Ask,
+    })
+}
+
+/// Copy planned, then a filesystem mounted over the destination: nothing
+/// lands in the new filesystem. Without `/proc` (`hidden`) the mount list
+/// cannot be read, and the copy is refused for that reason.
+fn copy_after_a_mount_over_the_destination(hidden: bool) {
+    let t = tempfile::tempdir().unwrap();
+    let outside = tempfile::tempdir().unwrap();
+    make(t.path(), &["src/a.txt", "dst/"]);
+    let mut tree = logged(t.path(), true);
+    let req = copy_plan(&tree, t.path());
+    let _bind = Bind::new(outside.path(), &t.path().join("dst"));
+    let r = tzw_core::app::run_request(&mut tree, &req, &CancelToken::default(), &mut |_| {});
+    assert!(
+        !outside.path().join("a.txt").exists(),
+        "copied into the new filesystem"
+    );
+    assert!(r.refused && r.done == 0, "{:?}", r.failed);
+    let why = r.failed[0].1.to_string();
+    if hidden {
+        assert!(why.contains("the mount list cannot be read"), "{why}");
+    } else {
+        assert!(why.contains("changed since the command was given"), "{why}");
+    }
+}
+
+#[test]
+#[ignore = "needs a user namespace: unshare -rm"]
+fn copy_after_a_filesystem_was_mounted_over_the_destination_copies_nothing() {
+    copy_after_a_mount_over_the_destination(false);
+}
+
+/// Set in the child of [`without_proc_a_copy_is_refused_because_the_mount_list_cannot_be_read`],
+/// whose `/proc` is hidden.
+const PROC_HIDDEN: &str = "TZW_TEST_PROC_HIDDEN";
+
+/// Runs the test `name` of this binary again, in a mount namespace of its
+/// own in which an empty tmpfs hides `/proc` (the mounts of this process are
+/// not touched; its other tests keep their `/proc`).
+fn again_without_proc(name: &str) {
+    use std::os::unix::process::CommandExt;
+    let mut cmd = std::process::Command::new(std::env::current_exe().unwrap());
+    cmd.args([name, "--exact", "--ignored", "--test-threads=1"])
+        .env(PROC_HIDDEN, "1");
+    // SAFETY: between fork and exec only async-signal-safe system calls on
+    // static strings.
+    unsafe {
+        cmd.pre_exec(|| {
+            if libc::unshare(libc::CLONE_NEWNS) != 0 {
+                return Err(std::io::Error::last_os_error());
+            }
+            let r = libc::mount(
+                c"none".as_ptr(),
+                c"/proc".as_ptr(),
+                c"tmpfs".as_ptr(),
+                0,
+                std::ptr::null(),
+            );
+            if r != 0 {
+                return Err(std::io::Error::last_os_error());
+            }
+            Ok(())
+        });
+    }
+    let out = cmd.output().expect("the child runs (under `unshare -rm`)");
+    let text = String::from_utf8_lossy(&out.stdout);
+    assert!(
+        out.status.success() && text.contains("1 passed"),
+        "{text}\n{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+}
+
+#[test]
+#[ignore = "needs a user namespace: unshare -rm"]
+fn without_proc_a_copy_is_refused_because_the_mount_list_cannot_be_read() {
+    if std::env::var_os(PROC_HIDDEN).is_none() {
+        again_without_proc("without_proc_a_copy_is_refused_because_the_mount_list_cannot_be_read");
+        return;
+    }
+    assert!(fs::read("/proc/self/mountinfo").is_err(), "/proc is hidden");
+    copy_after_a_mount_over_the_destination(true);
+}
+
+/// Without `/proc` the hex editor's write open falls back to the path (the
+/// Limit "/proc must be mounted"): a file renamed over the path after the
+/// proof is what it opens, so the caller's check of the write handle must
+/// catch it, and a FIFO swapped in after the proof neither blocks the open
+/// nor is opened for writing.
+#[test]
+#[ignore = "needs a user namespace: unshare -rm"]
+fn without_proc_the_write_open_falls_back_to_the_path_without_blocking() {
+    use std::os::unix::fs::MetadataExt;
+    use std::time::{Duration, Instant};
+    use tzw_sys::write_open::open_existing_for_write;
+    const NAME: &str = "without_proc_the_write_open_falls_back_to_the_path_without_blocking";
+    if std::env::var_os(PROC_HIDDEN).is_none() {
+        again_without_proc(NAME);
+        return;
+    }
+    assert!(!Path::new("/proc/self/fd").is_dir(), "/proc is hidden");
+    let missing = || std::io::Error::other("gone");
+    let t = tempfile::tempdir().unwrap();
+    let f = t.path().join("f");
+    fs::write(&f, "original").unwrap();
+    fs::write(t.path().join("x"), "intruder").unwrap();
+    let intruder = fs::metadata(t.path().join("x")).unwrap().ino();
+    let w = open_existing_for_write(&f, &|_| fs::rename(t.path().join("x"), &f), &missing)
+        .unwrap()
+        .into_file();
+    assert_eq!(w.metadata().unwrap().ino(), intruder);
+    drop(w);
+    assert_eq!(fs::read(&f).unwrap(), b"intruder");
+
+    // A FIFO without a reader takes the name after the proof.
+    let g = t.path().join("g");
+    fs::write(&g, "file").unwrap();
+    let c = CString::new(g.as_os_str().as_bytes()).unwrap();
+    // If the open blocked, a reader would release it after 10 s.
+    let (done, wait) = std::sync::mpsc::channel::<()>();
+    let c2 = c.clone();
+    let watchdog = std::thread::spawn(move || {
+        if wait.recv_timeout(Duration::from_secs(10)).is_err() {
+            // SAFETY: a live NUL-terminated string.
+            let fd = unsafe { libc::open(c2.as_ptr(), libc::O_RDONLY | libc::O_NONBLOCK) };
+            // SAFETY: closes what open returned (or does nothing for -1).
+            unsafe { libc::close(fd) };
+        }
+    });
+    let start = Instant::now();
+    let r = open_existing_for_write(
+        &g,
+        &|_| {
+            fs::remove_file(&g)?;
+            // SAFETY: a live NUL-terminated string.
+            assert_eq!(unsafe { libc::mkfifo(c.as_ptr(), 0o600) }, 0);
+            Ok(())
+        },
+        &missing,
+    );
+    let took = start.elapsed();
+    done.send(()).unwrap();
+    watchdog.join().unwrap();
+    assert!(
+        took < Duration::from_secs(5),
+        "the open blocked for {took:?}"
+    );
+    let e = r.expect_err("a FIFO without a reader is not opened for writing");
+    assert_eq!(e.raw_os_error(), Some(libc::ENXIO), "{e}");
 }

@@ -38,7 +38,7 @@
 //! ([`crate::crash::install_panic_hook`]) records each panic on stderr and
 //! in the crash log.
 
-#[cfg(feature = "embedded-editor")]
+#[cfg(all(feature = "embedded-editor", target_os = "linux"))]
 mod editor;
 mod keymap;
 mod launcher;
@@ -59,7 +59,7 @@ use tzw_core::localtime::Zone;
 pub use keymap::{held_after, translate, translate_key};
 pub use term::TermView;
 
-#[cfg(feature = "embedded-editor")]
+#[cfg(all(feature = "embedded-editor", target_os = "linux"))]
 use editor::{EditorHost, GRID_PAGE};
 
 use crate::launch::Config;
@@ -69,7 +69,7 @@ use crate::render::{Held, RenderCtx};
 use crate::session::Session;
 
 /// Default font (Pango description).
-pub const DEFAULT_FONT: &str = "Monospace 12";
+pub use crate::platform::font::DEFAULT_FONT;
 
 /// Start-up options for [`run`].
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -145,13 +145,8 @@ fn build_window(gapp: &gtk4::Application, app: App, cfg: RunConfig) {
     let config = cfg.config_file.as_deref().map(Config::load);
     let config = config.unwrap_or_default();
     if let Some(dir) = cfg.manual_dir.clone() {
-        let env = std::env::var_os;
-        let language = manual::language(
-            config.manual,
-            env("LC_ALL"),
-            env("LC_MESSAGES"),
-            env("LANG"),
-        );
+        let language =
+            manual::language_of(config.manual, crate::platform::locale::system_language());
         session.set_manual(dir, language);
     }
     session.set_config(config);
@@ -224,11 +219,12 @@ fn build_window(gapp: &gtk4::Application, app: App, cfg: RunConfig) {
         let window = window.clone();
         let ctx = ctx.clone();
         let editor = editor.clone();
-        keys.connect_key_pressed(move |_, keyval, _code, state| {
+        keys.connect_key_pressed(move |_, keyval, code, state| {
             // Every key belongs to the console editor while it runs.
             if editor.is_editing() {
                 return glib::Propagation::Proceed;
             }
+            let (keyval, state) = crate::platform::keys::normalise_key(keyval, code, state);
             set_held(&ctx, &view, held_after(keyval, true, state));
             let Some(key) = translate(keyval, state) else {
                 return glib::Propagation::Stop;
@@ -260,7 +256,8 @@ fn build_window(gapp: &gtk4::Application, app: App, cfg: RunConfig) {
     {
         let ctx = ctx.clone();
         let view = view.clone();
-        keys.connect_key_released(move |_, keyval, _code, state| {
+        keys.connect_key_released(move |_, keyval, code, state| {
+            let (keyval, state) = crate::platform::keys::normalise_key(keyval, code, state);
             set_held(&ctx, &view, held_after(keyval, false, state));
         });
     }
@@ -383,15 +380,15 @@ fn build_window(gapp: &gtk4::Application, app: App, cfg: RunConfig) {
 }
 
 /// Name of the grid page of the window's stack.
-#[cfg(not(feature = "embedded-editor"))]
+#[cfg(not(all(feature = "embedded-editor", target_os = "linux")))]
 const GRID_PAGE: &str = "grid";
 
 /// Without the feature `embedded-editor`: no editor page, nothing runs.
-#[cfg(not(feature = "embedded-editor"))]
+#[cfg(not(all(feature = "embedded-editor", target_os = "linux")))]
 #[derive(Clone)]
 struct EditorHost;
 
-#[cfg(not(feature = "embedded-editor"))]
+#[cfg(not(all(feature = "embedded-editor", target_os = "linux")))]
 impl EditorHost {
     fn new(_stack: &gtk4::Stack, _view: &TermView) -> EditorHost {
         EditorHost

@@ -303,6 +303,7 @@ fn hidden_directories_follow_the_setting_and_a_hidden_start_shows_them_there() {
 }
 
 #[test]
+#[cfg(target_os = "linux")] // APFS enforces UTF-8; non-UTF-8 bytes are rejected
 fn a_chosen_name_that_is_not_utf8_stays_that_directory() {
     let t = tempfile::Builder::new().prefix("tzw").tempdir().unwrap();
     let base = fs::canonicalize(t.path()).unwrap();
@@ -390,6 +391,7 @@ fn twins() -> (tempfile::TempDir, PathBuf, App) {
 }
 
 #[test]
+#[cfg(target_os = "linux")] // APFS enforces UTF-8; non-UTF-8 bytes are rejected
 fn a_treespec_takes_exactly_the_directory_picked_among_equal_lossy_names() {
     let (_t, base, mut app) = twins();
     let second = base.join(OsStr::from_bytes(b"a\xff"));
@@ -406,6 +408,7 @@ fn a_treespec_takes_exactly_the_directory_picked_among_equal_lossy_names() {
 }
 
 #[test]
+#[cfg(target_os = "linux")] // APFS enforces UTF-8; non-UTF-8 bytes are rejected
 fn a_typed_lossy_name_that_fits_two_directories_leads_nowhere() {
     let (_t, _base, mut app) = twins();
     press(&mut app, "\\ a");

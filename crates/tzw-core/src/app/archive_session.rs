@@ -76,7 +76,9 @@ pub const ARCHIVE_CHANGED: &str =
 /// device, inode, file type, size and modification time); `None` if it
 /// could not be read (then every extraction is refused).
 fn archive_stamp(path: &Path) -> Option<Stamp> {
-    std::fs::metadata(path).ok().map(|m| Stamp::content(&m))
+    std::fs::metadata(path)
+        .ok()
+        .map(|m| Stamp::content(&tzw_sys::Stat::from(&m)))
 }
 
 /// The state of the real tree while an archive is shown instead.
@@ -256,7 +258,9 @@ impl App {
         let same = s.stamp.is_some_and(|st| {
             std::fs::metadata(&path).is_ok_and(|now| {
                 let dir = path.parent().unwrap_or(Path::new("/"));
-                st.holds(&now, &|| crate::durable::real_synthetic_inodes(dir))
+                st.holds(&tzw_sys::Stat::from(&now), &|| {
+                    crate::durable::real_synthetic_inodes(dir)
+                })
             })
         });
         if same {

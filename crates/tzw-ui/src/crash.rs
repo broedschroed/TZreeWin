@@ -17,15 +17,7 @@ use std::time::SystemTime;
 /// relative or empty `XDG_STATE_HOME` is ignored (XDG base directory
 /// specification). `None` without a usable base directory.
 pub fn crash_log_path(xdg_state_home: Option<OsString>, home: Option<OsString>) -> Option<PathBuf> {
-    let base = xdg_state_home
-        .map(PathBuf::from)
-        .filter(|p| p.is_absolute())
-        .or_else(|| {
-            home.map(PathBuf::from)
-                .filter(|p| p.is_absolute())
-                .map(|h| h.join(".local/state"))
-        })?;
-    Some(base.join("tzreewin/crash.log"))
+    Some(crate::platform::dirs::state_dir(xdg_state_home, home)?.join("crash.log"))
 }
 
 /// Appends `text` (one report) to the crash log at `path`, creating the
@@ -58,7 +50,7 @@ pub fn install_panic_hook() {
     let default = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {
         default(info);
-        let path = crash_log_path(std::env::var_os("XDG_STATE_HOME"), std::env::var_os("HOME"));
+        let path = crate::platform::dirs::state_dir_from_env().map(|d| d.join("crash.log"));
         if let Some(path) = path {
             let thread = std::thread::current();
             let text = format!("thread '{}' {info}", thread.name().unwrap_or("<unnamed>"));

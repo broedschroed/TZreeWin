@@ -168,7 +168,20 @@ fn l_shows_the_list_above_the_input_line() {
     let line = rows.iter().position(|r| r.contains("Log drive")).unwrap();
     assert_eq!(line, 28);
     let at = |s: &str| rows.iter().position(|r| r.contains(s)).unwrap();
-    assert!(at("Drives, volumes and shares") < at(&base.join("one").display().to_string()));
+    // macOS long temp paths are left-truncated in the drive list (shown as
+    // "…olders/.../one"); check the unique suffix that is always visible.
+    let one_path = base.join("one").display().to_string();
+    let one_key = {
+        #[cfg(target_os = "macos")]
+        {
+            format!("{}/one", base.file_name().unwrap().to_string_lossy())
+        }
+        #[cfg(not(target_os = "macos"))]
+        {
+            one_path.clone()
+        }
+    };
+    assert!(at("Drives, volumes and shares") < at(&one_key));
     assert!(
         at("Backup disk") == line - 2,
         "the last entry next to the line"

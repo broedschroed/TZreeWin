@@ -4,6 +4,7 @@
 //! names are passed on as they are, whatever characters they contain.
 
 use crate::manual::Language;
+use crate::platform;
 use std::ffi::{OsStr, OsString};
 use std::fs::File;
 use std::io::{self, Read};
@@ -386,58 +387,8 @@ fn is_program(path: &Path) -> bool {
         && File::open(path)
             .and_then(|mut f| f.read_exact(&mut head))
             .is_ok()
-        && (head == *b"\x7fELF" || head.starts_with(b"#!"))
+        && platform::programs::is_executable_magic(&head)
 }
-
-/// Programs that run the file they are given: interpreters, Wine, Java,
-/// .NET, shells, and launchers that hand a file on (desktop entries
-/// included). A name also counts with a version after it (`python3.12`,
-/// `wine64`, `wine-stable`, `php8.2`).
-const RUNNERS: [&str; 40] = [
-    "wine",
-    "wine64",
-    "wineconsole",
-    "java",
-    "javaw",
-    "javaws",
-    "mono",
-    "dotnet",
-    "python",
-    "pypy",
-    "perl",
-    "ruby",
-    "node",
-    "nodejs",
-    "deno",
-    "bun",
-    "php",
-    "pwsh",
-    "powershell",
-    "lua",
-    "tclsh",
-    "wish",
-    "sh",
-    "bash",
-    "dash",
-    "zsh",
-    "ksh",
-    "mksh",
-    "fish",
-    "csh",
-    "tcsh",
-    "gio",
-    "xdg-open",
-    "gtk-launch",
-    "dex",
-    "exo-open",
-    "kioclient",
-    "kde-open",
-    "appimage-run",
-    "bottles-cli",
-];
-
-/// Words in a Flatpak application id that mark one that runs programs.
-const FLATPAK_RUNNERS: [&str; 5] = ["wine", "bottles", "java", "mono", "dotnet"];
 
 /// True if `name` is `runner`, alone or followed by a version
 /// (digit, `.` or `-`).
@@ -449,7 +400,7 @@ fn is_runner_name(name: &str, runner: &str) -> bool {
 
 /// True if the command line `argv` of a desktop application (its `Exec`)
 /// runs the file it is given rather than showing it: its program is one of
-/// [`RUNNERS`]. `env` is looked through to the program it starts; `flatpak
+/// [`platform::programs::runner_names`]. `env` is looked through to the program it starts; `flatpak
 /// run` by its `--command`, else by its application id. Ordinary
 /// applications, a Flatpak viewer among them, do not count.
 pub fn command_runs_files(argv: &[String]) -> bool {
@@ -492,24 +443,16 @@ pub fn command_runs_files(argv: &[String]) -> bool {
                 .find(|w| !w.starts_with('-'))
                 .is_some_and(|id| {
                     let id = id.to_ascii_lowercase();
-                    FLATPAK_RUNNERS.iter().any(|r| id.contains(r))
+                    platform::programs::flatpak_runner_words()
+                        .iter()
+                        .any(|r| id.contains(r))
                 })
         }
-        _ => RUNNERS.iter().any(|r| is_runner_name(name, r)),
+        _ => platform::programs::runner_names()
+            .iter()
+            .any(|r| is_runner_name(name, r)),
     }
 }
-
-/// Terminals looked for when nothing else says which one to use.
-const TERMINALS: [&str; 8] = [
-    "x-terminal-emulator",
-    "gnome-terminal",
-    "konsole",
-    "xfce4-terminal",
-    "mate-terminal",
-    "alacritty",
-    "kitty",
-    "xterm",
-];
 
 fn in_path(program: &str) -> bool {
     find_in_path(program).is_some()
@@ -533,9 +476,6 @@ pub fn find_in(path: &OsStr, program: impl AsRef<Path>) -> Option<PathBuf> {
         })
 }
 
-/// Compare programs looked for when the config names none.
-const COMPARE_PROGRAMS: [&str; 4] = ["meld", "kdiff3", "kompare", "diffuse"];
-
 /// What J starts.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Compare {
@@ -546,7 +486,7 @@ pub enum Compare {
 }
 
 /// The compare program: `alt_compare` (for Alt-J), `compare`, else the
-/// first of [`COMPARE_PROGRAMS`] that `find` locates, else `diff` in the
+/// first of [`platform::programs::compare_programs`] that `find` locates, else `diff` in the
 /// terminal.
 pub fn resolve_compare(
     config: &Config,
@@ -561,7 +501,7 @@ pub fn resolve_compare(
     if let Some(command) = configured {
         return Compare::Program(command.clone());
     }
-    COMPARE_PROGRAMS
+    platform::programs::compare_programs()
         .iter()
         .find_map(|name| find(name))
         .map(|p| Compare::Program(vec![p.to_string_lossy().into_owned()]))
@@ -569,7 +509,7 @@ pub fn resolve_compare(
 }
 
 /// The terminal to use: the config, `$TERMINAL`, the desktop's setting,
-/// then the first of [`TERMINALS`] that is installed.
+/// then the first of [`platform::terminal::terminal_candidates`] that is installed.
 pub fn resolve_terminal(
     config: &Config,
     env: Option<&str>,
@@ -581,7 +521,7 @@ pub fn resolve_terminal(
         .or_else(|| env.and_then(split_command))
         .or_else(|| desktop.and_then(split_command))
         .or_else(|| {
-            TERMINALS
+            platform::terminal::terminal_candidates()
                 .iter()
                 .find(|t| in_path(t))
                 .map(|t| vec![t.to_string()])
@@ -604,6 +544,24 @@ fn terminal_run_args(
     dir: &Path,
     run: Option<(&str, Vec<OsString>)>,
 ) -> Vec<OsString> {
+    // macOS: `open` launches Terminal.app. Without a command open the
+    // directory directly; with a command write a .command file and open it.
+    #[cfg(target_os = "macos")]
+    if terminal
+        .first()
+        .and_then(|p| Path::new(p).file_name())
+        .and_then(OsStr::to_str)
+        .unwrap_or_default()
+        == "open"
+    {
+        if let Some((script, words)) = run {
+            if let Some(path) = macos_command_file(dir, script, &words) {
+                return vec![path.into()];
+            }
+        }
+        // No command (or failed to write script): open Terminal.app at dir.
+        return vec!["-a".into(), "Terminal".into(), dir.into()];
+    }
     let name = terminal
         .first()
         .and_then(|p| Path::new(p).file_name())
@@ -641,6 +599,32 @@ fn terminal_run_args(
         args.extend(words);
     }
     args
+}
+
+/// Quotes `s` for a POSIX shell single-quoted argument.
+#[cfg(target_os = "macos")]
+fn sh_quote(s: &str) -> String {
+    format!("'{}'", s.replace('\'', r"'\''"))
+}
+
+/// Writes a macOS `.command` file (chmod +x) that runs `script $words` in
+/// `dir` and waits for Enter; returns its path, or `None` on write error.
+#[cfg(target_os = "macos")]
+fn macos_command_file(dir: &Path, script: &str, words: &[OsString]) -> Option<PathBuf> {
+    use std::os::unix::fs::PermissionsExt;
+    let wait = "; s=$?; printf '\\n[exit status %s - press Enter to close] ' \"$s\"; read dummy";
+    let combined = format!("{script}{wait}");
+    let dir_q = sh_quote(&dir.to_string_lossy());
+    let script_q = sh_quote(&combined);
+    let words_q: String = words
+        .iter()
+        .map(|w| format!(" {}", sh_quote(&w.to_string_lossy())))
+        .collect();
+    let content = format!("#!/bin/sh\ncd {dir_q}\nsh -c {script_q} tzw{words_q}\n");
+    let path = std::env::temp_dir().join("tzw-launch.command");
+    std::fs::write(&path, content.as_bytes()).ok()?;
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).ok()?;
+    Some(path)
 }
 
 /// [`terminal_args`] for a program and its arguments, each passed on as

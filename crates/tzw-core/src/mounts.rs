@@ -31,11 +31,19 @@ pub type MountSource = Arc<dyn Fn() -> Vec<PathBuf> + Send + Sync>;
 /// id and the device).
 pub type IdentifiedSource = Arc<dyn Fn() -> Vec<(PathBuf, String)> + Send + Sync>;
 
+/// Like [`IdentifiedSource`], but reading the list may fail (the system's
+/// list cannot be read without `/proc`). A failure is not an empty list.
+pub type FallibleSource = Arc<dyn Fn() -> std::io::Result<Vec<(PathBuf, String)>> + Send + Sync>;
+
 /// The mount points as last read.
 #[derive(Clone)]
 pub struct Mounts {
-    source: IdentifiedSource,
+    source: FallibleSource,
     points: Arc<HashMap<PathBuf, String>>,
+    /// False if the last read of the list failed: then `points` is what was
+    /// read before (empty if nothing ever was), and nothing tells whether a
+    /// mount changed.
+    readable: bool,
     /// GVfs FUSE mounts: every directory directly below one is a mount
     /// point (a share).
     containers: Arc<Vec<PathBuf>>,
@@ -107,6 +115,7 @@ impl fmt::Debug for Mounts {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("Mounts")
             .field("points", &self.points)
+            .field("readable", &self.readable)
             .finish()
     }
 }
@@ -118,13 +127,11 @@ impl Default for Mounts {
 }
 
 impl Mounts {
-    /// The mounts of this process (`/proc/self/mountinfo`); none if it
-    /// cannot be read.
+    /// The mounts of this process (`/proc/self/mountinfo`); none, and not
+    /// [readable](Mounts::readable), if it cannot be read.
     pub fn system() -> Mounts {
-        Mounts::identified(Arc::new(|| {
-            let Ok(text) = std::fs::read("/proc/self/mountinfo") else {
-                return Vec::new();
-            };
+        Mounts::fallible(Arc::new(|| {
+            let text = tzw_sys::mounts::read_mountinfo()?;
             let shares = GVFS_SHARES.lock().map(|s| s.clone()).unwrap_or_default();
             let entries = parse_mountinfo_ids(&text)
                 .into_iter()
@@ -137,7 +144,7 @@ impl Mounts {
                     (path, id)
                 })
                 .collect();
-            with_shares(entries, &shares)
+            Ok(with_shares(entries, &shares))
         }))
     }
 
@@ -157,19 +164,41 @@ impl Mounts {
     /// The list `source` returns, with what is mounted at each point; read
     /// now and at every [`Mounts::reload`].
     pub fn identified(source: IdentifiedSource) -> Mounts {
-        let points: HashMap<PathBuf, String> = source().into_iter().collect();
+        Mounts::fallible(Arc::new(move || Ok(source())))
+    }
+
+    /// The list `source` returns, read now and at every [`Mounts::reload`];
+    /// while reading it fails, the list is not [readable](Mounts::readable).
+    pub fn fallible(source: FallibleSource) -> Mounts {
+        let read = source();
+        let readable = read.is_ok();
+        let points: HashMap<PathBuf, String> = read.unwrap_or_default().into_iter().collect();
         let containers = containers_of(&points);
         Mounts {
             source,
             points: Arc::new(points),
+            readable,
             containers,
         }
+    }
+
+    /// False if the list could not be read the last time it was read: then
+    /// nobody can tell whether a mount came, went or changed, and nothing
+    /// may be written (see [`crate::tree::Tree::reload_mounts_for`]).
+    pub fn readable(&self) -> bool {
+        self.readable
     }
 
     /// Reads the list again. Returns the mount points that changed: those
     /// that came, went, or have something else mounted now (sorted).
     pub fn reload(&mut self) -> Vec<PathBuf> {
-        let now: HashMap<PathBuf, String> = (self.source)().into_iter().collect();
+        let Ok(now) = (self.source)() else {
+            // Not an empty list: keep what was read before, and tell.
+            self.readable = false;
+            return Vec::new();
+        };
+        self.readable = true;
+        let now: HashMap<PathBuf, String> = now.into_iter().collect();
         if now == *self.points {
             return Vec::new();
         }
@@ -434,25 +463,11 @@ pub fn parse_mountinfo_ids(text: &[u8]) -> Vec<(PathBuf, String)> {
 /// asked of network and FUSE filesystems, which may not answer, and never
 /// mounting anything on the way.
 fn unique_mount_id(path: &Path, id: &str) -> Option<u64> {
-    use std::os::unix::ffi::OsStrExt;
     let fstype = id.rsplit(' ').next().unwrap_or_default();
     if fstype.starts_with("fuse") || REMOTE.contains(&fstype) {
         return None;
     }
-    let c = std::ffi::CString::new(path.as_os_str().as_bytes()).ok()?;
-    // SAFETY: zeroed is a valid statx buffer.
-    let mut buf: libc::statx = unsafe { std::mem::zeroed() };
-    // SAFETY: a live string and buffer.
-    let r = unsafe {
-        libc::statx(
-            libc::AT_FDCWD,
-            c.as_ptr(),
-            libc::AT_STATX_DONT_SYNC | libc::AT_NO_AUTOMOUNT | libc::AT_SYMLINK_NOFOLLOW,
-            libc::STATX_MNT_ID_UNIQUE,
-            &mut buf,
-        )
-    };
-    (r == 0 && buf.stx_mask & libc::STATX_MNT_ID_UNIQUE != 0).then_some(buf.stx_mnt_id)
+    tzw_sys::mounts::unique_mount_id_of(path)
 }
 
 /// Undoes the `\ooo` escapes of a mountinfo field.
@@ -524,6 +539,33 @@ mod tests {
         list.lock().unwrap().push("/b".into());
         assert_eq!(m.reload(), vec![PathBuf::from("/b")]);
         assert!(m.is_mount(Path::new("/b")));
+    }
+
+    #[test]
+    fn a_list_that_cannot_be_read_is_not_an_empty_list() {
+        use std::sync::Mutex;
+        type Read = Option<Vec<(PathBuf, String)>>;
+        let first: Read = Some(vec![(PathBuf::from("/a"), "40 0:50".into())]);
+        let list = Arc::new(Mutex::new(first));
+        let l2 = list.clone();
+        let mut m = Mounts::fallible(Arc::new(move || {
+            l2.lock()
+                .unwrap()
+                .clone()
+                .ok_or_else(|| std::io::Error::other("no /proc"))
+        }));
+        assert!(m.readable());
+        *list.lock().unwrap() = None;
+        // Unreadable: nothing changed is reported, what was read stays.
+        assert!(m.reload().is_empty());
+        assert!(!m.readable());
+        assert!(m.is_mount(Path::new("/a")));
+        // Readable again, and genuinely empty: /a went.
+        *list.lock().unwrap() = Some(Vec::new());
+        assert_eq!(m.reload(), vec![PathBuf::from("/a")]);
+        assert!(m.readable());
+        let never = Mounts::fallible(Arc::new(|| Err(std::io::Error::other("no /proc"))));
+        assert!(!never.readable() && !never.is_mount(Path::new("/")));
     }
 
     #[test]

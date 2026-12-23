@@ -9,56 +9,34 @@ use gtk4::prelude::*;
 use gtk4::{gio, glib};
 
 use super::EditorHost;
-#[cfg(feature = "embedded-editor")]
+#[cfg(all(feature = "embedded-editor", target_os = "linux"))]
 use crate::launch::EmbeddedError;
 use crate::launch::{
     child_path, command_runs_files, resolve_terminal, split_command, Config, LaunchError, Launcher,
 };
+use crate::platform::{programs, terminal};
 
 pub(super) struct DesktopLauncher {
-    #[cfg(feature = "embedded-editor")]
+    #[cfg(all(feature = "embedded-editor", target_os = "linux"))]
     editor: EditorHost,
 }
 
 impl DesktopLauncher {
     /// A launcher whose console editor runs on the editor page of `editor`.
     pub fn new(editor: &EditorHost) -> DesktopLauncher {
-        #[cfg(not(feature = "embedded-editor"))]
+        #[cfg(not(all(feature = "embedded-editor", target_os = "linux")))]
         let _ = editor;
         DesktopLauncher {
-            #[cfg(feature = "embedded-editor")]
+            #[cfg(all(feature = "embedded-editor", target_os = "linux"))]
             editor: editor.clone(),
         }
     }
 }
 
-/// Content types whose application may start the file as a program: binaries
-/// and scripts (`x-executable` and its subtypes), desktop entries, Windows
-/// programs (Wine), Java archives, AppImages, scripts of other languages.
-const PROGRAM_TYPES: [&str; 14] = [
-    "application/x-executable",
-    "application/x-desktop",
-    "application/x-ms-dos-executable",
-    "application/x-msdownload",
-    "application/x-msi",
-    "application/x-ms-shortcut",
-    "application/x-bat",
-    "application/x-java-archive",
-    "application/x-java-jnlp-file",
-    "application/vnd.appimage",
-    "text/vbscript",
-    "application/x-powershell",
-    "application/x-php",
-    "text/tcl",
-];
-
-/// Wine registers one type per Windows extension under this prefix.
-const WINE_TYPE_PREFIX: &str = "application/x-wine-extension-";
-
-/// True if `content_type` is or derives from one of [`PROGRAM_TYPES`].
+/// True if `content_type` is or derives from one of [`programs::program_types`].
 fn is_program_type(content_type: &str) -> bool {
-    content_type.starts_with(WINE_TYPE_PREFIX)
-        || PROGRAM_TYPES
+    content_type.starts_with(programs::WINE_TYPE_PREFIX)
+        || programs::program_types()
             .iter()
             .any(|t| gio::content_type_is_a(content_type, t))
 }
@@ -134,16 +112,7 @@ impl Launcher for DesktopLauncher {
 
     fn terminal(&mut self, config: &Config) -> Option<Vec<String>> {
         // The terminal chosen in the desktop's settings (Cinnamon, GNOME).
-        let desktop = [
-            "org.cinnamon.desktop.default-applications.terminal",
-            "org.gnome.desktop.default-applications.terminal",
-        ]
-        .into_iter()
-        .find_map(|schema| {
-            let source = gio::SettingsSchemaSource::default()?;
-            source.lookup(schema, true)?;
-            Some(gio::Settings::new(schema).string("exec").to_string())
-        });
+        let desktop = terminal::desktop_terminal();
         resolve_terminal(
             config,
             std::env::var("TERMINAL").ok().as_deref(),
@@ -163,7 +132,7 @@ impl Launcher for DesktopLauncher {
         start(&app, files)
     }
 
-    #[cfg(feature = "embedded-editor")]
+    #[cfg(all(feature = "embedded-editor", target_os = "linux"))]
     fn embedded(&mut self, argv: Vec<std::ffi::OsString>, dir: &Path) -> Result<(), EmbeddedError> {
         self.editor.start(argv, dir)
     }
@@ -174,6 +143,7 @@ mod tests {
     use super::is_program_type;
 
     #[test]
+    #[cfg(target_os = "linux")] // macOS GIO may not have the freedesktop.org MIME hierarchy
     fn program_types_include_scripts_and_desktop_entries() {
         for t in [
             "application/x-executable",

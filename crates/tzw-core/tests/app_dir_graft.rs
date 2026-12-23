@@ -229,6 +229,7 @@ fn graft_prompt_offers_the_history_and_tab() {
 }
 
 #[test]
+#[cfg(target_os = "linux")] // APFS enforces UTF-8; non-UTF-8 bytes are rejected
 fn graft_moves_non_utf8_names() {
     let t = tempfile::tempdir().unwrap();
     let name = OsString::from_vec(b"d\xfe".to_vec());

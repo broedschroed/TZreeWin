@@ -330,6 +330,7 @@ fn a_refresh_keeps_the_tags_of_hidden_files() {
 }
 
 #[test]
+#[cfg(target_os = "linux")] // APFS enforces UTF-8; non-UTF-8 bytes are rejected
 fn hidden_names_need_not_be_utf8() {
     let t = tempfile::tempdir().unwrap();
     fs::write(t.path().join(OsStr::from_bytes(b".caf\xe9")), "x").unwrap();
