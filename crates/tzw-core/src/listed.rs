@@ -19,17 +19,19 @@
 use std::collections::HashMap;
 use std::ffi::{OsStr, OsString};
 use std::io;
-use std::os::fd::{AsRawFd, OwnedFd};
+use std::os::fd::AsRawFd;
 use std::path::{Path, PathBuf};
 
-use crate::dirops::sys;
 use crate::durable::changed_since_listed;
 use crate::tree::{DirId, Tree};
+use tzw_sys::{Dir, Loc};
 
-/// An open directory, reached by its path through `/proc/self/fd`.
+/// An open directory ([`Dir`]); its entries are reached by descriptor and
+/// name ([`Anchor::at`]).
 #[derive(Debug)]
 pub(crate) struct Anchor {
-    fd: OwnedFd,
+    dir: Dir,
+    /// `/proc/self/fd/<n>`, for the callers not yet on [`Anchor::at`].
     path: PathBuf,
 }
 
@@ -50,10 +52,22 @@ fn fd_dir_available(fd_dir: &Path) -> io::Result<()> {
 }
 
 impl Anchor {
-    fn new(fd: OwnedFd) -> io::Result<Anchor> {
+    fn new(dir: Dir) -> io::Result<Anchor> {
         fd_dir_available(Path::new(FD_DIR))?;
-        let path = Path::new(FD_DIR).join(fd.as_raw_fd().to_string());
-        Ok(Anchor { fd, path })
+        let path = Path::new(FD_DIR).join(dir.as_raw_fd().to_string());
+        Ok(Anchor { dir, path })
+    }
+
+    /// The entry `name` of the directory.
+    #[allow(dead_code)] // the file commands move to it step by step
+    pub(crate) fn at<'a>(&'a self, name: &'a OsStr) -> Loc<'a> {
+        self.dir.at(name)
+    }
+
+    /// The directory.
+    #[allow(dead_code)] // the file commands move to it step by step
+    pub(crate) fn dir(&self) -> &Dir {
+        &self.dir
     }
 
     /// The directory itself.
@@ -69,7 +83,7 @@ impl Anchor {
 
     /// Opens the directory `path` (following links: a path the user chose).
     pub(crate) fn open_path(path: &Path) -> io::Result<Anchor> {
-        Anchor::new(sys::locate(path)?)
+        Anchor::new(Dir::locate_path(path)?)
     }
 
     /// Opens (with `create`: makes first) the subdirectory `name` without
@@ -77,10 +91,9 @@ impl Anchor {
     /// a directory that exists with `EACCES` or `EPERM`: after any error of
     /// making it, an existing directory is still opened.
     pub(crate) fn child(&self, name: &OsStr, create: bool) -> io::Result<Anchor> {
-        let fd = self.fd.as_raw_fd();
         if create {
-            if let Err(e) = sys::mkdir_at(fd, name, 0o777) {
-                return match sys::locate_child(fd, name) {
+            if let Err(e) = self.dir.mkdir(name, 0o777) {
+                return match self.dir.locate_child(name) {
                     Ok(child) => Anchor::new(child),
                     // Something that is no directory is there: say what.
                     Err(l) if e.kind() == io::ErrorKind::AlreadyExists => Err(l),
@@ -88,7 +101,7 @@ impl Anchor {
                 };
             }
         }
-        Anchor::new(sys::locate_child(fd, name)?)
+        Anchor::new(self.dir.locate_child(name)?)
     }
 }
 
