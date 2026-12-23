@@ -2098,7 +2098,7 @@ fn deleting_and_moving_many_files_of_one_directory_is_fast() {
     assert_eq!((r.done, r.failed.len()), (N, 0));
     assert!(tree.files(root).is_empty());
     eprintln!("Delete of {N} files: {took:?}");
-    // macOS CI runners are slower; 30 s still catches O(n²) regressions.
+    // Other systems (macOS) can be slower; 30 s still catches O(n²) regressions.
     let limit = Duration::from_secs(if cfg!(target_os = "linux") { 5 } else { 30 });
     assert!(took < limit, "Delete of {N} files took {took:?}");
 
