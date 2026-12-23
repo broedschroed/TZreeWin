@@ -27,8 +27,7 @@ mod imp {
     pub fn free_space(fd: RawFd) -> Option<Space> {
         // SAFETY: a plain C struct of integers; all-zero bytes are a valid value.
         let mut s: libc::statvfs = unsafe { std::mem::zeroed() };
-        // SAFETY: path arguments are live NUL-terminated CStrings, the
-        // descriptors stay open for the call, out-pointers point to locals.
+        // SAFETY: `fd` is open for the call, `s` is a local.
         if unsafe { libc::fstatvfs(fd, &mut s) } != 0 {
             return None;
         }

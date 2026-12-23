@@ -243,7 +243,7 @@ not refuse; it copies the file as it is now. What TZreeWin itself has
 renamed, moved or re-dated counts as logged.
 Prevents: deleting or moving a file that another program has newly
 created or rewritten under the same name after logging.
-`tzw-core/src/durable.rs:93-117`, `:129-159`, `:186-194`, `tzw-core/src/ops.rs:964-972`, `:994-997`, `tzw-core/src/rename.rs:579-587` –
+`tzw-core/src/durable.rs:94-117`, `:129-159`, `:186-194`, `tzw-core/src/ops.rs:964-972`, `:994-997`, `tzw-core/src/rename.rs:579-587` –
 Test: `a_replaced_file_is_neither_deleted_nor_moved_nor_renamed`, `a_rewritten_file_is_not_deleted`, `copy_takes_a_rewritten_file_as_it_is_now`, `unchanged_files_next_to_a_changed_one_are_still_handled`, `a_move_by_copy_checks_the_listing_too`, `a_file_replaced_before_the_per_file_answer_is_kept_and_stays_tagged`, `a_file_renamed_by_the_program_can_then_be_deleted`, `a_file_dated_by_the_program_can_then_be_moved`, `a_new_date_on_one_hard_link_updates_the_other_listed_name`, `a_listing_with_whole_second_times_still_matches`.
 
 ## C. Deleting files
@@ -425,7 +425,7 @@ Test: `delete_confirmed_after_another_filesystem_was_mounted_deletes_nothing`, `
 device, directory, file system type and, from Linux 6.8, the mount id
 that is never reused), so that another file system at the same place is
 not taken for the old one.
-`tzw-core/src/mounts.rs:432-446`, `tzw-sys/src/mounts.rs:15-32` –
+`tzw-core/src/mounts.rs:432-442`, `tzw-sys/src/mounts.rs:15-32` –
 Test: `another_filesystem_at_the_same_mount_point_drops_its_drive`, `a_new_filesystem_of_the_same_kind_at_the_same_place_is_told_apart` (ignored).
 
 **F4. No directory is held in memory twice.** Every mount point is

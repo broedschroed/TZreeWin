@@ -17,7 +17,8 @@ manual, site and README.de are German with an English counterpart each.
 - `crates/tzw-archive` – zip, tar(.gz/.xz/.bz2), 7z reading and safe extraction.
 - `crates/tzw-sys` – the system-call layer (libc only): directory descriptors and names,
   no-replace renames, flush/fs-kind queries, mount table, free space, errno. Linux `imp`
-  modules today; the other crates call it and keep no such `libc` code of their own.
+  modules today; new system-call code belongs here. The rest (fd paths, chmod/date
+  targets, viewer, archive opens) still lives in the other crates and moves in later stages.
 - `crates/tzreewin` – the binary. `packaging/` – .deb, installer, checkers and
   smoke scripts. `docs/` – manuals (`handbuch/`, German + English .fodt → PDF),
   `keymap-v1.md`, `behaviour-notes.md`, `safety-survey.md` / `.en.md`.

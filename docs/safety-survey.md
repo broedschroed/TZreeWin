@@ -243,7 +243,7 @@ umbenannt, verschoben oder neu datiert hat, gilt als eingelesen.
 Verhindert: dass eine Datei gelöscht oder verschoben wird, die ein anderes
 Programm nach dem Einlesen unter demselben Namen neu angelegt oder
 umgeschrieben hat.
-`tzw-core/src/durable.rs:93-117`, `:129-159`, `:186-194`, `tzw-core/src/ops.rs:964-972`, `:994-997`, `tzw-core/src/rename.rs:579-587` –
+`tzw-core/src/durable.rs:94-117`, `:129-159`, `:186-194`, `tzw-core/src/ops.rs:964-972`, `:994-997`, `tzw-core/src/rename.rs:579-587` –
 Test: `a_replaced_file_is_neither_deleted_nor_moved_nor_renamed`, `a_rewritten_file_is_not_deleted`, `copy_takes_a_rewritten_file_as_it_is_now`, `unchanged_files_next_to_a_changed_one_are_still_handled`, `a_move_by_copy_checks_the_listing_too`, `a_file_replaced_before_the_per_file_answer_is_kept_and_stays_tagged`, `a_file_renamed_by_the_program_can_then_be_deleted`, `a_file_dated_by_the_program_can_then_be_moved`, `a_new_date_on_one_hard_link_updates_the_other_listed_name`, `a_listing_with_whole_second_times_still_matches`.
 
 ## C. Löschen von Dateien
@@ -424,7 +424,7 @@ Test: `delete_confirmed_after_another_filesystem_was_mounted_deletes_nothing`, `
 Gerät, Verzeichnis, Dateisystemtyp und, ab Linux 6.8, die nie wieder
 vergebene Mount-ID), so dass ein anderes Dateisystem am selben Ort nicht
 für das alte gehalten wird.
-`tzw-core/src/mounts.rs:432-446`, `tzw-sys/src/mounts.rs:15-32` –
+`tzw-core/src/mounts.rs:432-442`, `tzw-sys/src/mounts.rs:15-32` –
 Test: `another_filesystem_at_the_same_mount_point_drops_its_drive`, `a_new_filesystem_of_the_same_kind_at_the_same_place_is_told_apart` (ignoriert).
 
 **F4. Kein Verzeichnis ist zweimal im Speicher.** Jeder Einhängepunkt ist
