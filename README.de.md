@@ -70,12 +70,11 @@ Desktops; danach ist die Dateiliste wieder da. Das Paket hängt von
 
 ## macOS
 
-TZreeWin baut und läuft auch auf macOS, mit GTK 4 aus Homebrew. Der Eigentümer
+TZreeWin baut und läuft auch auf macOS, mit GTK 4 aus Homebrew. Der Autor
 hat es mit Homebrew installiert und auf zwei Macs betrieben, einem mit
 Intel-Prozessor und einem mit Apple Silicon. Ein `cargo test`-Lauf auf einem
-Mac ist festgehalten (1491 Tests bestanden, laut diesem Lauf; ich habe sie
-nicht wiederholt, und es ist nicht festgehalten, auf welchem der beiden er
-lief). Der
+Mac ist festgehalten (1491 Tests bestanden, laut diesem Lauf; es ist nicht
+festgehalten, auf welchem der beiden Macs er lief). Der
 GitHub-Workflow für macOS (`.github/workflows/macos.yml`) läuft derzeit nicht, und
 kein Lauf kam bisher bis zum Bauen oder Testen (der eine Lauf, der einen
 Runner bekam, endete bei `cargo fmt --check`); auf macOS wird also nichts
@@ -99,7 +98,7 @@ erprobte: belegt ist ein Testlauf, nicht ausdrücklich ein `--release`-Bau.
 
 Installation mit Homebrew: Das Repository selbst ist der Tap, weil es die
 Formel `Formula/tzreewin.rb` enthält; ein eigenes `homebrew-...`-Repository
-gibt es nicht. Der Eigentümer hat diesen Weg auf beiden Macs benutzt, einem
+gibt es nicht. Der Autor hat diesen Weg auf beiden Macs benutzt, einem
 Intel- und einem Apple-Silicon-Mac. Zuerst die Xcode Command Line Tools
 installieren (`xcode-select --install`), dann:
 
@@ -111,11 +110,11 @@ brew install tzreewin
 
 Die Formel baut das getaggte Release v0.15.0 aus dem Quelltext mit Rust und
 cargo (Bau-Abhängigkeiten `rust` und `pkg-config`, Laufzeit-Abhängigkeit
-`gtk4`); die Formel installiert diese selbst. Der Eigentümer hat `brew trust`
+`gtk4`); die Formel installiert diese selbst. Der Autor hat `brew trust`
 benutzt; laut dem Homebrew-Handbuch vertraut es Formeln, Casks oder Befehlen
 inoffizieller Taps, damit Homebrew sie laden darf (die Einträge stehen in
-`~/.homebrew/trust.json` oder unter `$XDG_CONFIG_HOME/homebrew/`). Ich habe
-diese Befehle nicht selbst ausgeführt. Die Alternative ist der Bau mit cargo
+`~/.homebrew/trust.json` oder unter `$XDG_CONFIG_HOME/homebrew/`). Diese
+Befehle wurden für diesen Text nicht erneut ausgeführt. Die Alternative ist der Bau mit cargo
 wie oben.
 
 Was anders ist als unter Linux:

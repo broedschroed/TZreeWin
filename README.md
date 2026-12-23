@@ -68,11 +68,11 @@ desktop editor; afterwards the file list is back. The package depends on
 
 ## macOS
 
-TZreeWin also builds and runs on macOS, with GTK 4 from Homebrew. The owner
+TZreeWin also builds and runs on macOS, with GTK 4 from Homebrew. The author
 installed it with Homebrew and ran it on two Macs, one with an Intel
 processor and one with Apple Silicon. A `cargo test` run on a Mac is
-recorded (1491 tests passed, as reported by that run; I have not re-run
-them, and it is not recorded on which of the two it ran). The GitHub workflow for macOS (`.github/workflows/macos.yml`)
+recorded (1491 tests passed, as reported by that run;
+it is not recorded on which of the two Macs it ran). The GitHub workflow for macOS (`.github/workflows/macos.yml`)
 is not running at the moment, and no run of it has reached the build or the
 tests (the one run that got a runner stopped at `cargo fmt --check`), so
 nothing on macOS is tested automatically.
@@ -95,7 +95,7 @@ test run is recorded, a `--release` build is not.
 
 Installing with Homebrew: the repository itself is the tap, because it holds
 the formula `Formula/tzreewin.rb`, so no separate `homebrew-...` repository
-exists. The owner used this route on both Macs, an Intel one and an Apple
+exists. The author used this route on both Macs, an Intel one and an Apple
 Silicon one. First install the Xcode Command Line Tools (`xcode-select
 --install`), then:
 
@@ -107,11 +107,11 @@ brew install tzreewin
 
 The formula builds the tagged release v0.15.0 from source with Rust and cargo
 (build dependencies `rust` and `pkg-config`, runtime dependency `gtk4`); the
-formula installs those itself. The owner used `brew trust`; according to the
+formula installs those itself. The author used `brew trust`; according to the
 Homebrew manual it trusts non-official tap formulae, casks or commands so
 that Homebrew may load them (the entries are kept in `~/.homebrew/trust.json`
-or under `$XDG_CONFIG_HOME/homebrew/`). I have not run these commands
-myself. The alternative is building with cargo as above.
+or under `$XDG_CONFIG_HOME/homebrew/`). These commands were not run again
+for this text. The alternative is building with cargo as above.
 
 What differs from Linux:
 

@@ -947,7 +947,7 @@ Was TZreeWin nicht schützt oder nicht erhält:
 - **macOS:** Auf macOS gelten die Schutzmaßnahmen mit den folgenden
   Unterschieden. Sie stammen aus dem Lesen des Codes (die Module mit
   `cfg(target_os = "macos")` in `tzw-sys` und `tzw-ui/src/platform` und den
-  macOS-Code von GLib); das Programm lief dort beim Eigentümer (auf einem Intel- und einem
+  macOS-Code von GLib); das Programm lief dort beim Autor (auf einem Intel- und einem
   Apple-Silicon-Mac), die hier genannten Unterschiede wurden dort aber nicht
   getestet, und die Linux-Race-Tests werden dort nicht gebaut. **B16:** Ordner werden mit
   `O_RDONLY | O_DIRECTORY` und unterhalb der Wurzel mit `O_NOFOLLOW`
@@ -1050,7 +1050,7 @@ Ignoriert sind die 13 Mount-Tests aus „Grenzen” und 3 Zeitmessungen mit
 ausgeführt.
 
 Ergebnis von `cargo test --workspace` auf macOS (23.12.2026, Version 0.15.0, alle bestanden),
-wie vom macOS-Lauf gemeldet (der Eigentümer nutzt einen Intel- und einen
+wie vom macOS-Lauf gemeldet (der Autor nutzt einen Intel- und einen
 Apple-Silicon-Mac; es ist nicht festgehalten, auf welchem er lief); es wurde
 hier nicht wiederholt oder geprüft, und
 es hat keine Zeile für `tzw-sys` (die Zahlen weichen von den Linux-Zahlen ab,

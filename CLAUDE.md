@@ -89,7 +89,7 @@ desktop terminal setting, key normalisation, default font). `vte4` is a Linux-on
 dependency and the embedded editor is compiled under
 `cfg(all(feature = "embedded-editor", target_os = "linux"))`.
 
-What was verified on macOS: the owner installed it with Homebrew and ran it on an Intel Mac
+What was verified on macOS: the author installed it with Homebrew and ran it on an Intel Mac
 and an Apple Silicon Mac, and a `cargo test` run on a Mac is recorded in the safety survey
 (reported, not re-run here). The GitHub macOS workflow has never reached build or tests, so
 nothing on macOS is tested automatically. The macOS differences in the safety survey come

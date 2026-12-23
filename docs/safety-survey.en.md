@@ -937,7 +937,7 @@ What TZreeWin does not protect or does not preserve:
 - **macOS:** On macOS the protections are kept with the differences
   below. They come from reading the code (the `cfg(target_os = "macos")`
   modules of `tzw-sys` and `tzw-ui/src/platform`, and GLib's macOS code);
-  the program itself ran on macOS for the owner (an Intel and an Apple
+  the program itself ran on macOS for the author (an Intel and an Apple
   Silicon Mac), but the differences listed here were not tested there, and
   the Linux race tests are not compiled there.
   **B16:** folders are opened with `O_RDONLY | O_DIRECTORY` and, below the
@@ -1034,7 +1034,7 @@ Ignored are the 13 mount tests from “Limits” and 3 timing measurements with
 `unshare -rm` and all passed; the 3 timing measurements were not run.
 
 Result of `cargo test --workspace` on macOS (2026-12-23, version 0.15.0, all passed),
-as reported by the macOS run (the owner uses an Intel and an Apple Silicon
+as reported by the macOS run (the author uses an Intel and an Apple Silicon
 Mac; it is not recorded on which one it ran); it was not repeated or checked
 here, and it has
 no row for `tzw-sys` (the row counts differ from the Linux ones, partly
