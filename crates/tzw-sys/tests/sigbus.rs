@@ -13,7 +13,13 @@ use std::time::{Duration, Instant};
 
 use tzw_sys::sigbus;
 
-const PAGE: usize = 4096;
+/// The page size of this system (4 KiB, 16 KiB, 64 KiB …).
+fn page() -> usize {
+    // SAFETY: a plain query.
+    let p = unsafe { libc::sysconf(libc::_SC_PAGESIZE) };
+    assert!(p > 0);
+    p as usize
+}
 
 /// Maps `len` bytes of `f` read-only (the caller unmaps or leaks it).
 fn map(f: &fs::File, len: usize) -> *const u8 {
@@ -35,13 +41,13 @@ fn map(f: &fs::File, len: usize) -> *const u8 {
 /// A file of three pages, mapped, then truncated to ten bytes.
 fn truncated_map(dir: &std::path::Path) -> (fs::File, *const u8, usize) {
     let p = dir.join("f");
-    fs::write(&p, vec![b'x'; 3 * PAGE]).unwrap();
+    fs::write(&p, vec![b'x'; 3 * page()]).unwrap();
     let f = fs::OpenOptions::new()
         .read(true)
         .write(true)
         .open(&p)
         .unwrap();
-    let len = 3 * PAGE;
+    let len = 3 * page();
     let at = map(&f, len);
     f.set_len(10).unwrap();
     (f, at, len)
@@ -56,12 +62,17 @@ fn a_read_past_the_end_inside_a_registered_range_reads_zeros() {
     assert!(!sigbus::was_hit(slot));
     // SAFETY: inside the map; the page past the end is replaced by the
     // handler.
-    let b = unsafe { std::ptr::read_volatile(at.add(2 * PAGE + 5)) };
+    let b = unsafe { std::ptr::read_volatile(at.add(2 * page() + 5)) };
     assert_eq!(b, 0);
     assert!(sigbus::was_hit(slot));
     // SAFETY: inside the map, before the new end.
     assert_eq!(unsafe { std::ptr::read_volatile(at.add(3)) }, b'x');
     sigbus::unregister(slot);
+    // The freed slot is taken again, without the old hit.
+    let again = sigbus::register(at as usize, len).expect("a free slot");
+    assert_eq!(again, slot);
+    assert!(!sigbus::was_hit(again));
+    sigbus::unregister(again);
     // SAFETY: the map is ours and no longer registered or used.
     unsafe { libc::munmap(at as *mut libc::c_void, len) };
 }
@@ -75,13 +86,13 @@ fn fault_outside_every_registered_range(dir: &std::path::Path) {
     // SAFETY: a plain prctl on this process.
     unsafe { libc::prctl(libc::PR_SET_DUMPABLE, 0) };
     let other = fs::File::open(std::env::current_exe().unwrap()).unwrap();
-    let other_at = map(&other, PAGE);
+    let other_at = map(&other, page());
     sigbus::install();
-    sigbus::register(other_at as usize, PAGE).expect("a free slot");
+    sigbus::register(other_at as usize, page()).expect("a free slot");
     let (_f, at, _) = truncated_map(dir);
     // SAFETY: inside the map; past the new end this raises SIGBUS, which
     // must end the process.
-    let b = unsafe { std::ptr::read_volatile(at.add(2 * PAGE + 5)) };
+    let b = unsafe { std::ptr::read_volatile(at.add(2 * page() + 5)) };
     println!("survived the fault, read {b}");
 }
 

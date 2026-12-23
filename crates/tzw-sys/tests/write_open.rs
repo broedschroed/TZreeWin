@@ -85,3 +85,42 @@ fn the_file_is_not_truncated_and_a_link_leads_to_its_target() {
     assert_eq!(f.metadata().unwrap().ino(), fs::metadata(&p).unwrap().ino());
     assert_eq!(fs::read(&p).unwrap(), b"0123456789");
 }
+
+/// The handle the proof checks names the file without opening it: a writer
+/// blocked in `open` on a FIFO (which returns only once a reader opens it)
+/// stays blocked.
+#[test]
+fn the_checked_handle_opens_no_fifo() {
+    let t = tempfile::tempdir().unwrap();
+    let p = t.path().join("fifo");
+    let c = std::ffi::CString::new(p.as_os_str().as_encoded_bytes()).unwrap();
+    // SAFETY: live NUL-terminated string.
+    assert_eq!(unsafe { libc::mkfifo(c.as_ptr(), 0o600) }, 0);
+    let (tx, rx) = std::sync::mpsc::channel();
+    let c2 = c.clone();
+    let th = std::thread::spawn(move || {
+        // Blocks until some reader opens the FIFO.
+        // SAFETY: live NUL-terminated string.
+        let fd = unsafe { libc::open(c2.as_ptr(), libc::O_WRONLY) };
+        tx.send(()).unwrap();
+        // SAFETY: fd from open.
+        unsafe { libc::close(fd) };
+    });
+    std::thread::sleep(std::time::Duration::from_millis(100));
+    let e = open_existing_for_write(&p, &|_| Err(io::Error::other("no")), &|| {
+        io::Error::other("gone")
+    })
+    .unwrap_err();
+    assert_eq!(e.to_string(), "no");
+    let opened = rx
+        .recv_timeout(std::time::Duration::from_millis(300))
+        .is_ok();
+    // Unblock the writer.
+    // SAFETY: live NUL-terminated string.
+    let r = unsafe { libc::open(c.as_ptr(), libc::O_RDONLY | libc::O_NONBLOCK) };
+    let _ = rx.recv_timeout(std::time::Duration::from_secs(5));
+    // SAFETY: fd from open.
+    unsafe { libc::close(r) };
+    th.join().unwrap();
+    assert!(!opened, "the FIFO was opened before the proof refused it");
+}

@@ -476,12 +476,12 @@ werden übersprungen; keine Rekursion in Unterordner.
 Verhindert: Rechteänderung an einer fremden Datei, auf die ein Link zeigt
 oder die inzwischen an die Stelle getreten ist.
 `tzw-core/src/chmod.rs:176-234`, `:200-218`, `tzw-sys/src/target.rs:32-48`, `:79-83` –
-Test: `a_on_a_link_is_refused_and_its_target_left_alone`, `a_file_swapped_for_a_link_after_the_prompt_is_not_followed`, `a_directory_on_the_way_swapped_for_a_link_is_not_followed`, `another_file_of_the_same_name_is_not_changed`, `ctrl_a_changes_the_tagged_files_and_skips_links`, `attributes_of_a_file_replaced_since_the_listing_are_left_alone`.
+Test: `a_on_a_link_is_refused_and_its_target_left_alone`, `a_file_swapped_for_a_link_after_the_prompt_is_not_followed`, `a_directory_on_the_way_swapped_for_a_link_is_not_followed`, `another_file_of_the_same_name_is_not_changed`, `ctrl_a_changes_the_tagged_files_and_skips_links`, `attributes_of_a_file_replaced_since_the_listing_are_left_alone`, `a_file_swapped_in_between_the_check_and_the_change_keeps_its_mode`.
 
 **G2. Datum ändern nach demselben Prinzip:** kein Link wird gefolgt oder
 geändert, das Ziel muss dieselbe Datei sein.
 `tzw-core/src/newdate.rs:434-481`, `tzw-sys/src/target.rs:85-102` –
-Test: `a_symbolic_link_is_skipped_with_the_reason`, `a_target_not_identified_at_the_start_says_so`, `a_vanished_file_is_reported_and_the_run_goes_on`, `the_date_of_a_file_replaced_since_the_listing_is_left_alone`.
+Test: `a_symbolic_link_is_skipped_with_the_reason`, `a_target_not_identified_at_the_start_says_so`, `a_vanished_file_is_reported_and_the_run_goes_on`, `the_date_of_a_file_replaced_since_the_listing_is_left_alone`, `a_file_swapped_in_between_the_check_and_the_change_keeps_its_date`.
 
 **G3. Enter auf der unveränderten Zeit ändert nichts** (die Zeile kann
 Sekundenbruchteile nicht zeigen und würde sie sonst löschen).
@@ -721,7 +721,7 @@ Test: `o_in_an_archive_opens_a_private_copy`, `a_program_in_an_archive_is_asked_
 **J1. Der Betrachter ändert nichts, außer im Hex-Editor (J6);** FIFOs blockieren ihn nicht, und eine
 Datei, die ein anderes Programm während des Ansehens kürzt, führt zu einer
 Meldung statt zum Absturz.
-`tzw-core/src/viewer/source.rs:1-41`, `:300-309`, `tzw-sys/src/sigbus.rs:83-144` –
+`tzw-core/src/viewer/source.rs:1-41`, `:300-309`, `tzw-sys/src/sigbus.rs:34-144` –
 Test: `fifo_is_refused_without_blocking`, `file_truncated_underneath_does_not_crash`, `opening_more_maps_than_protected_slots_is_refused`.
 
 **J2. Einlesen folgt keinen Links auf Ordner** (sie erscheinen als
@@ -758,7 +758,7 @@ Datei ist, werden abgelehnt; die Änderungen bleiben im Editor
 Verhindert: Schreiben in eine andere, ersetzte oder inzwischen geänderte Datei,
 ein Wachsen oder Kürzen der Datei.
 `tzw-core/src/viewer/hexedit.rs:336-365`, `:613-725`, `tzw-core/src/viewer/source.rs:157-206`, `tzw-sys/src/write_open.rs:16-98` –
-Test: `a_file_replaced_by_rename_is_refused_and_the_changes_kept`, `a_file_swapped_in_after_the_check_is_refused`, `a_fifo_swapped_in_after_the_check_is_not_opened`, `a_rewrite_at_the_edited_offset_with_the_time_restored_is_refused`, `only_the_runs_of_changed_bytes_are_written`, `a_failed_flush_is_not_reported_as_success`, `an_archive_listing_is_not_editable`.
+Test: `a_file_replaced_by_rename_is_refused_and_the_changes_kept`, `a_file_swapped_in_after_the_check_is_refused`, `a_fifo_swapped_in_after_the_check_is_not_opened`, `the_checked_handle_opens_no_fifo`, `a_rewrite_at_the_edited_offset_with_the_time_restored_is_refused`, `only_the_runs_of_changed_bytes_are_written`, `a_failed_flush_is_not_reported_as_success`, `an_archive_listing_is_not_editable`.
 
 **J7. Der Hex-Editor ist für ein Mitglied eines Archivs nicht zugelassen,**
 auch dann nicht, wenn das Mitglied selbst ein Archiv ist und in einer
@@ -943,7 +943,7 @@ Was TZreeWin nicht schützt oder nicht erhält:
 - **Der Betrachter** fängt gekürzte Dateien mit einem Signal-Handler ab
   (unsicherer Code, `unsafe`); eine Datei, die während des Ansehens durch
   Umbenennen ersetzt wird, bemerkt er nicht.
-- **Tests mit echten Einhängepunkten** (`dirops_mount`, 12 Tests) laufen
+- **Tests mit echten Einhängepunkten** (`dirops_mount`, 13 Tests) laufen
   nicht automatisch; sie brauchen einen Benutzer-Namensraum:
   `unshare -rm cargo test -p tzw-core --test dirops_mount -- --ignored`.
   Die übrigen Mount-Fälle sind mit nachgebildeten Mount-Listen getestet.

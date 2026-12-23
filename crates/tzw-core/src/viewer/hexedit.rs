@@ -21,15 +21,15 @@
 //!   "changed since it was logged") from that open handle. The write handle
 //!   comes from the viewed path *now* (links followed, as when it was
 //!   opened for reading): an `O_PATH` handle of it is checked first, which
-//!   opens no FIFO or device, then the write handle is opened through
-//!   that checked handle (no `O_CREAT`, no `O_TRUNC`; see
-//!   `Source::open_for_write` and `tzw_sys::write_open`, also for the
-//!   fallback where the system cannot reopen a handle), and compared again with `fstat` of the *handle itself*. Since the read handle keeps the
-//!   inode alive, no other file can have its device and inode number: an
-//!   equal identity proves the write handle is the file that was read. Its
-//!   size and time prove it has not been changed since; the original bytes
-//!   of every changed run are read back through the read handle as well
-//!   and compared (a change within one tick of a coarse time stamp).
+//!   opens no FIFO or device, then the write handle is opened through that
+//!   checked handle (no `O_CREAT`, no `O_TRUNC`; `Source::open_for_write` and
+//!   `tzw_sys::write_open`, also for the fallback where the system cannot reopen
+//!   a handle), and compared again with `fstat` of the *handle itself*. As the
+//!   read handle keeps the inode alive, no other file can have its device and
+//!   inode number: an equal identity proves the write handle is the file that
+//!   was read. Its size and time prove it has not been changed since; the
+//!   original bytes of every changed run are read back through the read handle
+//!   as well and compared (a change within one tick of a coarse time stamp).
 //! - **Not `O_NOFOLLOW`.** The viewer follows a symbolic link to show its
 //!   target, so the target is what the user edits; `O_NOFOLLOW` would
 //!   refuse every linked file and still not cover links in parent

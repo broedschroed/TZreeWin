@@ -37,6 +37,11 @@ fn the_handle_names_the_entry_given_by_directories_and_name() {
     assert_eq!(h.ident().unwrap(), want(""));
     let h = open_target(t.path(), &[], Some(os("a"))).unwrap();
     assert_eq!(h.ident().unwrap(), want("a"));
+    // The root itself is followed (the user chose it, maybe through a link).
+    let t2 = tempfile::tempdir().unwrap();
+    std::os::unix::fs::symlink(t.path(), t2.path().join("root")).unwrap();
+    let h = open_target(&t2.path().join("root"), &[os("a"), os("b")], Some(os("f"))).unwrap();
+    assert_eq!(h.ident().unwrap(), want("a/b/f"));
 }
 
 #[test]
