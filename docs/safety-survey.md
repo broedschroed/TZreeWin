@@ -475,12 +475,12 @@ genau diesen Deskriptor geändert; Links
 werden übersprungen; keine Rekursion in Unterordner.
 Verhindert: Rechteänderung an einer fremden Datei, auf die ein Link zeigt
 oder die inzwischen an die Stelle getreten ist.
-`tzw-core/src/chmod.rs:177-248`, `:209-229` –
+`tzw-core/src/chmod.rs:176-234`, `:200-218`, `tzw-sys/src/target.rs:32-48`, `:79-83` –
 Test: `a_on_a_link_is_refused_and_its_target_left_alone`, `a_file_swapped_for_a_link_after_the_prompt_is_not_followed`, `a_directory_on_the_way_swapped_for_a_link_is_not_followed`, `another_file_of_the_same_name_is_not_changed`, `ctrl_a_changes_the_tagged_files_and_skips_links`, `attributes_of_a_file_replaced_since_the_listing_are_left_alone`.
 
 **G2. Datum ändern nach demselben Prinzip:** kein Link wird gefolgt oder
 geändert, das Ziel muss dieselbe Datei sein.
-`tzw-core/src/newdate.rs:445-504` –
+`tzw-core/src/newdate.rs:434-481`, `tzw-sys/src/target.rs:85-102` –
 Test: `a_symbolic_link_is_skipped_with_the_reason`, `a_target_not_identified_at_the_start_says_so`, `a_vanished_file_is_reported_and_the_run_goes_on`, `the_date_of_a_file_replaced_since_the_listing_is_left_alone`.
 
 **G3. Enter auf der unveränderten Zeit ändert nichts** (die Zeile kann
@@ -488,7 +488,7 @@ Sekundenbruchteile nicht zeigen und würde sie sonst löschen).
 `tzw-core/src/app/newdate.rs:330` – Test: `enter_on_the_unchanged_time_changes_nothing`.
 
 **G4. Eine nicht darstellbare Zeit ist ein Fehler nur für diese Datei.**
-`tzw-core/src/newdate.rs:431-441` – Test: `an_overflow_is_an_error_for_that_file_only`.
+`tzw-core/src/newdate.rs:428-430`, `:449-453`, `tzw-sys/src/target.rs:104-116` – Test: `an_overflow_is_an_error_for_that_file_only`.
 
 ## H. Archive (Packen, Entpacken, Ansehen)
 
@@ -505,29 +505,29 @@ Test: `safe_member_path_rules`, `tar_unsafe_names_are_refused`, `zip_unsafe_name
 erzeugt;** ein harter Link nur als Kopie einer Datei, die in demselben Lauf
 entpackt wurde.
 Verhindert: dass ein Link im Archiv spätere Dateien nach außen umlenkt.
-`tzw-archive/src/safe.rs:294-375` –
+`tzw-archive/src/safe.rs:272-353` –
 Test: `zip_symlink_member_is_not_created`, `tar_symlink_escape_is_neutralised`, `tar_hard_links_become_copies_of_extracted_members`.
 
 **H3. Ein Link, der im Zielordner schon liegt, wird nie gefolgt:** jede
 Ebene wird mit `openat(O_NOFOLLOW | O_DIRECTORY)` betreten.
-`tzw-sys/src/at.rs:29-56`, `tzw-archive/src/safe.rs:219-237` – Test: `existing_symlink_in_dest_is_not_followed`.
+`tzw-sys/src/at.rs:30-57`, `tzw-archive/src/safe.rs:197-215` – Test: `existing_symlink_in_dest_is_not_followed`.
 
 **H4. Entpackte Dateien entstehen als temporäre Datei** (`O_CREAT | O_EXCL
 | O_NOFOLLOW`) und bekommen ihren Namen ohne Überschreiben, außer die
 gewählte Regel will es; ein abgebrochenes Mitglied hinterlässt nichts.
-`tzw-archive/src/safe.rs:381-505`, `:545-573` –
+`tzw-archive/src/safe.rs:359-483`, `:523-536`, `tzw-sys/src/at.rs:100-118` –
 Test: `cancel_inside_a_large_file_leaves_nothing_partial`, `conflict_policies`.
 
 **H5. Keine setuid-, setgid- oder Sticky-Bits aus Archiven;** die umask
 gilt, Ordner entstehen mit 0755.
-`tzw-archive/src/safe.rs:232`, `:559` – Test: `setuid_bits_are_stripped`.
+`tzw-archive/src/safe.rs:210`, `tzw-sys/src/at.rs:112` – Test: `setuid_bits_are_stripped`.
 
 **H6. Entpacken lässt Platz übrig.** Es stoppt mit Meldung, bevor der freie
 Platz unter min(max(5 %, 1 GiB), 10 %) des Dateisystems fällt oder die
 freien Inodes unter max(5 %, 10 000); jede Datei kostet mindestens einen
 Block.
 Verhindert: volle Systemplatte, Dekompressionsbomben.
-`tzw-archive/src/lib.rs:401-446`, `tzw-archive/src/safe.rs:239-260`, `:525-528` –
+`tzw-archive/src/lib.rs:401-446`, `tzw-archive/src/safe.rs:217-238`, `:503-506` –
 Test: `free_space_headroom`, `inode_budget_is_kept`, `size_cap_stops_a_bomb_without_partial_file`, `empty_files_and_directories_are_charged_a_block`.
 
 **H7. Speicher, Einträge und Zeit sind begrenzt:** Decoder-Speicher 512 MiB,
@@ -539,7 +539,7 @@ Test: `listing_caps_entries_and_counts_the_rest`, `listing_caps_bytes`, `listing
 
 **H8. Beschädigte Archive ergeben eine Fehlermeldung, keinen Absturz;
 verschlüsselte Mitglieder werden mit Grund übersprungen.**
-`tzw-archive/src/safe.rs:288-293` –
+`tzw-archive/src/safe.rs:266-271` –
 Test: `damaged_archives_are_errors_not_panics`; verschlüsselte Mitglieder: kein Test.
 
 **H9. Ein vorhandenes Archiv wird nur nach Rückfrage ersetzt;** seine
@@ -555,7 +555,7 @@ Test: `create_refuses_to_write_into_a_source`, `packing_into_a_link_to_a_source_
 **H11. Packen speichert keine Links und Spezialdateien;** jede Quelle wird
 ohne Linkfolgen und ohne Blockieren geöffnet, muss noch dieselbe Datei sein
 und liefert genau die erwartete Größe.
-`tzw-archive/src/lib.rs:1288-1295`, `:1388-1407` –
+`tzw-archive/src/lib.rs:1288-1295`, `:1388-1404`, `tzw-sys/src/at.rs:120-128` –
 Test: `create_skips_symlinks_and_specials_and_refuses_unsafe_names`.
 
 **H12. Ein neues Archiv entsteht als temporäre Datei, wird auf die Platte
@@ -721,7 +721,7 @@ Test: `o_in_an_archive_opens_a_private_copy`, `a_program_in_an_archive_is_asked_
 **J1. Der Betrachter ändert nichts, außer im Hex-Editor (J6);** FIFOs blockieren ihn nicht, und eine
 Datei, die ein anderes Programm während des Ansehens kürzt, führt zu einer
 Meldung statt zum Absturz.
-`tzw-core/src/viewer/source.rs:1-40`, `:308-317` –
+`tzw-core/src/viewer/source.rs:1-41`, `:300-309`, `tzw-sys/src/sigbus.rs:83-144` –
 Test: `fifo_is_refused_without_blocking`, `file_truncated_underneath_does_not_crash`, `opening_more_maps_than_protected_slots_is_refused`.
 
 **J2. Einlesen folgt keinen Links auf Ordner** (sie erscheinen als
@@ -736,7 +736,7 @@ Test: `f3_keeps_what_it_knows_of_a_directory_that_cannot_be_listed`, `a_log_resu
 
 **J4. Suchen in markierten Dateien und Inhaltsvergleich öffnen nur ohne
 Blockieren;** FIFOs und Geräte werden ausgelassen.
-`tzw-core/src/viewer/source.rs:308-317`, `tzw-core/src/compare.rs:270-276` –
+`tzw-core/src/viewer/source.rs:300-309`, `tzw-core/src/compare.rs:270-276` –
 Test: `fifo_and_missing_files_are_unreadable_not_blocking`, `content_with_zero_byte_files_leaves_out_fifos`.
 
 **J5. Vergleichen (C, Alt-C) setzt nur Markierungen, nimmt keine weg;** ein
@@ -757,7 +757,7 @@ Datei ist, werden abgelehnt; die Änderungen bleiben im Editor
 („Not saved: …“).
 Verhindert: Schreiben in eine andere, ersetzte oder inzwischen geänderte Datei,
 ein Wachsen oder Kürzen der Datei.
-`tzw-core/src/viewer/hexedit.rs:336-365`, `:613-725`, `tzw-core/src/viewer/source.rs:156-214`, `:319-345` –
+`tzw-core/src/viewer/hexedit.rs:336-365`, `:613-725`, `tzw-core/src/viewer/source.rs:157-206`, `tzw-sys/src/write_open.rs:16-75` –
 Test: `a_file_replaced_by_rename_is_refused_and_the_changes_kept`, `a_file_swapped_in_after_the_check_is_refused`, `a_fifo_swapped_in_after_the_check_is_not_opened`, `a_rewrite_at_the_edited_offset_with_the_time_restored_is_refused`, `only_the_runs_of_changed_bytes_are_written`, `a_failed_flush_is_not_reported_as_success`, `an_archive_listing_is_not_editable`.
 
 **J7. Der Hex-Editor ist für ein Mitglied eines Archivs nicht zugelassen,**
