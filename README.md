@@ -72,7 +72,9 @@ TZreeWin also builds and runs on macOS, with GTK 4 from Homebrew. The port
 was built and its tests were run on one Mac (1491 tests passed, as reported
 by that run; I have not re-run them, and the repository does not record which
 processor the Mac had). The GitHub workflow for macOS (`.github/workflows/macos.yml`)
-is not running at the moment, so nothing on macOS is tested automatically.
+is not running at the moment, and no run of it has reached the build or the
+tests (the one run that got a runner stopped at `cargo fmt --check`), so
+nothing on macOS is tested automatically.
 Treat macOS as newer and less tested than Linux.
 
 Requirements: the Rust toolchain (rustup), a C compiler as linker (the Xcode
@@ -86,8 +88,9 @@ cargo build --release -p tzreewin
 ```
 
 If `pkg-config` does not find GTK 4, point `PKG_CONFIG_PATH` at
-`$(brew --prefix)/lib/pkgconfig`, as the macOS workflow does (that workflow
-has not run yet). Building with cargo is the way that was tried.
+`$(brew --prefix)/lib/pkgconfig`, as the macOS workflow does (the step ran there,
+but no run got further). Building with cargo is the way that was tried: a
+test run is recorded, a `--release` build is not.
 
 The file `Formula/tzreewin.rb` is a Homebrew formula that lives in this
 repository; it is **not** in a Homebrew tap, so `brew install tzreewin` does
@@ -102,16 +105,25 @@ What differs from Linux:
 - No editor in the window (VTE is a Linux-only library): with
   `editor = internal`, `E` answers "This build has no embedded editor". Use
   another editor setting.
-- Commands that need a terminal (such as `Alt-X`) start Terminal.app; for a
-  command, the program writes a file `tzw-launch.command` in the temporary
-  folder and opens it.
+- Commands that need a terminal (such as `Alt-X`) run, when no terminal is
+  set, through a file `tzw-launch.command` that the program writes in the
+  temporary folder and opens; the application registered for `.command`
+  files (normally Terminal.app) runs it.
 - Several protections are weaker, because macOS lacks `O_PATH`, `openat2`
   and `/proc`: changing permissions and dates, Prune's check for another
-  file system, the hex editor's write, the viewer's protection against a file
-  that is truncated meanwhile, and the mount list (mount points with a space
-  in the path are missing from it). The details, with code references,
-  are in the "Limits" of `docs/safety-survey.en.md`. These statements
-  come from reading the code, not from experiments on a Mac.
+  file system and the hex editor's write.
+- Other limits have other causes. The question "Run <Name>?" when opening
+  (I7) only works for files with a `#!` or Mach-O header: the program types
+  and runner names are Linux ones that GLib on macOS does not match, so a
+  Java archive or a `.command` file without `#!` may open without the
+  question; the cleaned `PATH` (I3) does not reach desktop applications.
+  The mount list misses mount points with a space in the path, and a space
+  in a device name (such as `map auto_home`) can overwrite the entry of `/`.
+  The viewer's protection against a file truncated meanwhile is not tested
+  on macOS. `F1` jumps to the right place only in Xreader and Evince.
+  The details, with code references, are in the "Limits" of
+  `docs/safety-survey.en.md`. These statements come from reading the code
+  (and GLib's), not from experiments on a Mac.
 - Settings stay in `~/.config/tzreewin/` as on Linux. There is no special
   key mapping for the Command and Option keys; how they arrive in GTK was
   not examined (see `docs/keymap-v1.md` for the keys).

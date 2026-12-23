@@ -74,8 +74,10 @@ TZreeWin baut und läuft auch auf macOS, mit GTK 4 aus Homebrew. Der Port
 wurde auf einem Mac gebaut und seine Tests dort ausgeführt (1491 Tests
 bestanden, laut diesem Lauf; ich habe sie nicht wiederholt, und das
 Repository hält nicht fest, welchen Prozessor der Mac hatte). Der
-GitHub-Workflow für macOS (`.github/workflows/macos.yml`) läuft derzeit nicht,
-auf macOS wird also nichts automatisch getestet. macOS ist neuer und weniger
+GitHub-Workflow für macOS (`.github/workflows/macos.yml`) läuft derzeit nicht, und
+kein Lauf kam bisher bis zum Bauen oder Testen (der eine Lauf, der einen
+Runner bekam, endete bei `cargo fmt --check`); auf macOS wird also nichts
+automatisch getestet. macOS ist neuer und weniger
 geprüft als Linux.
 
 Voraussetzungen: Rust-Toolchain (rustup), ein C-Compiler als Linker (die
@@ -90,7 +92,8 @@ cargo build --release -p tzreewin
 
 Findet `pkg-config` GTK 4 nicht, hilft `PKG_CONFIG_PATH` auf
 `$(brew --prefix)/lib/pkgconfig`, wie es der macOS-Workflow setzt (dieser
-Workflow ist noch nicht gelaufen). Der Weg mit cargo ist der erprobte.
+Schritt lief dort, aber kein Lauf kam weiter). Der Weg mit cargo ist der
+erprobte: belegt ist ein Testlauf, nicht ausdrücklich ein `--release`-Bau.
 
 Die Datei `Formula/tzreewin.rb` ist eine Homebrew-Formel, die in diesem
 Repository liegt; sie ist **nicht** in einem Homebrew-Tap, `brew install
@@ -105,16 +108,26 @@ Was anders ist als unter Linux:
 - Kein Editor im Fenster (VTE gibt es nur unter Linux): mit
   `editor = internal` antwortet `E` „This build has no embedded editor“. Nimm
   eine andere Editor-Einstellung.
-- Befehle, die ein Terminal brauchen (etwa `Alt-X`), starten Terminal.app; für
-  einen Befehl schreibt das Programm eine Datei `tzw-launch.command` in den
-  temporären Ordner und öffnet sie.
+- Befehle, die ein Terminal brauchen (etwa `Alt-X`), laufen, wenn kein
+  Terminal eingestellt ist, über eine Datei `tzw-launch.command`, die das
+  Programm in den temporären Ordner schreibt und öffnet; die für
+  `.command`-Dateien eingetragene Anwendung (normalerweise Terminal.app)
+  führt sie aus.
 - Einige Schutzmaßnahmen sind schwächer, weil macOS kein `O_PATH`, kein
   `openat2` und kein `/proc` hat: Rechte und Datum ändern, Prunes Prüfung auf
-  ein anderes Dateisystem, das Schreiben des Hex-Editors, der Schutz des
-  Betrachters vor einer zwischenzeitlich gekürzten Datei und die Mount-Liste
-  (Einhängepunkte mit Leerzeichen im Pfad fehlen darin). Die Einzelheiten mit
-  Fundstellen im Code stehen unter „Grenzen“ in `docs/safety-survey.md`. Diese
-  Angaben stammen aus dem Lesen des Codes, nicht aus Versuchen auf einem Mac.
+  ein anderes Dateisystem und das Schreiben des Hex-Editors.
+- Andere Grenzen haben andere Ursachen. Die Frage „Run <Name>?“ beim Öffnen
+  (I7) wirkt nur für Dateien mit `#!`- oder Mach-O-Kopf: die Programmtypen
+  und Starter-Namen sind Linux-Namen, die GLib auf macOS nicht trifft; ein
+  Java-Archiv oder eine `.command`-Datei ohne `#!` kann also ohne die Frage
+  öffnen; das bereinigte `PATH` (I3) erreicht Anwendungen des Desktops nicht.
+  Die Mount-Liste lässt Einhängepunkte mit Leerzeichen im Pfad aus, und ein
+  Leerzeichen im Gerätenamen (etwa `map auto_home`) kann den Eintrag von `/`
+  überschreiben. Der Schutz des Betrachters vor einer zwischenzeitlich
+  gekürzten Datei ist auf macOS nicht getestet. `F1` springt nur in Xreader
+  und Evince an die richtige Stelle. Die Einzelheiten mit Fundstellen im Code
+  stehen unter „Grenzen“ in `docs/safety-survey.md`. Diese Angaben stammen aus
+  dem Lesen des Codes (und von GLib), nicht aus Versuchen auf einem Mac.
 - Einstellungen liegen wie unter Linux in `~/.config/tzreewin/`. Für die
   Tasten Command und Option gibt es keine besondere Abbildung; wie sie in GTK
   ankommen, wurde nicht untersucht (Tasten: `docs/keymap-v1.md`).
