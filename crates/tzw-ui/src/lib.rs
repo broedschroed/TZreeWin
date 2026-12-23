@@ -11,6 +11,7 @@ pub mod history;
 pub mod launch;
 pub mod manual;
 pub mod paint;
+pub mod platform;
 pub mod render;
 pub mod session;
 pub mod settings;

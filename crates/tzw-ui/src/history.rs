@@ -20,12 +20,9 @@ pub fn history_dir(xdg_config_home: Option<OsString>, home: Option<OsString>) ->
     Some(config_dir(xdg_config_home, home)?.join("history"))
 }
 
-/// The configuration directory, `.../tzreewin` (same rules).
-pub fn config_dir(xdg_config_home: Option<OsString>, home: Option<OsString>) -> Option<PathBuf> {
-    let absolute = |v: Option<OsString>| v.map(PathBuf::from).filter(|p| p.is_absolute());
-    let base = absolute(xdg_config_home).or_else(|| Some(absolute(home)?.join(".config")))?;
-    Some(base.join("tzreewin"))
-}
+/// The configuration directory, `.../tzreewin` (same rules;
+/// [`crate::platform::dirs::config_dir`]).
+pub use crate::platform::dirs::config_dir;
 
 const NAMES: [&str; 13] = [
     "filter",

@@ -374,3 +374,16 @@ fn jump_and_scroll_keys() {
     assert_eq!(tr(G::KP_5, M::SHIFT_MASK), shift(KeyCode::Char('5')));
     assert_eq!(tr(G::KP_9, M::SHIFT_MASK), shift(KeyCode::Char('9')));
 }
+
+#[test]
+fn normalise_key_is_the_identity_on_linux() {
+    use tzw_ui::platform::keys::normalise_key;
+    for (k, code, m) in [
+        (G::a, 38, M::empty()),
+        (G::F1, 67, M::CONTROL_MASK),
+        (G::ccedilla, 54, M::ALT_MASK | M::SHIFT_MASK),
+        (G::Left, 113, M::SUPER_MASK),
+    ] {
+        assert_eq!(normalise_key(k, code, m), (k, m));
+    }
+}

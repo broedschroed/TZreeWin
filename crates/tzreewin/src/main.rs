@@ -125,10 +125,7 @@ fn main() -> ExitCode {
     // The window opens at once with the unlogged root; the log runs in the
     // background (see tzw_ui::session).
     let app = App::new(Tree::new(dir));
-    let config_dir = tzw_ui::history::config_dir(
-        std::env::var_os("XDG_CONFIG_HOME"),
-        std::env::var_os("HOME"),
-    );
+    let config_dir = tzw_ui::platform::dirs::config_dir_from_env();
     let cfg = RunConfig {
         font,
         log_on_start: true,
@@ -136,10 +133,7 @@ fn main() -> ExitCode {
         settings_file: config_dir.as_ref().map(|d| d.join("settings")),
         colors_file: config_dir.as_ref().map(|d| d.join("colors")),
         config_file: config_dir.map(|d| d.join("config")),
-        manual_dir: tzw_ui::manual::cache_dir(
-            std::env::var_os("XDG_CACHE_HOME"),
-            std::env::var_os("HOME"),
-        ),
+        manual_dir: tzw_ui::platform::dirs::cache_dir_from_env(),
     };
     // Every panic is reported on stderr and in the crash log; the UI
     // thread catches its own panics and keeps running.
