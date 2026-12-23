@@ -72,10 +72,10 @@ TZreeWin also builds and runs on macOS, with GTK 4 from Homebrew. The author
 installed it with Homebrew and ran it on two Macs, one with an Intel
 processor and one with Apple Silicon. A `cargo test` run on a Mac is
 recorded (1491 tests passed, as reported by that run;
-it is not recorded on which of the two Macs it ran). The GitHub workflow for macOS (`.github/workflows/macos.yml`)
-is not running at the moment, and no run of it has reached the build or the
-tests (the one run that got a runner stopped at `cargo fmt --check`), so
-nothing on macOS is tested automatically.
+it is not recorded on which of the two Macs it ran). There is no macOS CI, because GitHub's macOS
+runners were not available for this project; nothing on macOS is tested
+automatically. The evidence is the author's own use on the two Macs and the
+recorded test run.
 Treat macOS as newer and less tested than Linux.
 
 Requirements: the Rust toolchain (rustup), a C compiler as linker (the Xcode
@@ -89,8 +89,8 @@ cargo build --release -p tzreewin
 ```
 
 If `pkg-config` does not find GTK 4, point `PKG_CONFIG_PATH` at
-`$(brew --prefix)/lib/pkgconfig`, as the macOS workflow does (the step ran there,
-but no run got further). Building with cargo is the way that was tried: a
+`$(brew --prefix)/lib/pkgconfig`, the place where Homebrew puts the `.pc`
+files. Building with cargo is the way that was tried: a
 test run is recorded, a `--release` build is not.
 
 Installing with Homebrew: the repository itself is the tap, because it holds

@@ -75,10 +75,10 @@ hat es mit Homebrew installiert und auf zwei Macs betrieben, einem mit
 Intel-Prozessor und einem mit Apple Silicon. Ein `cargo test`-Lauf auf einem
 Mac ist festgehalten (1491 Tests bestanden, laut diesem Lauf; es ist nicht
 festgehalten, auf welchem der beiden Macs er lief). Der
-GitHub-Workflow für macOS (`.github/workflows/macos.yml`) läuft derzeit nicht, und
-kein Lauf kam bisher bis zum Bauen oder Testen (der eine Lauf, der einen
-Runner bekam, endete bei `cargo fmt --check`); auf macOS wird also nichts
-automatisch getestet. macOS ist neuer und weniger
+macOS-Läufe von GitHub standen für dieses Projekt nicht zur Verfügung, es gibt
+also kein macOS-CI; auf macOS wird nichts automatisch getestet. Belegt ist es
+durch die eigene Nutzung des Autors auf den beiden Macs und den festgehaltenen
+Testlauf. macOS ist neuer und weniger
 geprüft als Linux.
 
 Voraussetzungen: Rust-Toolchain (rustup), ein C-Compiler als Linker (die
@@ -92,8 +92,8 @@ cargo build --release -p tzreewin
 ```
 
 Findet `pkg-config` GTK 4 nicht, hilft `PKG_CONFIG_PATH` auf
-`$(brew --prefix)/lib/pkgconfig`, wie es der macOS-Workflow setzt (dieser
-Schritt lief dort, aber kein Lauf kam weiter). Der Weg mit cargo ist der
+`$(brew --prefix)/lib/pkgconfig`, dem Ort, an dem Homebrew die `.pc`-Dateien
+ablegt. Der Weg mit cargo ist der
 erprobte: belegt ist ein Testlauf, nicht ausdrücklich ein `--release`-Bau.
 
 Installation mit Homebrew: Das Repository selbst ist der Tap, weil es die

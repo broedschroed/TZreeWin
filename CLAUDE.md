@@ -91,7 +91,7 @@ dependency and the embedded editor is compiled under
 
 What was verified on macOS: the author installed it with Homebrew and ran it on an Intel Mac
 and an Apple Silicon Mac, and a `cargo test` run on a Mac is recorded in the safety survey
-(reported, not re-run here). The GitHub macOS workflow has never reached build or tests, so
+(reported, not re-run here). There is no macOS CI (GitHub's macOS runners were not available), so
 nothing on macOS is tested automatically. The macOS differences in the safety survey come
 from reading the code, not from tests on a Mac. New system-specific code belongs into one
 of the two places above.
