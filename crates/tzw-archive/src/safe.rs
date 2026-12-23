@@ -567,6 +567,19 @@ mod tests {
         assert!(took < Duration::from_secs(2), "took {took:?}");
     }
 
+    /// Without a cap or probe of its own, the budget comes from the free
+    /// space of the destination's file system (H6).
+    #[test]
+    fn the_destination_file_system_sets_the_budget() {
+        let tmp = tempfile::tempdir().unwrap();
+        let sp = free_space(std::fs::File::open(tmp.path()).unwrap().as_raw_fd()).unwrap();
+        let sink = Sink::open(tmp.path(), &ExtractOptions::default()).unwrap();
+        assert!(sink.space_limited);
+        assert!(sink.limit <= sp.total, "{} > {}", sink.limit, sp.total);
+        assert_eq!(sink.block, sp.block);
+        assert!(sink.block > 0);
+    }
+
     #[test]
     fn rename_seq_pattern() {
         assert_eq!(rename_seq(OsStr::new("a.txt"), 2), OsStr::new("a(2).txt"));

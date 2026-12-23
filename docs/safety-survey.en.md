@@ -529,7 +529,7 @@ free inodes below max(5 %, 10 000); every file costs at least one
 block.
 Prevents: a full system disk, decompression bombs.
 `tzw-archive/src/lib.rs:401-446`, `tzw-archive/src/safe.rs:217-238`, `:503-506` –
-Test: `free_space_headroom`, `inode_budget_is_kept`, `size_cap_stops_a_bomb_without_partial_file`, `empty_files_and_directories_are_charged_a_block`.
+Test: `free_space_headroom`, `inode_budget_is_kept`, `size_cap_stops_a_bomb_without_partial_file`, `empty_files_and_directories_are_charged_a_block`, `the_destination_file_system_sets_the_budget`.
 
 **H7. Memory, entries and time are limited:** decoder memory 512 MiB,
 at most 2 million entries, archive listings in the viewer with 2 s, 100 000
