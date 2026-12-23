@@ -643,11 +643,11 @@ welche Zeichen sie enthalten (`diff` im Terminal läuft über `/bin/sh`,
 bekommt die Namen aber als Parameter `"$@"`).
 Verhindert: dass ein Dateiname wie `;rm -rf ~` oder `-x` als Befehl oder
 Option gelesen wird.
-`tzw-ui/src/launch.rs:125-151`, `:520-534`, `tzw-core/src/app/launch.rs:73-78` –
+`tzw-ui/src/launch.rs:157-184`, `:358-378`, `:531-539`, `:632-634`, `tzw-core/src/app/launch.rs:73-78` –
 Test: `names_with_spaces_and_dashes_stay_single_arguments`, `command_lines_are_split_without_a_shell`.
 
 **I2. `diff` bekommt die Dateien nach `--`.**
-`tzw-ui/src/launch.rs:578-583` – Test: `diff_in_terminal_is_the_last_resort`.
+`tzw-ui/src/launch.rs:763-766` – Test: `diff_in_terminal_is_the_last_resort`.
 
 **I3. Jedes Programm wird mit seinem absoluten Pfad gestartet, gesucht nur
 in den absoluten `PATH`-Einträgen.** Das gilt für alles, was TZreeWin
@@ -666,7 +666,7 @@ Verhindert: dass ein Programm, das TZreeWin selbst startet, unter gleichem
 Namen aus dem gerade angezeigten Ordner kommt, auch nicht aus einer
 Befehlszeile von X heraus. (Anwendungen des Desktops sucht GLib, siehe
 „Grenzen“.)
-`tzw-ui/src/launch.rs:113-208`, `:457-477`, `:578-583`, `tzw-ui/src/gtk/launcher.rs:84-93` –
+`tzw-ui/src/launch.rs:113-208`, `:457-477`, `:763-766`, `tzw-ui/src/gtk/launcher.rs:84-93` –
 Test: `programs_are_found_only_in_absolute_path_entries`, `programs_are_started_by_their_absolute_path`, `a_program_in_the_browsed_folder_is_not_started_through_a_relative_path_entry`, `started_programs_get_only_absolute_path_entries`, `diff_in_the_terminal_is_started_by_its_absolute_path`.
 
 **I4. Mehr als fünf markierte Dateien öffnen oder bearbeiten erst nach
@@ -682,7 +682,7 @@ Test: `x_without_a_command_beeps_and_starts_nothing`, `x_in_a_file_window_offers
 
 **I6. F1 startet den PDF-Betrachter ohne Shell;** nur bekannte Betrachter
 bekommen ein Sprungziel.
-`tzw-ui/src/launch.rs:62-78` – Test: `f1_spawns_the_viewer_with_the_destination`, `unknown_viewer_has_no_jump`.
+`tzw-ui/src/launch.rs:62-78`, `:84-97` – Test: `f1_spawns_the_viewer_with_the_destination`, `unknown_viewer_has_no_jump`.
 
 **I7. Öffnen (O, Ctrl-O) fragt, bevor es ein Programm startet:** „Run
 <Name>?  Yes  No“, bei mehreren markierten „Run <n> programs?  Yes  No“.
@@ -700,7 +700,7 @@ für sie eingetragen hat. Andere Dateien
 desselben Befehls öffnen sofort; die Frage passt auch bei langen Namen in
 80 Spalten.
 Verhindert: dass ein Programm oder Skript durch bloßes Öffnen anläuft.
-`tzw-core/src/app/launch.rs:277-319`, `tzw-core/src/app/prompt.rs:155-156`, `tzw-ui/src/launch.rs:380-390`, `:392-455`, `:596-624`, `:740-763`, `tzw-ui/src/platform/programs.rs:7-11`, `:13-62`, `:80-106`, `tzw-ui/src/gtk/launcher.rs:36-65`, `:84-93` –
+`tzw-core/src/app/launch.rs:277-319`, `tzw-core/src/app/prompt.rs:155-156`, `tzw-ui/src/launch.rs:380-391`, `:393-455`, `:636-658`, `:784-807`, `tzw-ui/src/platform/programs.rs:6-26`, `:28-85`, `:95-121`, `tzw-ui/src/gtk/launcher.rs:36-65`, `:84-93` –
 Test: `a_program_runs_only_after_y`, `several_programs_are_one_question_with_their_count`, `files_without_an_application_are_asked_for_after_the_run_question`, `programs_are_run_in_their_directory_after_y`, `n_or_esc_runs_nothing`, `tagged_files_open_and_the_programs_wait_for_one_question`, `a_file_the_desktop_would_run_is_asked_for_too`, `the_run_question_keeps_its_answers_visible_in_80_columns`, `applications_that_run_the_file_are_told_from_viewers`, `program_types_include_scripts_and_desktop_entries`.
 
 **I8. Ein Mitglied eines Archivs wird nur als schreibgeschützte Kopie
@@ -850,12 +850,12 @@ Was TZreeWin nicht schützt oder nicht erhält:
   die Mount-Liste nicht lesen, und alle schreibenden Befehle außer dem
   Speichern im Hex-Editor lehnen ab (F2);
   Attribute und Datum erreichen die Datei zudem über `/proc/self/fd`.
-  Auf macOS wird stattdessen `getfsstat` genutzt, das immer verfügbar ist; `/proc` ist dort nicht nötig.
+  Auf macOS wird stattdessen `getfsstat` genutzt, das kein `/proc` braucht (scheitert es, gilt die Liste als unlesbar, F2).
 - **Packen liest seine Quellen über den Pfad.** Ein Ordner auf dem Weg, der
   inzwischen ein Link ist, wird dabei gefolgt; es wird nur gelesen, nichts
   geändert.
 - **Ob Öffnen ein Programm startet, wird teils geschätzt.** Ausführbare
-  Dateien (`#!`, ELF) werden sicher erkannt. Bei anderen Dateien entscheidet
+  Dateien (`#!`, ELF; unter macOS `#!`, Mach-O) werden sicher erkannt. Bei anderen Dateien entscheidet
   der Programmtyp oder eine Liste bekannter Interpreter und Starter (I7). Ein
   unbekannter Interpreter, den der Desktop als Anwendung für einen Typ
   eingetragen hat, der nicht als Programmtyp gilt, wird nicht erkannt; die
@@ -944,22 +944,88 @@ Was TZreeWin nicht schützt oder nicht erhält:
 - **Der Betrachter** fängt gekürzte Dateien mit einem Signal-Handler ab
   (unsicherer Code, `unsafe`); eine Datei, die während des Ansehens durch
   Umbenennen ersetzt wird, bemerkt er nicht.
-- **macOS (TZreeMac):** Der macOS-Port führt dieselben Schutzmaßnahmen mit
-  folgenden Unterschieden aus. **G1, G2:** `fchmodat` und `utimensat`
-  arbeiten über Elternverzeichnis und Eintragsname (kein `O_PATH` auf
-  macOS); wird ein Eintrag zwischen letzter Prüfung und Änderung umbenannt
-  und nimmt eine andere Datei den Namen ein, trifft die Änderung die neue
-  Datei. Der Wegschutz B16 gilt weiterhin. **E9:** `openat2` steht auf
-  macOS nicht zur Verfügung; Prune erkennt ein fremdes Dateisystem nur
-  anhand der Gerätenummer (wie Linux vor Kernel 5.6); ein Bind-Mount
-  desselben Dateisystems, der erst während der Operation erscheint, wird
-  nicht erkannt. **J1 (SIGBUS-Backstop):** `MAP_PRIVATE`-Truncation löst
-  auf macOS kein SIGBUS aus; eine während der Anzeige gekürzte Datei löst
-  den Backstop nicht aus, sondern liefert Nullbytes. **J6:** Wird die
-  Zieldatei zwischen Prüfung und Schreibvorgang ausgetauscht, wird der
-  Schreibvorgang auf macOS verweigert (der Race-Zustand wird erkannt), statt
-  wie auf Linux via `O_PATH` transparent an die Originaldatei weitergeleitet
-  zu werden.
+- **macOS:** Auf macOS gelten die Schutzmaßnahmen mit den folgenden
+  Unterschieden. Sie stammen aus dem Lesen des Codes (die Module mit
+  `cfg(target_os = "macos")` in `tzw-sys` und `tzw-ui/src/platform` und den
+  macOS-Code von GLib); das Programm lief dort beim Autor (auf einem Intel- und einem
+  Apple-Silicon-Mac), die hier genannten Unterschiede wurden dort aber nicht
+  getestet, und die Linux-Race-Tests werden dort nicht gebaut. **B16:** Ordner werden mit
+  `O_RDONLY | O_DIRECTORY` und unterhalb der Wurzel mit `O_NOFOLLOW`
+  geöffnet (es gibt kein `O_PATH`; `tzw-sys/src/fd.rs:694`, `:732-743`);
+  ein Ordner, der nur betreten, aber nicht gelesen werden darf, wird
+  abgelehnt. **G1, G2:** das Ziel wird als geöffneter Elternordner plus
+  Eintragsname gehalten, und `fchmodat` / `utimensat` wirken auf diesen
+  Namen mit `AT_SYMLINK_NOFOLLOW` (`tzw-sys/src/target.rs:119-246`); wird der
+  Eintrag zwischen letzter Prüfung und Änderung umbenannt und nimmt eine
+  andere Datei den Namen ein, trifft die Änderung die neue Datei. Die
+  Linux-Race-Tests dazu werden auf macOS nicht gebaut
+  (`tzw-sys/tests/target.rs:72`, `:102`, `:124`,
+  `tzw-core/tests/target_race.rs:2`). **E9:** es gibt kein `openat2`; Prune
+  erkennt ein fremdes Dateisystem nur an der Gerätenummer
+  (`tzw-sys/src/fd.rs:818-822`), wie Linux vor 5.6: ein Bind-Mount desselben
+  Dateisystems, der erst während der Operation erscheint, wird nicht
+  erkannt. **J1:** der SIGBUS-Backstop ist für macOS mitübersetzt
+  (`tzw-sys/src/sigbus.rs:20`), sein Test läuft aber nur unter Linux
+  (`tzw-sys/tests/sigbus.rs:4`). Der Autor des Ports berichtet, dass das
+  Kürzen einer privat eingeblendeten Datei auf macOS kein `SIGBUS` auslöst
+  und der Betrachter dann Nullbytes zeigt; ein Test dazu liegt hier nicht
+  vor. **J6:** der Pfad wird geprüft, dann wird die Datei über ihren Pfad
+  mit `O_NONBLOCK | O_NOCTTY` geöffnet (kein `O_PATH`-Handle), erst danach
+  werden Gerät und Inode mit den geprüften verglichen; eine ersetzte Datei
+  wird abgelehnt (`tzw-sys/src/write_open.rs:101-171`), ein im selben
+  Augenblick untergeschobenes Gerät oder eine FIFO wird aber geöffnet (nie
+  beschrieben), bevor sie abgelehnt wird. **B4, B5, E13:** Umbenennen ohne
+  Ersetzen nutzt `renameatx_np(RENAME_EXCL)` mit denselben Ausweichwegen wie
+  unter Linux (`tzw-sys/src/noreplace.rs:88-125`,
+  `tzw-sys/src/at.rs:440-500`, `tzw-sys/src/fd.rs:787-816`). **B5, E14,
+  D6:** wo Linux `syncfs` nutzt (D6: wo ein Ordner `fsync` ablehnt), ruft
+  macOS `fcntl(F_FULLFSYNC)` auf dem Zielordner auf
+  (`tzw-sys/src/durable.rs:120-127`); dass dies alle früheren Kopien des
+  Stapels sichert, ist nicht belegt, und ein Fehler lässt die Quellen
+  stehen, wie unter Linux. **F2, F3:** die Mount-Liste kommt aus
+  `getfsstat` (`tzw-sys/src/mounts.rs:36-100`); scheitert der Aufruf, gilt
+  die Liste als unlesbar, und schreibende Befehle lehnen ab (F2). Ein
+  Einhängepunkt, dessen Pfad ein Leerzeichen enthält (etwa ein Volume „My
+  Disk“), fehlt in der Liste (`:79`), F1 bis F3 sehen diesen Mount also
+  nicht. Ein Leerzeichen im Gerätenamen (ein Automounter-Eintrag wie `map
+  auto_home` ist auf macOS typisch, hier nicht geprüft) steht ungeschützt in
+  der Zeile (`:82-91`); der Parser (`tzw-core/src/mounts.rs:436-458`) teilt
+  sie dann an den falschen Stellen und liest das feste Feld `/` als
+  Einhängepunkt, sodass nach dem Code ein solcher Eintrag den Eintrag von `/`
+  überschreiben kann und sein eigener Einhängepunkt fehlt (ein Nachspielen
+  des Formats durch Lesen, kein Test auf einem Mac). Die Kennung enthält
+  die Stelle in der Liste (`:84`); wird ein Volume ausgehängt, können
+  andere als geändert gelten und ein Befehl ablehnen (sichere Richtung).
+  Eine nie wiederverwendete Mount-Kennung gibt es nicht (`:104`). **I7:**
+  eine ausführbare Datei wird am Mach-O- oder `#!`-Kopf erkannt
+  (`tzw-ui/src/platform/programs.rs:13-26`). Der übrige Teil von I7 gilt
+  dort nicht: die Programmtypen sind Linux-MIME-Namen
+  (`tzw-ui/src/platform/programs.rs:95-113`), verglichen mit
+  `g_content_type_is_a` (`tzw-ui/src/gtk/launcher.rs:36-42`), das auf macOS
+  `UTTypeConformsTo` fragt (GLib `gio/gcontenttype-osx.m`) und einen
+  MIME-Namen daher nie trifft; GLibs macOS-Anwendungsinfo hat keine
+  Kommandozeile (`gio/gosxappinfo.m`, `get_commandline` liefert `NULL`),
+  die Liste der Starter (`tzw-ui/src/platform/programs.rs:28-77`) enthält
+  Linux-Programmnamen, und die Prüfung fällt auf den Namen der ausführbaren
+  Datei des Bundles zurück (`tzw-ui/src/gtk/launcher.rs:44-49`). Auf macOS
+  bleibt nur die Kopfprüfung: ein Java-Archiv oder eine `.command`-Datei
+  ohne `#!` kann ohne die Frage „Run <Name>?“ geöffnet werden. **I3:**
+  `launch` der macOS-Anwendungsinfo von GLib ignoriert den Startkontext
+  (`gio/gosxappinfo.m`), das bereinigte `PATH`, das
+  `tzw-ui/src/gtk/launcher.rs:84-93` setzt, erreicht Anwendungen des
+  Desktops dort also nicht. (Die GLib-Angaben sind aus dem GLib-Quelltext,
+  aktueller `main`, gelesen; die von Homebrew installierte Version kann
+  abweichen.) Ein Befehl im Terminal läuft nur dann über Terminal.app, wenn
+  kein Terminal eingestellt ist (`terminal` in der Konfiguration,
+  `$TERMINAL`): das Programm schreibt die Datei `tzw-launch.command` in den
+  temporären Ordner des Benutzers und öffnet sie, es führt sie also die für
+  `.command` eingetragene Anwendung aus (`tzw-ui/src/launch.rs:549-564`,
+  `:612-628`); der Name ist fest, die Datei wird vom nächsten solchen Start
+  überschrieben und nicht exklusiv angelegt, und lässt sie sich nicht
+  schreiben, öffnet Terminal im Ordner ohne den Befehl und ohne Meldung.
+  **F1:** nur Xreader und Evince bekommen ein Sprungziel
+  (`tzw-ui/src/launch.rs:84-97`), mit einem anderen Betrachter öffnet das
+  Handbuch also am Anfang.
 - **Tests mit echten Einhängepunkten** (`dirops_mount`, 13 Tests) laufen
   nicht automatisch; sie brauchen einen Benutzer-Namensraum:
   `unshare -rm cargo test -p tzw-core --test dirops_mount -- --ignored`.
@@ -967,21 +1033,28 @@ Was TZreeWin nicht schützt oder nicht erhält:
 
 ## Testzahlen
 
-Ergebnis von `cargo test --workspace` am 21.12.2026 (alle bestanden):
+Ergebnis von `cargo test --workspace` unter Linux am 23.12.2026 (Version 0.15.0, alle bestanden):
 
 | Crate | bestanden | ignoriert |
 |---|---:|---:|
 | `tzreewin` | 6 | 0 |
 | `tzw-archive` | 52 | 0 |
-| `tzw-core` | 1135 | 12 |
-| `tzw-ui` | 290 | 1 |
-| **gesamt** | **1483** | **13** |
+| `tzw-core` | 1141 | 15 |
+| `tzw-sys` | 52 | 0 |
+| `tzw-ui` | 304 | 1 |
+| **gesamt** | **1555** | **16** |
 
-Ignoriert sind die 10 Mount-Tests aus „Grenzen” und 3 Zeitmessungen mit
-200 000 Dateien. Die 10 Mount-Tests liefen am selben Tag mit
-`unshare -rm` und bestanden alle.
+Ignoriert sind die 13 Mount-Tests aus „Grenzen” und 3 Zeitmessungen mit
+200 000 Dateien. Die 13 Mount-Tests liefen am selben Tag mit
+`unshare -rm` und bestanden alle; die 3 Zeitmessungen wurden nicht
+ausgeführt.
 
-Ergebnis von `cargo test --workspace` auf macOS (23.12.2026, Version 0.15.0, alle bestanden):
+Ergebnis von `cargo test --workspace` auf macOS (23.12.2026, Version 0.15.0, alle bestanden),
+wie vom macOS-Lauf gemeldet (der Autor nutzt einen Intel- und einen
+Apple-Silicon-Mac; es ist nicht festgehalten, auf welchem er lief); es wurde
+hier nicht wiederholt oder geprüft, und
+es hat keine Zeile für `tzw-sys` (die Zahlen weichen von den Linux-Zahlen ab,
+auch weil Linux-only-Tests auf macOS nicht gebaut werden):
 
 | Crate | bestanden | ignoriert |
 |---|---:|---:|
@@ -994,5 +1067,5 @@ Ergebnis von `cargo test --workspace` auf macOS (23.12.2026, Version 0.15.0, all
 Die 3 ignorierten Tests sind Zeitmessungen. Linux-spezifische Tests
 (Nicht-UTF-8-Dateinamen auf APFS, `O_PATH`-Race-Tests, `renameat2
 RENAME_EXCHANGE`, `SIGBUS`-bei-Truncation) sind mit
-`#[cfg(target_os = “linux”)]` abgeschirmt; macOS-spezifische Tests für
+`#[cfg(target_os = "linux")]` abgeschirmt; macOS-spezifische Tests für
 Mach-O-Erkennung und Terminal.app wurden hinzugefügt.

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! The language the system speaks, for the choice of the manual's language. Linux: the first
+//! The language the system speaks, for the choice of the manual's language. The first
 //! non-empty of `LC_ALL`, `LC_MESSAGES` and `LANG`.
 
 use std::ffi::OsString;

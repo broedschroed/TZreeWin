@@ -421,7 +421,7 @@ fn tags_only_indicator() {
 
 #[test]
 fn file_window_path_line_and_current_file_stats() {
-    let (t, mut app) = sample();
+    let (_t, mut app) = sample();
     press(&mut app, &[key(KeyCode::Enter), key(KeyCode::Down)]);
     let g = draw(&mut app, 80, 24);
     // The full path may be truncated on macOS (long /var/folders/… temp paths);

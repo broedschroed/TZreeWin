@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-# Baut und testet TZreeMac auf einem GitHub macOS-Runner (Apple Silicon).
+# Baut und testet TZreeWin auf einem GitHub macOS-Runner (Apple Silicon, macos-14).
 name: macOS CI
 
 on:
@@ -22,8 +22,9 @@ on:
 jobs:
   test:
     name: cargo test (macOS)
-    # macos-13 (Intel x86_64) has better runner availability than macos-latest (ARM64).
-    runs-on: macos-13
+    # macos-14 is Apple Silicon (arm64). The Intel runner macos-13 is retired by GitHub.
+    # Intel is not covered by this workflow; the owner ran TZreeWin by hand on an Intel Mac.
+    runs-on: macos-14
 
     steps:
       - uses: actions/checkout@v4
@@ -44,8 +45,9 @@ jobs:
           restore-keys: |
             ${{ runner.os }}-cargo-
 
-      - name: Install GTK4
-        run: brew install gtk4
+      - name: Install GTK4 and pkg-config
+        # The packages the README and Formula/tzreewin.rb list as requirements.
+        run: brew install pkg-config gtk4
 
       # Homebrew on Apple Silicon uses /opt/homebrew; on Intel /usr/local.
       # pkg-config must find the Homebrew-installed GTK4 headers.

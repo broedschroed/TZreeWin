@@ -13,14 +13,16 @@ manual, site and README.de are German with an English counterpart each.
   (`dirops/`), viewer model, archive tree, tags, filters, `App` state machine.
 - `crates/tzw-ui` – rendering onto a text grid (`render/`), key handling, GTK
   window (`gtk/`, cargo feature `gtk`), embedded console editor (VTE, feature
-  `embedded-editor`, Linux only), manual access (`manual.rs`), settings, and the
+  `embedded-editor`, Linux only; on macOS `E` with `editor = internal` answers "This build has no embedded
+  editor"), manual access (`manual.rs`), settings, and the
   system-specific places (`platform/`).
 - `crates/tzw-archive` – zip, tar(.gz/.xz/.bz2), 7z reading and safe extraction.
 - `crates/tzw-sys` – the system-call layer (libc only): directory descriptors and names
   (`Dir`, `Loc`: the file commands act by descriptor and name, never by `/proc` paths),
   no-replace renames, flush/fs-kind queries, mount table, free space, errno, the chmod/date
   target handle (`target`), the hex editor's write open (`write_open`), the viewer's SIGBUS
-  backstop (`sigbus`) and the archive opens (`at`). Linux `imp` modules today; new
+  backstop (`sigbus`) and the archive opens (`at`). One `imp` module per system (Linux and
+  macOS, `cfg(target_os)`); new
   system-call code belongs here. `/proc/self/fd` appears only inside tzw-sys (outside tests: `target`,
   `write_open`: an O_PATH handle cannot be chmod'ed, utimes'ed or reopened otherwise).
 - `crates/tzreewin` – the binary. `packaging/` – .deb, installer, checkers and
@@ -76,14 +78,20 @@ manual, site and README.de are German with an English counterpart each.
 
 ## Platform note
 
-The program runs on Linux only (GTK 4, `/proc/self/mountinfo`, `O_PATH`, `openat2`, `renameat2`,
-`statx`, `syncfs`). The system-specific code sits in two places, so that a macOS port has
-few places to change: `crates/tzw-sys` (system calls: directory descriptors and names,
-renames, mounts, free space, chmod/date targets, hex-editor write open, SIGBUS backstop,
-archive opens) and `crates/tzw-ui/src/platform/` (XDG directories, system language, executable
-magic numbers, runner/compare/terminal/program-type lists, desktop terminal setting, key
-normalisation, default font). Only the Linux variants exist; nothing was built or run
-on macOS. `vte4` is a Linux-only dependency and the embedded editor is compiled under
-`cfg(all(feature = "embedded-editor", target_os = "linux"))`, so another system builds
-without VTE (checked only by reading the cfg structure, not by a build). New
-system-specific code belongs into one of these two places.
+TZreeWin runs on Linux (GTK 4, `/proc/self/mountinfo`, `O_PATH`, `openat2`, `renameat2`,
+`statx`, `syncfs`) and on macOS (GTK 4 from Homebrew; `getfsstat`, `renameatx_np`,
+`F_FULLFSYNC`, no `O_PATH`/`openat2`). The system-specific code sits in two places:
+`crates/tzw-sys` (system calls: directory descriptors and names, renames, mounts, free
+space, chmod/date targets, hex-editor write open, SIGBUS backstop, archive opens; one `imp`
+module per system) and `crates/tzw-ui/src/platform/` (XDG directories, system language,
+executable magic numbers (ELF or Mach-O), runner/compare/terminal/program-type lists,
+desktop terminal setting, key normalisation, default font). `vte4` is a Linux-only
+dependency and the embedded editor is compiled under
+`cfg(all(feature = "embedded-editor", target_os = "linux"))`.
+
+What was verified on macOS: the author installed it with Homebrew and ran it on an Intel Mac
+and an Apple Silicon Mac, and a `cargo test` run on a Mac is recorded in the safety survey
+(reported, not re-run here). The GitHub macOS workflow has never reached build or tests, so
+nothing on macOS is tested automatically. The macOS differences in the safety survey come
+from reading the code, not from tests on a Mac. New system-specific code belongs into one
+of the two places above.

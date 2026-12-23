@@ -5,8 +5,8 @@
 //! executable looks like, how keys arrive and which font is the default. Everything else in
 //! this crate is the same on every system.
 //!
-//! Only the Linux variant exists today. Each function is the one place a variant for another
-//! system would change; the callers (`launch`, `manual`, `history`, `crash`, `gtk`) know no
+//! Linux and macOS variants exist where the systems differ (`cfg(target_os)`); everything else
+//! is shared. Each function is the one place a system-specific choice is made; the callers (`launch`, `manual`, `history`, `crash`, `gtk`) know no
 //! system-specific list or path any more.
 
 pub mod dirs;

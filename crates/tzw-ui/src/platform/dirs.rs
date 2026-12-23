@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! The program's own directories (configuration, cache, state). Linux: the XDG base
+//! The program's own directories (configuration, cache, state). The XDG base
 //! directories, `$XDG_CONFIG_HOME` (default `~/.config`), `$XDG_CACHE_HOME` (default
 //! `~/.cache`), `$XDG_STATE_HOME` (default `~/.local/state`), each with the subdirectory
 //! `tzreewin`. A relative or empty value is ignored (XDG base directory rules), so is a
