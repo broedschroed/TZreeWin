@@ -4,8 +4,8 @@
 //!
 //! Both walk the source by directory descriptors. A file is copied with the
 //! file operations' [`copy_one`] (temporary file, then commit), addressed
-//! through `/proc/self/fd/<descriptor>/<name>`, so that it lands in exactly
-//! the directory opened, whatever happens to the paths.
+//! by descriptor and name ([`Loc`]), so that it lands in exactly the
+//! directory opened, whatever happens to the paths.
 //!
 //! A graft across file systems deletes nothing before every entry was
 //! copied, checked at the destination and flushed to disk, and then only
@@ -16,7 +16,7 @@ use std::collections::HashSet;
 use std::ffi::{OsStr, OsString};
 use std::fs;
 use std::io;
-use std::os::fd::{AsRawFd, OwnedFd};
+use std::os::fd::{AsFd, AsRawFd, OwnedFd};
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 
@@ -28,7 +28,7 @@ use super::{
 use crate::ops::{copy_one, decide, Conflict, Decision, OpEnv};
 use crate::tree::{DirId, Tree};
 use tzw_sys::stat::{S_IFDIR, S_IFLNK, S_IFREG};
-use tzw_sys::Stat;
+use tzw_sys::{Loc, Stat};
 
 /// A source entry that was copied, as it was then.
 struct Copied {
@@ -53,13 +53,6 @@ struct Walk<'w, 'j, 'e> {
     written: HashSet<Ident>,
     /// Cleared by every entry that was not copied.
     complete: bool,
-}
-
-/// `name` in the open directory `dir`, as a path.
-fn at(dir: &OwnedFd, name: &OsStr) -> PathBuf {
-    let mut p = PathBuf::from(format!("/proc/self/fd/{}", dir.as_raw_fd()));
-    p.push(name);
-    p
 }
 
 fn other(msg: &str) -> io::Error {
@@ -219,10 +212,10 @@ impl Walk<'_, '_, '_> {
         st: &Stat,
         path: &Path,
     ) -> io::Result<bool> {
-        let from = at(src, name);
-        let to = at(dst, name);
-        let meta = fs::symlink_metadata(&from)?;
-        if (meta.dev(), meta.ino()) != st.ident() {
+        let from = Loc::new(src.as_fd(), name);
+        let to = Loc::new(dst.as_fd(), name);
+        let meta = from.symlink_metadata()?;
+        if meta.ident() != st.ident() {
             return Err(other("changed while it was copied"));
         }
         let mut replace = false;
@@ -232,8 +225,7 @@ impl Walk<'_, '_, '_> {
             };
             let id = there.ident();
             // A link must not replace what it points to.
-            let own_target = meta.file_type().is_symlink()
-                && fs::metadata(&from).is_ok_and(|m| (m.dev(), m.ino()) == id);
+            let own_target = meta.is_symlink() && from.stat_follow().is_ok_and(|m| m.ident() == id);
             if id == st.ident() || own_target {
                 self.skip("same file");
                 return Ok(false);
@@ -252,14 +244,14 @@ impl Walk<'_, '_, '_> {
             }
             // The times and sizes of a link say nothing about a file.
             let link = there.is_symlink();
-            if meta.file_type().is_symlink() != link && policy != Conflict::Overwrite {
+            if meta.is_symlink() != link && policy != Conflict::Overwrite {
                 return Err(other(if link {
                     "the destination is a link"
                 } else {
                     "the destination is a file"
                 }));
             }
-            match decide(policy, &meta, &fs::symlink_metadata(&to)?) {
+            match decide(policy, &meta, &to.symlink_metadata()?) {
                 Decision::Replace => replace = true,
                 _ => {
                     self.skip("exists");

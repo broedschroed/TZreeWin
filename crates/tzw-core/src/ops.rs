@@ -59,7 +59,7 @@
 use std::collections::{HashMap, HashSet};
 use std::ffi::{OsStr, OsString};
 use std::fmt;
-use std::fs::{self, File, FileTimes, Metadata, OpenOptions};
+use std::fs::{self, File, FileTimes, Metadata};
 use std::io;
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use std::os::unix::fs::MetadataExt;
@@ -72,7 +72,9 @@ use crate::listed::{Anchor, DestDirs, Dirs};
 use crate::tree::{CancelToken, DirId, FileEntry, Tree};
 use crate::view::FileRef;
 use tzw_sys::noreplace::noreplace_unsupported;
-use tzw_sys::{Loc, Stat};
+/// An entry of an opened directory, as [`OpEnv`]'s functions get it.
+pub use tzw_sys::Loc;
+use tzw_sys::{Dir, Stat};
 
 /// First number used by [`Conflict::Rename`] ("Rename Seq", manual 3.1.1
 /// and 3.1.2: the copy gets a free name with a counter in brackets added
@@ -264,23 +266,24 @@ impl fmt::Display for OpError {
 
 impl std::error::Error for OpError {}
 
-/// Filesystem primitives used by [`run_with`], replaceable in tests.
+/// Filesystem primitives used by [`run_with`], replaceable in tests. The
+/// files are entries of opened directories ([`Loc`]).
 #[derive(Debug, Clone, Copy)]
 pub struct OpEnv {
-    /// Renames a file (`std::fs::rename`). Errors with `EXDEV` make Move
-    /// fall back to copy and delete.
-    pub rename: fn(&Path, &Path) -> io::Result<()>,
+    /// Renames a file (`renameat`, [`Loc::rename_to`]). Errors with `EXDEV`
+    /// make Move fall back to copy and delete.
+    pub rename: fn(&Loc, &Loc) -> io::Result<()>,
     /// Copies the contents of the opened source `from` into the already
     /// created, empty file `to` (`std::io::copy` in chunks, which uses
     /// `copy_file_range` where it can). Stops with an `Interrupted` error
     /// between chunks once `cancel` is set.
     pub copy_file: fn(&File, &File, &CancelToken) -> io::Result<u64>,
-    /// Creates a hard link (`std::fs::hard_link`). Used by Move without
-    /// replacement because it never replaces an existing target.
-    pub hard_link: fn(&Path, &Path) -> io::Result<()>,
+    /// Creates a hard link (`linkat`, [`Loc::hard_link_to`]). Used by Move
+    /// without replacement because it never replaces an existing target.
+    pub hard_link: fn(&Loc, &Loc) -> io::Result<()>,
     /// Renames without ever replacing the target (`renameat2` with
     /// `RENAME_NOREPLACE`): fails with `AlreadyExists` if it exists.
-    pub rename_noreplace: fn(&Path, &Path) -> io::Result<()>,
+    pub rename_noreplace: fn(&Loc, &Loc) -> io::Result<()>,
     /// Device and type of the file system of an open destination
     /// directory: decides between one flush per batch and one per file.
     pub fs_info: fn(&File) -> io::Result<FsInfo>,
@@ -293,19 +296,27 @@ pub struct OpEnv {
     /// At most this many files and bytes of a Move by copy wait for one
     /// batch flush ([`FLUSH_FILES`], [`FLUSH_BYTES`]).
     pub flush_after: (usize, u64),
-    /// True if the file system of a directory makes inode numbers up
-    /// (vfat, exFAT, CIFS, FUSE): there a file whose inode number changed
-    /// still counts as the listed (or copied) one if its type, size and
-    /// modification time are the same.
-    pub synthetic_inodes: fn(&Path) -> bool,
+    /// True if the file system holding a file (its directory's) makes
+    /// inode numbers up (vfat, exFAT, CIFS, FUSE): there a file whose inode
+    /// number changed still counts as the listed (or copied) one if its
+    /// type, size and modification time are the same.
+    pub synthetic_inodes: fn(&Loc) -> bool,
 }
 
-fn real_hard_link(from: &Path, to: &Path) -> io::Result<()> {
-    fs::hard_link(from, to)
+fn real_hard_link(from: &Loc, to: &Loc) -> io::Result<()> {
+    from.hard_link_to(to)
 }
 
-fn real_rename(from: &Path, to: &Path) -> io::Result<()> {
-    fs::rename(from, to)
+fn real_rename(from: &Loc, to: &Loc) -> io::Result<()> {
+    from.rename_to(to)
+}
+
+fn real_rename_noreplace(from: &Loc, to: &Loc) -> io::Result<()> {
+    from.rename_noreplace_to(to)
+}
+
+fn real_synthetic_inodes(at: &Loc) -> bool {
+    at.synthetic_inodes()
 }
 
 fn real_copy(from: &File, to: &File, cancel: &CancelToken) -> io::Result<u64> {
@@ -335,12 +346,12 @@ impl Default for OpEnv {
             rename: real_rename,
             copy_file: real_copy,
             hard_link: real_hard_link,
-            rename_noreplace: tzw_sys::noreplace::rename_noreplace,
+            rename_noreplace: real_rename_noreplace,
             fs_info: crate::durable::real_fs_info,
             syncfs: crate::durable::real_syncfs,
             fsync: crate::durable::real_fsync,
             flush_after: (FLUSH_FILES, FLUSH_BYTES),
-            synthetic_inodes: crate::durable::real_synthetic_inodes,
+            synthetic_inodes: real_synthetic_inodes,
         }
     }
 }
@@ -450,9 +461,7 @@ pub fn run_with(
         .iter()
         .map(|it| {
             let dir = srcs.get(tree, it.dir).ok()?;
-            fs::symlink_metadata(dir.join(&it.name))
-                .ok()
-                .map(|m| (m.dev(), m.ino()))
+            dir.at(&it.name).symlink_metadata().ok().map(|m| m.ident())
         })
         .collect();
     let mut pending: Pending = HashMap::new();
@@ -488,7 +497,7 @@ pub fn run_with(
         let outcome = match st.srcs.get(tree, it.dir) {
             Err(e) => Outcome::Failed(e, None),
             Ok(dir) => {
-                let src = dir.join(&it.name);
+                let src = dir.at(&it.name);
                 match plan.kind {
                     OpKind::Delete => match delete_one(&src, &it.stamp, env.synthetic_inodes) {
                         Ok(()) => Outcome::Done(None),
@@ -499,7 +508,7 @@ pub fn run_with(
                         plan.kind,
                         plan.conflict,
                         Source {
-                            path: &src,
+                            at: src,
                             listed: (plan.kind == OpKind::Move).then_some(&it.stamp),
                         },
                         Dest {
@@ -587,11 +596,11 @@ struct Dests {
 
 impl Dests {
     /// The file system of the destination directory `shown`, open as `dir`.
-    fn get(&mut self, env: &OpEnv, shown: &Path, dir: &Path) -> io::Result<FsInfo> {
+    fn get(&mut self, env: &OpEnv, shown: &Path, dir: &Dir) -> io::Result<FsInfo> {
         if let Some(info) = self.info.get(shown) {
             return Ok(*info);
         }
-        let d = durable::open_dir(dir)?;
+        let d = dir.open_for_sync()?;
         let info = (env.fs_info)(&d)?;
         self.by_dev
             .entry(info.dev)
@@ -674,18 +683,20 @@ impl RunState {
                 Err(e) => Err(io::Error::new(e.kind(), e.to_string())),
             };
             let it = &self.items[i];
-            let name = w.dest.file_name().unwrap_or_default();
+            let shown = w.dest.clone();
+            let name = shown.file_name().unwrap_or_default();
             // The copy is reached as it was made; should its directory not
             // open again, by its path (it is removed only while it is the
             // copy).
-            let copy = match self.dest_dirs.get(&self.dest, &it.rel) {
-                Ok(d) => d.join(name),
-                Err(_) => w.dest.clone(),
+            let dest_dir = self.dest_dirs.get(&self.dest, &it.rel);
+            let copy = match &dest_dir {
+                Ok(d) => d.at(name),
+                Err(_) => Loc::path(&shown),
             };
             let outcome = match self.srcs.get(tree, it.dir) {
                 Ok(d) => finish_move(
                     env,
-                    &d.join(&it.name),
+                    &d.at(&it.name),
                     &copy,
                     w.dest,
                     w.replace,
@@ -696,7 +707,7 @@ impl RunState {
                 Err(e) if res.is_ok() => Outcome::Failed(e, Some(w.dest)),
                 Err(_) => finish_move(
                     env,
-                    Path::new(""),
+                    &Loc::path(Path::new("")),
                     &copy,
                     w.dest,
                     w.replace,
@@ -766,8 +777,8 @@ impl RunState {
 #[allow(clippy::too_many_arguments)]
 fn finish_move(
     env: &OpEnv,
-    src: &Path,
-    dest: &Path,
+    src: &Loc,
+    dest: &Loc,
     shown: PathBuf,
     replace: bool,
     stamp: &Stamp,
@@ -775,11 +786,10 @@ fn finish_move(
     flushed: io::Result<()>,
 ) -> Outcome {
     if let Err(e) = flushed {
-        let (e, kept) = durable::unflushed(&e, &Loc::path(dest), id, replace);
+        let (e, kept) = durable::unflushed(&e, dest, id, replace);
         return Outcome::Failed(e, kept.then_some(shown));
     }
-    let synthetic = || (env.synthetic_inodes)(parent(src));
-    match durable::remove_if_unchanged(&Loc::path(src), stamp, &synthetic) {
+    match durable::remove_if_unchanged(src, stamp, &|| (env.synthetic_inodes)(src)) {
         Ok(()) => Outcome::Done(Some(shown)),
         Err(e) => Outcome::Failed(e, Some(shown)),
     }
@@ -947,7 +957,7 @@ impl Outcome {
 /// The source of [`transfer`]: the file in its opened directory and, for
 /// a Move, the file as listed (a Copy takes the file as it is now).
 struct Source<'a> {
-    path: &'a Path,
+    at: Loc<'a>,
     listed: Option<&'a Stamp>,
 }
 
@@ -964,18 +974,13 @@ struct Dest<'a> {
 }
 
 /// Deletes `src` (in its opened directory) while it is the file `listed`.
-fn delete_one(src: &Path, listed: &Stamp, synthetic: fn(&Path) -> bool) -> io::Result<()> {
-    let meta = fs::symlink_metadata(src)?;
-    listed.check_listed(&Stat::from(&meta), &|| synthetic(parent(src)))?;
+fn delete_one(src: &Loc, listed: &Stamp, synthetic: fn(&Loc) -> bool) -> io::Result<()> {
+    let meta = src.symlink_metadata()?;
+    listed.check_listed(&meta, &|| synthetic(src))?;
     if meta.is_dir() {
         return Err(io::Error::other("source is a directory"));
     }
-    fs::remove_file(src)
-}
-
-/// The directory of `path`.
-pub(crate) fn parent(path: &Path) -> &Path {
-    path.parent().unwrap_or(Path::new("."))
+    src.unlink()
 }
 
 fn into_itself() -> io::Error {
@@ -986,7 +991,7 @@ fn into_itself() -> io::Error {
 }
 
 /// Copies or moves one file into the destination directory. The paths of
-/// the outcome are in the opened directory (see [`Outcome::shown_in`]).
+/// the outcome are bare names (see [`Outcome::shown_in`]).
 #[allow(clippy::too_many_arguments)]
 fn transfer(
     env: &OpEnv,
@@ -999,16 +1004,13 @@ fn transfer(
     dests: &mut Dests,
     cancel: &CancelToken,
 ) -> Outcome {
-    let src = source.path;
-    let meta = match fs::symlink_metadata(src) {
+    let src = source.at;
+    let meta = match src.symlink_metadata() {
         Ok(m) => m,
         Err(e) => return Outcome::Failed(e, None),
     };
-    let synthetic = || (env.synthetic_inodes)(parent(src));
-    if let Some(Err(e)) = source
-        .listed
-        .map(|l| l.check_listed(&Stat::from(&meta), &synthetic))
-    {
+    let synthetic = || (env.synthetic_inodes)(&src);
+    if let Some(Err(e)) = source.listed.map(|l| l.check_listed(&meta, &synthetic)) {
         return Outcome::Failed(e, None);
     }
     if meta.is_dir() {
@@ -1018,14 +1020,14 @@ fn transfer(
         Ok(d) => d,
         Err(e) => return Outcome::Failed(e, None),
     };
-    let dest_dir = dest_dir.path();
-    let mut target = dest_dir.join(name);
+    // The name the file gets in the destination directory.
+    let mut target: OsString = name.to_owned();
     let mut replace = false;
-    match fs::symlink_metadata(&target) {
+    match dest_dir.at(&target).symlink_metadata() {
         Err(e) if e.kind() == io::ErrorKind::NotFound => {}
         Err(e) => return Outcome::Failed(e, None),
         Ok(dm) => {
-            let decision = if same_file(src, &meta, &dm) {
+            let decision = if same_file(&src, &meta, &dm) {
                 if kind == OpKind::Copy && conflict == Conflict::Rename {
                     Decision::Rename
                 } else {
@@ -1035,21 +1037,21 @@ fn transfer(
                 decide(conflict, &meta, &dm)
             };
             match decision {
-                Decision::Ask => return Outcome::Conflict(target),
+                Decision::Ask => return Outcome::Conflict(target.into()),
                 Decision::Skip => return Outcome::Skipped,
                 // Never replace what this run itself wrote (e.g. two
                 // sources with the same name into a flat destination).
                 Decision::Replace
                     if protected.written.contains(&dest.shown.join(name))
-                        || protected.pending.contains_key(&(dm.dev(), dm.ino())) =>
+                        || protected.pending.contains_key(&dm.ident()) =>
                 {
-                    return Outcome::Conflict(target)
+                    return Outcome::Conflict(target.into())
                 }
                 Decision::Replace if dm.is_dir() => {
                     return Outcome::Failed(io::Error::other("destination is a directory"), None)
                 }
                 Decision::Replace => replace = true,
-                Decision::Rename => match free_seq_name(dest_dir, name) {
+                Decision::Rename => match free_seq_name(dest_dir.dir(), name) {
                     Ok(t) => target = t,
                     Err(e) => return Outcome::Failed(e, None),
                 },
@@ -1058,8 +1060,8 @@ fn transfer(
     }
     if kind == OpKind::Move && replace {
         // rename replaces the target atomically; that is wanted here.
-        match (env.rename)(src, &target) {
-            Ok(()) => return Outcome::Done(Some(target)),
+        match (env.rename)(&src, &dest_dir.at(&target)) {
+            Ok(()) => return Outcome::Done(Some(target.into())),
             Err(e) if e.kind() == io::ErrorKind::CrossesDevices => {}
             Err(e) => return Outcome::Failed(e, None),
         }
@@ -1072,30 +1074,28 @@ fn transfer(
         // with O_EXCL and delete below.
         let mut via_link = false;
         loop {
+            let to = dest_dir.at(&target);
             let res = if via_link {
-                match (env.hard_link)(src, &target) {
+                match (env.hard_link)(&src, &to) {
                     // Both names refer to the same inode; nothing can be lost.
                     Ok(()) => {
-                        return match durable::remove_if_is(
-                            &Loc::path(src),
-                            (meta.dev(), meta.ino()),
-                        ) {
-                            Ok(()) => Outcome::Done(Some(target)),
-                            Err(e) => Outcome::Failed(e, Some(target)),
+                        return match durable::remove_if_is(&src, meta.ident()) {
+                            Ok(()) => Outcome::Done(Some(target.into())),
+                            Err(e) => Outcome::Failed(e, Some(target.into())),
                         }
                     }
                     Err(e) => Err(e),
                 }
             } else {
-                (env.rename_noreplace)(src, &target)
+                (env.rename_noreplace)(&src, &to)
             };
             match res {
-                Ok(()) => return Outcome::Done(Some(target)),
+                Ok(()) => return Outcome::Done(Some(target.into())),
                 Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {
                     if conflict != Conflict::Rename {
-                        return Outcome::Conflict(target);
+                        return Outcome::Conflict(target.into());
                     }
-                    match free_seq_name(dest_dir, name) {
+                    match free_seq_name(dest_dir.dir(), name) {
                         Ok(t) => target = t,
                         Err(e) => return Outcome::Failed(e, None),
                     }
@@ -1110,34 +1110,37 @@ fn transfer(
     // A Move opens the destination directory before the copy: its flush
     // then sees every write-back error of the copy.
     let fs_info = match kind {
-        OpKind::Move => match dests.get(env, dest.shown, dest_dir) {
+        OpKind::Move => match dests.get(env, dest.shown, dest_dir.dir()) {
             Ok(info) => Some(info),
             Err(e) => return Outcome::Failed(e, None),
         },
         _ => None,
     };
-    let copy = match copy_one(env, src, &meta, &target, replace, cancel) {
+    let to = dest_dir.at(&target);
+    let copy = match copy_one(env, &src, &meta, &to, replace, cancel) {
         Ok(c) => c,
         Err(_) if cancel.is_cancelled() => return Outcome::Cancelled,
         Err(e) if !replace && e.kind() == io::ErrorKind::AlreadyExists => {
-            return Outcome::Conflict(target)
+            return Outcome::Conflict(target.into())
         }
         Err(e) => return Outcome::Failed(e, None),
     };
     let Some(info) = fs_info else {
-        return Outcome::Done(Some(target));
+        return Outcome::Done(Some(target.into()));
     };
     // The copy is complete and its size verified; the source goes once
     // the copy is on the disk (see `run_with`).
-    if info.fuse || info.dev == meta.dev() {
+    if info.fuse || info.dev == meta.dev {
         (dest.flushing)(dest.shown);
-        let flushed = durable::open_dir(dest_dir)
+        let flushed = dest_dir
+            .dir()
+            .open_for_sync()
             .and_then(|d| durable::flush_one(env, copy.file.as_ref(), &d, info.fuse));
         return finish_move(
             env,
-            src,
-            &target,
-            target.clone(),
+            &src,
+            &to,
+            PathBuf::from(&target),
             replace,
             &copy.stamp,
             copy.id,
@@ -1145,7 +1148,7 @@ fn transfer(
         );
     }
     Outcome::Copied(Waiting {
-        dest: target,
+        dest: target.into(),
         dev: info.dev,
         stamp: copy.stamp,
         id: copy.id,
@@ -1153,12 +1156,12 @@ fn transfer(
     })
 }
 
-/// True if `target` (lstat metadata `dm`) is the source itself: the same
+/// True if `target` (lstat status `dm`) is the source itself: the same
 /// inode, or, for a symlink source, the file the link points to (copying
 /// or moving the link there would replace its own target).
-fn same_file(src: &Path, meta: &Metadata, dm: &Metadata) -> bool {
-    let same = |m: &Metadata| m.dev() == dm.dev() && m.ino() == dm.ino();
-    same(meta) || (meta.file_type().is_symlink() && fs::metadata(src).is_ok_and(|m| same(&m)))
+fn same_file(src: &Loc, meta: &Stat, dm: &Stat) -> bool {
+    let same = |m: &Stat| m.ident() == dm.ident();
+    same(meta) || (meta.is_symlink() && src.stat_follow().is_ok_and(|m| same(&m)))
 }
 
 /// Errors of `link` after which copy + delete is the right fallback.
@@ -1179,8 +1182,8 @@ pub(crate) enum Decision {
     Rename,
 }
 
-pub(crate) fn decide(conflict: Conflict, src: &Metadata, dest: &Metadata) -> Decision {
-    let mtime = |m: &Metadata| m.modified().unwrap_or(SystemTime::UNIX_EPOCH);
+pub(crate) fn decide(conflict: Conflict, src: &Stat, dest: &Stat) -> Decision {
+    let mtime = |m: &Stat| m.modified_exact();
     match conflict {
         Conflict::Ask => Decision::Ask,
         Conflict::Skip => Decision::Skip,
@@ -1191,15 +1194,15 @@ pub(crate) fn decide(conflict: Conflict, src: &Metadata, dest: &Metadata) -> Dec
         Conflict::Newer | Conflict::Diff if src.is_symlink() != dest.is_symlink() => Decision::Ask,
         Conflict::Newer if mtime(dest) < mtime(src) => Decision::Replace,
         Conflict::Newer => Decision::Skip,
-        Conflict::Diff if dest.len() != src.len() || mtime(dest) != mtime(src) => Decision::Replace,
+        Conflict::Diff if dest.size != src.size || mtime(dest) != mtime(src) => Decision::Replace,
         Conflict::Diff => Decision::Skip,
     }
 }
 
-fn free_seq_name(dir: &Path, name: &OsStr) -> io::Result<PathBuf> {
+fn free_seq_name(dir: &Dir, name: &OsStr) -> io::Result<OsString> {
     for n in RENAME_SEQ_FIRST..RENAME_SEQ_LIMIT {
-        let cand = dir.join(rename_seq(name, n));
-        match fs::symlink_metadata(&cand) {
+        let cand = rename_seq(name, n);
+        match dir.at(&cand).symlink_metadata() {
             Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(cand),
             Err(e) => return Err(e),
             Ok(_) => {}
@@ -1208,7 +1211,8 @@ fn free_seq_name(dir: &Path, name: &OsStr) -> io::Result<PathBuf> {
     Err(io::Error::other("no free sequence name"))
 }
 
-/// Copies `src` (lstat metadata `meta`) to `target`.
+/// Copies `src` (lstat status `meta`) to `target` (both entries of opened
+/// directories).
 ///
 /// The copy is written to a fresh temporary file in the destination
 /// directory (`O_EXCL`, mode 0600 while it is written), gets its times and
@@ -1229,45 +1233,32 @@ fn free_seq_name(dir: &Path, name: &OsStr) -> io::Result<PathBuf> {
 /// in it), the copy's identity and, for a regular file, the open copy.
 pub(crate) fn copy_one(
     env: &OpEnv,
-    src: &Path,
-    meta: &Metadata,
-    target: &Path,
+    src: &Loc,
+    meta: &Stat,
+    target: &Loc,
     replace: bool,
     cancel: &CancelToken,
 ) -> io::Result<Copy> {
     // Checked before anything is opened: copying a FIFO blocks in open,
     // a device like /dev/zero never ends.
-    let ft = meta.file_type();
-    if !ft.is_file() && !ft.is_symlink() {
+    if !meta.is_file() && !meta.is_symlink() {
         return Err(io::Error::new(
             io::ErrorKind::InvalidInput,
             "not a regular file (device, FIFO or socket); cannot copy",
         ));
     }
-    let dir = target.parent().unwrap_or(Path::new("."));
-    let (work, filled) = if ft.is_symlink() {
-        let link = fs::read_link(src)?;
-        let (work, _) = create_temp::<File>(dir, &|p| {
-            std::os::unix::fs::symlink(&link, p).map(|()| None)
-        })?;
-        let made = fs::symlink_metadata(&work).map(|m| Copy {
-            stamp: Stamp::of(&Stat::from(meta)),
-            id: (m.dev(), m.ino()),
+    let (work, filled) = if meta.is_symlink() {
+        let link = src.read_link()?;
+        let (work, _) = create_temp::<File>(target, &|p| p.symlink(&link).map(|()| None))?;
+        let made = target.sibling(&work).symlink_metadata().map(|m| Copy {
+            stamp: Stamp::of(meta),
+            id: m.ident(),
             file: None,
         });
         (work, made)
     } else {
         let (from, opened) = open_source(src, meta)?;
-        let (work, file) = create_temp(dir, &|p| {
-            use std::os::unix::fs::OpenOptionsExt;
-            OpenOptions::new()
-                .write(true)
-                .create_new(true)
-                .mode(0o600)
-                .custom_flags(libc::O_CLOEXEC)
-                .open(p)
-                .map(Some)
-        })?;
+        let (work, file) = create_temp(target, &|p| p.create_new(0o600).map(Some))?;
         let res = match file {
             Some(f) => fill(env, &from, meta, &f, cancel).and_then(|()| {
                 let m = f.metadata()?;
@@ -1281,9 +1272,10 @@ pub(crate) fn copy_one(
         };
         (work, res)
     };
+    let work = target.sibling(&work);
     let res = filled.and_then(|c| commit(&work, target, replace).map(|()| c));
     if res.is_err() {
-        let _ = fs::remove_file(&work);
+        let _ = work.unlink();
     }
     res
 }
@@ -1291,12 +1283,8 @@ pub(crate) fn copy_one(
 /// Opens the planned source once, without following symlinks and without
 /// blocking on a FIFO, and checks that it is still the same regular file.
 /// Returns it with its metadata as opened.
-fn open_source(src: &Path, meta: &Metadata) -> io::Result<(File, Metadata)> {
-    use std::os::unix::fs::OpenOptionsExt;
-    let from = OpenOptions::new()
-        .read(true)
-        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK | libc::O_NOCTTY | libc::O_CLOEXEC)
-        .open(src)?;
+fn open_source(src: &Loc, meta: &Stat) -> io::Result<(File, Metadata)> {
+    let from = src.open_read_nofollow_nonblock()?;
     let now = from.metadata()?;
     if !now.file_type().is_file() {
         return Err(io::Error::new(
@@ -1304,7 +1292,7 @@ fn open_source(src: &Path, meta: &Metadata) -> io::Result<(File, Metadata)> {
             "not a regular file (device, FIFO or socket); cannot copy",
         ));
     }
-    if (now.dev(), now.ino()) != (meta.dev(), meta.ino()) {
+    if (now.dev(), now.ino()) != meta.ident() {
         return Err(io::Error::other("source was replaced while copying"));
     }
     Ok((from, now))
@@ -1312,37 +1300,35 @@ fn open_source(src: &Path, meta: &Metadata) -> io::Result<(File, Metadata)> {
 
 /// Gives the finished temporary file `work` its final name (see
 /// [`copy_one`]).
-fn commit(work: &Path, target: &Path, replace: bool) -> io::Result<()> {
+fn commit(work: &Loc, target: &Loc, replace: bool) -> io::Result<()> {
     if replace {
-        return fs::rename(work, target);
+        return work.rename_to(target);
     }
-    match tzw_sys::noreplace::rename_noreplace(work, target) {
+    match work.rename_noreplace_to(target) {
         Err(e) if noreplace_unsupported(&e) => {
             // No RENAME_NOREPLACE here: claim the name exclusively with an
             // empty file, then rename the finished copy over that claim.
-            OpenOptions::new()
-                .write(true)
-                .create_new(true)
-                .open(target)?;
-            fs::rename(work, target).inspect_err(|_| {
-                let _ = fs::remove_file(target);
+            target.create_new(0o666)?;
+            work.rename_to(target).inspect_err(|_| {
+                let _ = target.unlink();
             })
         }
         other => other,
     }
 }
 
-/// Creates a fresh temporary entry (`.tzw-copy-<pid>-<n>`) in `dir` with
-/// `create`, which must fail with `AlreadyExists` for a taken name.
+/// Creates a fresh temporary entry (`.tzw-copy-<pid>-<n>`) in the directory
+/// of `beside` with `create`, which must fail with `AlreadyExists` for a
+/// taken name. Returns its name.
 fn create_temp<T>(
-    dir: &Path,
-    create: &dyn Fn(&Path) -> io::Result<Option<T>>,
-) -> io::Result<(PathBuf, Option<T>)> {
+    beside: &Loc,
+    create: &dyn Fn(&Loc) -> io::Result<Option<T>>,
+) -> io::Result<(OsString, Option<T>)> {
     let pid = std::process::id();
     for n in 0..RENAME_SEQ_LIMIT {
-        let p = dir.join(format!(".tzw-copy-{pid}-{n}"));
-        match create(&p) {
-            Ok(v) => return Ok((p, v)),
+        let name = OsString::from(format!(".tzw-copy-{pid}-{n}"));
+        match create(&beside.sibling(&name)) {
+            Ok(v) => return Ok((name, v)),
             Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {}
             Err(e) => return Err(e),
         }
@@ -1353,33 +1339,23 @@ fn create_temp<T>(
 /// Copies the contents from the verified source `from` into the created
 /// temporary file `f`, sets the permissions (without setuid/setgid) and
 /// the timestamps (best effort) and verifies the size.
-fn fill(
-    env: &OpEnv,
-    from: &File,
-    meta: &Metadata,
-    f: &File,
-    cancel: &CancelToken,
-) -> io::Result<()> {
+fn fill(env: &OpEnv, from: &File, meta: &Stat, f: &File, cancel: &CancelToken) -> io::Result<()> {
     use std::os::unix::fs::PermissionsExt;
     (env.copy_file)(from, f, cancel)?;
     if cancel.is_cancelled() {
         return Err(cancelled());
     }
-    f.set_permissions(fs::Permissions::from_mode(meta.mode() & 0o777))?;
-    let mut times = FileTimes::new();
-    if let Ok(m) = meta.modified() {
-        times = times.set_modified(m);
-    }
-    if let Ok(a) = meta.accessed() {
-        times = times.set_accessed(a);
-    }
+    f.set_permissions(fs::Permissions::from_mode(meta.mode & 0o777))?;
+    let times = FileTimes::new()
+        .set_modified(meta.modified_exact())
+        .set_accessed(meta.accessed_exact());
     // Not fatal: some filesystems cannot store timestamps.
     let _ = f.set_times(times);
     let len = f.metadata()?.len();
-    if len != meta.len() {
+    if len != meta.size {
         return Err(io::Error::other(format!(
             "copy incomplete: {len} of {} bytes",
-            meta.len()
+            meta.size
         )));
     }
     Ok(())

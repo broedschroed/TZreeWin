@@ -416,11 +416,20 @@ mod imp {
             self.name
         }
 
-        /// The entry `name` of the same directory.
+        /// The directory's descriptor (`AT_FDCWD` for a [`Loc::path`]), for
+        /// a system call of one's own with [`Loc::name`].
+        pub fn dir_fd(&self) -> RawFd {
+            self.dir
+        }
+
+        /// The entry `name` of the same directory. Only for entries of an
+        /// open directory: next to a [`Loc::path`] it would be a name in the
+        /// working directory.
         pub fn sibling<'b>(&self, name: &'b OsStr) -> Loc<'b>
         where
             'a: 'b,
         {
+            debug_assert!(self.dir != libc::AT_FDCWD, "sibling of a path");
             Loc {
                 dir: self.dir,
                 name,

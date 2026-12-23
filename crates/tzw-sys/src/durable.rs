@@ -5,10 +5,8 @@
 
 #[cfg(target_os = "linux")]
 mod imp {
-    use std::fs::{File, OpenOptions};
     use std::io;
     use std::os::fd::RawFd;
-    use std::os::unix::fs::OpenOptionsExt;
     use std::path::Path;
 
     /// `f_type` of FUSE file systems (`FUSE_SUPER_MAGIC`).
@@ -26,14 +24,6 @@ mod imp {
         #[allow(clippy::unnecessary_cast)] // f_type differs between targets.
         let fuse = st.f_type as i64 == FUSE_SUPER_MAGIC;
         Ok(fuse)
-    }
-
-    /// Opens a directory for `fsync`/`syncfs`.
-    pub fn open_dir(dir: &Path) -> io::Result<File> {
-        OpenOptions::new()
-            .read(true)
-            .custom_flags(libc::O_DIRECTORY | libc::O_CLOEXEC)
-            .open(dir)
     }
 
     /// Writes the file system of `fd` to the disk (`syncfs`).

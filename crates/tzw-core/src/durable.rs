@@ -55,9 +55,6 @@ pub(crate) fn real_fsync(f: &File) -> io::Result<()> {
     f.sync_all()
 }
 
-/// Opens a directory for `fsync`/`syncfs`.
-pub(crate) use tzw_sys::durable::open_dir;
-
 /// Device and inode number of a file.
 pub(crate) type FileId = (u64, u64);
 

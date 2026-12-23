@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
 use tzw_core::ops::{
-    rename_seq, run, run_with, validate, Conflict, DestLayout, FsInfo, OpEnv, OpError, OpKind,
+    rename_seq, run, run_with, validate, Conflict, DestLayout, FsInfo, Loc, OpEnv, OpError, OpKind,
     OpPlan, OpProgress, OpReport, Phase, RENAME_SEQ_FIRST,
 };
 use tzw_core::tree::{log_dir, CancelToken, DirId, LogOptions, Tree};
@@ -371,7 +371,7 @@ fn stale_file_refs_are_rejected() {
 
 // --- Review Focus 4: move across filesystems ----------------------------
 
-fn exdev_rename(_: &Path, _: &Path) -> io::Result<()> {
+fn exdev_rename(_: &Loc, _: &Loc) -> io::Result<()> {
     Err(io::Error::from_raw_os_error(18)) // EXDEV
 }
 
@@ -1418,30 +1418,30 @@ fn a_symlink_is_never_copied_or_moved_onto_its_own_target() {
     }
 }
 
-fn no_rename(_: &Path, _: &Path) -> io::Result<()> {
+fn no_rename(_: &Loc, _: &Loc) -> io::Result<()> {
     Err(io::Error::other(
         "rename must not be used without replacement",
     ))
 }
 
-fn einval_rename(_: &Path, _: &Path) -> io::Result<()> {
+fn einval_rename(_: &Loc, _: &Loc) -> io::Result<()> {
     Err(io::Error::from_raw_os_error(22)) // EINVAL: no RENAME_NOREPLACE here
 }
 
-fn unsupported_link(_: &Path, _: &Path) -> io::Result<()> {
+fn unsupported_link(_: &Loc, _: &Loc) -> io::Result<()> {
     Err(io::Error::from_raw_os_error(95)) // EOPNOTSUPP
 }
 
-fn eperm_link(_: &Path, _: &Path) -> io::Result<()> {
+fn eperm_link(_: &Loc, _: &Loc) -> io::Result<()> {
     Err(io::Error::from_raw_os_error(1)) // EPERM, e.g. vfat
 }
 
 /// Simulates another process creating the target just before the link.
-fn racing_link(from: &Path, to: &Path) -> io::Result<()> {
-    if !to.exists() && to.file_name() == Some(OsStr::new("a.txt")) {
-        fs::write(to, b"intruder")?;
+fn racing_link(from: &Loc, to: &Loc) -> io::Result<()> {
+    if to.stat_follow().is_err() && to.name() == "a.txt" {
+        to.write_file(b"intruder")?;
     }
-    fs::hard_link(from, to)
+    from.hard_link_to(to)
 }
 
 #[test]
@@ -1466,7 +1466,7 @@ fn move_without_replacement_does_not_use_rename() {
 #[test]
 fn move_falls_back_to_copy_when_hard_links_are_unsupported() {
     for link in [
-        unsupported_link as fn(&Path, &Path) -> io::Result<()>,
+        unsupported_link as fn(&Loc, &Loc) -> io::Result<()>,
         eperm_link,
     ] {
         let f = fixture();
@@ -1698,15 +1698,15 @@ fn progress_is_sent_for_skipped_and_failed_files_too() {
 
 // --- renameat2 (RENAME_NOREPLACE) in Move -----------------------------------
 
-fn real_noreplace_after_intruder(from: &Path, to: &Path) -> io::Result<()> {
+fn real_noreplace_after_intruder(from: &Loc, to: &Loc) -> io::Result<()> {
     // Another process creates the target after the existence check.
-    fs::write(to, b"intruder")?;
+    to.write_file(b"intruder")?;
     (OpEnv::default().rename_noreplace)(from, to)
 }
 
-fn count_calls_link(from: &Path, to: &Path) -> io::Result<()> {
+fn count_calls_link(from: &Loc, to: &Loc) -> io::Result<()> {
     LINK_CALLS.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-    fs::hard_link(from, to)
+    from.hard_link_to(to)
 }
 
 static LINK_CALLS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
@@ -1958,21 +1958,24 @@ fn cancel_during_a_copy_removes_the_partial_file() {
 
 /// Swaps the source for a FIFO between the planning lstat and the copy,
 /// then reports another filesystem so Move copies.
-fn fifo_swapping_rename(from: &Path, _: &Path) -> io::Result<()> {
-    fs::remove_file(from)?;
-    // In this process: `from` may be a path below /proc/self.
-    let c = std::ffi::CString::new(from.as_os_str().as_bytes()).unwrap();
-    // SAFETY: `c` is a live NUL-terminated string.
-    assert_eq!(unsafe { libc::mkfifo(c.as_ptr(), 0o644) }, 0);
+fn fifo_swapping_rename(from: &Loc, _: &Loc) -> io::Result<()> {
+    from.unlink()?;
+    let c = std::ffi::CString::new(from.name().as_bytes()).unwrap();
+    // SAFETY: `c` is a live NUL-terminated string, the directory is open.
+    assert_eq!(
+        unsafe { libc::mkfifoat(from.dir_fd(), c.as_ptr(), 0o644) },
+        0
+    );
     Err(io::Error::from_raw_os_error(18))
 }
 
 /// Swaps the source for another regular file of the same size.
 /// (Written before the old one goes, so the inode number differs.)
-fn file_swapping_rename(from: &Path, _: &Path) -> io::Result<()> {
-    let tmp = from.with_extension("swap");
-    fs::write(&tmp, b"swapped")?;
-    fs::rename(&tmp, from)?;
+fn file_swapping_rename(from: &Loc, _: &Loc) -> io::Result<()> {
+    let name = Path::new(from.name()).with_extension("swap");
+    let tmp = from.sibling(name.as_os_str());
+    tmp.write_file(b"swapped")?;
+    tmp.rename_to(from)?;
     Err(io::Error::from_raw_os_error(18))
 }
 

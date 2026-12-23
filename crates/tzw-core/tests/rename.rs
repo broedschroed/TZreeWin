@@ -5,7 +5,7 @@ use std::fs;
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use std::path::Path;
 
-use tzw_core::ops::OpEnv;
+use tzw_core::ops::{Loc, OpEnv};
 use tzw_core::rename::{
     apply_mask, change_case, find_replace, find_replace_ops, rename_tagged, rename_tagged_with,
     CaseMode,
@@ -469,16 +469,16 @@ fn mask_through_rename_tagged() {
 
 // --- atomic no-replace (renameat2) ------------------------------------------
 
-fn eperm(_: &Path, _: &Path) -> std::io::Result<()> {
+fn eperm(_: &Loc, _: &Loc) -> std::io::Result<()> {
     Err(std::io::Error::from_raw_os_error(1))
 }
 
-fn einval(_: &Path, _: &Path) -> std::io::Result<()> {
+fn einval(_: &Loc, _: &Loc) -> std::io::Result<()> {
     Err(std::io::Error::from_raw_os_error(22))
 }
 
-fn intruder_then_real(from: &Path, to: &Path) -> std::io::Result<()> {
-    fs::write(to, b"intruder")?;
+fn intruder_then_real(from: &Loc, to: &Loc) -> std::io::Result<()> {
+    to.write_file(b"intruder")?;
     (OpEnv::default().rename_noreplace)(from, to)
 }
 
@@ -666,8 +666,8 @@ fn renames_without_a_copy_do_not_flush() {
 
 #[test]
 fn exclusive_copy_fallback_never_replaces_an_intruder() {
-    fn link_and_intrude(_: &Path, to: &Path) -> std::io::Result<()> {
-        fs::write(to, b"intruder")?;
+    fn link_and_intrude(_: &Loc, to: &Loc) -> std::io::Result<()> {
+        to.write_file(b"intruder")?;
         Err(std::io::Error::from_raw_os_error(1))
     }
     let env = OpEnv {
@@ -699,9 +699,9 @@ fn a_target_appearing_before_the_atomic_rename_is_never_replaced() {
 fn failed_unlink_after_link_keeps_the_only_link() {
     // The source vanishes between link and unlink: the new name is then
     // the only link and must not be removed by the cleanup.
-    fn link_then_steal(from: &Path, to: &Path) -> std::io::Result<()> {
-        fs::hard_link(from, to)?;
-        fs::remove_file(from)
+    fn link_then_steal(from: &Loc, to: &Loc) -> std::io::Result<()> {
+        from.hard_link_to(to)?;
+        from.unlink()
     }
     let env = OpEnv {
         rename_noreplace: einval,

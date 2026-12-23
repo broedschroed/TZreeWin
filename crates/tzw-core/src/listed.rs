@@ -19,8 +19,7 @@
 use std::collections::HashMap;
 use std::ffi::{OsStr, OsString};
 use std::io;
-use std::os::fd::AsRawFd;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use crate::durable::changed_since_listed;
 use crate::tree::{DirId, Tree};
@@ -31,8 +30,6 @@ use tzw_sys::{Dir, Loc};
 #[derive(Debug)]
 pub(crate) struct Anchor {
     dir: Dir,
-    /// `/proc/self/fd/<n>`, for the callers not yet on [`Anchor::at`].
-    path: PathBuf,
 }
 
 /// Where open descriptors are reached by path.
@@ -54,31 +51,17 @@ fn fd_dir_available(fd_dir: &Path) -> io::Result<()> {
 impl Anchor {
     fn new(dir: Dir) -> io::Result<Anchor> {
         fd_dir_available(Path::new(FD_DIR))?;
-        let path = Path::new(FD_DIR).join(dir.as_raw_fd().to_string());
-        Ok(Anchor { dir, path })
+        Ok(Anchor { dir })
     }
 
     /// The entry `name` of the directory.
-    #[allow(dead_code)] // the file commands move to it step by step
     pub(crate) fn at<'a>(&'a self, name: &'a OsStr) -> Loc<'a> {
         self.dir.at(name)
     }
 
     /// The directory.
-    #[allow(dead_code)] // the file commands move to it step by step
     pub(crate) fn dir(&self) -> &Dir {
         &self.dir
-    }
-
-    /// The directory itself.
-    pub(crate) fn path(&self) -> &Path {
-        &self.path
-    }
-
-    /// The entry `name` of the directory (a link there is not followed by
-    /// the calls that do not follow a last link anyway).
-    pub(crate) fn join(&self, name: &OsStr) -> PathBuf {
-        self.path.join(name)
     }
 
     /// Opens the directory `path` (following links: a path the user chose).
