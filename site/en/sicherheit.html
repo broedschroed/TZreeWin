@@ -284,12 +284,12 @@
 
 <h2 id="tests">Tests and how it was checked</h2>
 <h3>Automated tests</h3>
-<p>As of version 0.15.0, determined on 2026-12-23 with <code>cargo test --workspace</code>:</p>
+<p>As of version 0.15.1, determined on 2026-12-24 with <code>cargo test --workspace</code>:</p>
 <ul>
 <li><strong>1555 tests passed, 0 failed</strong> (on Linux). The test run was also done once on a Mac (the author runs it on an Intel and an Apple Silicon Mac) (1491 passed, 3 ignored); that figure comes from the macOS run and was not checked here.</li>
 <li><strong>16 tests run only on request</strong> (“ignored” in Rust):
 <ul>
-<li>13 tests need real mount points. They require a separate user namespace, which a normal test run does not have. They run with <code>unshare -rm cargo test -p tzw-core --test dirops_mount -- --ignored</code> and all passed on 2026-12-23. The other cases with mount points are tested with simulated mount lists and always run.</li>
+<li>13 tests need real mount points. They require a separate user namespace, which a normal test run does not have. They run with <code>unshare -rm cargo test -p tzw-core --test dirops_mount -- --ignored</code> and all passed on 2026-12-24. The other cases with mount points are tested with simulated mount lists and always run.</li>
 <li>3 tests are timing measurements with 200 000 files. They check speed, not safety, and would slow down every test run.</li>
 </ul>
 </li>
@@ -337,7 +337,7 @@
 <p>Even a careful review can miss something. What is not in the list is not protected, and tests show that the checked cases work, not that there are no errors.</p>
 </main>
 <footer>
-<p>TZreeWin version 0.15.0 · License: GPL-3.0-or-later · Independent project with no connection to the makers of ZTreeWin and XTGold; neither supported nor authorised by them. · <a href="https://github.com/broedschroed/TZreeWin">Source code on GitHub</a></p>
+<p>TZreeWin version 0.15.1 · License: GPL-3.0-or-later · Independent project with no connection to the makers of ZTreeWin and XTGold; neither supported nor authorised by them. · <a href="https://github.com/broedschroed/TZreeWin">Source code on GitHub</a></p>
 </footer>
 </body>
 </html>

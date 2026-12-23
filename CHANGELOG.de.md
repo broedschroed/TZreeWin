@@ -5,6 +5,14 @@ English version: [CHANGELOG.md](CHANGELOG.md)
 Was in welcher Version neu ist, die neueste zuerst. Die Einträge bis v0.7.0
 sind aus dem Verlauf der Versionsverwaltung zusammengefasst.
 
+## v0.15.1 (24.12.2026)
+
+- **macOS-Korrektur:** Einhängepunkte und Gerätenamen mit Leerzeichen (etwa
+  `map auto_home`) werden in der Mount-Tabelle jetzt als `\040` kodiert, damit
+  der Parser sie korrekt verarbeitet. In v0.15.0 wurden Einhängepunkte mit
+  Leerzeichen im Pfad stillschweigend ausgelassen, und ein Leerzeichen im
+  Gerätenamen konnte den Eintrag von `/` überschreiben.
+
 ## v0.15.0 (23.12.2026)
 
 - **macOS-Port:** TZreeWin baut und läuft auf macOS (Apple Silicon und Intel)

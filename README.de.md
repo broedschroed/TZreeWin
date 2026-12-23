@@ -13,7 +13,7 @@ Originals“.
 Projektwebseite: https://broedschroed.github.io/TZreeWin/  
 Debian-Paket: [Releases](https://github.com/broedschroed/TZreeWin/releases)
 
-**Status:** v0.15.0. Die Änderungen je Version stehen in `CHANGELOG.de.md`.
+**Status:** v0.15.1. Die Änderungen je Version stehen in `CHANGELOG.de.md`.
 
 ## Was er kann
 
@@ -108,7 +108,7 @@ brew trust broedschroed/TZreeWin
 brew install tzreewin
 ```
 
-Die Formel baut das getaggte Release v0.15.0 aus dem Quelltext mit Rust und
+Die Formel baut das getaggte Release v0.15.1 aus dem Quelltext mit Rust und
 cargo (Bau-Abhängigkeiten `rust` und `pkg-config`, Laufzeit-Abhängigkeit
 `gtk4`); die Formel installiert diese selbst. Der Autor hat `brew trust`
 benutzt; laut dem Homebrew-Handbuch vertraut es Formeln, Casks oder Befehlen
