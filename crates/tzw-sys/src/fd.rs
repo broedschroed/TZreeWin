@@ -392,8 +392,11 @@ mod imp {
     }
 
     impl<'a> Loc<'a> {
-        /// The entry `name` of the open directory `dir`.
+        /// The entry `name` of the open directory `dir`. `name` is one
+        /// name, without `/` (the callers take names from the directory or
+        /// check typed ones).
         pub fn new(dir: BorrowedFd<'a>, name: &'a OsStr) -> Loc<'a> {
+            debug_assert!(!name.as_bytes().contains(&b'/'), "a path, not a name");
             Loc {
                 dir: dir.as_raw_fd(),
                 name,
@@ -424,17 +427,22 @@ mod imp {
 
         /// The entry `name` of the same directory. Only for entries of an
         /// open directory: next to a [`Loc::path`] it would be a name in the
-        /// working directory.
-        pub fn sibling<'b>(&self, name: &'b OsStr) -> Loc<'b>
+        /// working directory, so that is refused (`InvalidInput`).
+        pub fn sibling<'b>(&self, name: &'b OsStr) -> io::Result<Loc<'b>>
         where
             'a: 'b,
         {
-            debug_assert!(self.dir != libc::AT_FDCWD, "sibling of a path");
-            Loc {
+            if self.dir == libc::AT_FDCWD {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidInput,
+                    "no directory is open beside a path",
+                ));
+            }
+            Ok(Loc {
                 dir: self.dir,
                 name,
                 _dir: PhantomData,
-            }
+            })
         }
 
         fn c(&self) -> io::Result<CString> {
@@ -532,8 +540,11 @@ mod imp {
         /// (`renameat2` with `RENAME_NOREPLACE`): `AlreadyExists` if it is
         /// there. `EINVAL` or `ENOSYS` mean the file system or kernel cannot
         /// do it (see [`crate::noreplace::noreplace_unsupported`]).
+        /// A name with a NUL byte gives the text of the path function
+        /// [`crate::noreplace::rename_noreplace`] ("path contains a NUL byte").
         pub fn rename_noreplace_to(&self, to: &Loc) -> io::Result<()> {
-            let (f, t) = (self.c()?, to.c()?);
+            let nul = |_| io::Error::new(io::ErrorKind::InvalidInput, "path contains a NUL byte");
+            let (f, t) = (self.c().map_err(nul)?, to.c().map_err(nul)?);
             // SAFETY: both strings are live, both directories open (or `AT_FDCWD`).
             cvt(unsafe {
                 libc::renameat2(

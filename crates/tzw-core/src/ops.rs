@@ -301,6 +301,11 @@ pub struct OpEnv {
     /// number changed still counts as the listed (or copied) one if its
     /// type, size and modification time are the same.
     pub synthetic_inodes: fn(&Loc) -> bool,
+    /// Gives a finished copy its final name without replacing anything
+    /// (`renameat2` with `RENAME_NOREPLACE`, as `rename_noreplace`, which
+    /// Move uses for the file itself). Where that is unsupported, the
+    /// name is claimed with an empty file first.
+    pub commit_noreplace: fn(&Loc, &Loc) -> io::Result<()>,
 }
 
 fn real_hard_link(from: &Loc, to: &Loc) -> io::Result<()> {
@@ -352,6 +357,7 @@ impl Default for OpEnv {
             fsync: crate::durable::real_fsync,
             flush_after: (FLUSH_FILES, FLUSH_BYTES),
             synthetic_inodes: real_synthetic_inodes,
+            commit_noreplace: real_rename_noreplace,
         }
     }
 }
@@ -1250,11 +1256,14 @@ pub(crate) fn copy_one(
     let (work, filled) = if meta.is_symlink() {
         let link = src.read_link()?;
         let (work, _) = create_temp::<File>(target, &|p| p.symlink(&link).map(|()| None))?;
-        let made = target.sibling(&work).symlink_metadata().map(|m| Copy {
-            stamp: Stamp::of(meta),
-            id: m.ident(),
-            file: None,
-        });
+        let made = target
+            .sibling(&work)
+            .and_then(|w| w.symlink_metadata())
+            .map(|m| Copy {
+                stamp: Stamp::of(meta),
+                id: m.ident(),
+                file: None,
+            });
         (work, made)
     } else {
         let (from, opened) = open_source(src, meta)?;
@@ -1272,8 +1281,9 @@ pub(crate) fn copy_one(
         };
         (work, res)
     };
-    let work = target.sibling(&work);
-    let res = filled.and_then(|c| commit(&work, target, replace).map(|()| c));
+    // Cannot fail: `create_temp` made the entry beside `target`.
+    let work = target.sibling(&work)?;
+    let res = filled.and_then(|c| commit(env, &work, target, replace).map(|()| c));
     if res.is_err() {
         let _ = work.unlink();
     }
@@ -1300,11 +1310,11 @@ fn open_source(src: &Loc, meta: &Stat) -> io::Result<(File, Metadata)> {
 
 /// Gives the finished temporary file `work` its final name (see
 /// [`copy_one`]).
-fn commit(work: &Loc, target: &Loc, replace: bool) -> io::Result<()> {
+fn commit(env: &OpEnv, work: &Loc, target: &Loc, replace: bool) -> io::Result<()> {
     if replace {
         return work.rename_to(target);
     }
-    match work.rename_noreplace_to(target) {
+    match (env.commit_noreplace)(work, target) {
         Err(e) if noreplace_unsupported(&e) => {
             // No RENAME_NOREPLACE here: claim the name exclusively with an
             // empty file, then rename the finished copy over that claim.
@@ -1327,7 +1337,7 @@ fn create_temp<T>(
     let pid = std::process::id();
     for n in 0..RENAME_SEQ_LIMIT {
         let name = OsString::from(format!(".tzw-copy-{pid}-{n}"));
-        match create(&beside.sibling(&name)) {
+        match create(&beside.sibling(&name)?) {
             Ok(v) => return Ok((name, v)),
             Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {}
             Err(e) => return Err(e),

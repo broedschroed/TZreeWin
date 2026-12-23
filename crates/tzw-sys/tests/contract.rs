@@ -194,6 +194,22 @@ fn rename_noreplace_works_across_two_dirs_and_keeps_the_inode() {
 }
 
 #[test]
+fn a_hard_link_of_a_symlink_is_the_link_not_its_target() {
+    let t = tempfile::tempdir().unwrap();
+    fs::write(t.path().join("target"), "T").unwrap();
+    std::os::unix::fs::symlink("target", t.path().join("l")).unwrap();
+    let d = Dir::locate_path(t.path()).unwrap();
+    d.at(os("l")).hard_link_to(&d.at(os("m"))).unwrap();
+    let m = fs::symlink_metadata(t.path().join("m")).unwrap();
+    assert!(m.file_type().is_symlink());
+    assert_eq!(
+        m.ino(),
+        fs::symlink_metadata(t.path().join("l")).unwrap().ino()
+    );
+    assert_eq!(fs::metadata(t.path().join("target")).unwrap().nlink(), 1);
+}
+
+#[test]
 fn rename_replaces_and_hard_link_never_does() {
     let t = tempfile::tempdir().unwrap();
     fs::write(t.path().join("a"), "A").unwrap();
@@ -247,6 +263,13 @@ fn errors_are_those_of_the_standard_library() {
     let e = d.at(os("a\0b")).unlink().unwrap_err();
     let s = fs::remove_file(p("a\0b")).unwrap_err();
     assert_eq!((e.kind(), e.to_string()), (s.kind(), s.to_string()));
+    // The no-replace rename keeps the text of its path function.
+    let e = d
+        .at(os("a\0b"))
+        .rename_noreplace_to(&d.at(os("c")))
+        .unwrap_err();
+    let s = tzw_sys::noreplace::rename_noreplace(&p("a\0b"), &p("c")).unwrap_err();
+    assert_eq!((e.kind(), e.to_string()), (s.kind(), s.to_string()));
     assert!(d.at(os("d")).rmdir().is_ok());
     assert!(d.at(os("f")).unlink().is_ok());
 }
@@ -279,7 +302,7 @@ fn write_file_and_a_sibling_name() {
     a.write_file(b"one").unwrap();
     a.write_file(b"two").unwrap();
     assert_eq!(fs::read_to_string(t.path().join("a")).unwrap(), "two");
-    let b = a.sibling(os("b"));
+    let b = a.sibling(os("b")).unwrap();
     assert_eq!(b.name(), "b");
     a.rename_to(&b).unwrap();
     assert_eq!(fs::read_to_string(t.path().join("b")).unwrap(), "two");
@@ -301,6 +324,22 @@ fn a_path_loc_acts_on_the_path() {
         errno(fs::symlink_metadata(""))
     );
     assert!(empty.lstat().unwrap().is_none());
+}
+
+#[test]
+fn a_path_loc_has_no_sibling() {
+    let p = Path::new("/tmp/x");
+    let e = Loc::path(p).sibling(os("y")).map(|_| ()).unwrap_err();
+    assert_eq!(e.kind(), std::io::ErrorKind::InvalidInput);
+}
+
+#[test]
+#[cfg(debug_assertions)]
+#[should_panic(expected = "a path, not a name")]
+fn a_loc_in_a_directory_takes_one_name() {
+    let t = tempfile::tempdir().unwrap();
+    let d = Dir::locate_path(t.path()).unwrap();
+    let _ = d.at(os("sub/f"));
 }
 
 #[test]

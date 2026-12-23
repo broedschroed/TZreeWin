@@ -1973,7 +1973,7 @@ fn fifo_swapping_rename(from: &Loc, _: &Loc) -> io::Result<()> {
 /// (Written before the old one goes, so the inode number differs.)
 fn file_swapping_rename(from: &Loc, _: &Loc) -> io::Result<()> {
     let name = Path::new(from.name()).with_extension("swap");
-    let tmp = from.sibling(name.as_os_str());
+    let tmp = from.sibling(name.as_os_str())?;
     tmp.write_file(b"swapped")?;
     tmp.rename_to(from)?;
     Err(io::Error::from_raw_os_error(18))
@@ -2147,4 +2147,67 @@ fn older_and_diff_do_not_exchange_a_link_and_a_file() {
             std::path::Path::new("target")
         );
     }
+}
+
+thread_local! {
+    /// The permissions of the temporary copy while its contents are written.
+    static TEMP_MODE: Cell<Option<u32>> = const { Cell::new(None) };
+}
+
+/// Notes the permissions of the copy being written, then copies.
+fn mode_noting_copy(from: &fs::File, to: &fs::File, _: &CancelToken) -> io::Result<u64> {
+    use std::os::unix::fs::PermissionsExt;
+    let mode = to.metadata()?.permissions().mode() & 0o777;
+    TEMP_MODE.with(|m| m.set(Some(mode)));
+    let (mut from, mut to) = (from, to);
+    io::copy(&mut from, &mut to)
+}
+
+#[test]
+fn only_the_owner_can_read_a_copy_while_it_is_written() {
+    use std::os::unix::fs::PermissionsExt;
+    let f = fixture();
+    write(&f.src.join("a.txt"), b"payload");
+    fs::set_permissions(f.src.join("a.txt"), fs::Permissions::from_mode(0o644)).unwrap();
+    let mut tree = logged(&f.src);
+    let items = tag(&mut tree, &[("", "a.txt")]);
+    let p = plan(OpKind::Copy, items, &f.dst, Conflict::Ask);
+    let env = OpEnv {
+        copy_file: mode_noting_copy,
+        ..OpEnv::default()
+    };
+    TEMP_MODE.with(|m| m.set(None));
+    let r = run_with(&mut tree, &p, &CancelToken::default(), &mut |_| {}, &env);
+    assert_eq!((r.done, r.failed.len()), (1, 0), "{:?}", r.failed);
+    assert_eq!(TEMP_MODE.with(Cell::get), Some(0o600));
+    let done = fs::metadata(f.dst.join("a.txt"))
+        .unwrap()
+        .permissions()
+        .mode();
+    assert_eq!(done & 0o777, 0o644);
+}
+
+/// No `RENAME_NOREPLACE` here (`EINVAL`), and another program puts a file
+/// under the final name just before the copy would get it.
+fn intruding_einval(_: &Loc, to: &Loc) -> io::Result<()> {
+    to.write_file(b"intruder")?;
+    Err(io::Error::from_raw_os_error(22))
+}
+
+#[test]
+fn without_noreplace_a_file_appearing_under_the_final_name_is_kept() {
+    let f = fixture();
+    write(&f.src.join("a.txt"), b"payload");
+    let mut tree = logged(&f.src);
+    let items = tag(&mut tree, &[("", "a.txt")]);
+    let p = plan(OpKind::Copy, items, &f.dst, Conflict::Ask);
+    let env = OpEnv {
+        commit_noreplace: intruding_einval,
+        ..OpEnv::default()
+    };
+    let r = run_with(&mut tree, &p, &CancelToken::default(), &mut |_| {}, &env);
+    assert_eq!(r.done, 0, "{:?}", r.failed);
+    assert_eq!(fs::read(f.dst.join("a.txt")).unwrap(), b"intruder");
+    assert_eq!(listing(&f.dst), ["a.txt"], "no temporary file left");
+    assert_eq!(fs::read(f.src.join("a.txt")).unwrap(), b"payload");
 }

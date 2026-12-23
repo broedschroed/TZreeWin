@@ -288,6 +288,24 @@ mod tests {
     }
 
     #[test]
+    fn a_name_that_holds_another_file_now_is_left_alone() {
+        let t = tempfile::tempdir().unwrap();
+        let p = t.path().join("f");
+        fs::write(&p, "one").unwrap();
+        let id = lstat(&p).ident();
+        // Replaced by another file (written first, so the inode differs).
+        fs::write(t.path().join("g"), "two").unwrap();
+        fs::rename(t.path().join("g"), &p).unwrap();
+        let dir = tzw_sys::Dir::locate_path(t.path()).unwrap();
+        let e = remove_if_is(&dir.at("f".as_ref()), id).unwrap_err();
+        assert_eq!(e.to_string(), "replaced meanwhile, left alone");
+        assert_eq!(fs::read_to_string(&p).unwrap(), "two");
+        let now = lstat(&p).ident();
+        remove_if_is(&dir.at("f".as_ref()), now).unwrap();
+        assert!(!p.exists());
+    }
+
+    #[test]
     fn whole_second_times_match_any_nanoseconds_of_that_second() {
         let t = tempfile::tempdir().unwrap();
         let a = t.path().join("a");

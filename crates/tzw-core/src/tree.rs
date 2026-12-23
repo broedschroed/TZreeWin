@@ -204,6 +204,10 @@ impl MountChange {
     }
 }
 
+/// The refusal of a writing command while the mount list cannot be read.
+pub const MOUNTS_UNREADABLE: &str =
+    "Not done: the mount list cannot be read (/proc/self/mountinfo; /proc not mounted?)";
+
 /// Arena-based directory tree. Directory ids are never reused: a directory
 /// that vanishes on a relog is detached (see [`Tree::is_attached`]) and
 /// emptied, its id stays valid but lists nothing.
@@ -762,7 +766,20 @@ impl Tree {
     /// [`Tree::reload_mounts`] before writing at `paths`: the refusal if a
     /// mount at, above or below one of them changed (since the command was
     /// given, what is there may be another filesystem).
+    ///
+    /// Also the refusal if the mount list cannot be read (no `/proc`): then
+    /// no change could be seen, so nothing is written at all.
     pub fn reload_mounts_for(&mut self, paths: &[PathBuf]) -> Option<String> {
+        let why = self.reload_mounts_for_reading(paths);
+        if why.is_none() && !self.mounts.readable() {
+            return Some(MOUNTS_UNREADABLE.to_string());
+        }
+        why
+    }
+
+    /// [`Tree::reload_mounts_for`] for a command that only reads at `paths`
+    /// (Compare, Search): an unreadable mount list is no refusal there.
+    pub fn reload_mounts_for_reading(&mut self, paths: &[PathBuf]) -> Option<String> {
         let mut all: Vec<PathBuf> = paths.to_vec();
         all.extend(paths.iter().map(|p| self.mounts.real_as_far_as_possible(p)));
         let change = self.reload_mounts();
