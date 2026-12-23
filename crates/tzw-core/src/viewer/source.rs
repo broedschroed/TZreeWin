@@ -15,14 +15,15 @@
 //! 1. **SIGBUS handler (the actual protection, Linux).** [`Source::get`]
 //!    hands out slices of the map that live for a whole row layout, index
 //!    block or search chunk, so a truncation can always land while they
-//!    are being read. A process-wide `SIGBUS` handler catches exactly
-//!    that: for a `BUS_ADRERR` fault inside a registered viewer map, the
-//!    page is replaced by an anonymous zero page (`mmap(MAP_FIXED)`) and
-//!    the read resumes, returning zeros. Every other fault goes to the
-//!    previously installed handler (Rust's stack overflow handler) or the
-//!    default action, unchanged. Maps are registered in a table of
-//!    [`MAX_MAPS`] slots; when it is full, opening is refused ("too many
-//!    open viewers") rather than mapping without protection.
+//!    are being read. A process-wide `SIGBUS` handler (`tzw_sys::sigbus`)
+//!    catches exactly that: for a `BUS_ADRERR` fault inside a registered
+//!    viewer map, the page is replaced by an anonymous zero page
+//!    (`mmap(MAP_FIXED)`) and the read resumes, returning zeros. Every
+//!    other fault goes to the previously installed handler (Rust's stack
+//!    overflow handler) or the default action, unchanged. Maps are
+//!    registered in a table of [`MAX_MAPS`] slots; when it is full,
+//!    opening is refused ("too many open viewers") rather than mapping
+//!    without protection.
 //! 2. **Size check (detection and clamping).** Every [`Source::get`]
 //!    `fstat`s the open file first and never hands out bytes past its
 //!    current size, so after a truncation no new reads touch the missing
@@ -49,7 +50,7 @@ use memmap2::Mmap;
 use crate::durable::Stamp;
 
 /// Maps protected by the SIGBUS handler at the same time.
-pub const MAX_MAPS: usize = 256;
+pub const MAX_MAPS: usize = tzw_sys::sigbus::SLOTS;
 
 /// The mapped file.
 pub(crate) struct Source {
@@ -104,14 +105,14 @@ impl Source {
                 slot: None,
             });
         }
-        sigbus::install();
+        tzw_sys::sigbus::install();
         // SAFETY: the map is read-only and private to this Source. Another
         // process may still change the file; truncation is handled as
         // described in the module docs, other changes only change the
         // bytes read (they are copied out and treated as plain data).
         let map = unsafe { Mmap::map(&file)? };
         let len = map.len();
-        let Some(slot) = sigbus::register(map.as_ptr() as usize, len) else {
+        let Some(slot) = tzw_sys::sigbus::register(map.as_ptr() as usize, len) else {
             // Never map without the backstop.
             return Err(io::Error::other(format!(
                 "too many open viewers (at most {MAX_MAPS})"
@@ -241,7 +242,7 @@ impl Source {
     /// True once an access found the file shorter or longer than when it
     /// was mapped (or a page had to be replaced after a truncation).
     pub(crate) fn changed(&self) -> bool {
-        self.changed.get() || self.slot.is_some_and(sigbus::was_hit)
+        self.changed.get() || self.slot.is_some_and(tzw_sys::sigbus::was_hit)
     }
 
     /// Bytes that can be read safely right now: the map length, capped by
@@ -324,147 +325,7 @@ impl Drop for Source {
     fn drop(&mut self) {
         // Unregister before the map field is dropped (unmapped).
         if let Some(s) = self.slot.take() {
-            sigbus::unregister(s);
+            tzw_sys::sigbus::unregister(s);
         }
-    }
-}
-
-#[cfg(target_os = "linux")]
-mod sigbus {
-    //! The process-wide SIGBUS backstop (see the module docs above).
-
-    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-    use std::sync::{Once, OnceLock};
-
-    const SLOTS: usize = super::MAX_MAPS;
-
-    static STARTS: [AtomicUsize; SLOTS] = [const { AtomicUsize::new(0) }; SLOTS];
-    static LENS: [AtomicUsize; SLOTS] = [const { AtomicUsize::new(0) }; SLOTS];
-    static HIT: [AtomicBool; SLOTS] = [const { AtomicBool::new(false) }; SLOTS];
-    static PAGE: AtomicUsize = AtomicUsize::new(4096);
-    static PREVIOUS: OnceLock<libc::sigaction> = OnceLock::new();
-    static INSTALL: Once = Once::new();
-
-    /// Installs the handler once per process.
-    pub(super) fn install() {
-        INSTALL.call_once(|| {
-            // SAFETY: plain libc calls with valid, zero-initialised structs.
-            unsafe {
-                let page = libc::sysconf(libc::_SC_PAGESIZE);
-                if page > 0 {
-                    PAGE.store(page as usize, Ordering::Relaxed);
-                }
-                let mut action: libc::sigaction = std::mem::zeroed();
-                action.sa_sigaction = handler as *const () as usize;
-                action.sa_flags = libc::SA_SIGINFO | libc::SA_ONSTACK;
-                libc::sigemptyset(&mut action.sa_mask);
-                let mut previous: libc::sigaction = std::mem::zeroed();
-                if libc::sigaction(libc::SIGBUS, &action, &mut previous) == 0 {
-                    let _ = PREVIOUS.set(previous);
-                }
-            }
-        });
-    }
-
-    /// Registers a mapped range; `None` if all slots are taken (the size
-    /// check still applies then).
-    pub(super) fn register(start: usize, len: usize) -> Option<usize> {
-        for i in 0..SLOTS {
-            if STARTS[i]
-                .compare_exchange(0, usize::MAX, Ordering::AcqRel, Ordering::Relaxed)
-                .is_ok()
-            {
-                HIT[i].store(false, Ordering::Relaxed);
-                LENS[i].store(len, Ordering::Release);
-                STARTS[i].store(start, Ordering::Release);
-                return Some(i);
-            }
-        }
-        None
-    }
-
-    pub(super) fn unregister(slot: usize) {
-        LENS[slot].store(0, Ordering::Release);
-        STARTS[slot].store(0, Ordering::Release);
-    }
-
-    pub(super) fn was_hit(slot: usize) -> bool {
-        HIT[slot].load(Ordering::Acquire)
-    }
-
-    extern "C" fn handler(sig: libc::c_int, info: *mut libc::siginfo_t, ctx: *mut libc::c_void) {
-        // SAFETY: the kernel passes a valid siginfo for SA_SIGINFO handlers.
-        let (addr, code) = unsafe { ((*info).si_addr() as usize, (*info).si_code) };
-        let page = PAGE.load(Ordering::Relaxed);
-        // Only "nonexistent physical address" (access past the end of the
-        // file) is ours; other bus errors are chained.
-        let ours = code == libc::BUS_ADRERR;
-        for i in 0..SLOTS {
-            if !ours {
-                break;
-            }
-            let start = STARTS[i].load(Ordering::Acquire);
-            let len = LENS[i].load(Ordering::Acquire);
-            if start == 0 || start == usize::MAX || addr < start || addr - start >= len {
-                continue;
-            }
-            let at = addr & !(page - 1);
-            // SAFETY: replaces one page of our own read-only map with a
-            // zero page; mmap is a plain system call on Linux.
-            let r = unsafe {
-                libc::mmap(
-                    at as *mut libc::c_void,
-                    page,
-                    libc::PROT_READ,
-                    libc::MAP_PRIVATE | libc::MAP_ANONYMOUS | libc::MAP_FIXED,
-                    -1,
-                    0,
-                )
-            };
-            if r != libc::MAP_FAILED {
-                HIT[i].store(true, Ordering::Release);
-                return;
-            }
-        }
-        // Not ours: hand over to the previous handler or the default.
-        if let Some(prev) = PREVIOUS.get() {
-            let f = prev.sa_sigaction;
-            if f != libc::SIG_DFL && f != libc::SIG_IGN {
-                // SAFETY: the previous handler was installed with these
-                // signatures (SA_SIGINFO decides which).
-                unsafe {
-                    if prev.sa_flags & libc::SA_SIGINFO != 0 {
-                        let f: extern "C" fn(libc::c_int, *mut libc::siginfo_t, *mut libc::c_void) =
-                            std::mem::transmute(f);
-                        f(sig, info, ctx);
-                    } else {
-                        let f: extern "C" fn(libc::c_int) = std::mem::transmute(f);
-                        f(sig);
-                    }
-                }
-                return;
-            }
-        }
-        // Default action: restore it; the faulting access repeats and
-        // terminates the process as it would have without us.
-        // SAFETY: plain libc call with a zero-initialised struct.
-        unsafe {
-            let mut dfl: libc::sigaction = std::mem::zeroed();
-            dfl.sa_sigaction = libc::SIG_DFL;
-            libc::sigaction(libc::SIGBUS, &dfl, std::ptr::null_mut());
-        }
-    }
-}
-
-#[cfg(not(target_os = "linux"))]
-mod sigbus {
-    //! No backstop on other systems: only the size check applies.
-    pub(super) fn install() {}
-    pub(super) fn register(_start: usize, _len: usize) -> Option<usize> {
-        Some(0)
-    }
-    pub(super) fn unregister(_slot: usize) {}
-    pub(super) fn was_hit(_slot: usize) -> bool {
-        false
     }
 }
