@@ -62,6 +62,7 @@ use crate::ops::{copy_one, link_unsupported, OpEnv, OpProgress, OpReport, Phase}
 use crate::tree::{CancelToken, DirId, Tree};
 use crate::view::FileRef;
 use tzw_sys::noreplace::noreplace_unsupported;
+use tzw_sys::{Loc, Stat};
 
 /// Target case for [`change_case`] (manual 3.3.3 and the `L`, `U` and `W`
 /// find-and-replace codes).
@@ -582,7 +583,7 @@ fn attempt(job: &Job, at: &At, env: &OpEnv) -> Attempt {
         Err(e) => return Attempt::Failed(e),
     };
     let synthetic = || (env.synthetic_inodes)(crate::ops::parent(&at.src));
-    if let Err(e) = job.stamp.check_listed(&meta, &synthetic) {
+    if let Err(e) = job.stamp.check_listed(&Stat::from(&meta), &synthetic) {
         return Attempt::Failed(e);
     }
     match fs::symlink_metadata(&at.target) {
@@ -601,7 +602,7 @@ fn attempt(job: &Job, at: &At, env: &OpEnv) -> Attempt {
     // Filesystem or kernel without RENAME_NOREPLACE: link + unlink is
     // just as safe (link never replaces).
     match (env.hard_link)(&at.src, &at.target) {
-        Ok(()) => match durable::remove_if_is(&at.src, (meta.dev(), meta.ino())) {
+        Ok(()) => match durable::remove_if_is(&Loc::path(&at.src), (meta.dev(), meta.ino())) {
             Ok(()) => Attempt::Done(None),
             Err(e) => {
                 // If the source is gone, the new name is the only link:
@@ -640,10 +641,12 @@ fn attempt(job: &Job, at: &At, env: &OpEnv) -> Attempt {
                     drop(copy.file.take());
                     if let Err(e) = flushed {
                         return Attempt::Failed(
-                            durable::unflushed(&e, &at.target, copy.id, false).0,
+                            durable::unflushed(&e, &Loc::path(&at.target), copy.id, false).0,
                         );
                     }
-                    match durable::remove_if_unchanged(&at.src, &copy.stamp, env.synthetic_inodes) {
+                    let synthetic = || (env.synthetic_inodes)(crate::ops::parent(&at.src));
+                    match durable::remove_if_unchanged(&Loc::path(&at.src), &copy.stamp, &synthetic)
+                    {
                         // Only the copy itself gives the entry its stamp
                         // (another inode number counts only where the file
                         // system makes them up); else the old one stays and
@@ -658,7 +661,7 @@ fn attempt(job: &Job, at: &At, env: &OpEnv) -> Attempt {
                             // If the old name is gone, the copy is the
                             // only one left: keep it.
                             if e.kind() != io::ErrorKind::NotFound {
-                                let _ = durable::remove_if_is(&at.target, copy.id);
+                                let _ = durable::remove_if_is(&Loc::path(&at.target), copy.id);
                             }
                             Attempt::Failed(e)
                         }

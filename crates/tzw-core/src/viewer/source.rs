@@ -90,7 +90,7 @@ impl Source {
         if !meta.is_file() {
             return Err(io::Error::other("not a regular file"));
         }
-        let stamp = Stamp::content(&meta);
+        let stamp = Stamp::content(&tzw_sys::Stat::from(&meta));
         let len =
             usize::try_from(meta.len()).map_err(|_| io::Error::other("file too large to map"))?;
         if len == 0 {
@@ -147,7 +147,7 @@ impl Source {
         let (Some(file), Some(stamp)) = (&self.file, &self.stamp) else {
             return Err(changed_since_read());
         };
-        if self.changed() || !stamp.holds(&file.metadata()?, &|| false) {
+        if self.changed() || !stamp.holds(&tzw_sys::Stat::from(&file.metadata()?), &|| false) {
             return Err(changed_since_read());
         }
         Ok(())
@@ -166,7 +166,7 @@ impl Source {
 
     fn check_meta(&self, now: &std::fs::Metadata) -> io::Result<()> {
         match &self.stamp {
-            Some(s) if now.is_file() && s.holds(now, &|| false) => Ok(()),
+            Some(s) if now.is_file() && s.holds(&tzw_sys::Stat::from(now), &|| false) => Ok(()),
             _ => Err(changed_since_read()),
         }
     }

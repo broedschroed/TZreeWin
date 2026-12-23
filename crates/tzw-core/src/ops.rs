@@ -72,6 +72,7 @@ use crate::listed::{Anchor, DestDirs, Dirs};
 use crate::tree::{CancelToken, DirId, FileEntry, Tree};
 use crate::view::FileRef;
 use tzw_sys::noreplace::noreplace_unsupported;
+use tzw_sys::{Loc, Stat};
 
 /// First number used by [`Conflict::Rename`] ("Rename Seq", manual 3.1.1
 /// and 3.1.2: the copy gets a free name with a counter in brackets added
@@ -774,10 +775,11 @@ fn finish_move(
     flushed: io::Result<()>,
 ) -> Outcome {
     if let Err(e) = flushed {
-        let (e, kept) = durable::unflushed(&e, dest, id, replace);
+        let (e, kept) = durable::unflushed(&e, &Loc::path(dest), id, replace);
         return Outcome::Failed(e, kept.then_some(shown));
     }
-    match durable::remove_if_unchanged(src, stamp, env.synthetic_inodes) {
+    let synthetic = || (env.synthetic_inodes)(parent(src));
+    match durable::remove_if_unchanged(&Loc::path(src), stamp, &synthetic) {
         Ok(()) => Outcome::Done(Some(shown)),
         Err(e) => Outcome::Failed(e, Some(shown)),
     }
@@ -964,7 +966,7 @@ struct Dest<'a> {
 /// Deletes `src` (in its opened directory) while it is the file `listed`.
 fn delete_one(src: &Path, listed: &Stamp, synthetic: fn(&Path) -> bool) -> io::Result<()> {
     let meta = fs::symlink_metadata(src)?;
-    listed.check_listed(&meta, &|| synthetic(parent(src)))?;
+    listed.check_listed(&Stat::from(&meta), &|| synthetic(parent(src)))?;
     if meta.is_dir() {
         return Err(io::Error::other("source is a directory"));
     }
@@ -1003,7 +1005,10 @@ fn transfer(
         Err(e) => return Outcome::Failed(e, None),
     };
     let synthetic = || (env.synthetic_inodes)(parent(src));
-    if let Some(Err(e)) = source.listed.map(|l| l.check_listed(&meta, &synthetic)) {
+    if let Some(Err(e)) = source
+        .listed
+        .map(|l| l.check_listed(&Stat::from(&meta), &synthetic))
+    {
         return Outcome::Failed(e, None);
     }
     if meta.is_dir() {
@@ -1071,7 +1076,10 @@ fn transfer(
                 match (env.hard_link)(src, &target) {
                     // Both names refer to the same inode; nothing can be lost.
                     Ok(()) => {
-                        return match durable::remove_if_is(src, (meta.dev(), meta.ino())) {
+                        return match durable::remove_if_is(
+                            &Loc::path(src),
+                            (meta.dev(), meta.ino()),
+                        ) {
                             Ok(()) => Outcome::Done(Some(target)),
                             Err(e) => Outcome::Failed(e, Some(target)),
                         }
@@ -1243,7 +1251,7 @@ pub(crate) fn copy_one(
             std::os::unix::fs::symlink(&link, p).map(|()| None)
         })?;
         let made = fs::symlink_metadata(&work).map(|m| Copy {
-            stamp: Stamp::of(meta),
+            stamp: Stamp::of(&Stat::from(meta)),
             id: (m.dev(), m.ino()),
             file: None,
         });
@@ -1264,7 +1272,7 @@ pub(crate) fn copy_one(
             Some(f) => fill(env, &from, meta, &f, cancel).and_then(|()| {
                 let m = f.metadata()?;
                 Ok(Copy {
-                    stamp: Stamp::of(&opened),
+                    stamp: Stamp::of(&Stat::from(&opened)),
                     id: (m.dev(), m.ino()),
                     file: Some(f),
                 })

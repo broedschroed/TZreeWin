@@ -223,7 +223,9 @@ pub(crate) fn is_target(tree: &Tree, t: &Target, st: &Stat, fd: &OwnedFd) -> boo
     let Ok(meta) = std::fs::metadata(&proc) else {
         return false;
     };
-    Stamp::listed(e).holds(&meta, &|| durable::real_synthetic_inodes(&proc))
+    Stamp::listed(e).holds(&tzw_sys::Stat::from(&meta), &|| {
+        durable::real_synthetic_inodes(&proc)
+    })
 }
 
 /// Changes one target; the new mode, or `None` for a symbolic link.
