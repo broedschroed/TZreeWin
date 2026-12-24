@@ -5,6 +5,15 @@ Deutsche Fassung: [CHANGELOG.de.md](CHANGELOG.de.md)
 What is new in which version, newest first. The entries up to v0.7.0 are
 summarised from the version-control history.
 
+## v0.15.2 (2026-12-24)
+
+- **macOS fix:** The Option key now works as Alt. Alt commands (`Alt-X`,
+  `Alt-F`, `Alt-F5`, etc.) were silently ignored before because GTK4 on macOS
+  delivers the Unicode character the Option+key combination produces in the
+  current keyboard layout (e.g. `≈` for Option+X on a US layout) rather than
+  the plain base character. The key normalisation now looks up the unmodified
+  keyval via the hardware keycode when Alt is in the modifier state.
+
 ## v0.15.1 (2026-12-24)
 
 - **macOS fix:** Mount points and device names with spaces (such as `map auto_home`)
