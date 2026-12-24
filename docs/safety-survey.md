@@ -1,6 +1,6 @@
 # Schutzmaßnahmen von TZreeWin – Bestandsaufnahme
 
-Stand: 24.12.2026, Version 0.15.1.
+Stand: 24.12.2026, Version 0.15.2.
 
 Diese Liste ist die Quelle für den Abschnitt „Funktionssicherheit“ der
 Projektwebseite. Sie entstand durch Durchsicht aller Stellen, die Dateien

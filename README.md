@@ -13,7 +13,7 @@ the original."
 Project website: https://broedschroed.github.io/TZreeWin/en/  
 Debian package: [Releases](https://github.com/broedschroed/TZreeWin/releases)
 
-**Status:** v0.15.1. The changes in each version are listed in `CHANGELOG.md`.
+**Status:** v0.15.2. The changes in each version are listed in `CHANGELOG.md`.
 
 ## What it can do
 
@@ -105,7 +105,7 @@ brew trust broedschroed/TZreeWin
 brew install tzreewin
 ```
 
-The formula builds the tagged release v0.15.1 from source with Rust and cargo
+The formula builds the tagged release v0.15.2 from source with Rust and cargo
 (build dependencies `rust` and `pkg-config`, runtime dependency `gtk4`); the
 formula installs those itself. The author used `brew trust`; according to the
 Homebrew manual it trusts non-official tap formulae, casks or commands so
@@ -136,9 +136,9 @@ What differs from Linux:
   The details, with code references, are in the "Limits" of
   `docs/safety-survey.en.md`. These statements come from reading the code
   (and GLib's), not from tests on a Mac.
-- Settings stay in `~/.config/tzreewin/` as on Linux. There is no special
-  key mapping for the Command and Option keys; how they arrive in GTK was
-  not examined (see `docs/keymap-v1.md` for the keys).
+- Settings stay in `~/.config/tzreewin/` as on Linux. The Option key works
+  as Alt. There is no special mapping for the Command key; how it arrives
+  in GTK was not examined (see `docs/keymap-v1.md` for the keys).
 
 ## Documentation
 

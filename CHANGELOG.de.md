@@ -5,6 +5,16 @@ English version: [CHANGELOG.md](CHANGELOG.md)
 Was in welcher Version neu ist, die neueste zuerst. Die Einträge bis v0.7.0
 sind aus dem Verlauf der Versionsverwaltung zusammengefasst.
 
+## v0.15.2 (24.12.2026)
+
+- **macOS-Korrektur:** Die Taste Option wirkt jetzt als Alt. Alt-Befehle
+  (`Alt-X`, `Alt-F`, `Alt-F5` usw.) wurden zuvor stillschweigend ignoriert,
+  weil GTK4 auf macOS das Unicode-Zeichen liefert, das die Kombination
+  Option+Taste im aktuellen Tastaturlayout erzeugt (z. B. `≈` für Option+X
+  auf einem US-Layout), statt des einfachen Basiszeichens. Die
+  Tastennormalisierung sucht jetzt bei gesetztem Alt-Modifier über den
+  Hardware-Tastencode das unmodifizierte Zeichen nach.
+
 ## v0.15.1 (24.12.2026)
 
 - **macOS-Korrektur:** Einhängepunkte und Gerätenamen mit Leerzeichen (etwa
