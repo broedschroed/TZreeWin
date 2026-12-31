@@ -13,11 +13,11 @@
 //! executed by the caller with [`run_request`].
 //!
 //! Prompt sequences (Esc cancels at every step without side effects):
-//! - C / M (one file): `To:` - [Make new path?] - [File exists, replace? /
-//!   Cannot copy into itself: Rename seq] - request.
-//! - Ctrl-C / Ctrl-M: `To:` - [Make new path?] - Automatically replace
-//!   existing files? - request (layout [`DestLayout::Flat`]).
-//! - Alt-C / Alt-M: `To:` - [Make new path?] - [Source: Paths are
+//! - C / M (one file): `as:` (new name) - `To:` - [Make new path?] - [File
+//!   exists, replace? / Cannot copy into itself: Rename seq] - request.
+//! - Ctrl-C / Ctrl-M: `as:` (mask) - `To:` - [Make new path?] - Automatically
+//!   replace existing files? - request (layout [`DestLayout::Flat`]).
+//! - Alt-C / Alt-M: `as:` - `To:` - [Make new path?] - [Source: Paths are
 //!   full/current/relative] - Automatically replace? - request.
 //! - D, Del / Ctrl-D, Ctrl-Del: confirmation Y/N - request.
 //! - R / Ctrl-R: rename mask or `"old"new"O` - request.
