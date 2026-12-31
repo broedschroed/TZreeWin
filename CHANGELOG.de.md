@@ -5,7 +5,7 @@ English version: [CHANGELOG.md](CHANGELOG.md)
 Was in welcher Version neu ist, die neueste zuerst. Die Einträge bis v0.7.0
 sind aus dem Verlauf der Versionsverwaltung zusammengefasst.
 
-## Nicht veröffentlicht
+## v0.16.2 (31.12.2026)
 
 - **TAR-Mitglieder über 8 GiB**, mit `tar --format=posix` gepackt (die Größe
   steht nur in einem pax-Kopf), werden jetzt vollständig aufgelistet und

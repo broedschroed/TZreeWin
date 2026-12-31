@@ -5,7 +5,7 @@ Deutsche Fassung: [CHANGELOG.de.md](CHANGELOG.de.md)
 What is new in which version, newest first. The entries up to v0.7.0 are
 summarised from the version-control history.
 
-## Unreleased
+## v0.16.2 (2026-12-31)
 
 - **TAR members over 8 GiB** packed with `tar --format=posix` (the size is
   only in a pax header) are now listed and unpacked completely; before they

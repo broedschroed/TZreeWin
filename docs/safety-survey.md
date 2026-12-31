@@ -1,6 +1,6 @@
 # Schutzmaßnahmen von TZreeWin – Bestandsaufnahme
 
-Stand: 31.12.2026, Version 0.16.1 (neuer Name beim Kopieren und Verschieben: A12, B18 bis B20).
+Stand: 31.12.2026, Version 0.16.2 (neuer Name beim Kopieren und Verschieben: A12, B18 bis B20).
 
 Diese Liste ist die Quelle für den Abschnitt „Funktionssicherheit“ der
 Projektwebseite. Sie entstand durch Durchsicht aller Stellen, die Dateien
@@ -1144,7 +1144,7 @@ Was TZreeWin nicht schützt oder nicht erhält:
 
 ## Testzahlen
 
-Ergebnis von `cargo test --workspace` unter Linux am 31.12.2026 (Version 0.16.1, alle bestanden):
+Ergebnis von `cargo test --workspace` unter Linux am 31.12.2026 (Version 0.16.2, alle bestanden):
 
 | Crate | bestanden | ignoriert |
 |---|---:|---:|
