@@ -75,23 +75,27 @@ mod imp {
             } else {
                 "rw"
             };
-            // Skip mount points that contain spaces (unusual, but safe).
-            if mp.contains(&b' ') {
-                continue;
-            }
+            // Encode spaces as \040 so the mountinfo parser can split on spaces.
+            let mp_e = escape_040(mp);
+            let dev_e = escape_040(dev);
+            let fst_e = escape_040(fst);
             let line = format!(
                 "{} 0 {}_{} / {} rw - {} {} {}\n",
                 i + 1,
-                String::from_utf8_lossy(dev),
-                String::from_utf8_lossy(fst),
-                String::from_utf8_lossy(mp),
-                String::from_utf8_lossy(fst),
-                String::from_utf8_lossy(dev),
+                dev_e,
+                fst_e,
+                mp_e,
+                fst_e,
+                dev_e,
                 rdonly,
             );
             out.extend_from_slice(line.as_bytes());
         }
         Ok(out)
+    }
+
+    fn escape_040(s: &[u8]) -> String {
+        String::from_utf8_lossy(s).replace(' ', "\\040")
     }
 
     fn c_chars_to_bytes(s: &[libc::c_char]) -> &[u8] {

@@ -499,6 +499,23 @@ mod tests {
     use std::os::unix::ffi::OsStrExt;
 
     #[test]
+    fn mountinfo_macos_format_with_spaces() {
+        // macOS read_mountinfo encodes spaces as \040 in device and mount-point
+        // fields so the space-delimited parser is not confused.
+        // "map auto_home" is a real macOS device name that contains a space.
+        let text = b"1 0 map\\040auto_home_autofs / /home rw - autofs map\\040auto_home rw\n\
+2 0 disk1s1_apfs / /Volumes/My\\040Drive rw - apfs disk1s1 rw\n";
+        let p = parse_mountinfo(text);
+        assert_eq!(p[0], PathBuf::from("/home"), "device space: mount point ok");
+        assert_eq!(
+            p[1],
+            PathBuf::from("/Volumes/My Drive"),
+            "mount point space decoded"
+        );
+        assert_eq!(p.len(), 2);
+    }
+
+    #[test]
     fn mountinfo_fields_and_escapes() {
         let text = b"29 34 0:26 / /proc rw,nosuid shared:13 - proc proc rw\n\
 36 35 98:0 /mnt1 /mnt/with\\040space rw - ext3 /dev/root rw\n\

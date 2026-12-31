@@ -37,7 +37,25 @@ sind aus dem Verlauf der Versionsverwaltung zusammengefasst.
   Beispiel `*.bak`-Kopien neben den Originalen; ein Ziel, das seine eigene
   Quelle wäre, wird abgelehnt („Cannot copy: PFAD is its own target“). Mit
   unveränderten Namen (`*.*`) bleibt die alte Ablehnung.
-- Rund 1663 Tests unter Linux (16 davon standardmäßig übersprungen).
+- Rund 1664 Tests unter Linux (16 davon standardmäßig übersprungen).
+
+## v0.15.2 (24.12.2026)
+
+- **macOS-Korrektur:** Die Taste Option wirkt jetzt als Alt. Alt-Befehle
+  (`Alt-X`, `Alt-F`, `Alt-F5` usw.) wurden zuvor stillschweigend ignoriert,
+  weil GTK4 auf macOS das Unicode-Zeichen liefert, das die Kombination
+  Option+Taste im aktuellen Tastaturlayout erzeugt (z. B. `≈` für Option+X
+  auf einem US-Layout), statt des einfachen Basiszeichens. Die
+  Tastennormalisierung sucht jetzt bei gesetztem Alt-Modifier über den
+  Hardware-Tastencode das unmodifizierte Zeichen nach.
+
+## v0.15.1 (24.12.2026)
+
+- **macOS-Korrektur:** Einhängepunkte und Gerätenamen mit Leerzeichen (etwa
+  `map auto_home`) werden in der Mount-Tabelle jetzt als `\040` kodiert, damit
+  der Parser sie korrekt verarbeitet. In v0.15.0 wurden Einhängepunkte mit
+  Leerzeichen im Pfad stillschweigend ausgelassen, und ein Leerzeichen im
+  Gerätenamen konnte den Eintrag von `/` überschreiben.
 
 ## v0.15.0 (23.12.2026)
 

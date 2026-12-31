@@ -138,16 +138,14 @@ Was anders ist als unter Linux:
   und Starter-Namen sind Linux-Namen, die GLib auf macOS nicht trifft; ein
   Java-Archiv oder eine `.command`-Datei ohne `#!` kann also ohne die Frage
   öffnen; das bereinigte `PATH` (I3) erreicht Anwendungen des Desktops nicht.
-  Die Mount-Liste lässt Einhängepunkte mit Leerzeichen im Pfad aus, und ein
-  Leerzeichen im Gerätenamen (etwa `map auto_home`) kann den Eintrag von `/`
-  überschreiben. Der Schutz des Betrachters vor einer zwischenzeitlich
+  Der Schutz des Betrachters vor einer zwischenzeitlich
   gekürzten Datei ist auf macOS nicht getestet. `F1` springt nur in Xreader
   und Evince an die richtige Stelle. Die Einzelheiten mit Fundstellen im Code
   stehen unter „Grenzen“ in `docs/safety-survey.md`. Diese Angaben stammen aus
   dem Lesen des Codes (und von GLib), nicht aus Tests auf einem Mac.
-- Einstellungen liegen wie unter Linux in `~/.config/tzreewin/`. Für die
-  Tasten Command und Option gibt es keine besondere Abbildung; wie sie in GTK
-  ankommen, wurde nicht untersucht (Tasten: `docs/keymap-v1.md`).
+- Einstellungen liegen wie unter Linux in `~/.config/tzreewin/`. Die Taste
+  Option wirkt als Alt. Für die Taste Command gibt es keine besondere Abbildung;
+  wie sie in GTK ankommt, wurde nicht untersucht (Tasten: `docs/keymap-v1.md`).
 
 ## Dokumentation
 

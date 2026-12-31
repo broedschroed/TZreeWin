@@ -34,7 +34,24 @@ summarised from the version-control history.
   `*.bak` copies next to the originals; a target that would be its own source
   is refused ("Cannot copy: PATH is its own target"). With unchanged names
   (`*.*`) the old refusal stays.
-- About 1663 tests on Linux (16 ignored by default).
+- About 1664 tests on Linux (16 ignored by default).
+
+## v0.15.2 (2026-12-24)
+
+- **macOS fix:** The Option key now works as Alt. Alt commands (`Alt-X`,
+  `Alt-F`, `Alt-F5`, etc.) were silently ignored before because GTK4 on macOS
+  delivers the Unicode character the Option+key combination produces in the
+  current keyboard layout (e.g. `≈` for Option+X on a US layout) rather than
+  the plain base character. The key normalisation now looks up the unmodified
+  keyval via the hardware keycode when Alt is in the modifier state.
+
+## v0.15.1 (2026-12-24)
+
+- **macOS fix:** Mount points and device names with spaces (such as `map auto_home`)
+  are now encoded as `\040` in the mount table so the parser handles them
+  correctly. In v0.15.0, mount points with a space in the path were silently
+  omitted from the list, and a space in the device name could corrupt the entry
+  of `/`.
 
 ## v0.15.0 (2026-12-23)
 
