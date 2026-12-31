@@ -28,6 +28,7 @@ the original are used or included.
 | Copy/Move direction of Ctrl and Alt (3.1.x) | Ctrl variants copy flat; Alt variants keep the folder structure | Ctrl = flat, Alt = keep structure (Full/Current/Relative paths) | Manual authority (the plan had them reversed) | Low |
 | Conflict policies (3.1) | Includes a "diff" choice besides yes/no/older/never/rename | `Conflict::Diff` added; plain "Ask" never prompts inside the engine: such files stay tagged and are reported as conflicts | UI prompts per file are not built yet | Per-file prompts missing (see gaps) |
 | Rename-on-conflict naming | Sequence starts at 2 | `name(2).ext` (not `name (1).ext`) | Manual authority | One constant |
+| Copy/Move: new name first ("As:") | Copy and Move ask for an optional new name or mask before the destination | `Copy NAME as:` comes first, prefilled with the name (Ctrl and Alt forms: `*.*`); Enter keeps the names; text without wildcards is a fixed new name, otherwise a mask as for R; Tab changes the case of a single name; Esc cancels everything. TZreeWin refuses, before anything is written, a name that is empty, `.`, `..` or holds `/`, and two files that would get the same path (`Cannot copy: two files would get the same name (PATH)`; for Alt with full or relative paths only equal names in the same directory count). An existing target under the new name stays untouched and tagged, as before. A chain in one job (`a`→`b`, `b`→`c`) depends on the order: a source that has not had its turn is not replaced (conflict), one that has been handled can be | Order and mask rules follow the original (author's experience); the duplicate refusal is TZreeWin's own | One mask over many files can make equal names: a clear refusal beats a silent overwrite | Chains in one job: order-dependent |
 | Move without replace | Move must not clobber a file that appears meanwhile | Atomic `renameat2(RENAME_NOREPLACE)` via a shared helper (new dependency `libc`, Linux/Unix only); hard link plus delete or copy plus delete only as fallback on EINVAL, ENOSYS, EXDEV | Atomic, keeps inode, owner and xattrs, avoids races and the hard-link protection of modern kernels | Unsafe-adjacent syscall code; fallback paths are less atomic |
 | Split screen tags (1.8) | Each side has its own tags; sort order common by default ("Same") | Tags per side, copied when splitting, the other side's lost when unsplitting; sort order shared; spell-search strings shared (manual keeps them per side) | Manual over the plan | Shared spell search differs slightly |
 | Tag storage | n/a | One tag bit per side on each file entry, selected by a tree-wide side marker | Tab is O(1) and tags follow a file through rename | A tag of the other side is lost when a file is overwritten |
@@ -99,8 +100,7 @@ the original are used or included.
   inside the Treespec line is not built.
 - Not planned (decisions of the user): the Mirror sync modes (F8, one way
   with deletion, two way); logging and unlogging while navigating
-  (Ctrl-Left/Right, Ctrl-Backspace); the "As:" prompt of Copy and Move
-  (rename while copying); per-file "File exists" prompts (All/Older/neVer,
+  (Ctrl-Left/Right, Ctrl-Backspace); per-file "File exists" prompts (All/Older/neVer,
   and Mirror's "Prompt" replace option), so an existing target stays tagged
   and is counted as a conflict; the F5/F6 attribute choices of Copy, Move
   and Mirror.
@@ -121,7 +121,8 @@ the original are used or included.
   needs one background only.
 - Mouse is not supported. Windows-specific functions (drives, ZAAP,
   shortcuts, printing and similar) are out of scope.
-- Input histories (filter, Treespec, spell, destinations, rename, viewer
+- Input histories (filter, Treespec, spell, destinations, rename, new names of
+  Copy and Move, viewer
   search) are kept in `~/.config/tzreewin/history/` (XDG_CONFIG_HOME), one
   file per list, mode 0600, written on every change; marks and bookmarks are
   in `<list>.marks` beside it. The history window of 3.6 is there with marks

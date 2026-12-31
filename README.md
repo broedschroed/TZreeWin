@@ -20,7 +20,8 @@ Debian package: [Releases](https://github.com/broedschroed/TZreeWin/releases)
 - Directory tree, file window for one directory, a branch, a drive or all
   drives, split screen, filters, tagging and searching in tagged files.
 - Copy, move, delete, rename (with preview, numbering and switching the
-  letter case), change date and attributes.
+  letter case), change date and attributes. Copy and Move first ask for an
+  optional new name or mask (`Copy NAME as:`).
 - Create, rename and delete directories, delete branches (Prune), move them
   (Graft) and mirror them (Mirror).
 - Compare directories, branches and files, find duplicates.
@@ -175,7 +176,7 @@ The detailed list is in the manual (chapter "Grenzen" (Limits)) and on the
 - The viewer is read-only except for the hex editor (no editing with an
   editor, Gather, Autoview);
   `Ctrl-V` (view tagged files) is missing.
-- Missing, among other things: the sync modes of Mirror, "As:" when copying,
+- Missing, among other things: the sync modes of Mirror,
   directory bookmarks (`F11`), some split-screen options and, when renaming,
   `%v` and the rename protection.
 - Graft to another file system does not carry over owner, extended attributes

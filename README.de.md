@@ -21,7 +21,9 @@ Debian-Paket: [Releases](https://github.com/broedschroed/TZreeWin/releases)
   oder alle Laufwerke, geteilter Bildschirm, Filter, Taggen und Suchen in
   getaggten Dateien.
 - Kopieren, Verschieben, Löschen, Umbenennen (mit Vorschau, Nummerierung und
-  Umschalten der Schreibung), Datum und Attribute ändern.
+  Umschalten der Schreibung), Datum und Attribute ändern. Kopieren und
+  Verschieben fragen zuerst nach einem optionalen neuen Namen oder einer Maske
+  (`Copy NAME as:`).
 - Verzeichnisse anlegen, umbenennen, löschen, Zweige löschen (Prune),
   verschieben (Graft) und spiegeln (Mirror).
 - Verzeichnisse, Zweige und Dateien vergleichen, Duplikate finden.
@@ -180,7 +182,7 @@ Die ausführliche Liste steht im Handbuch (Kapitel „Grenzen“) und auf der Se
 - Der Betrachter ist nur lesend, außer im Hex-Editor (kein Bearbeiten mit einem
   Editor, Gather, Autoview);
   `Strg-V` (getaggte Dateien ansehen) fehlt.
-- Es fehlen unter anderem die Sync-Modi von Mirror, „As:“ beim Kopieren,
+- Es fehlen unter anderem die Sync-Modi von Mirror,
   Verzeichnis-Lesezeichen (`F11`), einige Split-Screen-Optionen und beim
   Umbenennen `%v` und der Umbenennschutz.
 - Graft auf ein anderes Dateisystem übernimmt Eigentümer, erweiterte Attribute

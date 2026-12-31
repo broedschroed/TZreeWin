@@ -5,6 +5,27 @@ English version: [CHANGELOG.md](CHANGELOG.md)
 Was in welcher Version neu ist, die neueste zuerst. Die Einträge bis v0.7.0
 sind aus dem Verlauf der Versionsverwaltung zusammengefasst.
 
+## Nicht veröffentlicht
+
+- **Kopieren und Verschieben fragen zuerst nach einem optionalen neuen Namen**
+  („As:“). `C` / `M` zeigen `Copy NAME as:` / `Move NAME as:`, mit dem Namen
+  vorbelegt: Enter behält ihn, ein Text ohne Platzhalter ist der neue Name,
+  eine Maske funktioniert wie bei `R` (`*` `?` `/` `<>`). `Tab` ändert die
+  Schreibung eines einzelnen Namens, `F3` holt die letzte Eingabe zurück,
+  Auf/Ab öffnen das Verlaufsfenster (eigener Verlauf `copyas`), `Esc` bricht
+  den ganzen Befehl ab. `Strg-C` / `Strg-M` fragen `Copy N tagged files as:`
+  mit der Maske `*.*` (zum Beispiel `*.bak` für jede Datei); `Alt-C` /
+  `Alt-M` wenden die Maske nur auf die Dateinamen an, die Verzeichnisstruktur
+  bleibt, wie die Pfadart sie macht. Danach folgen die bekannten Fragen
+  (`To:`, „File exists“, „Rename seq“); die Fragen nennen jetzt das Ziel.
+- Sicherheit: Der neue Name muss ein schlichter Dateiname sein (nicht leer,
+  nicht `.` oder `..`, kein `/`); zwei Dateien, die denselben Zielpfad
+  bekämen, werden vor dem ersten Schreiben abgelehnt („Cannot copy: two files
+  would get the same name (PFAD)“); ein vorhandenes Ziel unter dem neuen
+  Namen bleibt wie bisher unberührt und markiert. Die Sicherheitsdurchsicht
+  hat die neuen Einträge A12 und B18 bis B20.
+- Rund 1613 Tests unter Linux (16 davon standardmäßig übersprungen).
+
 ## v0.15.0 (23.12.2026)
 
 - **macOS-Port:** TZreeWin baut und läuft auf macOS (Apple Silicon und Intel)
