@@ -2,8 +2,8 @@
 class Tzreewin < Formula
   desc "Keyboard-driven file manager, clean-room reimplementation of ZTreeWin"
   homepage "https://broedschroed.github.io/TZreeWin/"
-  url "https://github.com/broedschroed/TZreeWin/archive/refs/tags/v0.16.1.tar.gz"
-  sha256 "641e52ab5696173847b61b47d4ecbdc375378452c792cfad36bfc55a059bb14a"
+  url "https://github.com/broedschroed/TZreeWin/archive/refs/tags/v0.16.2.tar.gz"
+  sha256 "c2c43accf8fb9834d3e32aac44fee37f00b27e0e215d0d4e1b35faada852a545"
   license "GPL-3.0-or-later"
   head "https://github.com/broedschroed/TZreeWin.git", branch: "main"
 
