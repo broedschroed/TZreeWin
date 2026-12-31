@@ -26,7 +26,7 @@ sind aus dem Verlauf der Versionsverwaltung zusammengefasst.
   would get the same name (PFAD)“); ein vorhandenes Ziel unter dem neuen
   Namen bleibt wie bisher unberührt und markiert. Die Sicherheitsdurchsicht
   hat die neuen Einträge A12 und B18 bis B20.
-- Rund 1626 Tests unter Linux (16 davon standardmäßig übersprungen).
+- Rund 1628 Tests unter Linux (16 davon standardmäßig übersprungen).
 
 ## v0.15.0 (23.12.2026)
 

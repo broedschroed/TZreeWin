@@ -276,7 +276,8 @@ Relative) only equal names in the same folder count (the check at `To:` is
 repeated after the path mode is chosen). A file listed twice counts with its
 first name. Without new names (`*.*` unchanged) there is no such check: a
 second file of the same name finds the first one written in this run and
-stays tagged as a conflict (B7).
+stays tagged as a conflict (B7) with Y, N, D or O; with R it is stored as
+`name(2).ext`, with V it is skipped.
 Prevents: a mask like `x.*` over several files silently replacing one file
 with another.
 `tzw-core/src/ops.rs:442-468`, `tzw-core/src/app/fileops.rs:1586-1616` –
@@ -1071,10 +1072,10 @@ Result of `cargo test --workspace` on Linux on 2026-12-31 (version 0.15.0 with t
 |---|---:|---:|
 | `tzreewin` | 6 | 0 |
 | `tzw-archive` | 52 | 0 |
-| `tzw-core` | 1203 | 15 |
+| `tzw-core` | 1205 | 15 |
 | `tzw-sys` | 52 | 0 |
 | `tzw-ui` | 313 | 1 |
-| **total** | **1626** | **16** |
+| **total** | **1628** | **16** |
 
 Ignored are the 13 mount tests from “Limits” and 3 timing measurements with
 200 000 files. The 13 mount tests ran on the same day with

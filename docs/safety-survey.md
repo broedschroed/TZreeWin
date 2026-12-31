@@ -280,7 +280,8 @@ Verzeichnis (die Prüfung bei `To:` wird nach der Wahl der Pfadart
 wiederholt). Steht eine Datei zweimal in der Liste, zählt der erste Name.
 Ohne neue Namen (`*.*` unverändert) gibt es diese Prüfung nicht: Eine
 zweite Datei desselben Namens findet die erste, in diesem Lauf geschriebene,
-und bleibt als Konflikt markiert (B7).
+und bleibt bei Y, N, D oder O als Konflikt markiert (B7); bei R wird sie
+als `name(2).ext` abgelegt, bei V übersprungen.
 Verhindert: dass eine Maske wie `x.*` über mehrere Dateien eine Datei
 unbemerkt durch die andere ersetzt.
 `tzw-core/src/ops.rs:442-468`, `tzw-core/src/app/fileops.rs:1586-1616` –
@@ -1090,10 +1091,10 @@ Ergebnis von `cargo test --workspace` unter Linux am 31.12.2026 (Version 0.15.0 
 |---|---:|---:|
 | `tzreewin` | 6 | 0 |
 | `tzw-archive` | 52 | 0 |
-| `tzw-core` | 1203 | 15 |
+| `tzw-core` | 1205 | 15 |
 | `tzw-sys` | 52 | 0 |
 | `tzw-ui` | 313 | 1 |
-| **gesamt** | **1626** | **16** |
+| **gesamt** | **1628** | **16** |
 
 Ignoriert sind die 13 Mount-Tests aus „Grenzen” und 3 Zeitmessungen mit
 200 000 Dateien. Die 13 Mount-Tests liefen am selben Tag mit

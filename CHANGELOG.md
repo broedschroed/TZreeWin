@@ -24,7 +24,7 @@ summarised from the version-control history.
   refused before anything is written ("Cannot copy: two files would get the same name
   (PATH)"); an existing target under the new name stays untouched and tagged
   as before. The safety survey has the new entries A12 and B18 to B20.
-- About 1626 tests on Linux (16 ignored by default).
+- About 1628 tests on Linux (16 ignored by default).
 
 ## v0.15.0 (2026-12-23)
 
