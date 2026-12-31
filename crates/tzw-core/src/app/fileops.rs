@@ -1189,6 +1189,9 @@ impl App {
         let draft = self.new_draft(Some(kind), scope, items, label.clone());
         self.op_draft = Some(draft);
         self.open_info(PromptKind::OpAs, &text, label);
+        if let Some(p) = self.pane.prompt.as_mut() {
+            p.selected = true;
+        }
         self.case_edit = case_edit;
         redraw()
     }
@@ -1199,6 +1202,25 @@ impl App {
     pub(super) fn opas_key(&mut self, k: Key) -> Vec<Effect> {
         if let Some(fx) = self.case_key(k) {
             return fx;
+        }
+        // The prefill is selected: a printable key replaces it, Backspace
+        // and Delete clear it, any other editing key just ends the
+        // selection. Enter, Esc, Tab and the history keys keep it.
+        if self.prompt_selected() {
+            let plain = !k.mods.ctrl && !k.mods.alt;
+            match k.code {
+                KeyCode::Char(_) if plain => {
+                    self.set_line("");
+                    self.set_selected(false);
+                }
+                KeyCode::Backspace | KeyCode::Delete if plain => {
+                    self.set_line("");
+                    self.set_selected(false);
+                    return redraw();
+                }
+                KeyCode::Esc | KeyCode::Enter | KeyCode::Up | KeyCode::Down | KeyCode::F(3) => {}
+                _ => self.set_selected(false),
+            }
         }
         if is(k, KeyCode::Esc) {
             return self.cancel_op();
@@ -1257,6 +1279,7 @@ impl App {
         if let Some(entry) = history_key(&mut self.histories.copy_as, k) {
             if let Some(e) = entry {
                 self.set_line(&e);
+                self.set_selected(true);
             }
             return redraw();
         }
@@ -1264,6 +1287,12 @@ impl App {
             redraw()
         } else {
             Vec::new()
+        }
+    }
+
+    fn set_selected(&mut self, on: bool) {
+        if let Some(p) = self.pane.prompt.as_mut() {
+            p.selected = on;
         }
     }
 

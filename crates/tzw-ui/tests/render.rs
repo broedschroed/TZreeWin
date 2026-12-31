@@ -1998,14 +1998,24 @@ fn the_as_prompt_of_a_single_file_shows_its_hints() {
         assert!(hint.chars().count() <= cols);
         assert!(!hint.contains("Up/Down"), "{hint}");
     }
-    // The line is drawn as the Rename line is (no selection colours there).
+    // The name is selected: drawn in the inverse (highlight) colours, the
+    // label is not; after the first key the text is drawn normally.
     let g = draw(&mut app, 80, 24);
     let c = "Copy a.txt as: ".len();
+    let pal = default_palette();
+    for i in 0.."a.txt".len() {
+        let cell = &g.cells[22 * g.cols + c + i];
+        assert_eq!((cell.fg, cell.bg), (pal.highlight.fg, pal.highlight.bg));
+    }
+    assert_ne!(pal.highlight.bg, pal.normal.bg);
+    let label_cell = &g.cells[22 * g.cols];
+    assert_eq!((label_cell.fg, label_cell.bg), (pal.title.fg, pal.title.bg));
+    typ(&mut app, "n");
+    let g = draw(&mut app, 80, 24);
+    assert!(g.text_of_row(22).starts_with("Copy a.txt as: n"));
     let cell = &g.cells[22 * g.cols + c];
-    assert_eq!(
-        (cell.fg, cell.bg),
-        (default_palette().normal.fg, default_palette().normal.bg)
-    );
+    assert_eq!((cell.fg, cell.bg), (pal.normal.fg, pal.normal.bg));
+    press(&mut app, &[key(KeyCode::Esc), Key::char('c')]);
     // Move says Move.
     press(&mut app, &[key(KeyCode::Esc), Key::char('m')]);
     let g = draw(&mut app, 80, 24);

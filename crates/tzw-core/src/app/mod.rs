@@ -668,6 +668,12 @@ impl App {
             .map(|p| (p.label(), &p.line))
     }
 
+    /// True while the text of the open input line is selected (typing
+    /// replaces it).
+    pub fn prompt_selected(&self) -> bool {
+        self.pane.prompt.as_ref().is_some_and(|p| p.selected)
+    }
+
     /// Open prompt or one-key menu.
     pub fn prompt(&self) -> Option<&Prompt> {
         self.pane.prompt.as_ref()

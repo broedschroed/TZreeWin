@@ -36,6 +36,8 @@ fn key(tok: &str) -> Key {
     let code = match rest {
         "Up" => KeyCode::Up,
         "Down" => KeyCode::Down,
+        "Left" => KeyCode::Left,
+        "Right" => KeyCode::Right,
         "End" => KeyCode::End,
         "Enter" => KeyCode::Enter,
         "Esc" => KeyCode::Esc,
@@ -1907,4 +1909,156 @@ fn a_hard_link_under_the_new_name_names_the_target() {
     press(&mut app, "Enter Enter");
     let msg = app.message().unwrap_or_default().to_owned();
     assert!(msg.contains("link.txt") && !msg.contains("a.txt"), "{msg}");
+}
+
+// ---------------------------------------------------------------------------
+// The prefill of "as:" is selected: typing replaces it
+// ---------------------------------------------------------------------------
+
+fn type_text(app: &mut App, text: &str) {
+    for c in text.chars() {
+        app.handle_key(Key::char(c));
+    }
+}
+
+#[test]
+fn every_copy_and_move_key_opens_as_with_the_text_selected() {
+    for keys in ["c", "m", "t C-c", "t C-m", "t A-c", "t A-m"] {
+        let (_t, mut app) = sample();
+        press(&mut app, keys);
+        assert_eq!(prompt_kind(&app), Some(PromptKind::OpAs), "{keys}");
+        assert!(app.prompt_selected(), "{keys}");
+        // The To: prompt is an ordinary line.
+        press(&mut app, "Enter");
+        assert!(!app.prompt_selected(), "{keys}");
+    }
+}
+
+#[test]
+fn typing_replaces_the_selected_name_of_a_single_file() {
+    let (t, mut app) = sample();
+    press(&mut app, "c");
+    type_text(&mut app, "new.txt");
+    assert_eq!(line(&app), "new.txt");
+    assert!(!app.prompt_selected());
+    press(&mut app, "Enter");
+    set_line(&mut app, &dst(&t));
+    let fx = press(&mut app, "Enter");
+    assert_eq!(
+        files_plan(&fx).target_names,
+        vec![std::ffi::OsString::from("new.txt")]
+    );
+}
+
+#[test]
+fn typing_replaces_the_selected_mask_of_tagged_files() {
+    let (_t, mut app) = sample();
+    press(&mut app, "t t C-c");
+    type_text(&mut app, "*.bak");
+    assert_eq!(line(&app), "*.bak");
+    press(&mut app, "Enter");
+    assert_eq!(prompt_kind(&app), Some(PromptKind::OpDest));
+}
+
+#[test]
+fn backspace_and_delete_clear_the_selected_text() {
+    for k in ["Backspace", "Delete"] {
+        let (_t, mut app) = sample();
+        press(&mut app, "c");
+        press(&mut app, k);
+        assert_eq!(line(&app), "", "{k}");
+        assert!(!app.prompt_selected(), "{k}");
+        type_text(&mut app, "q");
+        assert_eq!(line(&app), "q", "{k}");
+    }
+    let (_t, mut app) = sample();
+    press(&mut app, "c C-Backspace");
+    assert_eq!(line(&app), "");
+    assert!(!app.prompt_selected());
+}
+
+#[test]
+fn moving_the_cursor_ends_the_selection_and_keeps_the_text() {
+    for (k, typed, want) in [
+        ("Left", "X", "a.txXt"),
+        ("Home", "X", "Xa.txt"),
+        ("End", "X", "a.txtX"),
+        ("Right", "X", "a.txtX"),
+    ] {
+        let (_t, mut app) = sample();
+        press(&mut app, "c");
+        press(&mut app, k);
+        assert!(!app.prompt_selected(), "{k}");
+        assert_eq!(line(&app), "a.txt", "{k}");
+        type_text(&mut app, typed);
+        assert_eq!(line(&app), want, "{k}");
+    }
+}
+
+#[test]
+fn enter_with_the_selection_untouched_keeps_the_name() {
+    let (t, mut app) = sample();
+    press(&mut app, "c Enter");
+    assert_eq!(prompt_kind(&app), Some(PromptKind::OpDest));
+    set_line(&mut app, &dst(&t));
+    let fx = press(&mut app, "Enter");
+    assert!(files_plan(&fx).target_names.is_empty());
+}
+
+#[test]
+fn tab_keeps_the_text_selected_and_typing_still_replaces_it() {
+    let (_t, mut app) = sample();
+    press(&mut app, "c Tab");
+    assert_ne!(line(&app), "a.txt");
+    assert!(app.prompt_selected());
+    type_text(&mut app, "z");
+    assert_eq!(line(&app), "z");
+}
+
+#[test]
+fn f3_recall_selects_the_recalled_text() {
+    let (_t, mut app) = sample();
+    press(&mut app, "c");
+    type_text(&mut app, "last.txt");
+    press(&mut app, "Enter Esc c");
+    type_text(&mut app, "tmp");
+    assert!(!app.prompt_selected());
+    press(&mut app, "F3");
+    assert_eq!(line(&app), "last.txt");
+    assert!(app.prompt_selected());
+    type_text(&mut app, "n");
+    assert_eq!(line(&app), "n");
+}
+
+#[test]
+fn taking_an_entry_of_the_history_window_selects_it() {
+    let (_t, mut app) = sample();
+    press(&mut app, "c");
+    type_text(&mut app, "last.txt");
+    press(&mut app, "Enter Esc c Up Enter");
+    assert_eq!(line(&app), "last.txt");
+    assert!(app.prompt_selected());
+}
+
+#[test]
+fn a_rejected_mask_keeps_the_selection_state_as_it_was() {
+    let (_t, mut app) = sample();
+    press(&mut app, "t t C-c");
+    type_text(&mut app, "*x*");
+    press(&mut app, "Enter");
+    assert!(label(&app).starts_with("Error"), "{}", label(&app));
+    assert!(!app.prompt_selected());
+    assert_eq!(line(&app), "*x*");
+    // Selected and untouched stays selected; Esc ends everything.
+    press(&mut app, "Esc");
+    assert!(app.prompt().is_none());
+}
+
+#[test]
+fn the_rename_prompt_is_not_selected() {
+    let (_t, mut app) = sample();
+    press(&mut app, "r");
+    assert!(!app.prompt_selected());
+    type_text(&mut app, "X");
+    assert_eq!(line(&app), "a.txtX");
 }

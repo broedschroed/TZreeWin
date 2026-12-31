@@ -170,6 +170,9 @@ pub struct Prompt {
     pub history_row: Option<usize>,
     /// The suggestion Tab last put into the filter line.
     pub suggestion: Option<usize>,
+    /// The text of the line is drawn selected: the first printable key
+    /// replaces it (the `as:` prompt of Copy/Move opens like this).
+    pub selected: bool,
 }
 
 impl Prompt {
@@ -432,6 +435,7 @@ impl App {
             info,
             history_row: None,
             suggestion: None,
+            selected: false,
         });
     }
 
