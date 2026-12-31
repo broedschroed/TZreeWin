@@ -5,7 +5,7 @@ English version: [CHANGELOG.md](CHANGELOG.md)
 Was in welcher Version neu ist, die neueste zuerst. Die Einträge bis v0.7.0
 sind aus dem Verlauf der Versionsverwaltung zusammengefasst.
 
-## Nicht veröffentlicht
+## v0.16.1 (31.12.2026)
 
 - **Kopieren und Verschieben fragen zuerst nach einem optionalen neuen Namen**
   („As:“). `C` / `M` zeigen `Copy NAME as:` / `Move NAME as:`, mit dem Namen

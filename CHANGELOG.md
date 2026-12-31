@@ -5,7 +5,7 @@ Deutsche Fassung: [CHANGELOG.de.md](CHANGELOG.de.md)
 What is new in which version, newest first. The entries up to v0.7.0 are
 summarised from the version-control history.
 
-## Unreleased
+## v0.16.1 (2026-12-31)
 
 - **Copy and Move ask for an optional new name first** (the "As:" step). `C` /
   `M` show `Copy NAME as:` / `Move NAME as:`, prefilled with the name: Enter

@@ -1,6 +1,6 @@
 # TZreeWin protections – inventory
 
-As of: 2026-12-31, version 0.15.0 with the changes added since and not yet released (new name when copying and moving: A12, B18 to B20).
+As of: 2026-12-31, version 0.16.1 (new name when copying and moving: A12, B18 to B20).
 
 English version of `docs/safety-survey.md`. The German file is the source of
 truth; both files must be kept in step (same ids, order, file references,
@@ -1073,7 +1073,7 @@ What TZreeWin does not protect or does not preserve:
 
 ## Test counts
 
-Result of `cargo test --workspace` on Linux on 2026-12-31 (version 0.15.0 with the changes not yet released, all passed):
+Result of `cargo test --workspace` on Linux on 2026-12-31 (version 0.16.1, all passed):
 
 | Crate | passed | ignored |
 |---|---:|---:|
