@@ -1975,3 +1975,66 @@ fn the_compare_files_prompt_offers_no_browse() {
     assert!(rows[24].contains("Tab/Shift-Tab files"), "{}", rows[24]);
     assert!(!rows[24].contains("F2"), "{}", rows[24]);
 }
+
+// ---------------------------------------------------------------------------
+// The `as:` prompt of Copy/Move
+// ---------------------------------------------------------------------------
+
+#[test]
+fn the_as_prompt_of_a_single_file_shows_its_hints() {
+    let (_t, mut app) = sample();
+    press(&mut app, &[key(KeyCode::Enter), Key::char('c')]);
+    for (cols, rows) in [(80, 24), (100, 30)] {
+        let g = draw(&mut app, cols, rows);
+        let l = rows - 2;
+        assert!(
+            g.text_of_row(l).starts_with("Copy a.txt as: a.txt"),
+            "{cols}x{rows}\n{}",
+            rows_text(&g).join("\n")
+        );
+        let hint = g.text_of_row(rows - 1);
+        let want = "Enter new name   Tab Case   F3 Last";
+        assert!(hint.starts_with(&want[..want.len().min(cols)]), "{hint:?}");
+        assert!(hint.chars().count() <= cols);
+        assert!(!hint.contains("Up/Down"), "{hint}");
+    }
+    // The line is drawn as the Rename line is (no selection colours there).
+    let g = draw(&mut app, 80, 24);
+    let c = "Copy a.txt as: ".len();
+    let cell = &g.cells[22 * g.cols + c];
+    assert_eq!(
+        (cell.fg, cell.bg),
+        (default_palette().normal.fg, default_palette().normal.bg)
+    );
+    // Move says Move.
+    press(&mut app, &[key(KeyCode::Esc), Key::char('m')]);
+    let g = draw(&mut app, 80, 24);
+    assert!(g.text_of_row(22).starts_with("Move a.txt as:"));
+}
+
+#[test]
+fn the_as_prompt_of_tagged_files_asks_for_a_mask() {
+    let (_t, mut app) = sample();
+    press(
+        &mut app,
+        &[
+            key(KeyCode::Enter),
+            Key::char('t'),
+            ctrl(KeyCode::Char('c')),
+        ],
+    );
+    for (cols, rows) in [(80, 24), (100, 30)] {
+        let g = draw(&mut app, cols, rows);
+        let l = rows - 2;
+        assert!(
+            g.text_of_row(l).starts_with("Copy 1 tagged file as: *.*")
+                || g.text_of_row(l).contains("as: *.*"),
+            "{}",
+            g.text_of_row(l)
+        );
+        let hint = g.text_of_row(rows - 1);
+        let want = "Enter filename mask   F3 Last";
+        assert!(hint.starts_with(&want[..want.len().min(cols)]), "{hint:?}");
+        assert!(!hint.contains("Tab"), "Tab does nothing here: {hint}");
+    }
+}

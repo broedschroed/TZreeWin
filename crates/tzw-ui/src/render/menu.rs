@@ -327,6 +327,11 @@ impl Renderer<'_> {
                 Some(PromptKind::Rename) => {
                     "Enter  Esc  Up/Down history  F4 preview  mask (* ? <>) or \"old\"new\"codes"
                 }
+                // Tab changes the case of a single name only.
+                Some(PromptKind::OpAs) if self.app.case_edit_active() => {
+                    "Enter new name   Tab Case   F3 Last"
+                }
+                Some(PromptKind::OpAs) => "Enter filename mask   F3 Last",
                 _ => "Enter accept   Esc cancel   Up/Down history",
             };
             self.text(r2, hint);

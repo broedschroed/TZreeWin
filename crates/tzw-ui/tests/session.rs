@@ -1150,3 +1150,81 @@ fn the_start_shows_where_the_help_is() {
         Some("F1 opens the help, inside a command the matching section")
     );
 }
+
+#[test]
+fn copy_with_a_new_name_through_the_as_and_to_prompts() {
+    let (tmp, mut s) = op_fixture();
+    s.handle_key(Key::char('c'));
+    assert_eq!(
+        s.app().input().map(|(l, _)| l),
+        Some("Copy a.txt as:".into())
+    );
+    set_line(&mut s, "n.txt");
+    s.handle_key(Key::plain(KeyCode::Enter));
+    set_line(&mut s, &tmp.path().join("dst").display().to_string());
+    s.handle_key(Key::plain(KeyCode::Enter));
+    wait_idle(&mut s);
+    assert_eq!(
+        fs::read_to_string(tmp.path().join("dst/n.txt")).unwrap(),
+        "a"
+    );
+    assert!(!tmp.path().join("dst/a.txt").exists());
+    assert!(
+        tmp.path().join("a.txt").exists(),
+        "a copy leaves the source"
+    );
+}
+
+#[test]
+fn ctrl_copy_with_a_mask_names_every_tagged_file() {
+    let (tmp, mut s) = op_fixture();
+    s.handle_key(Key::ctrl(KeyCode::Char('t')));
+    s.handle_key(Key::ctrl(KeyCode::Char('c')));
+
+    set_line(&mut s, "*.bak");
+
+    s.handle_key(Key::plain(KeyCode::Enter));
+
+    set_line(&mut s, &tmp.path().join("dst").display().to_string());
+    s.handle_key(Key::plain(KeyCode::Enter));
+    // The replace menu follows for tagged files: Y replaces (nothing exists).
+    s.handle_key(Key::char('y'));
+    wait_idle(&mut s);
+    assert_eq!(
+        fs::read_to_string(tmp.path().join("dst/a.bak")).unwrap(),
+        "a"
+    );
+    assert_eq!(
+        fs::read_to_string(tmp.path().join("dst/b.bak")).unwrap(),
+        "b"
+    );
+    assert!(tmp.path().join("a.txt").exists() && tmp.path().join("b.txt").exists());
+}
+
+#[test]
+fn move_with_a_new_name_removes_the_source() {
+    let (tmp, mut s) = op_fixture();
+    s.handle_key(Key::char('m'));
+    set_line(&mut s, "moved.txt");
+    s.handle_key(Key::plain(KeyCode::Enter));
+    set_line(&mut s, &tmp.path().join("dst").display().to_string());
+    s.handle_key(Key::plain(KeyCode::Enter));
+    wait_idle(&mut s);
+    assert_eq!(
+        fs::read_to_string(tmp.path().join("dst/moved.txt")).unwrap(),
+        "a"
+    );
+    assert!(!tmp.path().join("a.txt").exists());
+    assert!(tmp.path().join("b.txt").exists());
+}
+
+#[test]
+fn the_as_prompt_accepts_typed_text_and_enter_alone_keeps_the_name() {
+    let (tmp, mut s) = op_fixture();
+    s.handle_key(Key::char('c'));
+    s.handle_key(Key::plain(KeyCode::Enter)); // name unchanged
+    set_line(&mut s, &tmp.path().join("dst").display().to_string());
+    s.handle_key(Key::plain(KeyCode::Enter));
+    wait_idle(&mut s);
+    assert!(tmp.path().join("dst/a.txt").exists());
+}
