@@ -67,12 +67,12 @@ cleanly.** Q or closing the window cancels an operation; the current file
 is still completed or its partial copy removed, and only then does the
 program end.
 Prevents: half-written files caused by quitting.
-`tzw-core/src/app/prompt.rs:508-514`, `tzw-ui/src/session.rs:644-666` –
+`tzw-core/src/app/prompt.rs:508-514`, `tzw-ui/src/session.rs:671-695`, `:932-936`, `:1173-1186` –
 Test: `q_quits_after_confirmation`, `quit_cancels_a_running_job`, `closing_the_window_during_an_operation_waits_for_it`.
 
 **A8. While an operation runs, only Esc, Q and F1 are accepted.**
 Prevents: new commands on a tree that is being changed.
-`tzw-core/src/app/fileops.rs:945-959`, `tzw-core/src/app/mod.rs:959-970` (F1 only opens the manual) – Test: `busy_app_only_accepts_quit`.
+`tzw-core/src/app/fileops.rs:944-954`, `tzw-core/src/app/mod.rs:959-970` (F1 only opens the manual) – Test: `busy_app_only_accepts_quit`.
 
 **A9. An error on one file does not cancel the others;** whatever was not
 done stays tagged and is reported.
@@ -85,7 +85,7 @@ keystroke, while polling an operation or while drawing is caught; viewer
 and prompt are closed, the tree is read again. If an operation aborts
 internally, the tree is read again as well.
 Prevents: continuing to work on an inconsistent state.
-`tzw-ui/src/session.rs:563-636` –
+`tzw-ui/src/session.rs:587-669`, `:945-948` –
 Test: `a_panicking_key_is_contained_and_the_state_is_reset`, `a_panicking_poll_is_contained`, `a_runner_panicking_midway_leaves_a_consistent_app_and_relogs`.
 
 **A11. The date filter works in local time, and after midnight no key acts
@@ -176,7 +176,7 @@ Prevents: loss of the source on read, write or space errors, also on an
 error that only occurs when the cache is written back, or on a power
 failure or removal of the medium right after the move; loss of a file
 that another program changed while it was being copied.
-`tzw-core/src/ops.rs:511-521`, `:642-644`, `:733-801`, `:852-875`, `:1196-1243`, `:1444-1450`, `tzw-core/src/durable.rs:68-114`, `:126-137`, `:200-264`, `tzw-sys/src/durable.rs:83-87`, `tzw-ui/src/session.rs:199-205` –
+`tzw-core/src/ops.rs:511-521`, `:626-634`, `:642-644`, `:647-652`, `:733-801`, `:852-875`, `:1196-1243`, `:1444-1450`, `tzw-core/src/durable.rs:68-114`, `:126-137`, `:200-264`, `tzw-sys/src/durable.rs:83-87`, `tzw-ui/src/session.rs:199-205` –
 Test: `move_across_filesystems_keeps_the_source_when_the_copy_fails`, `move_across_filesystems_keeps_the_source_on_a_short_copy`, `move_across_filesystems_falls_back_to_copy_and_delete`, `move_across_filesystems_flushes_once_before_removing_the_sources`, `a_failed_flush_keeps_every_waiting_source_and_removes_new_copies`, `a_failed_flush_over_a_replaced_file_keeps_the_copy_and_says_so`, `the_flush_comes_when_the_batch_is_full`, `each_destination_file_system_is_flushed_once_and_fails_alone`, `a_waiting_source_that_changed_is_kept`, `a_fuse_destination_is_flushed_file_by_file_with_fsync`, `a_failed_fsync_on_fuse_keeps_the_source`, `a_copying_move_on_one_file_system_removes_each_source_at_once`, `without_directory_fsync_the_file_system_is_synced`, `a_cancelled_cross_device_move_still_finishes_the_copied_files`, `hard_links_moved_in_one_batch_are_all_removed_after_the_flush`, `a_move_shows_when_it_writes_to_the_disk`.
 
 **B6. A file is never copied or moved onto itself.**
@@ -230,7 +230,7 @@ PATH is its own target”; this check runs only when the destination lies in
 the source branch); an existing target under the new name stays a conflict
 (B20). The list of files is fixed at the start, so nothing nests endlessly.
 Prevents: endless nesting; a file overwritten by its own copy.
-`tzw-core/src/ops.rs:254-255`, `:275-277`, `:415-451` –
+`tzw-core/src/ops.rs:254-255`, `:275-277`, `:413-451` –
 Test: `dest_inside_source_is_rejected_and_nothing_changes`, `dest_equal_to_the_base_is_rejected`, `structure_copy_into_the_source_branch_gives_a_message`, `unchanged_names_into_the_source_stay_refused`, `alt_copy_into_the_source_without_new_names_is_still_refused`, `a_target_that_is_its_own_source_is_refused_before_anything_is_written`, `alt_copy_whose_target_is_its_own_source_says_so`, `the_message_of_a_target_that_is_its_own_source`, `an_existing_target_under_the_new_name_in_the_same_directory_is_a_conflict`, `a_symlinked_destination_into_the_source_is_judged_by_its_target`, `current_and_full_with_new_names_into_the_source_work`, `relative_with_new_names_into_a_subdirectory_of_the_base_works`, `alt_copy_with_a_mask_into_the_same_directory_is_allowed`.
 
 **B15. A destination that is a file or a dead link is refused.**
@@ -248,7 +248,7 @@ At the destination the same holds for the subfolders that Alt-Copy and
 Alt-Move create; the typed destination itself may lead through a link.
 Prevents: a folder that was replaced by a link after logging redirecting
 a command to another place.
-`tzw-core/src/listed.rs:1-18`, `:73-94`, `:116-150`, `tzw-core/src/ops.rs:537-545`, `:1043-1060`, `:1105-1108` –
+`tzw-core/src/listed.rs:1-18`, `:75-96`, `:120-153`, `tzw-core/src/ops.rs:537-545`, `:1043-1060`, `:1105-1108` –
 Test: `delete_never_reaches_through_a_directory_swapped_for_a_link`, `move_and_copy_never_reach_through_a_directory_swapped_for_a_link`, `rename_never_reaches_through_a_directory_swapped_for_a_link`, `showall_delete_never_reaches_through_a_swapped_directory`, `a_destination_subdirectory_that_is_a_link_is_not_followed`, `a_destination_chosen_through_a_link_is_followed`, `a_tree_whose_root_is_a_link_still_works`, `a_file_that_is_a_link_is_handled_as_the_link`, `files_on_a_mounted_drive_are_still_deleted` (ignored).
 
 **B17. Deleting, moving and renaming refuse a file that has changed since
