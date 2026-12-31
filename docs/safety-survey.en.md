@@ -1079,10 +1079,10 @@ Result of `cargo test --workspace` on Linux on 2026-12-31 (version 0.15.0 with t
 |---|---:|---:|
 | `tzreewin` | 6 | 0 |
 | `tzw-archive` | 52 | 0 |
-| `tzw-core` | 1237 | 15 |
+| `tzw-core` | 1239 | 15 |
 | `tzw-sys` | 52 | 0 |
 | `tzw-ui` | 314 | 1 |
-| **total** | **1661** | **16** |
+| **total** | **1663** | **16** |
 
 Ignored are the 13 mount tests from “Limits” and 3 timing measurements with
 200 000 files. The 13 mount tests ran on the same day with

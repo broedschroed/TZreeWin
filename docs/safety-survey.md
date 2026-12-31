@@ -1100,10 +1100,10 @@ Ergebnis von `cargo test --workspace` unter Linux am 31.12.2026 (Version 0.15.0 
 |---|---:|---:|
 | `tzreewin` | 6 | 0 |
 | `tzw-archive` | 52 | 0 |
-| `tzw-core` | 1237 | 15 |
+| `tzw-core` | 1239 | 15 |
 | `tzw-sys` | 52 | 0 |
 | `tzw-ui` | 314 | 1 |
-| **gesamt** | **1661** | **16** |
+| **gesamt** | **1663** | **16** |
 
 Ignoriert sind die 13 Mount-Tests aus „Grenzen” und 3 Zeitmessungen mit
 200 000 Dateien. Die 13 Mount-Tests liefen am selben Tag mit

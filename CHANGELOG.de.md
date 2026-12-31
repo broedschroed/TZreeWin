@@ -37,7 +37,7 @@ sind aus dem Verlauf der Versionsverwaltung zusammengefasst.
   Beispiel `*.bak`-Kopien neben den Originalen; ein Ziel, das seine eigene
   Quelle wäre, wird abgelehnt („Cannot copy: PFAD is its own target“). Mit
   unveränderten Namen (`*.*`) bleibt die alte Ablehnung.
-- Rund 1661 Tests unter Linux (16 davon standardmäßig übersprungen).
+- Rund 1663 Tests unter Linux (16 davon standardmäßig übersprungen).
 
 ## v0.15.0 (23.12.2026)
 

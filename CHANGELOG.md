@@ -34,7 +34,7 @@ summarised from the version-control history.
   `*.bak` copies next to the originals; a target that would be its own source
   is refused ("Cannot copy: PATH is its own target"). With unchanged names
   (`*.*`) the old refusal stays.
-- About 1661 tests on Linux (16 ignored by default).
+- About 1663 tests on Linux (16 ignored by default).
 
 ## v0.15.0 (2026-12-23)
 
