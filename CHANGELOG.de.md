@@ -26,7 +26,12 @@ sind aus dem Verlauf der Versionsverwaltung zusammengefasst.
   would get the same name (PFAD)“); ein vorhandenes Ziel unter dem neuen
   Namen bleibt wie bisher unberührt und markiert. Die Sicherheitsdurchsicht
   hat die neuen Einträge A12 und B18 bis B20.
-- Rund 1628 Tests unter Linux (16 davon standardmäßig übersprungen).
+- `Alt-C` / `Alt-M` in den Quellzweig (Ziel gleich dem Quellverzeichnis oder
+  darin) sind jetzt erlaubt, wenn die Dateien neue Namen bekommen, zum
+  Beispiel `*.bak`-Kopien neben den Originalen; ein Ziel, das seine eigene
+  Quelle wäre, wird abgelehnt („Cannot copy: PFAD is its own target“). Mit
+  unveränderten Namen (`*.*`) bleibt die alte Ablehnung.
+- Rund 1647 Tests unter Linux (16 davon standardmäßig übersprungen).
 
 ## v0.15.0 (23.12.2026)
 
