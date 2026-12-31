@@ -83,9 +83,9 @@ reset; edit en/index.html 'href="../TZreeWin-Manual.pdf"' 'href="funktionen.html
 muts "englische Startseite ohne Handbuch-Link" "en/index.html: Link auf TZreeWin-Manual.pdf fehlt"
 reset; edit index.html 'href="TZreeWin-Handbuch.pdf"' 'href="funktionen.html"'
 muts "deutsche Startseite ohne Handbuch-Link" "index.html: Link auf TZreeWin-Handbuch.pdf fehlt"
-reset; edit en/index.html 'PDF, 70 pages' 'PDF, 76 pages'
+reset; edit en/index.html 'PDF, 71 pages' 'PDF, 76 pages'
 muts "englische Seitenzahl falsch" "stimmt nicht mit TZreeWin-Manual.pdf"
-reset; edit index.html 'PDF, 76 Seiten' 'PDF, 70 Seiten'
+reset; edit index.html 'PDF, 77 Seiten' 'PDF, 70 Seiten'
 muts "deutsche Seitenzahl falsch" "stimmt nicht mit TZreeWin-Handbuch.pdf"
 reset; printf 'x' >> "$T/site/TZreeWin-Manual.pdf"
 muts "englisches PDF weicht ab" "site/TZreeWin-Manual.pdf weicht von"
@@ -114,7 +114,7 @@ mutf "englische Zahl der Tests auf Anfrage" en/sicherheit.html '16 tests run onl
 mutf "englische Grenze mit anderer Kernversion" en/sicherheit.html 'Before Linux 5.8, the collected' 'Before Linux 5.9, the collected'
 mutf "englischer Anker grenzen fehlt" en/sicherheit.html '<h2 id="grenzen">' '<h2 id="limits">'
 mutf "englische Grenze fehlt" en/sicherheit.html '<li><strong>No trash.</strong> Deleting, Prune and overwriting are final.</li>' ''
-mutf "englisches Datum weicht ab" en/sicherheit.html 'all passed on 2026-12-23' 'all passed on 2026-12-18'
+mutf "englisches Datum weicht ab" en/sicherheit.html 'all passed on 2026-12-31' 'all passed on 2026-12-18'
 # Englische Durchsicht weicht von der deutschen ab
 mutd() {
   reset; cp "$ROOT/docs/safety-survey.en.md" "$T/docs/safety-survey.en.md"
@@ -128,7 +128,7 @@ PY2
 }
 mutd "Durchsicht: Testname geändert" '`delete_needs_a_confirmation`' '`delete_needs_confirmation`'
 mutd "Durchsicht: Test als ignoriert markiert" '`busy_app_only_accepts_quit`.' '`busy_app_only_accepts_quit` (ignored).'
-mutd "Durchsicht: Fundstelle geändert" '`tzw-core/src/ops.rs:1352`' '`tzw-core/src/ops.rs:1353`'
+mutd "Durchsicht: Fundstelle geändert" '`tzw-core/src/ops.rs:1414`' '`tzw-core/src/ops.rs:1415`'
 mutd "Durchsicht: Eintrag fehlt" '**K3. Archive listings' 'K3. Archive listings'
 mutd "Durchsicht: Gesamtzahl" '| **total** | **1613** |' '| **total** | **1612** |'
 mutd "Durchsicht: Zahl im Text geändert" 'after every 1000 files or 256 MiB' 'after every 1000 files or 512 MiB'
