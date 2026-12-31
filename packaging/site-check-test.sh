@@ -105,8 +105,8 @@ mutf "englische Reste auf deutscher Seite" motivation.html '<h2>Ziele</h2>' '<p>
 mutf "deutsche Seite fehlt Umschalter" motivation.html '<p class="lang">' '<p class="x">'
 # Sicherheitsseite englisch
 mutf "englischer Eintrag mit anderer Testzahl" en/sicherheit.html '<span class="tests">2 tests.</span></li>
-<li id="a2">' '<span class="tests">3 tests.</span></li>
-<li id="a2">'
+<li id="a4">' '<span class="tests">3 tests.</span></li>
+<li id="a4">'
 mutf "englischer Eintrag fehlt" en/sicherheit.html '<li id="k3">' '<li id="k4">'
 mutf "englischer Eintrag ohne auf-Anfrage-Angabe" en/sicherheit.html '9 tests, of which 1 with' '9 tests, with'
 mutf "englische Gesamtzahl der Tests" en/sicherheit.html '1664 tests passed' '1663 tests passed'
@@ -127,7 +127,7 @@ PY2
   cp "$ROOT/docs/safety-survey.en.md" "$T/docs/safety-survey.en.md"
 }
 mutd "Durchsicht: Testname geändert" '`delete_needs_a_confirmation`' '`delete_needs_confirmation`'
-mutd "Durchsicht: Test als ignoriert markiert" '`busy_app_only_accepts_quit`.' '`busy_app_only_accepts_quit` (ignored).'
+mutd "Durchsicht: Test als ignoriert markiert" '`busy_app_only_accepts_quit`,' '`busy_app_only_accepts_quit` (ignored),'
 mutd "Durchsicht: Fundstelle geändert" '`tzw-core/src/ops.rs:1438`' '`tzw-core/src/ops.rs:1439`'
 mutd "Durchsicht: Eintrag fehlt" '**K3. Archive listings' 'K3. Archive listings'
 mutd "Durchsicht: Gesamtzahl" '| **total** | **1664** |' '| **total** | **1663** |'
