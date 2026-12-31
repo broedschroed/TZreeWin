@@ -118,6 +118,7 @@ fn plan(kind: OpKind, items: Vec<FileRef>, dest: &Path, conflict: Conflict) -> O
         dest: dest.to_path_buf(),
         layout: DestLayout::Flat,
         conflict,
+        target_names: Vec::new(),
     }
 }
 
@@ -2221,4 +2222,256 @@ fn without_noreplace_a_file_appearing_under_the_final_name_is_kept() {
     assert_eq!(fs::read(f.dst.join("a.txt")).unwrap(), b"intruder");
     assert_eq!(listing(&f.dst), ["a.txt"], "no temporary file left");
     assert_eq!(fs::read(f.src.join("a.txt")).unwrap(), b"payload");
+}
+
+// --- target names (Copy/Move "as") ---------------------------------------
+
+fn named(mut p: OpPlan, names: &[&str]) -> OpPlan {
+    p.target_names = names.iter().map(OsString::from).collect();
+    p
+}
+
+#[test]
+fn copy_with_target_name_creates_renamed_file_and_keeps_source() {
+    let f = fixture();
+    write(&f.src.join("a.txt"), b"data");
+    let mut tree = logged(&f.src);
+    let items = tag(&mut tree, &[("", "a.txt")]);
+    let p = named(plan(OpKind::Copy, items, &f.dst, Conflict::Ask), &["b.txt"]);
+    let r = go(&mut tree, &p);
+    assert_eq!((r.done, r.failed.len()), (1, 0));
+    assert_eq!(fs::read(f.dst.join("b.txt")).unwrap(), b"data");
+    assert!(!f.dst.join("a.txt").exists());
+    assert!(f.src.join("a.txt").exists());
+    assert!(!is_tagged(&tree, "", "a.txt"));
+}
+
+#[test]
+fn move_with_target_name_removes_source() {
+    let f = fixture();
+    write(&f.src.join("a.txt"), b"data");
+    let mut tree = logged(&f.src);
+    let items = tag(&mut tree, &[("", "a.txt")]);
+    let p = named(plan(OpKind::Move, items, &f.dst, Conflict::Ask), &["b.txt"]);
+    let r = go(&mut tree, &p);
+    assert_eq!((r.done, r.failed.len()), (1, 0));
+    assert_eq!(fs::read(f.dst.join("b.txt")).unwrap(), b"data");
+    assert!(!f.src.join("a.txt").exists());
+    assert!(!has_entry(&tree, "", "a.txt"));
+}
+
+#[test]
+fn target_name_into_same_directory_is_allowed_for_copy() {
+    let f = fixture();
+    write(&f.src.join("a.txt"), b"data");
+    let mut tree = logged(&f.src);
+    let items = tag(&mut tree, &[("", "a.txt")]);
+    let p = named(plan(OpKind::Copy, items, &f.src, Conflict::Ask), &["c.txt"]);
+    let r = go(&mut tree, &p);
+    assert_eq!((r.done, r.failed.len()), (1, 0));
+    assert_eq!(fs::read(f.src.join("c.txt")).unwrap(), b"data");
+    assert_eq!(fs::read(f.src.join("a.txt")).unwrap(), b"data");
+    assert!(has_entry(&tree, "", "c.txt"));
+}
+
+#[test]
+fn same_name_into_same_directory_still_refused_or_renumbered() {
+    let f = fixture();
+    write(&f.src.join("a.txt"), b"data");
+    let mut tree = logged(&f.src);
+    let items = tag(&mut tree, &[("", "a.txt")]);
+    // Explicit target name equal to the source name: as without names.
+    let p = named(
+        plan(OpKind::Copy, items.clone(), &f.src, Conflict::Ask),
+        &["a.txt"],
+    );
+    let r = go(&mut tree, &p);
+    assert_eq!((r.done, r.failed.len()), (0, 1));
+    assert_eq!(listing(&f.src), vec![OsString::from("a.txt")]);
+    let p = named(
+        plan(OpKind::Copy, items, &f.src, Conflict::Rename),
+        &["a.txt"],
+    );
+    let r = go(&mut tree, &p);
+    assert_eq!((r.done, r.failed.len()), (1, 0));
+    assert_eq!(
+        fs::read(
+            f.src
+                .join(rename_seq(OsStr::new("a.txt"), RENAME_SEQ_FIRST))
+        )
+        .unwrap(),
+        b"data"
+    );
+}
+
+#[test]
+fn existing_target_under_new_name_is_a_conflict_and_untouched() {
+    for kind in [OpKind::Copy, OpKind::Move] {
+        let f = fixture();
+        write(&f.src.join("a.txt"), b"new");
+        write(&f.dst.join("b.txt"), b"old");
+        write(&f.dst.join("a.txt"), b"other");
+        let mut tree = logged(&f.src);
+        let items = tag(&mut tree, &[("", "a.txt")]);
+        let p = named(plan(kind, items, &f.dst, Conflict::Ask), &["b.txt"]);
+        let r = go(&mut tree, &p);
+        assert_eq!(r.done, 0);
+        assert_eq!(
+            r.conflicts,
+            vec![(f.src.join("a.txt"), f.dst.join("b.txt"))]
+        );
+        assert_eq!(fs::read(f.dst.join("b.txt")).unwrap(), b"old");
+        assert_eq!(fs::read(f.dst.join("a.txt")).unwrap(), b"other");
+        assert!(f.src.join("a.txt").exists());
+        assert!(is_tagged(&tree, "", "a.txt"));
+    }
+}
+
+#[test]
+fn replace_rules_apply_to_the_new_name() {
+    let f = fixture();
+    write(&f.src.join("a.txt"), b"new");
+    write(&f.dst.join("b.txt"), b"old");
+    let mut tree = logged(&f.src);
+    let items = tag(&mut tree, &[("", "a.txt")]);
+    let p = named(
+        plan(OpKind::Copy, items.clone(), &f.dst, Conflict::Skip),
+        &["b.txt"],
+    );
+    let r = go(&mut tree, &p);
+    assert_eq!((r.done, r.skipped), (0, 1));
+    assert_eq!(fs::read(f.dst.join("b.txt")).unwrap(), b"old");
+    let p = named(
+        plan(OpKind::Copy, items.clone(), &f.dst, Conflict::Overwrite),
+        &["b.txt"],
+    );
+    assert_eq!(go(&mut tree, &p).done, 1);
+    assert_eq!(fs::read(f.dst.join("b.txt")).unwrap(), b"new");
+    let p = named(
+        plan(OpKind::Copy, items, &f.dst, Conflict::Rename),
+        &["b.txt"],
+    );
+    assert_eq!(go(&mut tree, &p).done, 1);
+    assert_eq!(
+        fs::read(
+            f.dst
+                .join(rename_seq(OsStr::new("b.txt"), RENAME_SEQ_FIRST))
+        )
+        .unwrap(),
+        b"new"
+    );
+}
+
+#[test]
+fn duplicate_target_names_are_refused_before_anything_is_written() {
+    let f = fixture();
+    for n in ["a.txt", "b.txt", "c.txt"] {
+        write(&f.src.join(n), n.as_bytes());
+    }
+    let mut tree = logged(&f.src);
+    let items = tag(&mut tree, &[("", "a.txt"), ("", "b.txt"), ("", "c.txt")]);
+    let p = named(
+        plan(OpKind::Copy, items, &f.dst, Conflict::Overwrite),
+        &["x.txt", "x.txt", "x.txt"],
+    );
+    assert_eq!(
+        validate(&tree, &p),
+        Err(OpError::DuplicateTarget(f.dst.join("x.txt")))
+    );
+    let r = go(&mut tree, &p);
+    assert!(r.refused || (r.done == 0 && r.failed.len() == 1));
+    assert_eq!(r.done, 0);
+    assert!(listing(&f.dst).is_empty());
+    assert!(is_tagged(&tree, "", "a.txt"));
+}
+
+#[test]
+fn duplicate_check_is_per_destination_directory() {
+    let f = fixture();
+    write(&f.src.join("p/x.txt"), b"p");
+    write(&f.src.join("q/x.txt"), b"q");
+    let mut tree = logged(&f.src);
+    let items = tag(&mut tree, &[("p", "x.txt"), ("q", "x.txt")]);
+    let root = tree.root();
+    let mut p = named(
+        plan(OpKind::Copy, items.clone(), &f.dst, Conflict::Ask),
+        &["y.txt", "y.txt"],
+    );
+    p.layout = DestLayout::KeepRelative(root);
+    assert_eq!(validate(&tree, &p), Ok(()));
+    let r = go(&mut tree, &p);
+    assert_eq!((r.done, r.failed.len()), (2, 0));
+    assert_eq!(fs::read(f.dst.join("p/y.txt")).unwrap(), b"p");
+    assert_eq!(fs::read(f.dst.join("q/y.txt")).unwrap(), b"q");
+    // Flat: the same two names collide.
+    let p = named(
+        plan(OpKind::Copy, items, &f.dst, Conflict::Ask),
+        &["y.txt", "y.txt"],
+    );
+    assert!(matches!(
+        validate(&tree, &p),
+        Err(OpError::DuplicateTarget(_))
+    ));
+}
+
+#[test]
+fn bad_target_names_are_refused() {
+    let f = fixture();
+    write(&f.src.join("a.txt"), b"a");
+    let mut tree = logged(&f.src);
+    let items = tag(&mut tree, &[("", "a.txt")]);
+    let bad: [&[u8]; 6] = [b"", b".", b"..", b"a/b", b"a\0b", b"/etc/x"];
+    for name in bad {
+        let mut p = plan(OpKind::Move, items.clone(), &f.dst, Conflict::Overwrite);
+        p.target_names = vec![OsStr::from_bytes(name).to_owned()];
+        assert_eq!(
+            validate(&tree, &p),
+            Err(OpError::BadTargetName(OsStr::from_bytes(name).to_owned())),
+            "{name:?}"
+        );
+        let r = go(&mut tree, &p);
+        assert_eq!(r.done, 0, "{name:?}");
+        assert!(f.src.join("a.txt").exists());
+    }
+    assert!(listing(&f.dst).is_empty());
+    assert!(!f.dst.parent().unwrap().join("x").exists());
+}
+
+#[test]
+fn target_names_length_mismatch_is_refused() {
+    let f = fixture();
+    write(&f.src.join("a.txt"), b"a");
+    write(&f.src.join("b.txt"), b"b");
+    let mut tree = logged(&f.src);
+    let items = tag(&mut tree, &[("", "a.txt"), ("", "b.txt")]);
+    let p = named(plan(OpKind::Copy, items, &f.dst, Conflict::Ask), &["x.txt"]);
+    assert_eq!(validate(&tree, &p), Err(OpError::TargetNames));
+    assert_eq!(go(&mut tree, &p).done, 0);
+    assert!(listing(&f.dst).is_empty());
+}
+
+#[test]
+fn non_utf8_target_name_works() {
+    let f = fixture();
+    write(&f.src.join("a.txt"), b"a");
+    let mut tree = logged(&f.src);
+    let items = tag(&mut tree, &[("", "a.txt")]);
+    let weird = OsStr::from_bytes(b"caf\xe9 \xff.txt").to_owned();
+    let mut p = plan(OpKind::Copy, items, &f.dst, Conflict::Ask);
+    p.target_names = vec![weird.clone()];
+    let r = go(&mut tree, &p);
+    assert_eq!((r.done, r.failed.len()), (1, 0));
+    assert_eq!(fs::read(f.dst.join(&weird)).unwrap(), b"a");
+}
+
+#[test]
+fn target_names_are_ignored_for_delete() {
+    let f = fixture();
+    write(&f.src.join("a.txt"), b"a");
+    let mut tree = logged(&f.src);
+    let items = tag(&mut tree, &[("", "a.txt")]);
+    let p = named(plan(OpKind::Delete, items, &f.dst, Conflict::Ask), &[".."]);
+    assert_eq!(validate(&tree, &p), Ok(()));
+    assert_eq!(go(&mut tree, &p).done, 1);
+    assert!(!f.src.join("a.txt").exists());
 }

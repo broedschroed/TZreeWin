@@ -1434,6 +1434,7 @@ impl App {
             dest: d.dest.clone(),
             layout: d.layout,
             conflict,
+            target_names: Vec::new(),
         })
     }
 

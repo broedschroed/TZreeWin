@@ -77,6 +77,7 @@ fn plan(kind: OpKind, items: Vec<FileRef>, dest: &Path) -> OpPlan {
         dest: dest.to_path_buf(),
         layout: DestLayout::Flat,
         conflict: Conflict::Ask,
+        target_names: Vec::new(),
     }
 }
 

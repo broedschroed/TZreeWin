@@ -415,6 +415,7 @@ fn start_blocking_delete(s: &mut Session, started: &Arc<AtomicBool>, runner: OpR
         dest: Default::default(),
         layout: tzw_core::ops::DestLayout::Flat,
         conflict: tzw_core::ops::Conflict::Ask,
+        target_names: Vec::new(),
     });
     assert!(s.start_op_with(req, runner));
     wait_for(s, |_| started.load(Ordering::SeqCst));
@@ -606,6 +607,7 @@ fn a_poll_takes_a_bounded_number_of_events() {
         dest: Default::default(),
         layout: tzw_core::ops::DestLayout::Flat,
         conflict: tzw_core::ops::Conflict::Ask,
+        target_names: Vec::new(),
     });
     assert!(s.start_op_with(req, runner));
     // No poll until every event is queued.

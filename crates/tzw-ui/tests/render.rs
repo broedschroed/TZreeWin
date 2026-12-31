@@ -861,6 +861,7 @@ fn busy_app_renders_a_busy_screen_without_reading_the_placeholder_tree() {
         dest: Default::default(),
         layout: tzw_core::ops::DestLayout::Flat,
         conflict: tzw_core::ops::Conflict::Ask,
+        target_names: Vec::new(),
     });
     let tree = app.take_tree_for_job(&req);
     app.set_busy_status("Deleting 1/2: x (Esc aborts)");
