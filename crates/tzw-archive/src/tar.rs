@@ -29,6 +29,12 @@ use crate::{
 /// Largest GNU long name / pax header accepted.
 const MAX_META: u64 = 1024 * 1024;
 
+/// Most extension blocks accepted for the map of one GNU sparse member:
+/// 64 MiB, room for 2.7 million pieces of data. They are read past, never
+/// kept, so this is far above `MAX_META`: big, much fragmented disk images
+/// are real.
+const MAX_SPARSE_BLOCKS: usize = 128 * 1024;
+
 pub(crate) struct TarBackend(pub(crate) Format);
 
 /// True if `head` starts with a valid TAR header block (ustar magic or a
@@ -132,12 +138,27 @@ fn pax_size(value: &[u8]) -> io::Result<u64> {
         .ok_or_else(|| corrupt("bad pax size"))
 }
 
+/// The size field of a header: octal, or base-256 (GNU) up to `i64::MAX`
+/// like a pax size. The library decodes only the last 8 bytes of a base-256
+/// field, so a negative or larger value must be recognised here.
+fn size_field(h: &Header) -> io::Result<u64> {
+    let size = h.entry_size().map_err(damaged)?;
+    let head = &h.as_bytes()[124..128];
+    let binary = head[0] & 0x80 != 0;
+    if (binary && head != [0x80, 0, 0, 0]) || i64::try_from(size).is_err() {
+        return Err(corrupt("bad size field"));
+    }
+    Ok(size)
+}
+
 /// Pax records `"<len> <key>=<value>\n"`: the `path`, `mtime` and `size`
-/// values. Of several records with one key the last one counts.
+/// values. Of several records with one key the last one counts. A NUL where
+/// a record would start ends them (padding; GNU tar, Python and 7-Zip stop
+/// there too).
 fn parse_pax(data: &[u8]) -> io::Result<Pax> {
     let mut pax = Pax::default();
     let mut rest = data;
-    while !rest.is_empty() {
+    while rest.first().is_some_and(|&b| b != 0) {
         let sp = rest
             .iter()
             .position(|&b| b == b' ')
@@ -214,19 +235,28 @@ struct Blocks<'a> {
 }
 
 impl Blocks<'_> {
-    /// The next header block, its checksum verified. `None` at the end: a
-    /// block of zeros or the end of the stream at a block boundary.
-    fn header(&mut self) -> io::Result<Option<Header>> {
-        let mut h = Header::new_old();
+    /// Fills `block`; false if the stream ends before it, an error with
+    /// `cut` if it ends inside.
+    fn block(&mut self, block: &mut [u8; BLOCK], cut: &str) -> io::Result<bool> {
         let mut got = 0;
         while got < BLOCK {
-            match self.inner.read(&mut h.as_mut_bytes()[got..]) {
-                Ok(0) if got == 0 => return Ok(None),
-                Ok(0) => return Err(corrupt("header cut off")),
+            match self.inner.read(&mut block[got..]) {
+                Ok(0) if got == 0 => return Ok(false),
+                Ok(0) => return Err(corrupt(cut)),
                 Ok(n) => got += n,
                 Err(e) if e.kind() == io::ErrorKind::Interrupted => {}
                 Err(e) => return Err(damaged(e)),
             }
+        }
+        Ok(true)
+    }
+
+    /// The next header block, its checksum verified. `None` at the end: a
+    /// block of zeros or the end of the stream at a block boundary.
+    fn header(&mut self) -> io::Result<Option<Header>> {
+        let mut h = Header::new_old();
+        if !self.block(h.as_mut_bytes(), "header cut off")? {
+            return Ok(None);
         }
         let b = h.as_bytes();
         if b.iter().all(|&b| b == 0) {
@@ -242,6 +272,27 @@ impl Blocks<'_> {
             return Err(corrupt("header checksum mismatch"));
         }
         Ok(Some(h))
+    }
+
+    /// Reads past the extension blocks of an old GNU sparse member (`S`):
+    /// where its map has more than four entries it goes on between the
+    /// header and the data, in blocks its size does not count.
+    fn skip_sparse_map(&mut self, h: &Header) -> io::Result<()> {
+        let sparse = h.entry_type() == EntryType::GNUSparse;
+        let mut more = sparse && h.as_gnu().is_some_and(|g| g.isextended[0] != 0);
+        let mut count = 0;
+        while more {
+            if count == MAX_SPARSE_BLOCKS {
+                return Err(corrupt("sparse map too long"));
+            }
+            count += 1;
+            let mut block = [0; BLOCK];
+            if !self.block(&mut block, "sparse map cut off")? {
+                return Err(corrupt("sparse map cut off"));
+            }
+            more = block[504] != 0;
+        }
+        Ok(())
     }
 
     /// The `size` data bytes of a member.
@@ -302,19 +353,20 @@ impl ArchiveBackend for TarBackend {
         let mut index = 0usize;
         while let Some(header) = blocks.header()? {
             let ty = header.entry_type();
-            // The size field; for a member a pax `size` overrides it (below).
-            let field = header.entry_size().map_err(damaged);
+            // For a member a pax `size` overrides it (below), but a field that
+            // cannot be read is damage in any case.
+            let field = size_field(&header)?;
             match ty {
                 EntryType::GNULongName => {
-                    long_name = Some(trim_nul(blocks.meta(field?, "long name")?));
+                    long_name = Some(trim_nul(blocks.meta(field, "long name")?));
                     continue;
                 }
                 EntryType::GNULongLink => {
-                    long_link = Some(trim_nul(blocks.meta(field?, "long link name")?));
+                    long_link = Some(trim_nul(blocks.meta(field, "long link name")?));
                     continue;
                 }
                 EntryType::XHeader => {
-                    let new = parse_pax(&blocks.meta(field?, "pax header")?)?;
+                    let new = parse_pax(&blocks.meta(field, "pax header")?)?;
                     // Programs disagree on whether the first one still
                     // counts; its size must not get lost silently.
                     if pax.is_some_and(|p| p.size.is_some()) {
@@ -327,8 +379,9 @@ impl ArchiveBackend for TarBackend {
                     // Its records would hold for all following members (they
                     // are not used). One size for all of them makes no sense
                     // but other programs may apply it: it is refused,
-                    // neither applied nor ignored.
-                    let data = blocks.meta(field?, "pax global header")?;
+                    // neither applied nor ignored. Damaged records are an
+                    // error too: one of them may have been a size.
+                    let data = blocks.meta(field, "pax global header")?;
                     if parse_pax(&data)?.size.is_some() {
                         return Err(corrupt("size in a pax global header"));
                     }
@@ -338,10 +391,8 @@ impl ArchiveBackend for TarBackend {
             }
             // A pax header is for the next member only: taken, not kept.
             let pax = pax.take().unwrap_or_default();
-            let size = match pax.size {
-                Some(size) => size,
-                None => field?,
-            };
+            let size = pax.size.unwrap_or(field);
+            blocks.skip_sparse_map(&header)?;
             let name = pax
                 .path
                 .or(long_name.take())
@@ -458,6 +509,33 @@ fn write_tar<'a, W: Write>(w: W, sources: &[Source], open: &mut SourceOpen<'a>) 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn blocks<'a>(inner: impl Read + 'a) -> Blocks<'a> {
+        Blocks {
+            inner: Box::new(inner),
+            buf: vec![0; CHUNK],
+        }
+    }
+
+    /// A header may claim any size: not more than `MAX_META` is read (else
+    /// this would come to the end of the data).
+    #[test]
+    fn long_name_and_pax_data_are_read_only_up_to_the_cap() {
+        let mut b = blocks(io::repeat(b'n').take(4 * MAX_META));
+        let e = b.meta(1 << 40, "long name").unwrap_err();
+        assert!(e.to_string().contains("long name too long"), "{e}");
+    }
+
+    #[test]
+    fn endless_sparse_map_is_an_error() {
+        let mut h = Header::new_gnu();
+        h.set_entry_type(EntryType::GNUSparse);
+        h.as_gnu_mut().unwrap().isextended[0] = 1;
+        let more = (MAX_SPARSE_BLOCKS * 2 * BLOCK) as u64;
+        let e = blocks(io::repeat(1).take(more)).skip_sparse_map(&h);
+        let e = e.unwrap_err();
+        assert!(e.to_string().contains("sparse map too long"), "{e}");
+    }
 
     fn record(key: &str, value: &str) -> Vec<u8> {
         let rest = format!(" {key}={value}\n");
