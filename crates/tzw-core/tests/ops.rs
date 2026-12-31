@@ -2379,8 +2379,7 @@ fn duplicate_target_names_are_refused_before_anything_is_written() {
         Err(OpError::DuplicateTarget(f.dst.join("x.txt")))
     );
     let r = go(&mut tree, &p);
-    assert!(r.refused || (r.done == 0 && r.failed.len() == 1));
-    assert_eq!(r.done, 0);
+    assert_eq!((r.done, r.failed.len()), (0, 1));
     assert!(listing(&f.dst).is_empty());
     assert!(is_tagged(&tree, "", "a.txt"));
 }
@@ -2474,4 +2473,185 @@ fn target_names_are_ignored_for_delete() {
     assert_eq!(validate(&tree, &p), Ok(()));
     assert_eq!(go(&mut tree, &p).done, 1);
     assert!(!f.src.join("a.txt").exists());
+}
+
+fn racing_link_n(from: &Loc, to: &Loc) -> io::Result<()> {
+    if to.stat_follow().is_err() && to.name() == "n.txt" {
+        to.write_file(b"intruder")?;
+    }
+    from.hard_link_to(to)
+}
+
+fn content(d: &Path) -> Vec<(String, String)> {
+    listing(d)
+        .into_iter()
+        .map(|n| {
+            let s = fs::read_to_string(d.join(&n)).unwrap_or_default();
+            (n.to_string_lossy().into_owned(), s)
+        })
+        .collect()
+}
+
+#[test]
+fn base_out_of_range_with_names_is_outside_base_not_a_panic() {
+    for keep_current in [false, true] {
+        let f = fixture();
+        write(&f.src.join("a.txt"), b"a");
+        let mut tree = logged(&f.src);
+        let items = tag(&mut tree, &[("", "a.txt")]);
+        let mut p = named(plan(OpKind::Copy, items, &f.dst, Conflict::Ask), &["y.txt"]);
+        let b = DirId(9999);
+        p.layout = if keep_current {
+            DestLayout::KeepCurrent(b)
+        } else {
+            DestLayout::KeepRelative(b)
+        };
+        assert_eq!(
+            validate(&tree, &p),
+            Err(OpError::OutsideBase(PathBuf::new()))
+        );
+    }
+}
+
+#[test]
+fn items_outside_the_base_with_names_are_outside_base_not_duplicates() {
+    let f = fixture();
+    write(&f.src.join("p/x"), b"p");
+    write(&f.src.join("q/x"), b"q");
+    write(&f.src.join("r/x"), b"r");
+    let mut tree = logged(&f.src);
+    let items = tag(&mut tree, &[("p", "x"), ("q", "x")]);
+    let mut p = named(
+        plan(OpKind::Copy, items, &f.dst, Conflict::Ask),
+        &["y", "y"],
+    );
+    p.layout = DestLayout::KeepRelative(dir(&tree, "r"));
+    assert!(matches!(validate(&tree, &p), Err(OpError::OutsideBase(_))));
+}
+
+#[test]
+fn delayed_source_removal_after_a_cross_device_move_uses_the_source_name() {
+    let f = fixture();
+    write(&f.src.join("a.txt"), b"A");
+    write(&f.src.join("b.txt"), b"B");
+    fake(&f.src, |_| {});
+    let mut tree = logged(&f.src);
+    let items = tag(&mut tree, &[("", "a.txt")]);
+    let p = named(plan(OpKind::Move, items, &f.dst, Conflict::Ask), &["b.txt"]);
+    let r = run_with(
+        &mut tree,
+        &p,
+        &CancelToken::default(),
+        &mut |_| {},
+        &fake_env(),
+    );
+    assert_eq!((r.done, r.failed.len()), (1, 0));
+    assert_eq!(content(&f.src), [("b.txt".to_string(), "B".to_string())]);
+    assert_eq!(content(&f.dst), [("b.txt".to_string(), "A".to_string())]);
+    assert!(!has_entry(&tree, "", "a.txt"));
+    assert!(has_entry(&tree, "", "b.txt"));
+}
+
+#[test]
+fn chains_a_to_b_and_b_to_c_in_one_directory_lose_nothing() {
+    // The order matters and is pinned: a source still waiting for its own
+    // turn is never replaced, but one already handled can be.
+    for kind in [OpKind::Copy, OpKind::Move] {
+        // [a->b, b->c]: b is still pending, so a->b is a conflict.
+        let f = fixture();
+        write(&f.src.join("a"), b"A");
+        write(&f.src.join("b"), b"B");
+        let mut tree = logged(&f.src);
+        let items = tag(&mut tree, &[("", "a"), ("", "b")]);
+        let p = named(plan(kind, items, &f.src, Conflict::Overwrite), &["b", "c"]);
+        let r = go(&mut tree, &p);
+        assert_eq!(
+            (r.done, r.conflicts.len(), r.failed.len()),
+            (1, 1, 0),
+            "{kind:?}"
+        );
+        assert_eq!(fs::read(f.src.join("a")).unwrap(), b"A");
+        assert_eq!(f.src.join("b").exists(), kind == OpKind::Copy, "{kind:?}");
+        assert_eq!(fs::read(f.src.join("c")).unwrap(), b"B");
+        assert!(is_tagged(&tree, "", "a"));
+        // [b->c, a->b]: b is handled first, then replaced by a.
+        let f = fixture();
+        write(&f.src.join("a"), b"A");
+        write(&f.src.join("b"), b"B");
+        let mut tree = logged(&f.src);
+        let items = tag(&mut tree, &[("", "b"), ("", "a")]);
+        let p = named(plan(kind, items, &f.src, Conflict::Overwrite), &["c", "b"]);
+        let r = go(&mut tree, &p);
+        assert_eq!(
+            (r.done, r.conflicts.len(), r.failed.len()),
+            (2, 0, 0),
+            "{kind:?}"
+        );
+        assert_eq!(fs::read(f.src.join("b")).unwrap(), b"A");
+        assert_eq!(fs::read(f.src.join("c")).unwrap(), b"B");
+        assert_eq!(f.src.join("a").exists(), kind == OpKind::Copy, "{kind:?}");
+        assert!(!is_tagged(&tree, "", "b"));
+    }
+}
+
+#[test]
+fn rename_seq_after_a_race_uses_the_target_name() {
+    let f = fixture();
+    write(&f.src.join("a.txt"), b"payload");
+    let mut tree = logged(&f.src);
+    let items = tag(&mut tree, &[("", "a.txt")]);
+    let env = OpEnv {
+        rename: no_rename,
+        hard_link: racing_link_n,
+        rename_noreplace: einval_rename,
+        ..OpEnv::default()
+    };
+    let p = named(
+        plan(OpKind::Move, items, &f.dst, Conflict::Rename),
+        &["n.txt"],
+    );
+    let r = run_with(&mut tree, &p, &CancelToken::default(), &mut |_| {}, &env);
+    assert_eq!((r.done, r.failed.len()), (1, 0));
+    assert_eq!(fs::read(f.dst.join("n.txt")).unwrap(), b"intruder");
+    assert_eq!(fs::read(f.dst.join("n(2).txt")).unwrap(), b"payload");
+    assert!(!f.src.join("a.txt").exists());
+}
+
+#[test]
+fn an_item_listed_twice_is_handled_once_with_its_first_name() {
+    let f = fixture();
+    write(&f.src.join("a"), b"A");
+    write(&f.src.join("b"), b"B");
+    let mut tree = logged(&f.src);
+    let items = tag(&mut tree, &[("", "a"), ("", "b")]);
+    let items = vec![items[0], items[0], items[1]];
+    let p = named(
+        plan(OpKind::Copy, items, &f.dst, Conflict::Ask),
+        &["y", "y", "w"],
+    );
+    assert_eq!(validate(&tree, &p), Ok(()));
+    let r = go(&mut tree, &p);
+    assert_eq!((r.done, r.failed.len()), (2, 0));
+    assert_eq!(
+        content(&f.dst),
+        [
+            ("w".to_string(), "B".to_string()),
+            ("y".to_string(), "A".to_string())
+        ]
+    );
+}
+
+#[test]
+fn more_names_than_items_are_refused() {
+    let f = fixture();
+    write(&f.src.join("a"), b"A");
+    let mut tree = logged(&f.src);
+    let items = tag(&mut tree, &[("", "a")]);
+    let p = named(
+        plan(OpKind::Copy, items, &f.dst, Conflict::Ask),
+        &["x", "y"],
+    );
+    assert_eq!(validate(&tree, &p), Err(OpError::TargetNames));
+    assert_eq!(go(&mut tree, &p).done, 0);
+    assert!(listing(&f.dst).is_empty());
 }

@@ -164,7 +164,10 @@ pub struct OpPlan {
     /// Move only). Empty: every file keeps its name. Otherwise one name
     /// per entry of `items`; for an item listed twice the first entry
     /// counts. [`validate`] refuses names that are not plain file names
-    /// and two files that would get the same path.
+    /// and two files that would get the same path. With names, a chain in
+    /// one directory (`a`→`b`, `b`→`c`) depends on the order: a source that
+    /// has not had its turn is never replaced (conflict), one that has been
+    /// handled can be.
     pub target_names: Vec<OsString>,
 }
 
@@ -401,7 +404,6 @@ pub fn validate(tree: &Tree, plan: &OpPlan) -> Result<(), OpError> {
         Err(_) if fs::symlink_metadata(&plan.dest).is_ok() => return Err(OpError::DestNotDir),
         Err(_) => {}
     }
-    check_target_names(tree, plan)?;
     let dest = resolve(&plan.dest);
     match plan.layout {
         DestLayout::Flat => {}
@@ -427,6 +429,7 @@ pub fn validate(tree: &Tree, plan: &OpPlan) -> Result<(), OpError> {
             }
         }
     }
+    check_target_names(tree, plan)?;
     Ok(())
 }
 
