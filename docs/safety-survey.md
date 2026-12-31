@@ -21,13 +21,13 @@ steht unter „Grenzen“.
 brechen ab; die Frage nennt Pfad bzw. Anzahl und Größe der markierten
 Dateien und sagt „This cannot be undone“.
 Verhindert: Löschen durch versehentlichen Tastendruck.
-`tzw-core/src/app/fileops.rs:1375-1403`, `:1914-1948` –
+`tzw-core/src/app/fileops.rs:1352-1380`, `:1897-1931` –
 Test: `delete_needs_a_confirmation`, `ctrl_delete_confirms_the_number_of_tagged_files`.
 
 **A2. Ctrl-D fragt standardmäßig für jede Datei einzeln** (Y, N, A für alle
 übrigen, Esc für nichts). Gelöscht wird erst nach der letzten Antwort.
 Verhindert: Mitlöschen einer übersehenen markierten Datei.
-`tzw-core/src/app/mod.rs:395`, `tzw-core/src/app/fileops.rs:2030-2083` –
+`tzw-core/src/app/mod.rs:395`, `tzw-core/src/app/fileops.rs:2013-2066` –
 Test: `ctrl_d_asks_for_each_file_by_default`, `yes_no_all_decide_which_files_are_deleted`, `esc_in_a_question_deletes_nothing`.
 
 **A3. Befehle für markierte Dateien wirken nur auf angezeigte Dateien.**
@@ -50,12 +50,12 @@ Test: `stale_draft_is_refused_at_every_consuming_step`, `relog_during_delete_con
 vorhandene Ziele bleiben, die Dateien bleiben markiert und werden als
 Konflikt gezählt.
 Verhindert: Überschreiben durch bloßes Enter.
-`tzw-core/src/app/fileops.rs:1874-1892` – Test: `replace_menu_choices`.
+`tzw-core/src/app/fileops.rs:1857-1875` – Test: `replace_menu_choices`.
 
 **A6. Ein fehlendes Ziel wird nur nach Rückfrage angelegt** („Make new
 path?“).
 Verhindert: Kopien in einen falsch getippten, neu entstehenden Ordner.
-`tzw-core/src/app/fileops.rs:1687-1691` –
+`tzw-core/src/app/fileops.rs:1668-1672` –
 Test: `missing_destination_asks_to_make_the_new_path`, `esc_at_make_path_and_file_exists_changes_nothing`.
 
 **A7. Beenden nur nach Rückfrage; laufende Aufträge werden sauber
@@ -63,7 +63,7 @@ abgebrochen.** Q oder das Schließen des Fensters bricht einen Auftrag ab,
 die aktuelle Datei wird noch fertig gestellt bzw. ihre Teilkopie entfernt,
 erst dann endet das Programm.
 Verhindert: halb geschriebene Dateien durch Beenden.
-`tzw-core/src/app/prompt.rs:508-514`, `tzw-ui/src/session.rs:671-695`, `:932-936`, `:1173-1186` –
+`tzw-core/src/app/prompt.rs:509-515`, `tzw-ui/src/session.rs:671-695`, `:932-936`, `:1173-1186` –
 Test: `q_quits_after_confirmation`, `quit_cancels_a_running_job`, `closing_the_window_during_an_operation_waits_for_it`.
 
 **A8. Während eines Auftrags gelten nur Esc, Q und F1.**
@@ -113,7 +113,7 @@ die Dateiverweise noch stimmen; ist während der Eingabe neu eingelesen
 worden, wird der Befehl abgebrochen.
 Verhindert: Befehle auf einer veralteten Liste; einen Namen, den der
 Benutzer nie getippt hat.
-`tzw-core/src/app/fileops.rs:1166-1197`, `:1199-1291`, `:1072-1082` –
+`tzw-core/src/app/fileops.rs:1166-1195`, `:1197-1273`, `:1072-1082` –
 Test: `every_copy_and_move_key_asks_as_before_to`, `esc_at_as_prompt_cancels_everything`, `esc_at_as_leaves_no_draft_behind`, `invalid_mask_beeps_and_shows_error`, `non_utf8_name_confirmed_unchanged_keeps_its_raw_name`, `stale_draft_is_refused_at_every_consuming_step`.
 
 ## B. Kopieren und Verschieben
@@ -184,7 +184,7 @@ Verglichen werden Gerät und Inode, also auch über verlinkte Zielpfade und
 harte Links; ein Link wird nie auf seine eigene Zieldatei kopiert. Kopieren
 bietet dann eine nummerierte Kopie an, Verschieben verweigert.
 Verhindert: das Leeren einer Datei durch Kopie auf sich selbst.
-`tzw-core/src/ops.rs:1116-1121`, `:1245-1251`, `tzw-core/src/app/fileops.rs:1778-1813` –
+`tzw-core/src/ops.rs:1116-1121`, `:1245-1251`, `tzw-core/src/app/fileops.rs:1761-1796` –
 Test: `copy_onto_itself_never_truncates_the_file`, `copy_onto_itself_through_a_symlinked_dest_is_detected`, `move_onto_itself_through_a_symlinked_dest_is_detected`, `a_hard_link_of_the_source_counts_as_the_same_file`, `a_symlink_is_never_copied_or_moved_onto_its_own_target`, `move_onto_itself_fails_and_keeps_the_file`, `copy_into_itself_offers_rename_seq_and_move_refuses`.
 
 **B7. Ein Auftrag überschreibt nie, was er selbst geschrieben hat, und nie
@@ -276,7 +276,7 @@ Namensliste, die nicht zu den Dateien passt. Die Prüfung steht in
 vorher wird nichts geschrieben.
 Verhindert: einen getippten Namen, der aus dem Zielverzeichnis hinausführt
 oder auf das Verzeichnis selbst oder das darüber zeigt.
-`tzw-core/src/ops.rs:263-268`, `:454-458`, `:462-471`, `:529-536`, `tzw-core/src/app/fileops.rs:1586-1616` –
+`tzw-core/src/ops.rs:263-268`, `:454-458`, `:462-471`, `:529-536`, `tzw-core/src/app/fileops.rs:1564-1594` –
 Test: `bad_target_names_are_refused`, `target_names_length_mismatch_is_refused`, `more_names_than_items_are_refused`, `bad_target_names_are_refused_before_the_job`.
 
 **B19. Bei neuen Namen bekommen zwei Dateien nie denselben Zielpfad; das
@@ -293,7 +293,7 @@ wenn die Regel die vorhandene Datei ersetzen würde, sonst wird sie
 übersprungen; bei R wird sie als `name(2).ext` abgelegt; bei V übersprungen.
 Verhindert: dass eine Maske wie `x.*` über mehrere Dateien eine Datei
 unbemerkt durch die andere ersetzt.
-`tzw-core/src/ops.rs:460-486`, `tzw-core/src/app/fileops.rs:1586-1616` –
+`tzw-core/src/ops.rs:460-486`, `tzw-core/src/app/fileops.rs:1564-1594` –
 Test: `duplicate_target_names_are_refused_before_anything_is_written`, `duplicate_check_is_per_destination_directory`, `duplicate_names_refused_with_message`, `alt_copy_fixed_name_is_refused_when_two_files_of_one_directory_clash`, `alt_copy_mask_with_equal_names_in_two_directories_is_fine_for_full_paths`, `an_item_listed_twice_is_handled_once_with_its_first_name`, `items_outside_the_base_with_names_are_outside_base_not_duplicates`.
 
 **B20. Ein vorhandenes Ziel unter dem neuen Namen bleibt unberührt.** Es
@@ -304,7 +304,7 @@ Ziel, nicht die Quelle. Kopieren unter neuem Namen in dasselbe Verzeichnis
 ist erlaubt (kein Konflikt mit der Datei selbst). Ketten in einem Auftrag
 (`a`→`b`, `b`→`c`) hängen von der Reihenfolge ab: Eine Quelle, die noch
 nicht an der Reihe war, wird nie ersetzt, eine bereits bearbeitete schon.
-`tzw-core/src/ops.rs:163-171`, `:1109-1135`, `tzw-core/src/app/fileops.rs:1778-1813` –
+`tzw-core/src/ops.rs:163-171`, `:1109-1135`, `tzw-core/src/app/fileops.rs:1761-1796` –
 Test: `existing_target_under_new_name_is_a_conflict_and_untouched`, `replace_rules_apply_to_the_new_name`, `single_file_exists_prompt_names_new_target`, `a_hard_link_under_the_new_name_names_the_target`, `target_name_into_same_directory_is_allowed_for_copy`, `copy_into_own_directory_under_a_new_name_goes_straight_through`, `chains_a_to_b_and_b_to_c_in_one_directory_lose_nothing`.
 
 ## C. Löschen von Dateien
@@ -338,7 +338,7 @@ Test: `invalid_new_names_fail_and_run_continues`, `dot_new_name_is_rejected`.
 **D4. Vorschau mit Rückfrage je Datei** (F4 in der Umbenennen-Zeile): jede
 Namensänderung `alt -> neu` wird einzeln bestätigt, vor dem ersten
 Umbenennen.
-`tzw-core/src/app/fileops.rs:2159-2189` – Test: `f4_previews_each_rename`.
+`tzw-core/src/app/fileops.rs:2142-2172` – Test: `f4_previews_each_rename`.
 
 **D5. Namen, die kein UTF-8 sind, bleiben Byte für Byte erhalten.**
 `tzw-core/src/rename.rs:8-14` –
@@ -383,7 +383,7 @@ Test: `rename_refuses_bad_names_and_never_replaces`, `rename_does_not_replace_a_
 **E5. Löschen (D) entfernt nur leere Verzeichnisse;** ob leer, wird auf der
 Platte geprüft, nicht in der Anzeige, und `rmdir` scheitert ohnehin an
 einem nicht leeren Ordner.
-`tzw-core/src/app/dirops.rs:165-185`, `tzw-core/src/dirops/mod.rs:453-462` –
+`tzw-core/src/app/dirops.rs:166-186`, `tzw-core/src/dirops/mod.rs:453-462` –
 Test: `delete_of_a_non_empty_directory_beeps_and_names_prune`, `delete_judges_emptiness_by_the_disk_not_the_tree`.
 
 **E6. Die Wurzel des Baums wird nie umbenannt, gelöscht, beschnitten oder
@@ -394,7 +394,7 @@ Test: `rename_of_the_tree_root_is_refused`, `delete_is_cancelled_by_n_and_esc_an
 **E7. Prune (Alt-P) verlangt das getippte Wort „prune“** (Groß- und
 Kleinschreibung egal); alles andere bricht ab. Die Frage zeigt den vollen Pfad und warnt, wenn Teile des Zweigs
 nicht eingelesen und damit nicht sichtbar sind.
-`tzw-core/src/app/dirops.rs:187-216` –
+`tzw-core/src/app/dirops.rs:188-217` –
 Test: `prune_deletes_the_branch_after_the_word`, `prune_is_cancelled_by_anything_else`, `prune_prompt_names_the_path_and_warns_about_unlogged_parts`.
 
 **E8. `/`, das Home-Verzeichnis und jedes Verzeichnis darüber werden nie
@@ -1100,10 +1100,10 @@ Ergebnis von `cargo test --workspace` unter Linux am 31.12.2026 (Version 0.15.0 
 |---|---:|---:|
 | `tzreewin` | 6 | 0 |
 | `tzw-archive` | 52 | 0 |
-| `tzw-core` | 1224 | 15 |
+| `tzw-core` | 1237 | 15 |
 | `tzw-sys` | 52 | 0 |
-| `tzw-ui` | 313 | 1 |
-| **gesamt** | **1647** | **16** |
+| `tzw-ui` | 314 | 1 |
+| **gesamt** | **1661** | **16** |
 
 Ignoriert sind die 13 Mount-Tests aus „Grenzen” und 3 Zeitmessungen mit
 200 000 Dateien. Die 13 Mount-Tests liefen am selben Tag mit
