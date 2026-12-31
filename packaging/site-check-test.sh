@@ -83,7 +83,7 @@ reset; edit en/index.html 'href="../TZreeWin-Manual.pdf"' 'href="funktionen.html
 muts "englische Startseite ohne Handbuch-Link" "en/index.html: Link auf TZreeWin-Manual.pdf fehlt"
 reset; edit index.html 'href="TZreeWin-Handbuch.pdf"' 'href="funktionen.html"'
 muts "deutsche Startseite ohne Handbuch-Link" "index.html: Link auf TZreeWin-Handbuch.pdf fehlt"
-reset; edit en/index.html 'PDF, 71 pages' 'PDF, 76 pages'
+reset; edit en/index.html 'PDF, 72 pages' 'PDF, 76 pages'
 muts "englische Seitenzahl falsch" "stimmt nicht mit TZreeWin-Manual.pdf"
 reset; edit index.html 'PDF, 78 Seiten' 'PDF, 70 Seiten'
 muts "deutsche Seitenzahl falsch" "stimmt nicht mit TZreeWin-Handbuch.pdf"

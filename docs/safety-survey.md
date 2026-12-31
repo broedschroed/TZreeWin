@@ -74,7 +74,7 @@ Test: `busy_app_only_accepts_quit`, `progress_of_an_operation_appears_and_esc_ca
 **A9. Ein Fehler bei einer Datei bricht die übrigen nicht ab;** was nicht
 erledigt wurde, bleibt markiert und wird gemeldet.
 Verhindert: unklarer Zustand nach Teilfehlern.
-`tzw-core/src/ops.rs:619-639` (the loop goes on after every outcome except a cancel), `:805-849` –
+`tzw-core/src/ops.rs:619-639` (die Schleife geht nach jedem Ergebnis außer einem Abbruch weiter), `:805-849` –
 Test: `delete_removes_files_and_failed_ones_keep_their_tag`, `a_vanished_source_is_reported_and_the_operation_continues`, `finish_job_keeps_conflicts_tagged_and_reports`.
 
 **A10. Interne Fehler beenden das Programm nicht.** Ein Programmfehler beim
@@ -153,7 +153,7 @@ B2/B3. Nur der erste Weg ist atomar, aber keiner ersetzt ein inzwischen
 entstandenes Ziel. Inode, Eigentümer und erweiterte Attribute bleiben nur
 bei den ersten beiden Wegen; die Kopie hat die Grenzen von Kopien (siehe
 „Grenzen“).
-`tzw-core/src/ops.rs:1154-1195`, `tzw-sys/src/fd.rs:539-559` (the rename Move uses, by descriptor and name), `tzw-sys/src/noreplace.rs:44-48` –
+`tzw-core/src/ops.rs:1154-1195`, `tzw-sys/src/fd.rs:539-559` (das Umbenennen, das Move benutzt, über Verzeichnis und Namen), `tzw-sys/src/noreplace.rs:44-48` –
 Test: `a_target_appearing_during_a_move_is_never_replaced`, `a_target_appearing_before_the_atomic_rename_is_never_replaced`, `move_uses_atomic_noreplace_even_when_hard_links_are_refused`, `move_falls_back_to_hard_link_when_noreplace_is_unsupported`, `move_copies_when_neither_noreplace_nor_hard_link_work`, `noreplace_refuses_an_existing_target`.
 
 **B5. Verschieben durch Kopieren (auf ein anderes Dateisystem, oder wo
@@ -256,7 +256,7 @@ die Unterordner, die Alt-Copy und Alt-Move anlegen; das getippte Ziel
 selbst darf über einen Link führen.
 Verhindert: dass ein Ordner, der nach dem Einlesen durch einen Link ersetzt
 wurde, einen Befehl an einen anderen Ort umlenkt.
-`tzw-core/src/listed.rs:1-18`, `:75-96`, `:120-153`, `tzw-core/src/listed.rs:56-72` (the subfolder is opened without following a link), `tzw-sys/src/fd.rs:41-43`, `:72-94` (`O_PATH | O_DIRECTORY`, `O_NOFOLLOW`), `tzw-core/src/ops.rs:537-545`, `:575-582`, `:1105-1108` –
+`tzw-core/src/listed.rs:1-18`, `:75-96`, `:120-153`, `tzw-core/src/listed.rs:56-72` (der Unterordner wird ohne Linkfolgen geöffnet), `tzw-sys/src/fd.rs:41-43`, `:72-94` (`O_PATH | O_DIRECTORY`, `O_NOFOLLOW`), `tzw-core/src/ops.rs:537-545`, `:575-582`, `:1105-1108` –
 Test: `delete_never_reaches_through_a_directory_swapped_for_a_link`, `move_and_copy_never_reach_through_a_directory_swapped_for_a_link`, `rename_never_reaches_through_a_directory_swapped_for_a_link`, `showall_delete_never_reaches_through_a_swapped_directory`, `a_destination_subdirectory_that_is_a_link_is_not_followed`, `a_destination_chosen_through_a_link_is_followed`, `a_tree_whose_root_is_a_link_still_works`, `a_file_that_is_a_link_is_handled_as_the_link`, `files_on_a_mounted_drive_are_still_deleted` (ignoriert).
 
 **B17. Löschen, Verschieben und Umbenennen lehnen eine Datei ab, die sich
@@ -270,7 +270,7 @@ umbenannt, verschoben oder neu datiert hat, gilt als eingelesen.
 Verhindert: dass eine Datei gelöscht oder verschoben wird, die ein anderes
 Programm nach dem Einlesen unter demselben Namen neu angelegt oder
 umgeschrieben hat.
-`tzw-core/src/durable.rs:91-101`, `:126-144`, `:176-185`, `tzw-core/src/ops.rs:1062-1070`, `:1099-1101`, `tzw-core/src/rename.rs:579-587`, `:671-689` (a renamed file counts as logged), `tzw-core/src/newdate.rs:483-521` (so does a re-dated one) –
+`tzw-core/src/durable.rs:91-101`, `:126-144`, `:176-185`, `tzw-core/src/ops.rs:1062-1070`, `:1099-1101`, `tzw-core/src/rename.rs:579-587`, `:671-689` (eine umbenannte Datei gilt als eingelesen), `tzw-core/src/newdate.rs:483-521` (ebenso eine neu datierte) –
 Test: `a_replaced_file_is_neither_deleted_nor_moved_nor_renamed`, `a_rewritten_file_is_not_deleted`, `copy_takes_a_rewritten_file_as_it_is_now`, `unchanged_files_next_to_a_changed_one_are_still_handled`, `a_move_by_copy_checks_the_listing_too`, `a_file_replaced_before_the_per_file_answer_is_kept_and_stays_tagged`, `a_file_renamed_by_the_program_can_then_be_deleted`, `a_file_dated_by_the_program_can_then_be_moved`, `a_new_date_on_one_hard_link_updates_the_other_listed_name`, `a_listing_with_whole_second_times_still_matches`.
 
 **B18. Ein neuer Zielname muss ein schlichter Dateiname sein.** Leer, `.`,
@@ -370,7 +370,7 @@ Test: `make_does_not_go_through_a_symlink`, `delete_of_a_directory_replaced_by_a
 
 **E2. Die Rückfrage ist an das Verzeichnis gebunden** (Baum-ID, Name, Gerät
 und Inode) und wird beim Bestätigen und beim Ausführen erneut geprüft.
-`tzw-core/src/dirops/mod.rs:266-272`, `:411-431`, `tzw-core/src/app/dirops.rs:468-481`, `:497-500` (checked on confirming) –
+`tzw-core/src/dirops/mod.rs:266-272`, `:411-431`, `tzw-core/src/app/dirops.rs:468-481`, `:497-500` (beim Bestätigen geprüft) –
 Test: `a_tree_change_behind_an_open_prompt_is_refused`, `another_directory_of_the_same_name_on_disk_is_refused`, `a_relog_while_a_prompt_is_open_cancels_it`.
 
 **E3. Anlegen nimmt nur Ebenen unterhalb des aktuellen Ordners**, keine
@@ -399,13 +399,13 @@ Test: `rename_of_the_tree_root_is_refused`, `delete_is_cancelled_by_n_and_esc_an
 **E7. Prune (Alt-P) verlangt das getippte Wort „prune“** (Groß- und
 Kleinschreibung egal); alles andere bricht ab. Die Frage zeigt den vollen Pfad und warnt, wenn Teile des Zweigs
 nicht eingelesen und damit nicht sichtbar sind.
-`tzw-core/src/app/dirops.rs:188-217`, `tzw-core/src/app/prompt.rs:235-243`, `tzw-ui/src/render/menu.rs:425-441` (the warning) –
+`tzw-core/src/app/dirops.rs:188-217`, `tzw-core/src/app/prompt.rs:235-243`, `tzw-ui/src/render/menu.rs:425-441` (die Warnung) –
 Test: `prune_deletes_the_branch_after_the_word`, `prune_is_cancelled_by_anything_else`, `prune_prompt_names_the_path_and_warns_about_unlogged_parts`.
 
 **E8. `/`, das Home-Verzeichnis und jedes Verzeichnis darüber werden nie
 beschnitten oder verschoben** – geprüft im Dialog und noch einmal im
 Auftrag, nach Gerät und Inode (andere Schreibweisen helfen nicht).
-`tzw-core/src/dirops/mod.rs:116-138`, `tzw-core/src/dirops/prune.rs:21-25`, `tzw-core/src/dirops/transfer.rs:334-336`, `tzw-core/src/app/dirops.rs:196-199`, `:236-239` (the dialog) –
+`tzw-core/src/dirops/mod.rs:116-138`, `tzw-core/src/dirops/prune.rs:21-25`, `tzw-core/src/dirops/transfer.rs:334-336`, `tzw-core/src/app/dirops.rs:196-199`, `:236-239` (die Rückfrage) –
 Test: `prune_refuses_the_root_the_home_directory_and_its_ancestors`, `the_operation_itself_refuses_the_home_directory_too`, `the_protected_list_is_checked_against_the_identity_too`, `graft_refuses_the_home_directory_and_its_ancestors`.
 
 **E9. Prune entfernt Eintrag für Eintrag**, betritt nur das Verzeichnis,
@@ -429,7 +429,7 @@ Dateisystem behält dann die ganze Quelle).
 **E11. Graft und Mirror erkennen ein Ziel innerhalb der Quelle nach Gerät
 und Inode**, auch über Links und Bind-Mounts, und prüfen jedes geöffnete
 Verzeichnis.
-`tzw-core/src/dirops/transfer.rs:279-301`, `:340-351`, `:386-391`, `:552-569`, `:183-197` (every opened directory) –
+`tzw-core/src/dirops/transfer.rs:279-301`, `:340-351`, `:386-391`, `:552-569`, `:183-197` (jedes geöffnete Verzeichnis) –
 Test: `graft_refuses_itself_its_parent_an_existing_name_and_the_root`, `a_destination_inside_the_source_is_refused`, `the_operation_itself_creates_nothing_inside_the_source`, `a_destination_that_is_a_bind_mount_of_the_branch_is_refused` (ignoriert).
 
 **E12. Ein Ziel mit `..` hinter einer noch nicht vorhandenen Ebene wird
@@ -440,7 +440,7 @@ Test: `dot_dot_after_a_missing_level_is_refused_and_nothing_is_made` (Graft und 
 **E13. Graft ersetzt nie ein vorhandenes Ziel** (`RENAME_NOREPLACE`; ohne
 Unterstützung dafür gilt dieselbe Einschränkung wie bei E4).
 `tzw-core/src/dirops/transfer.rs:352-362` –
-Test: `graft_does_not_replace_what_appeared_after_the_prompt` (trifft die Prüfung davor, `transfer.rs:355`; `RENAME_NOREPLACE` selbst gegen ein Ziel, das erst danach erscheint: kein Test).
+Test: `graft_does_not_replace_what_appeared_after_the_prompt` (trifft die Prüfung davor, `tzw-core/src/dirops/transfer.rs:355`; `RENAME_NOREPLACE` selbst gegen ein Ziel, das erst danach erscheint: kein Test).
 
 **E14. Graft auf ein anderes Dateisystem löscht erst, wenn alles kopiert,
 am Ziel geprüft (Art und Größe jedes Eintrags) und mit `syncfs` auf die
@@ -448,7 +448,7 @@ Platte geschrieben ist** – und dann nur, was es selbst kopiert hat, jede
 Datei nur, wenn sie seitdem unverändert ist (Inode, Größe, Zeiten). Es
 löscht nie rekursiv. Ist die Kopie unvollständig, bleibt die ganze Quelle.
 `tzw-core/src/dirops/transfer.rs:375-519` –
-Test: `an_abort_keeps_the_whole_source_and_leaves_no_partial_file`, `a_damaged_copy_keeps_the_whole_source`, `what_changed_or_appeared_after_it_was_copied_is_not_deleted`, `a_special_file_keeps_the_whole_source`, `an_unreadable_file_keeps_the_whole_source`, `a_directory_swapped_for_a_symlink_is_neither_copied_nor_deleted`, `a_copying_graft_does_not_enter_a_bind_mount_and_keeps_the_source` (ignoriert); der Bind-Mount wird dort schon von der Mount-Prüfung abgelehnt; dass auf die Platte geschrieben wird (syncfs, `transfer.rs:412`): kein Test.
+Test: `an_abort_keeps_the_whole_source_and_leaves_no_partial_file`, `a_damaged_copy_keeps_the_whole_source`, `what_changed_or_appeared_after_it_was_copied_is_not_deleted`, `a_special_file_keeps_the_whole_source`, `an_unreadable_file_keeps_the_whole_source`, `a_directory_swapped_for_a_symlink_is_neither_copied_nor_deleted`, `a_copying_graft_does_not_enter_a_bind_mount_and_keeps_the_source` (ignoriert); der Bind-Mount wird dort schon von der Mount-Prüfung abgelehnt; dass auf die Platte geschrieben wird (syncfs, `tzw-core/src/dirops/transfer.rs:412`): kein Test.
 
 **E15. Mirror schreibt nie in die Quelle:** keine Quelldatei wird ersetzt,
 ein Link nie über seine Zieldatei, Datei und Verzeichnis werden nie
@@ -461,12 +461,12 @@ Test: `a_file_of_the_source_is_never_replaced`, `a_link_never_replaces_the_file_
 Frage;** weicht die Platte von der Anzeige ab (Datei statt Ordner), wird der
 Eintrag nicht kopiert, sondern gemeldet. Einhängepunkte im Zweig werden
 ausgelassen.
-`tzw-core/src/dirops/transfer.rs:75-99`, `:139-144`, `tzw-core/src/app/dirops.rs:261-262`, `tzw-core/src/app/prompt.rs:244-253` (“not fully logged” in the question) –
+`tzw-core/src/dirops/transfer.rs:75-99`, `:139-144`, `tzw-core/src/app/dirops.rs:261-262`, `tzw-core/src/app/prompt.rs:244-253` („not fully logged“ in der Frage) –
 Test: `only_logged_directories_are_copied_and_the_prompt_says_so`, `mirror_does_not_copy_across_a_mount_point`; dass ein abweichender Eintrag auf der Platte gemeldet statt kopiert wird: kein Test.
 
 **E17. Abbrechen hinterlässt bei Graft und Mirror keine Teildatei und einen
 Baum, der der Platte entspricht.**
-`tzw-core/src/dirops/mod.rs:318-354` (the tree is read again), `tzw-core/src/ops.rs:1364-1370` (no partial file) –
+`tzw-core/src/dirops/mod.rs:318-354` (der Baum wird neu eingelesen), `tzw-core/src/ops.rs:1364-1370` (keine Teildatei) –
 Test: `an_abort_leaves_no_partial_file_and_a_true_tree`, `a_partial_prune_leaves_a_true_tree_and_the_other_tags` (das ist ein Prune mit einem Fehler, kein Abbruch und kein Graft oder Mirror).
 
 ## F. Einhängepunkte, Laufwerke und Netzwerk
@@ -791,7 +791,7 @@ Test: `o_in_an_archive_opens_a_private_copy`, `a_program_in_an_archive_is_asked_
 **J1. Der Betrachter ändert nichts, außer im Hex-Editor (J6);** FIFOs blockieren ihn nicht, und eine
 Datei, die ein anderes Programm während des Ansehens kürzt, führt zu einer
 Meldung statt zum Absturz.
-`tzw-core/src/viewer/source.rs:1-41` (module description), `:72-83`, `:108-120`, `:300-309`, `tzw-sys/src/sigbus.rs:34-144` –
+`tzw-core/src/viewer/source.rs:1-41` (Modulbeschreibung), `:72-83`, `:108-120`, `:300-309`, `tzw-sys/src/sigbus.rs:34-144` –
 Test: `fifo_is_refused_without_blocking`, `file_truncated_underneath_does_not_crash`, `opening_more_maps_than_protected_slots_is_refused`.
 
 **J2. Einlesen folgt keinen Links auf Ordner** (sie erscheinen als
@@ -801,7 +801,7 @@ Test: `d_symlink_loop_terminates`, `f3_never_reads_through_a_directory_that_beca
 
 **J3. Ein nicht lesbarer Ordner verliert nichts:** Dateien, Markierungen
 und Unterordner, die bekannt waren, bleiben, der Fehler wird gemeldet.
-`tzw-core/src/tree.rs:147-162` (files), `:963-987` (subfolders), `:1259-1289` (a log that could not list a folder), `:1559-1569` –
+`tzw-core/src/tree.rs:147-162` (Dateien), `:963-987` (Unterordner), `:1259-1289` (ein Einlesen, das einen Ordner nicht auflisten konnte), `:1559-1569` –
 Test: `f3_keeps_what_it_knows_of_a_directory_that_cannot_be_listed`, `a_log_result_does_not_empty_a_directory_that_cannot_be_listed`.
 
 **J4. Suchen in markierten Dateien und Inhaltsvergleich öffnen nur ohne
@@ -844,7 +844,7 @@ Test: `v_refuses_to_edit_the_copy`, `a_nested_archive_stays_a_read_only_member_i
 **K1. Verlauf, Einstellungen und Farben sind privat (0600) und werden in
 einem Schritt ersetzt;** Namen, die kein UTF-8 sind, werden nicht
 gespeichert.
-`tzw-core/src/input.rs:28-46`, `tzw-ui/src/settings.rs:50-77`, `tzw-ui/src/colors.rs:253-285`, `tzw-ui/src/history.rs:63-76` (names that are not UTF-8) –
+`tzw-core/src/input.rs:28-46`, `tzw-ui/src/settings.rs:50-77`, `tzw-ui/src/colors.rs:253-285`, `tzw-ui/src/history.rs:63-76` (Namen, die kein UTF-8 sind) –
 Test: `files_are_private_and_lossy_texts_are_not_stored`, `an_unwritable_store_is_reported_not_fatal`; beide Tests prüfen nur die History: 0600 und das Ersetzen in einem Schritt bei Einstellungen und Farben: kein Test.
 
 **K2. Das Absturzprotokoll folgt keinem Link und wird privat (0600)
@@ -854,7 +854,7 @@ behält ihre).
 
 **K3. Archivlisten für den Betrachter liegen in einem privaten temporären
 Ordner (0700, Datei 0600) und werden beim Schließen entfernt.**
-`tzw-core/src/app/archive.rs:412-500` – Test: `closing_the_listing_removes_the_temporary_file`; die Rechte 0700 und 0600: nur der Test bei K4 prüft 0700 des Ordners, 0600 der Datei: kein Test.
+`tzw-core/src/app/archive.rs:412-500` – Test: `closing_the_listing_removes_the_temporary_file`, `view_on_an_archive_shows_its_listing_and_mode_keys_show_the_file` (0700 des Ordners); 0600 der Datei: kein Test.
 
 **K4. Kopien von Archivmitgliedern (V, O) liegen in einem privaten Ordner
 (0700), sind schreibgeschützt, begrenzt und werden entfernt.** Kopiert
@@ -866,7 +866,7 @@ beim Schließen des Betrachters (V), beim Verlassen des Archivs oder
 Beenden des Programms (O) und sofort bei Fehler oder Abbruch.
 Verhindert: lesbare oder schreibbare Reste für andere Benutzer, volle
 Platten und Kopien, die liegen bleiben.
-`tzw-core/src/app/extract.rs:523-590`, `:594-640`, `:119-123`, `tzw-core/src/app/archive.rs:425-474`, `tzw-core/src/app/archive_session.rs:428-469`, `tzw-ui/src/session.rs:693`, `tzw-core/src/app/viewer.rs:94-96` (the copy goes with the viewer) –
+`tzw-core/src/app/extract.rs:523-590`, `:594-640`, `:119-123`, `tzw-core/src/app/archive.rs:425-474`, `tzw-core/src/app/archive_session.rs:428-469`, `tzw-ui/src/session.rs:693`, `tzw-core/src/app/viewer.rs:94-96` (die Kopie geht mit dem Betrachter) –
 Test: `v_views_a_read_only_copy_that_goes_with_the_viewer`, `a_failed_view_removes_its_copy`, `o_opens_a_copy_kept_until_the_archive_is_left`, `the_end_of_the_program_removes_every_copy`, `members_over_the_size_cap_are_not_copied`, `private_directories_are_0700_and_fall_back_to_the_temp_dir`.
 
 Zusammen: 106 Schutzmaßnahmen in 11 Gruppen.
@@ -971,9 +971,14 @@ Was TZreeWin nicht schützt oder nicht erhält:
 - **Archive:** RAR wird nicht unterstützt; verschlüsselte ZIP-Mitglieder,
   Links und Spezialdateien werden übersprungen, ein verschlüsseltes
   7z-Archiv wird als Ganzes abgelehnt; ZIP-Namen mit `\` bleiben
-  ein Dateiname; in einem neu geschriebenen ZIP werden Zeiten vor 1980 und
-  nach 2107 in der DOS-Zeit auf diese Grenzen gesetzt, und die erweiterte
-  Zeitangabe reicht nur von 1970 bis 2106; eine bei einer Mitgliedsgrenze abgeschnittene, unkomprimierte
+  ein Dateiname; ein TAR-Mitglied über 8 GiB, dessen Größe nur in einem
+  pax-Kopf steht (`tar --format=posix`), wird nicht richtig gelesen: es
+  erscheint mit Größe 0, die folgenden Mitglieder fehlen, ohne Fehlermeldung
+  (`tzw-archive/src/tar.rs:113-149` wertet nur `path` und `mtime` aus; kein
+  Test); beim Schreiben eines TAR werden Zeiten vor 1970 zu 1970-01-01
+  (`tzw-archive/src/tar.rs:315-319`); in einem neu geschriebenen ZIP wird nur
+  das Jahr der DOS-Zeit auf 1980 oder 2107 gesetzt (`tzw-archive/src/zip.rs:58-77`),
+  und die erweiterte Zeitangabe reicht nur von 1970 bis 2106; eine bei einer Mitgliedsgrenze abgeschnittene, unkomprimierte
   TAR-Datei wird nicht erkannt; entpackte Dateien werden nicht mit
   `fsync` geschrieben.
 - **Archivansicht:** Ein Archiv kann nicht auf einer Seite des geteilten

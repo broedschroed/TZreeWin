@@ -112,8 +112,10 @@ the original are used or included.
   "Same/Diff" sort and Tab-swap options.
 - Archives: a nested archive as a tree, an archive on one side of a Split
   Screen, changing or appending to an archive, RAR (no free
-  library), times outside 1980 to 2107 in a written ZIP (the DOS time is clamped), truncated plain
-  TAR files at a member boundary are not detected.
+  library), TAR members over 8 GiB whose size is only in a pax header (read as size 0, the
+  members after them are missing), times before 1970 in a written TAR (they
+  become 1970-01-01), the year of a ZIP's DOS time outside 1980 to 2107 (set to
+  those limits); truncated plain TAR files at a member boundary are not detected.
 - Colors (3.7.8): one scheme with the areas of the Ctrl-F10 screen. Not as
   in the original: no colors per Browse Window, menu (F9) or spinner, tag
   colors are the same in all windows, no ZCOLORS.INI colorization by file

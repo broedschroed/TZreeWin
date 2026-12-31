@@ -435,7 +435,7 @@ Test: `dot_dot_after_a_missing_level_is_refused_and_nothing_is_made` (Graft and 
 **E13. Graft never replaces an existing target** (`RENAME_NOREPLACE`; without
 support for it the same restriction as for E4 applies).
 `tzw-core/src/dirops/transfer.rs:352-362` –
-Test: `graft_does_not_replace_what_appeared_after_the_prompt` (it hits the check before, `transfer.rs:355`; `RENAME_NOREPLACE` itself against a target that only appears afterwards: no test).
+Test: `graft_does_not_replace_what_appeared_after_the_prompt` (it hits the check before, `tzw-core/src/dirops/transfer.rs:355`; `RENAME_NOREPLACE` itself against a target that only appears afterwards: no test).
 
 **E14. Graft to another file system deletes only when everything is copied,
 checked at the destination (type and size of every entry) and written to the
@@ -443,7 +443,7 @@ disk with `syncfs`** – and then only what it has copied itself, each
 file only if it is unchanged since then (inode, size, times). It
 never deletes recursively. If the copy is incomplete, the whole source remains.
 `tzw-core/src/dirops/transfer.rs:375-519` –
-Test: `an_abort_keeps_the_whole_source_and_leaves_no_partial_file`, `a_damaged_copy_keeps_the_whole_source`, `what_changed_or_appeared_after_it_was_copied_is_not_deleted`, `a_special_file_keeps_the_whole_source`, `an_unreadable_file_keeps_the_whole_source`, `a_directory_swapped_for_a_symlink_is_neither_copied_nor_deleted`, `a_copying_graft_does_not_enter_a_bind_mount_and_keeps_the_source` (ignored); the bind mount is already refused by the mount check there; that it is written to the disk (syncfs, `transfer.rs:412`): no test.
+Test: `an_abort_keeps_the_whole_source_and_leaves_no_partial_file`, `a_damaged_copy_keeps_the_whole_source`, `what_changed_or_appeared_after_it_was_copied_is_not_deleted`, `a_special_file_keeps_the_whole_source`, `an_unreadable_file_keeps_the_whole_source`, `a_directory_swapped_for_a_symlink_is_neither_copied_nor_deleted`, `a_copying_graft_does_not_enter_a_bind_mount_and_keeps_the_source` (ignored); the bind mount is already refused by the mount check there; that it is written to the disk (syncfs, `tzw-core/src/dirops/transfer.rs:412`): no test.
 
 **E15. Mirror never writes into the source:** no source file is replaced,
 a link is never written through to its target file, a file and a directory
@@ -841,7 +841,7 @@ keeps its own).
 
 **K3. Archive listings for the viewer lie in a private temporary
 folder (0700, file 0600) and are removed on closing.**
-`tzw-core/src/app/archive.rs:412-500` – Test: `closing_the_listing_removes_the_temporary_file`; the modes 0700 and 0600: only the test of K4 checks the folder's 0700, the file's 0600: no test.
+`tzw-core/src/app/archive.rs:412-500` – Test: `closing_the_listing_removes_the_temporary_file`, `view_on_an_archive_shows_its_listing_and_mode_keys_show_the_file` (the folder's 0700); the file's 0600: no test.
 
 **K4. Copies of archive members (V, O) lie in a private folder (0700), are
 read-only, bounded and removed.** Only regular, unencrypted files up to
@@ -957,9 +957,14 @@ What TZreeWin does not protect or does not preserve:
 - **Archives:** RAR is not supported; encrypted ZIP members,
   links and special files are skipped, an encrypted 7z archive is refused
   as a whole; ZIP names with `\` remain
-  one file name; in a newly written ZIP, times before 1980 and after 2107
-  are set to those limits in the DOS time, and the extended time stamp
-  reaches only from 1970 to 2106; an uncompressed TAR file cut off at a member boundary
+  one file name; a TAR member over 8 GiB whose size is only in a pax header
+  (`tar --format=posix`) is not read correctly: it appears with size 0 and
+  the following members are missing, without an error message
+  (`tzw-archive/src/tar.rs:113-149` uses only `path` and `mtime`; no test);
+  when a TAR is written, times before 1970 become 1970-01-01
+  (`tzw-archive/src/tar.rs:315-319`); in a newly written ZIP only the year of
+  the DOS time is set to 1980 or 2107 (`tzw-archive/src/zip.rs:58-77`), and
+  the extended time stamp reaches only from 1970 to 2106; an uncompressed TAR file cut off at a member boundary
   is not detected; unpacked files are not written with
   `fsync`.
 - **Archive view:** An archive cannot occupy one side of the split screen;
