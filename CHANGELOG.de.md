@@ -9,7 +9,9 @@ sind aus dem Verlauf der Versionsverwaltung zusammengefasst.
 
 - **Kopieren und Verschieben fragen zuerst nach einem optionalen neuen Namen**
   („As:“). `C` / `M` zeigen `Copy NAME as:` / `Move NAME as:`, mit dem Namen
-  vorbelegt: Enter behält ihn, ein Text ohne Platzhalter ist der neue Name,
+  vorbelegt und ausgewählt (die erste Zeichentaste ersetzt ihn, Backspace
+  löscht ihn, Cursortasten heben die Auswahl auf und behalten den Text): Enter
+  behält ihn, ein Text ohne Platzhalter ist der neue Name,
   eine Maske funktioniert wie bei `R` (`*` `?` `/` `<>`). `Tab` ändert die
   Schreibung eines einzelnen Namens, `F3` holt die letzte Eingabe zurück,
   Auf/Ab öffnen das Verlaufsfenster (eigener Verlauf `copyas`), `Esc` bricht
@@ -19,12 +21,12 @@ sind aus dem Verlauf der Versionsverwaltung zusammengefasst.
   bleibt, wie die Pfadart sie macht. Danach folgen die bekannten Fragen
   (`To:`, „File exists“, „Rename seq“); die Fragen nennen jetzt das Ziel.
 - Sicherheit: Der neue Name muss ein schlichter Dateiname sein (nicht leer,
-  nicht `.` oder `..`, kein `/`); zwei Dateien, die denselben Zielpfad
-  bekämen, werden vor dem ersten Schreiben abgelehnt („Cannot copy: two files
+  nicht `.` oder `..`, kein `/`); bei neuen Namen werden zwei Dateien, die
+  denselben Zielpfad bekämen, vor dem ersten Schreiben abgelehnt („Cannot copy: two files
   would get the same name (PFAD)“); ein vorhandenes Ziel unter dem neuen
   Namen bleibt wie bisher unberührt und markiert. Die Sicherheitsdurchsicht
   hat die neuen Einträge A12 und B18 bis B20.
-- Rund 1613 Tests unter Linux (16 davon standardmäßig übersprungen).
+- Rund 1626 Tests unter Linux (16 davon standardmäßig übersprungen).
 
 ## v0.15.0 (23.12.2026)
 

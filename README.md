@@ -21,7 +21,8 @@ Debian package: [Releases](https://github.com/broedschroed/TZreeWin/releases)
   drives, split screen, filters, tagging and searching in tagged files.
 - Copy, move, delete, rename (with preview, numbering and switching the
   letter case), change date and attributes. Copy and Move first ask for an
-  optional new name or mask (`Copy NAME as:`).
+  optional new name or mask (`Copy NAME as:`; the prefilled text is
+  selected, so typing replaces it).
 - Create, rename and delete directories, delete branches (Prune), move them
   (Graft) and mirror them (Mirror).
 - Compare directories, branches and files, find duplicates.

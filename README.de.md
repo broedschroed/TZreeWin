@@ -23,7 +23,7 @@ Debian-Paket: [Releases](https://github.com/broedschroed/TZreeWin/releases)
 - Kopieren, Verschieben, Löschen, Umbenennen (mit Vorschau, Nummerierung und
   Umschalten der Schreibung), Datum und Attribute ändern. Kopieren und
   Verschieben fragen zuerst nach einem optionalen neuen Namen oder einer Maske
-  (`Copy NAME as:`).
+  (`Copy NAME as:`; der vorbelegte Text ist ausgewählt, Tippen ersetzt ihn).
 - Verzeichnisse anlegen, umbenennen, löschen, Zweige löschen (Prune),
   verschieben (Graft) und spiegeln (Mirror).
 - Verzeichnisse, Zweige und Dateien vergleichen, Duplikate finden.

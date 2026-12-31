@@ -9,7 +9,9 @@ summarised from the version-control history.
 
 - **Copy and Move ask for an optional new name first** (the "As:" step). `C` /
   `M` show `Copy NAME as:` / `Move NAME as:`, prefilled with the name: Enter
-  keeps it, a text without wildcards is the new name, a mask works as in `R`
+  keeps it, the prefilled text is selected (the first printable key replaces
+  it, Backspace clears it, cursor keys end the selection and keep the text), a text without wildcards is
+  the new name, a mask works as in `R`
   (`*` `?` `/` `<>`). `Tab` changes the case of a single name, `F3` recalls
   the last entry, Up/Down open the history window (own history `copyas`),
   `Esc` cancels the whole command. `Ctrl-C` / `Ctrl-M` ask `Copy N tagged
@@ -18,11 +20,11 @@ summarised from the version-control history.
   structure stays as the path mode makes it. Then the known prompts follow
   (`To:`, "File exists", "Rename seq"); the questions now name the target.
 - Safety: the new name must be a plain file name (not empty, not `.` or `..`,
-  no `/`); two files that would get the same target path are refused before
-  anything is written ("Cannot copy: two files would get the same name
+  no `/`); with new names, two files that would get the same target path are
+  refused before anything is written ("Cannot copy: two files would get the same name
   (PATH)"); an existing target under the new name stays untouched and tagged
   as before. The safety survey has the new entries A12 and B18 to B20.
-- About 1613 tests on Linux (16 ignored by default).
+- About 1626 tests on Linux (16 ignored by default).
 
 ## v0.15.0 (2026-12-23)
 
