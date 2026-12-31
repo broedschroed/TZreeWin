@@ -67,7 +67,7 @@ cleanly.** Q or closing the window cancels an operation; the current file
 is still completed or its partial copy removed, and only then does the
 program end.
 Prevents: half-written files caused by quitting.
-`tzw-core/src/app/prompt.rs:508`, `tzw-ui/src/session.rs:644-666` –
+`tzw-core/src/app/prompt.rs:508-514`, `tzw-ui/src/session.rs:644-666` –
 Test: `q_quits_after_confirmation`, `quit_cancels_a_running_job`, `closing_the_window_during_an_operation_waits_for_it`.
 
 **A8. While an operation runs, only Esc, Q and F1 are accepted.**
@@ -77,7 +77,7 @@ Prevents: new commands on a tree that is being changed.
 **A9. An error on one file does not cancel the others;** whatever was not
 done stays tagged and is reported.
 Prevents: an unclear state after partial failures.
-`tzw-core/src/ops.rs:799-841` –
+`tzw-core/src/ops.rs:805-849` –
 Test: `delete_removes_files_and_failed_ones_keep_their_tag`, `a_vanished_source_is_reported_and_the_operation_continues`, `finish_job_keeps_conflicts_tagged_and_reports`.
 
 **A10. Internal errors do not end the program.** A program error during a
@@ -102,7 +102,7 @@ discarded (no tagging, no file command on the old list); only the
 next keystroke acts on the new list.
 Prevents: commands for tagged files (A3) acting on files the filter
 does not mean to show at all, or on the list of a past day.
-`tzw-core/src/filter.rs:112-131`, `:187`, `tzw-core/src/localtime.rs:37-60`, `tzw-core/src/app/mod.rs:819-859`, `:990-994`, `:1289-1308`, `tzw-ui/src/gtk/mod.rs:281-297` –
+`tzw-core/src/filter.rs:112-131`, `:187`, `tzw-core/src/localtime.rs:37-60`, `tzw-core/src/app/mod.rs:820-859`, `:990-994`, `:1289-1308`, `tzw-ui/src/gtk/mod.rs:281-297` –
 Test: `a_date_spec_matches_the_local_date`, `today_is_the_local_date`, `a_tag_key_after_midnight_does_not_act_on_yesterdays_list`, `ctrl_t_after_midnight_tags_nothing`, `cursor_movement_after_midnight_moves_on_the_new_list`, `the_clock_tick_follows_midnight`, `the_tick_waits_while_a_prompt_is_open`, `rebasing_today_groups_the_specs_anew`.
 
 **A12. The question for the new name changes nothing on the disk.**
@@ -122,7 +122,7 @@ Test: `every_copy_and_move_key_asks_as_before_to`, `esc_at_as_prompt_cancels_eve
 **B1. Nothing is overwritten without a chosen replace rule.** An
 existing target remains, the source stays tagged and is reported as a
 conflict.
-`tzw-core/src/ops.rs:1099-1135` –
+`tzw-core/src/ops.rs:1112-1127` –
 Test: `ask_reports_conflicts_and_changes_nothing_for_them`, `existing_target_file_asks_to_replace`.
 
 **B2. Copies are first created as a temporary file** (`.tzw-copy-<pid>-<n>`,
@@ -131,7 +131,7 @@ name only when they are complete; on any error the temporary file is
 removed.
 Prevents: half files under the real name; a failed overwrite does not
 destroy the old file.
-`tzw-core/src/ops.rs:1308-1357`, `:1401-1415` –
+`tzw-core/src/ops.rs:1303-1311`, `:1349-1370`, `:1413-1427` –
 Test: `a_copy_never_exists_under_its_final_name_before_it_is_complete`, `failed_overwrite_keeps_the_existing_destination`.
 
 **B3. Without replacing, the name is assigned atomically and without overwriting**
@@ -139,7 +139,7 @@ Test: `a_copy_never_exists_under_its_final_name_before_it_is_complete`, `failed_
 the name is first claimed exclusively, then renamed).
 Prevents: overwriting a file that appeared between the check and the
 completion.
-`tzw-core/src/ops.rs:1381-1399` –
+`tzw-core/src/ops.rs:1391-1408` –
 Test: `a_target_appearing_during_the_copy_is_never_replaced`.
 
 **B4. Moving without replacing never replaces a target.** First `renameat2`
@@ -149,7 +149,7 @@ copy as in B2/B3. Only the first way is atomic, but none of them replaces a
 target that has appeared in the meantime. Inode, owner and extended
 attributes are kept only with the first two ways; the copy has the limits
 of copies (see “Limits”).
-`tzw-core/src/ops.rs:1143-1184`, `tzw-sys/src/noreplace.rs:20-48` –
+`tzw-core/src/ops.rs:1154-1195`, `tzw-sys/src/noreplace.rs:20-48` –
 Test: `a_target_appearing_during_a_move_is_never_replaced`, `a_target_appearing_before_the_atomic_rename_is_never_replaced`, `move_uses_atomic_noreplace_even_when_hard_links_are_refused`, `move_falls_back_to_hard_link_when_noreplace_is_unsupported`, `move_copies_when_neither_noreplace_nor_hard_link_work`, `noreplace_refuses_an_existing_target`.
 
 **B5. Moving by copying (to another file system, or where neither
@@ -176,7 +176,7 @@ Prevents: loss of the source on read, write or space errors, also on an
 error that only occurs when the cache is written back, or on a power
 failure or removal of the medium right after the move; loss of a file
 that another program changed while it was being copied.
-`tzw-core/src/ops.rs:511-521`, `:640-644`, `:725-791`, `:846-869`, `:1185-1229`, `:1436-1441`, `tzw-core/src/durable.rs:68-114`, `:126-137`, `:200-264`, `tzw-sys/src/durable.rs:83-87`, `tzw-ui/src/session.rs:199-205` –
+`tzw-core/src/ops.rs:511-521`, `:642-644`, `:733-801`, `:852-875`, `:1196-1243`, `:1444-1450`, `tzw-core/src/durable.rs:68-114`, `:126-137`, `:200-264`, `tzw-sys/src/durable.rs:83-87`, `tzw-ui/src/session.rs:199-205` –
 Test: `move_across_filesystems_keeps_the_source_when_the_copy_fails`, `move_across_filesystems_keeps_the_source_on_a_short_copy`, `move_across_filesystems_falls_back_to_copy_and_delete`, `move_across_filesystems_flushes_once_before_removing_the_sources`, `a_failed_flush_keeps_every_waiting_source_and_removes_new_copies`, `a_failed_flush_over_a_replaced_file_keeps_the_copy_and_says_so`, `the_flush_comes_when_the_batch_is_full`, `each_destination_file_system_is_flushed_once_and_fails_alone`, `a_waiting_source_that_changed_is_kept`, `a_fuse_destination_is_flushed_file_by_file_with_fsync`, `a_failed_fsync_on_fuse_keeps_the_source`, `a_copying_move_on_one_file_system_removes_each_source_at_once`, `without_directory_fsync_the_file_system_is_synced`, `a_cancelled_cross_device_move_still_finishes_the_copied_files`, `hard_links_moved_in_one_batch_are_all_removed_after_the_flush`, `a_move_shows_when_it_writes_to_the_disk`.
 
 **B6. A file is never copied or moved onto itself.**
@@ -184,17 +184,17 @@ Device and inode are compared, so this also holds across linked destination
 paths and hard links; a link is never copied onto its own target file.
 Copying then offers a numbered copy, moving refuses.
 Prevents: emptying a file by copying it onto itself.
-`tzw-core/src/ops.rs:1101-1110`, `:1233-1239`, `tzw-core/src/app/fileops.rs:1778-1813` –
+`tzw-core/src/ops.rs:1116-1121`, `:1245-1251`, `tzw-core/src/app/fileops.rs:1778-1813` –
 Test: `copy_onto_itself_never_truncates_the_file`, `copy_onto_itself_through_a_symlinked_dest_is_detected`, `move_onto_itself_through_a_symlinked_dest_is_detected`, `a_hard_link_of_the_source_counts_as_the_same_file`, `a_symlink_is_never_copied_or_moved_onto_its_own_target`, `move_onto_itself_fails_and_keeps_the_file`, `copy_into_itself_offers_rename_seq_and_move_refuses`.
 
 **B7. An operation never overwrites what it has written itself, and never
 one of its sources not yet processed** (two files of the same name into a
 flat destination folder; hard links under several names).
-`tzw-core/src/ops.rs:537-555`, `:692-697`, `:1117-1124` –
+`tzw-core/src/ops.rs:537-555`, `:700-705`, `:1128-1135` –
 Test: `a_file_written_in_this_run_is_never_overwritten_by_the_same_run`, `a_pending_source_is_never_replaced_by_another_file_of_the_run`, `same_names_into_a_flat_dest_with_skip_skip_the_second`.
 
 **B8. A directory is never replaced by a file.**
-`tzw-core/src/ops.rs:1125-1127` – Test: `an_existing_directory_is_never_replaced_by_a_file`.
+`tzw-core/src/ops.rs:1136-1138` – Test: `an_existing_directory_is_never_replaced_by_a_file`.
 
 **B9. Only regular files and links are copied.** FIFOs, devices and
 sockets are refused before opening. The source is opened once
@@ -202,26 +202,26 @@ sockets are refused before opening. The source is opened once
 (device and inode); reading is done from exactly this descriptor.
 Prevents: hanging on a FIFO, endless reading from `/dev/zero` and
 copying a file that was exchanged before the copy began.
-`tzw-core/src/ops.rs:1316-1324`, `:1359-1377` –
+`tzw-core/src/ops.rs:1313-1316`, `:1328-1335`, `:1373-1389` –
 Test: `special_files_are_not_copied`, `special_files_are_not_moved_across_filesystems`, `a_source_swapped_for_a_fifo_is_refused_without_hanging`, `a_source_replaced_by_another_file_is_not_copied_or_deleted`.
 
 **B10. Copies never get setuid or setgid bits.**
-`tzw-core/src/ops.rs:1432` – Test: `copies_drop_setuid_and_setgid_bits` (checks only where setuid can be set).
+`tzw-core/src/ops.rs:1438` – Test: `copies_drop_setuid_and_setgid_bits` (checks only where setuid can be set).
 
 **B11. Symbolic links are copied as links**, not as content.
-`tzw-core/src/ops.rs:1326-1335` – Test: `symlinks_are_copied_as_links`.
+`tzw-core/src/ops.rs:1336-1347` – Test: `symlinks_are_copied_as_links`.
 
 **B12. “Older” and “Diff” never exchange a file for a link or
 vice versa** (their times and sizes are not comparable).
-`tzw-core/src/ops.rs:1266-1268` – Test: `older_and_diff_do_not_exchange_a_link_and_a_file`.
+`tzw-core/src/ops.rs:1280` – Test: `older_and_diff_do_not_exchange_a_link_and_a_file`.
 
 **B13. Cancelling with Esc takes effect between files and every 8 MiB within
 a file;** the partial copy is removed, the file stays
 tagged.
-`tzw-core/src/ops.rs:352-367`, `:1352-1355` –
+`tzw-core/src/ops.rs:352-367`, `:570-573`, `:1366-1369`, `:1435-1437` –
 Test: `cancel_during_a_copy_removes_the_partial_file`, `cancel_mid_run_leaves_a_consistent_state`, `cancelled_job_message_and_tags`.
 
-**B14. Copying with folder structure into its own source branch is
+**B14. Copying or moving with folder structure into its own source branch is
 refused unless the files get new names** (comparison of the resolved
 paths). Without new names (`*.*`) a destination equal to or inside the
 source branch is refused. With new names it is allowed, but a target that
@@ -248,7 +248,7 @@ At the destination the same holds for the subfolders that Alt-Copy and
 Alt-Move create; the typed destination itself may lead through a link.
 Prevents: a folder that was replaced by a link after logging redirecting
 a command to another place.
-`tzw-core/src/listed.rs:1-18`, `:73-94`, `:116-150`, `tzw-core/src/ops.rs:537-545`, `:1038-1059` –
+`tzw-core/src/listed.rs:1-18`, `:73-94`, `:116-150`, `tzw-core/src/ops.rs:537-545`, `:1043-1060`, `:1105-1108` –
 Test: `delete_never_reaches_through_a_directory_swapped_for_a_link`, `move_and_copy_never_reach_through_a_directory_swapped_for_a_link`, `rename_never_reaches_through_a_directory_swapped_for_a_link`, `showall_delete_never_reaches_through_a_swapped_directory`, `a_destination_subdirectory_that_is_a_link_is_not_followed`, `a_destination_chosen_through_a_link_is_followed`, `a_tree_whose_root_is_a_link_still_works`, `a_file_that_is_a_link_is_handled_as_the_link`, `files_on_a_mounted_drive_are_still_deleted` (ignored).
 
 **B17. Deleting, moving and renaming refuse a file that has changed since
@@ -261,7 +261,7 @@ not refuse; it copies the file as it is now. What TZreeWin itself has
 renamed, moved or re-dated counts as logged.
 Prevents: deleting or moving a file that another program has newly
 created or rewritten under the same name after logging.
-`tzw-core/src/durable.rs:91-114`, `:126-150`, `:177-185`, `tzw-core/src/ops.rs:1062-1070`, `:1087-1090`, `tzw-core/src/rename.rs:579-587` –
+`tzw-core/src/durable.rs:91-114`, `:126-150`, `:177-185`, `tzw-core/src/ops.rs:1062-1070`, `:1099-1101`, `tzw-core/src/rename.rs:579-587` –
 Test: `a_replaced_file_is_neither_deleted_nor_moved_nor_renamed`, `a_rewritten_file_is_not_deleted`, `copy_takes_a_rewritten_file_as_it_is_now`, `unchanged_files_next_to_a_changed_one_are_still_handled`, `a_move_by_copy_checks_the_listing_too`, `a_file_replaced_before_the_per_file_answer_is_kept_and_stays_tagged`, `a_file_renamed_by_the_program_can_then_be_deleted`, `a_file_dated_by_the_program_can_then_be_moved`, `a_new_date_on_one_hard_link_updates_the_other_listed_name`, `a_listing_with_whole_second_times_still_matches`.
 
 **B18. A new target name must be a plain file name.** Empty, `.`, `..`, a
@@ -282,8 +282,9 @@ Relative) only equal names in the same folder count (the check at `To:` is
 repeated after the path mode is chosen). A file listed twice counts with its
 first name. Without new names (`*.*` unchanged) there is no such check: a
 second file of the same name finds the first one written in this run and
-stays tagged as a conflict (B7) with Y, N, D or O; with R it is stored as
-`name(2).ext`, with V it is skipped.
+stays tagged as a conflict (B7) with Y or N; with D or O likewise if the rule
+would replace the existing file, otherwise it is skipped; with R it is stored
+as `name(2).ext`; with V it is skipped.
 Prevents: a mask like `x.*` over several files silently replacing one file
 with another.
 `tzw-core/src/ops.rs:460-486`, `tzw-core/src/app/fileops.rs:1586-1616` –
@@ -331,7 +332,7 @@ Test: `invalid_new_names_fail_and_run_continues`, `dot_new_name_is_rejected`.
 **D4. Preview with a question per file** (F4 in the rename line): every
 name change `old -> new` is confirmed individually, before the first
 rename.
-`tzw-core/src/app/fileops.rs:2159-2191` – Test: `f4_previews_each_rename`.
+`tzw-core/src/app/fileops.rs:2159-2189` – Test: `f4_previews_each_rename`.
 
 **D5. Names that are not UTF-8 are kept byte for byte.**
 `tzw-core/src/rename.rs:8-14` –

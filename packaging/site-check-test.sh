@@ -128,7 +128,7 @@ PY2
 }
 mutd "Durchsicht: Testname geändert" '`delete_needs_a_confirmation`' '`delete_needs_confirmation`'
 mutd "Durchsicht: Test als ignoriert markiert" '`busy_app_only_accepts_quit`.' '`busy_app_only_accepts_quit` (ignored).'
-mutd "Durchsicht: Fundstelle geändert" '`tzw-core/src/ops.rs:1432`' '`tzw-core/src/ops.rs:1433`'
+mutd "Durchsicht: Fundstelle geändert" '`tzw-core/src/ops.rs:1438`' '`tzw-core/src/ops.rs:1439`'
 mutd "Durchsicht: Eintrag fehlt" '**K3. Archive listings' 'K3. Archive listings'
 mutd "Durchsicht: Gesamtzahl" '| **total** | **1647** |' '| **total** | **1646** |'
 mutd "Durchsicht: Zahl im Text geändert" 'after every 1000 files or 256 MiB' 'after every 1000 files or 512 MiB'

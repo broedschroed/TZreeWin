@@ -63,7 +63,7 @@ abgebrochen.** Q oder das Schließen des Fensters bricht einen Auftrag ab,
 die aktuelle Datei wird noch fertig gestellt bzw. ihre Teilkopie entfernt,
 erst dann endet das Programm.
 Verhindert: halb geschriebene Dateien durch Beenden.
-`tzw-core/src/app/prompt.rs:508`, `tzw-ui/src/session.rs:644-666` –
+`tzw-core/src/app/prompt.rs:508-514`, `tzw-ui/src/session.rs:644-666` –
 Test: `q_quits_after_confirmation`, `quit_cancels_a_running_job`, `closing_the_window_during_an_operation_waits_for_it`.
 
 **A8. Während eines Auftrags gelten nur Esc, Q und F1.**
@@ -73,7 +73,7 @@ Verhindert: neue Befehle auf einen Baum, der gerade geändert wird.
 **A9. Ein Fehler bei einer Datei bricht die übrigen nicht ab;** was nicht
 erledigt wurde, bleibt markiert und wird gemeldet.
 Verhindert: unklarer Zustand nach Teilfehlern.
-`tzw-core/src/ops.rs:799-841` –
+`tzw-core/src/ops.rs:805-849` –
 Test: `delete_removes_files_and_failed_ones_keep_their_tag`, `a_vanished_source_is_reported_and_the_operation_continues`, `finish_job_keeps_conflicts_tagged_and_reports`.
 
 **A10. Interne Fehler beenden das Programm nicht.** Ein Programmfehler beim
@@ -99,7 +99,7 @@ verworfen (kein Markieren, kein Datei-Befehl auf der alten Liste); erst der
 nächste Druck wirkt auf die neue Liste.
 Verhindert: dass markierte Befehle (A3) auf Dateien wirken, die der Filter
 gar nicht zeigen will, oder auf die Liste eines vergangenen Tages.
-`tzw-core/src/filter.rs:112-131`, `:187`, `tzw-core/src/localtime.rs:37-60`, `tzw-core/src/app/mod.rs:819-859`, `:990-994`, `:1289-1308`, `tzw-ui/src/gtk/mod.rs:281-297` –
+`tzw-core/src/filter.rs:112-131`, `:187`, `tzw-core/src/localtime.rs:37-60`, `tzw-core/src/app/mod.rs:820-859`, `:990-994`, `:1289-1308`, `tzw-ui/src/gtk/mod.rs:281-297` –
 Test: `a_date_spec_matches_the_local_date`, `today_is_the_local_date`, `a_tag_key_after_midnight_does_not_act_on_yesterdays_list`, `ctrl_t_after_midnight_tags_nothing`, `cursor_movement_after_midnight_moves_on_the_new_list`, `the_clock_tick_follows_midnight`, `the_tick_waits_while_a_prompt_is_open`, `rebasing_today_groups_the_specs_anew`.
 
 **A12. Die Frage nach dem neuen Namen ändert nichts auf der Platte.**
@@ -121,7 +121,7 @@ Test: `every_copy_and_move_key_asks_as_before_to`, `esc_at_as_prompt_cancels_eve
 **B1. Nichts wird ohne gewählte Ersetzen-Regel überschrieben.** Ein
 vorhandenes Ziel bleibt, die Quelle bleibt markiert und wird als Konflikt
 gemeldet.
-`tzw-core/src/ops.rs:1099-1135` –
+`tzw-core/src/ops.rs:1112-1127` –
 Test: `ask_reports_conflicts_and_changes_nothing_for_them`, `existing_target_file_asks_to_replace`.
 
 **B2. Kopien entstehen zuerst als temporäre Datei** (`.tzw-copy-<pid>-<n>`,
@@ -130,7 +130,7 @@ wenn sie vollständig sind; bei jedem Fehler wird die temporäre Datei
 entfernt.
 Verhindert: halbe Dateien unter dem echten Namen; ein misslungenes
 Überschreiben zerstört die alte Datei nicht.
-`tzw-core/src/ops.rs:1308-1357`, `:1401-1415` –
+`tzw-core/src/ops.rs:1303-1311`, `:1349-1370`, `:1413-1427` –
 Test: `a_copy_never_exists_under_its_final_name_before_it_is_complete`, `failed_overwrite_keeps_the_existing_destination`.
 
 **B3. Ohne Ersetzen wird der Name atomar und ohne Überschreiben vergeben**
@@ -138,7 +138,7 @@ Test: `a_copy_never_exists_under_its_final_name_before_it_is_complete`, `failed_
 erst exklusiv belegen, dann umbenennen).
 Verhindert: Überschreiben einer Datei, die zwischen Prüfung und Abschluss
 entstanden ist.
-`tzw-core/src/ops.rs:1381-1399` –
+`tzw-core/src/ops.rs:1391-1408` –
 Test: `a_target_appearing_during_the_copy_is_never_replaced`.
 
 **B4. Verschieben ohne Ersetzen ersetzt nie ein Ziel.** Erst `renameat2`
@@ -148,7 +148,7 @@ B2/B3. Nur der erste Weg ist atomar, aber keiner ersetzt ein inzwischen
 entstandenes Ziel. Inode, Eigentümer und erweiterte Attribute bleiben nur
 bei den ersten beiden Wegen; die Kopie hat die Grenzen von Kopien (siehe
 „Grenzen“).
-`tzw-core/src/ops.rs:1143-1184`, `tzw-sys/src/noreplace.rs:20-48` –
+`tzw-core/src/ops.rs:1154-1195`, `tzw-sys/src/noreplace.rs:20-48` –
 Test: `a_target_appearing_during_a_move_is_never_replaced`, `a_target_appearing_before_the_atomic_rename_is_never_replaced`, `move_uses_atomic_noreplace_even_when_hard_links_are_refused`, `move_falls_back_to_hard_link_when_noreplace_is_unsupported`, `move_copies_when_neither_noreplace_nor_hard_link_work`, `noreplace_refuses_an_existing_target`.
 
 **B5. Verschieben durch Kopieren (auf ein anderes Dateisystem, oder wo
@@ -176,7 +176,7 @@ bei einem Fehler, der erst beim Zurückschreiben aus dem Cache auftritt,
 oder bei Stromausfall bzw. Abziehen des Datenträgers direkt nach dem
 Verschieben; Verlust einer Datei, die ein anderes Programm während des
 Kopierens geändert hat.
-`tzw-core/src/ops.rs:511-521`, `:640-644`, `:725-791`, `:846-869`, `:1185-1229`, `:1436-1441`, `tzw-core/src/durable.rs:68-114`, `:126-137`, `:200-264`, `tzw-sys/src/durable.rs:83-87`, `tzw-ui/src/session.rs:199-205` –
+`tzw-core/src/ops.rs:511-521`, `:642-644`, `:733-801`, `:852-875`, `:1196-1243`, `:1444-1450`, `tzw-core/src/durable.rs:68-114`, `:126-137`, `:200-264`, `tzw-sys/src/durable.rs:83-87`, `tzw-ui/src/session.rs:199-205` –
 Test: `move_across_filesystems_keeps_the_source_when_the_copy_fails`, `move_across_filesystems_keeps_the_source_on_a_short_copy`, `move_across_filesystems_falls_back_to_copy_and_delete`, `move_across_filesystems_flushes_once_before_removing_the_sources`, `a_failed_flush_keeps_every_waiting_source_and_removes_new_copies`, `a_failed_flush_over_a_replaced_file_keeps_the_copy_and_says_so`, `the_flush_comes_when_the_batch_is_full`, `each_destination_file_system_is_flushed_once_and_fails_alone`, `a_waiting_source_that_changed_is_kept`, `a_fuse_destination_is_flushed_file_by_file_with_fsync`, `a_failed_fsync_on_fuse_keeps_the_source`, `a_copying_move_on_one_file_system_removes_each_source_at_once`, `without_directory_fsync_the_file_system_is_synced`, `a_cancelled_cross_device_move_still_finishes_the_copied_files`, `hard_links_moved_in_one_batch_are_all_removed_after_the_flush`, `a_move_shows_when_it_writes_to_the_disk`.
 
 **B6. Eine Datei wird nie auf sich selbst kopiert oder verschoben.**
@@ -184,17 +184,17 @@ Verglichen werden Gerät und Inode, also auch über verlinkte Zielpfade und
 harte Links; ein Link wird nie auf seine eigene Zieldatei kopiert. Kopieren
 bietet dann eine nummerierte Kopie an, Verschieben verweigert.
 Verhindert: das Leeren einer Datei durch Kopie auf sich selbst.
-`tzw-core/src/ops.rs:1101-1110`, `:1233-1239`, `tzw-core/src/app/fileops.rs:1778-1813` –
+`tzw-core/src/ops.rs:1116-1121`, `:1245-1251`, `tzw-core/src/app/fileops.rs:1778-1813` –
 Test: `copy_onto_itself_never_truncates_the_file`, `copy_onto_itself_through_a_symlinked_dest_is_detected`, `move_onto_itself_through_a_symlinked_dest_is_detected`, `a_hard_link_of_the_source_counts_as_the_same_file`, `a_symlink_is_never_copied_or_moved_onto_its_own_target`, `move_onto_itself_fails_and_keeps_the_file`, `copy_into_itself_offers_rename_seq_and_move_refuses`.
 
 **B7. Ein Auftrag überschreibt nie, was er selbst geschrieben hat, und nie
 eine seiner noch nicht bearbeiteten Quellen** (zwei gleichnamige Dateien in
 einen flachen Zielordner; harte Links unter mehreren Namen).
-`tzw-core/src/ops.rs:537-555`, `:692-697`, `:1117-1124` –
+`tzw-core/src/ops.rs:537-555`, `:700-705`, `:1128-1135` –
 Test: `a_file_written_in_this_run_is_never_overwritten_by_the_same_run`, `a_pending_source_is_never_replaced_by_another_file_of_the_run`, `same_names_into_a_flat_dest_with_skip_skip_the_second`.
 
 **B8. Ein Verzeichnis wird nie durch eine Datei ersetzt.**
-`tzw-core/src/ops.rs:1125-1127` – Test: `an_existing_directory_is_never_replaced_by_a_file`.
+`tzw-core/src/ops.rs:1136-1138` – Test: `an_existing_directory_is_never_replaced_by_a_file`.
 
 **B9. Nur reguläre Dateien und Links werden kopiert.** FIFOs, Geräte und
 Sockets werden vor dem Öffnen abgelehnt. Die Quelle wird einmal geöffnet
@@ -202,27 +202,27 @@ Sockets werden vor dem Öffnen abgelehnt. Die Quelle wird einmal geöffnet
 (Gerät und Inode); gelesen wird aus genau diesem Deskriptor.
 Verhindert: Hängen an einer FIFO, endloses Lesen aus `/dev/zero` und das
 Kopieren einer Datei, die vor Beginn der Kopie ausgetauscht wurde.
-`tzw-core/src/ops.rs:1316-1324`, `:1359-1377` –
+`tzw-core/src/ops.rs:1313-1316`, `:1328-1335`, `:1373-1389` –
 Test: `special_files_are_not_copied`, `special_files_are_not_moved_across_filesystems`, `a_source_swapped_for_a_fifo_is_refused_without_hanging`, `a_source_replaced_by_another_file_is_not_copied_or_deleted`.
 
 **B10. Kopien bekommen nie setuid- oder setgid-Bits.**
-`tzw-core/src/ops.rs:1432` – Test: `copies_drop_setuid_and_setgid_bits` (prüft nur, wo setuid gesetzt werden kann).
+`tzw-core/src/ops.rs:1438` – Test: `copies_drop_setuid_and_setgid_bits` (prüft nur, wo setuid gesetzt werden kann).
 
 **B11. Symbolische Links werden als Links kopiert**, nicht als Inhalt.
-`tzw-core/src/ops.rs:1326-1335` – Test: `symlinks_are_copied_as_links`.
+`tzw-core/src/ops.rs:1336-1347` – Test: `symlinks_are_copied_as_links`.
 
 **B12. „Older“ und „Diff“ tauschen nie eine Datei gegen einen Link oder
 umgekehrt** (deren Zeiten und Größen sind nicht vergleichbar).
-`tzw-core/src/ops.rs:1266-1268` – Test: `older_and_diff_do_not_exchange_a_link_and_a_file`.
+`tzw-core/src/ops.rs:1280` – Test: `older_and_diff_do_not_exchange_a_link_and_a_file`.
 
 **B13. Abbrechen mit Esc wirkt zwischen Dateien und alle 8 MiB innerhalb
 einer Datei;** die angefangene Kopie wird entfernt, die Datei bleibt
 markiert.
-`tzw-core/src/ops.rs:352-367`, `:1352-1355` –
+`tzw-core/src/ops.rs:352-367`, `:570-573`, `:1366-1369`, `:1435-1437` –
 Test: `cancel_during_a_copy_removes_the_partial_file`, `cancel_mid_run_leaves_a_consistent_state`, `cancelled_job_message_and_tags`.
 
-**B14. Kopieren mit Ordnerstruktur in den eigenen Quellzweig wird
-verweigert, wenn die Dateien keine neuen Namen bekommen** (Vergleich der
+**B14. Kopieren oder Verschieben mit Ordnerstruktur in den eigenen Quellzweig
+wird verweigert, wenn die Dateien keine neuen Namen bekommen** (Vergleich der
 aufgelösten Pfade). Ohne neue Namen (`*.*`) wird ein Ziel, das gleich dem
 Quellzweig ist oder darin liegt, abgelehnt. Mit neuen Namen ist es erlaubt,
 aber ein Ziel, das sein eigener Quellpfad ist, wird vor dem ersten Schreiben
@@ -251,7 +251,7 @@ die Unterordner, die Alt-Copy und Alt-Move anlegen; das getippte Ziel
 selbst darf über einen Link führen.
 Verhindert: dass ein Ordner, der nach dem Einlesen durch einen Link ersetzt
 wurde, einen Befehl an einen anderen Ort umlenkt.
-`tzw-core/src/listed.rs:1-18`, `:73-94`, `:116-150`, `tzw-core/src/ops.rs:537-545`, `:1038-1059` –
+`tzw-core/src/listed.rs:1-18`, `:73-94`, `:116-150`, `tzw-core/src/ops.rs:537-545`, `:1043-1060`, `:1105-1108` –
 Test: `delete_never_reaches_through_a_directory_swapped_for_a_link`, `move_and_copy_never_reach_through_a_directory_swapped_for_a_link`, `rename_never_reaches_through_a_directory_swapped_for_a_link`, `showall_delete_never_reaches_through_a_swapped_directory`, `a_destination_subdirectory_that_is_a_link_is_not_followed`, `a_destination_chosen_through_a_link_is_followed`, `a_tree_whose_root_is_a_link_still_works`, `a_file_that_is_a_link_is_handled_as_the_link`, `files_on_a_mounted_drive_are_still_deleted` (ignoriert).
 
 **B17. Löschen, Verschieben und Umbenennen lehnen eine Datei ab, die sich
@@ -265,7 +265,7 @@ umbenannt, verschoben oder neu datiert hat, gilt als eingelesen.
 Verhindert: dass eine Datei gelöscht oder verschoben wird, die ein anderes
 Programm nach dem Einlesen unter demselben Namen neu angelegt oder
 umgeschrieben hat.
-`tzw-core/src/durable.rs:91-114`, `:126-150`, `:177-185`, `tzw-core/src/ops.rs:1062-1070`, `:1087-1090`, `tzw-core/src/rename.rs:579-587` –
+`tzw-core/src/durable.rs:91-114`, `:126-150`, `:177-185`, `tzw-core/src/ops.rs:1062-1070`, `:1099-1101`, `tzw-core/src/rename.rs:579-587` –
 Test: `a_replaced_file_is_neither_deleted_nor_moved_nor_renamed`, `a_rewritten_file_is_not_deleted`, `copy_takes_a_rewritten_file_as_it_is_now`, `unchanged_files_next_to_a_changed_one_are_still_handled`, `a_move_by_copy_checks_the_listing_too`, `a_file_replaced_before_the_per_file_answer_is_kept_and_stays_tagged`, `a_file_renamed_by_the_program_can_then_be_deleted`, `a_file_dated_by_the_program_can_then_be_moved`, `a_new_date_on_one_hard_link_updates_the_other_listed_name`, `a_listing_with_whole_second_times_still_matches`.
 
 **B18. Ein neuer Zielname muss ein schlichter Dateiname sein.** Leer, `.`,
@@ -288,8 +288,9 @@ Verzeichnis (die Prüfung bei `To:` wird nach der Wahl der Pfadart
 wiederholt). Steht eine Datei zweimal in der Liste, zählt der erste Name.
 Ohne neue Namen (`*.*` unverändert) gibt es diese Prüfung nicht: Eine
 zweite Datei desselben Namens findet die erste, in diesem Lauf geschriebene,
-und bleibt bei Y, N, D oder O als Konflikt markiert (B7); bei R wird sie
-als `name(2).ext` abgelegt, bei V übersprungen.
+und bleibt bei Y oder N als Konflikt markiert (B7); bei D oder O ebenso,
+wenn die Regel die vorhandene Datei ersetzen würde, sonst wird sie
+übersprungen; bei R wird sie als `name(2).ext` abgelegt; bei V übersprungen.
 Verhindert: dass eine Maske wie `x.*` über mehrere Dateien eine Datei
 unbemerkt durch die andere ersetzt.
 `tzw-core/src/ops.rs:460-486`, `tzw-core/src/app/fileops.rs:1586-1616` –
@@ -337,7 +338,7 @@ Test: `invalid_new_names_fail_and_run_continues`, `dot_new_name_is_rejected`.
 **D4. Vorschau mit Rückfrage je Datei** (F4 in der Umbenennen-Zeile): jede
 Namensänderung `alt -> neu` wird einzeln bestätigt, vor dem ersten
 Umbenennen.
-`tzw-core/src/app/fileops.rs:2159-2191` – Test: `f4_previews_each_rename`.
+`tzw-core/src/app/fileops.rs:2159-2189` – Test: `f4_previews_each_rename`.
 
 **D5. Namen, die kein UTF-8 sind, bleiben Byte für Byte erhalten.**
 `tzw-core/src/rename.rs:8-14` –
