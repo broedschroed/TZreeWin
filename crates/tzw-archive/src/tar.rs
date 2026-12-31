@@ -9,9 +9,10 @@
 //! pax `size` cannot be given to them), and the processed ones read GNU long
 //! names and pax headers into memory whatever size the header claims. Here
 //! those are capped (`MAX_META`). Only the pax `path`, `mtime` and `size` keys
-//! are used; the link name of a hard link (header or GNU long link) is passed
-//! on. A member whose data ends early is a damaged archive. (A plain TAR cut
-//! off exactly at a member boundary cannot be told from a complete one.)
+//! are used, and `GNU.sparse.*` to recognise sparse files (listed, never
+//! extracted); the link name of a hard link (header or GNU long link) is
+//! passed on. A member whose data ends early is a damaged archive. (A plain
+//! TAR cut off exactly at a member boundary cannot be told from a complete one.)
 
 use std::fs::File;
 use std::io::{self, BufRead, BufReader, BufWriter, Read, Write};
@@ -124,6 +125,12 @@ struct Pax {
     path: Option<Vec<u8>>,
     mtime: Option<SystemTime>,
     size: Option<u64>,
+    /// Any `GNU.sparse.*` record: a sparse file of GNU tar in the pax formats
+    /// 0.0, 0.1 or 1.0. The member's data is not the content of the file.
+    sparse: bool,
+    /// Its real name (`GNU.sparse.name`; in 0.1 and 1.0 the header has a
+    /// made-up one). It counts before `path`, as in GNU tar.
+    sparse_name: Option<Vec<u8>>,
 }
 
 /// A pax `size` value: decimal digits only, at most `i64::MAX` (no file is
@@ -138,17 +145,31 @@ fn pax_size(value: &[u8]) -> io::Result<u64> {
         .ok_or_else(|| corrupt("bad pax size"))
 }
 
-/// The size field of a header: octal, or base-256 (GNU) up to `i64::MAX`
+/// Links, devices, directories and FIFOs (types 1 to 6): their size field
+/// says nothing about data after the header, some programs fill it in all the
+/// same. GNU tar ignores it too; only a pax `size` gives them data.
+fn no_data(ty: EntryType) -> bool {
+    use EntryType::{Block, Char, Directory, Fifo, Link, Symlink};
+    matches!(ty, Link | Symlink | Char | Block | Directory | Fifo)
+}
+
+/// The size of the data after a header by its size field: octal, or base-256 (GNU) up to `i64::MAX`
 /// like a pax size. The library decodes only the last 8 bytes of a base-256
-/// field, so a negative or larger value must be recognised here.
+/// field, so a negative or larger value must be recognised here. The field
+/// must be readable; it may be blank for the types without data.
 fn size_field(h: &Header) -> io::Result<u64> {
+    let no_data = no_data(h.entry_type());
+    let blank = |b: &u8| matches!(b, 0 | b' ');
+    if no_data && h.as_bytes()[124..136].iter().all(blank) {
+        return Ok(0);
+    }
     let size = h.entry_size().map_err(damaged)?;
     let head = &h.as_bytes()[124..128];
     let binary = head[0] & 0x80 != 0;
     if (binary && head != [0x80, 0, 0, 0]) || i64::try_from(size).is_err() {
         return Err(corrupt("bad size field"));
     }
-    Ok(size)
+    Ok(if no_data { 0 } else { size })
 }
 
 /// Pax records `"<len> <key>=<value>\n"`: the `path`, `mtime` and `size`
@@ -186,8 +207,10 @@ fn parse_pax(data: &[u8]) -> io::Result<Pax> {
                 pax.mtime = secs.and_then(secs_to_time);
             }
             b"size" => pax.size = Some(pax_size(value)?),
+            b"GNU.sparse.name" => pax.sparse_name = Some(value.to_vec()),
             _ => {}
         }
+        pax.sparse |= key.starts_with(b"GNU.sparse.");
         rest = &rest[len..];
     }
     Ok(pax)
@@ -368,8 +391,9 @@ impl ArchiveBackend for TarBackend {
                 EntryType::XHeader => {
                     let new = parse_pax(&blocks.meta(field, "pax header")?)?;
                     // Programs disagree on whether the first one still
-                    // counts; its size must not get lost silently.
-                    if pax.is_some_and(|p| p.size.is_some()) {
+                    // counts; a size or a sparse file must not get lost
+                    // silently.
+                    if pax.is_some_and(|p| p.size.is_some() || p.sparse) {
                         return Err(corrupt("two pax headers for one member"));
                     }
                     pax = Some(new);
@@ -392,9 +416,9 @@ impl ArchiveBackend for TarBackend {
             // A pax header is for the next member only: taken, not kept.
             let pax = pax.take().unwrap_or_default();
             let size = pax.size.unwrap_or(field);
-            blocks.skip_sparse_map(&header)?;
             let name = pax
-                .path
+                .sparse_name
+                .or(pax.path)
                 .or(long_name.take())
                 .unwrap_or_else(|| header.path_bytes().into_owned());
             let mut kind = match ty {
@@ -407,6 +431,10 @@ impl ArchiveBackend for TarBackend {
             // Old archives mark directories with a trailing slash only.
             if kind == EntryKind::File && name.ends_with(b"/") {
                 kind = EntryKind::Dir;
+            }
+            // Like an old GNU sparse member (`S`): listed, not extracted.
+            if kind == EntryKind::File && pax.sparse {
+                kind = EntryKind::Other;
             }
             let mtime = pax.mtime.or_else(|| {
                 header
@@ -432,6 +460,8 @@ impl ArchiveBackend for TarBackend {
                     None
                 },
             };
+            // (The data of an `S` member starts after its map, but it is not
+            // handed out.)
             let mut data = blocks.data(size);
             let flow = if kind == EntryKind::File {
                 visit(&member, &mut data)?
@@ -442,6 +472,7 @@ impl ArchiveBackend for TarBackend {
             if flow == Flow::Stop {
                 break;
             }
+            blocks.skip_sparse_map(&header)?;
             blocks.skip(left, size)?;
             index += 1;
         }
@@ -526,14 +557,18 @@ mod tests {
         assert!(e.to_string().contains("long name too long"), "{e}");
     }
 
+    /// A map of 128 Ki blocks is read past, one of more blocks is an error.
     #[test]
-    fn endless_sparse_map_is_an_error() {
+    fn sparse_map_is_read_only_up_to_the_cap() {
         let mut h = Header::new_gnu();
         h.set_entry_type(EntryType::GNUSparse);
         h.as_gnu_mut().unwrap().isextended[0] = 1;
-        let more = (MAX_SPARSE_BLOCKS * 2 * BLOCK) as u64;
-        let e = blocks(io::repeat(1).take(more)).skip_sparse_map(&h);
-        let e = e.unwrap_err();
+        // `n` blocks that say "more", a last one that does not, one of data.
+        let map = |n: u64| io::repeat(1).take(n * 512).chain(io::repeat(0).take(1024));
+        let mut b = blocks(map(128 * 1024 - 1));
+        b.skip_sparse_map(&h).unwrap();
+        assert_eq!(io::copy(&mut b.inner, &mut io::sink()).unwrap(), 512);
+        let e = blocks(map(128 * 1024)).skip_sparse_map(&h).unwrap_err();
         assert!(e.to_string().contains("sparse map too long"), "{e}");
     }
 

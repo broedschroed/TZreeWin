@@ -1002,16 +1002,24 @@ fn safe_member_path_rules() {
 
 /// A pax header member setting `key=value` for the next member.
 fn pax(key: &str, value: &[u8]) -> Vec<u8> {
-    let mut rec = format!(" {key}=").into_bytes();
-    rec.extend_from_slice(value);
-    rec.push(b'\n');
-    // The length counts itself.
-    let mut len = rec.len() + 1;
-    while format!("{len}").len() + rec.len() != len {
-        len += 1;
+    pax_records(&[(key, value)])
+}
+
+/// A pax header member with several records.
+fn pax_records(records: &[(&str, &[u8])]) -> Vec<u8> {
+    let mut data = Vec::new();
+    for (key, value) in records {
+        let mut rec = format!(" {key}=").into_bytes();
+        rec.extend_from_slice(value);
+        rec.push(b'\n');
+        // The length counts itself.
+        let mut len = rec.len() + 1;
+        while format!("{len}").len() + rec.len() != len {
+            len += 1;
+        }
+        data.extend_from_slice(format!("{len}").as_bytes());
+        data.extend_from_slice(&rec);
     }
-    let mut data = format!("{len}").into_bytes();
-    data.extend_from_slice(&rec);
     tar_member(b"PaxHeader", b'x', &data, b"", 0o644)
 }
 
@@ -1673,13 +1681,16 @@ fn tar_pax_size_does_not_excuse_a_bad_size_field() {
 }
 
 /// The pax size counts for members of every type, as in GNU tar 1.35 and
-/// 7-Zip (both list `m` and `next` here): links and directories too.
+/// 7-Zip (both list `m` and `next` here): a hard link may carry the data.
 #[test]
-fn tar_pax_size_counts_for_links_and_directories() {
+fn tar_pax_size_counts_for_members_of_every_type() {
     for (typeflag, name, kind) in [
         (b'1', "m", EntryKind::Hardlink),
         (b'2', "m", EntryKind::Symlink),
+        (b'3', "m", EntryKind::Other),
+        (b'4', "m", EntryKind::Other),
         (b'5', "m/", EntryKind::Dir),
+        (b'6', "m", EntryKind::Other),
     ] {
         let a = Arena::new();
         let m = tar_member(name.as_bytes(), typeflag, &[0u8; 600], b"first", 0o644);
@@ -1708,6 +1719,21 @@ fn tar_global_header_padding_is_accepted_and_damage_refused() {
     let good: [&[u8]; 3] = [b"", b"14 comment=hi\n\0\0\0\0", b"\0\0\0"];
     for data in good {
         let p = a.archive("good.tar", &global(data));
+        assert_eq!(listed(&p), [("next".to_string(), 6)]);
+    }
+    // What follows a NUL is not read, a size neither (nor in GNU tar, 7-Zip).
+    for typeflag in *b"gx" {
+        let bytes = tar_of(&[
+            tar_member(
+                b"h",
+                typeflag,
+                b"14 comment=hi\n\0\x0010 size=1\n",
+                b"",
+                0o644,
+            ),
+            tar_member(b"next", b'0', b"second", b"", 0o644),
+        ]);
+        let p = a.archive("nul.tar", &bytes);
         assert_eq!(listed(&p), [("next".to_string(), 6)]);
     }
     let bad: [(&[u8], &str); 5] = [
@@ -1755,17 +1781,29 @@ fn tar_oversized_extension_headers_are_refused() {
     }
 }
 
-/// An old GNU sparse member (`S`) whose map goes on in `ext` extension
-/// blocks between its header and its `data`.
-fn gnu_sparse(name: &[u8], ext: usize, data: &[u8]) -> Vec<u8> {
-    let mut m = tar_member(name, b'S', data, b"", 0o644);
+/// An old GNU sparse member (`S`) as GNU tar 1.35 writes and reads it:
+/// `pieces` blocks of zeros with a hole of the same length between them.
+/// The map has four entries in the header and 21 in every extension block.
+fn gnu_sparse(name: &[u8], pieces: usize, flag: u8) -> Vec<u8> {
+    let entry = |field: &mut [u8], i: usize| {
+        octal(&mut field[..12], i as u64 * 1024);
+        octal(&mut field[12..24], 512);
+    };
+    let mut m = tar_member(name, b'S', &vec![0u8; pieces * 512], b"", 0o644);
     m[257..265].copy_from_slice(b"ustar  \0");
-    m[482] = u8::from(ext > 0);
+    for i in 0..pieces.min(4) {
+        entry(&mut m[386 + i * 24..], i);
+    }
+    let ext = pieces.saturating_sub(4).div_ceil(21);
+    m[482] = if ext > 0 { flag } else { 0 };
+    octal(&mut m[483..495], pieces as u64 * 1024 - 512);
     fix_checksum(&mut m);
     let mut map = vec![0u8; ext * 512];
-    for i in 0..ext {
-        map[i * 512..i * 512 + 12].copy_from_slice(b"00000010000\0");
-        map[i * 512 + 504] = u8::from(i + 1 < ext);
+    for (b, block) in map.chunks_mut(512).enumerate() {
+        for i in 0..21.min(pieces - 4 - b * 21) {
+            entry(&mut block[i * 24..], 4 + b * 21 + i);
+        }
+        block[504] = if b + 1 < ext { flag } else { 0 };
     }
     m.splice(512..512, map);
     m
@@ -1777,34 +1815,165 @@ fn gnu_sparse(name: &[u8], ext: usize, data: &[u8]) -> Vec<u8> {
 #[test]
 fn tar_members_after_a_gnu_sparse_member_are_listed() {
     let next = tar_member(b"next", b'0', b"second", b"", 0o644);
-    for ext in [0, 1, 2, 5] {
-        let a = Arena::new();
-        let sparse = gnu_sparse(b"sparse", ext, &[0u8; 1024]);
-        let p = a.archive("sparse.tar", &tar_of(&[sparse, next.clone()]));
-        let want = [("sparse".to_string(), 0), ("next".to_string(), 6)];
-        assert_eq!(listed(&p), want, "{ext} extension blocks");
-        assert_eq!(list(&p).unwrap()[0].kind, EntryKind::Other);
-        extract(&p, None, &a.dest(), &NoCancel).unwrap();
-        assert_eq!(dir_names(&a.dest()), ["next"]);
+    // The flag is any byte but 0, as in GNU tar.
+    for (pieces, flag) in [
+        (3, 1),
+        (4, 1),
+        (5, 1),
+        (25, 1),
+        (26, 1),
+        (90, 1),
+        (47, 0x80),
+    ] {
+        let sparse = gnu_sparse(b"sparse", pieces, flag);
+        // The size in the header, or in a pax header.
+        let with_pax = [
+            pax("size", (pieces * 512).to_string().as_bytes()),
+            with_size_field(sparse.clone(), 0),
+        ]
+        .concat();
+        for sparse in [sparse, with_pax] {
+            let a = Arena::new();
+            let p = a.archive("sparse.tar", &tar_of(&[sparse, next.clone()]));
+            let want = [("sparse".to_string(), 0), ("next".to_string(), 6)];
+            assert_eq!(listed(&p), want, "{pieces} pieces");
+            assert_eq!(list(&p).unwrap()[0].kind, EntryKind::Other);
+            extract(&p, None, &a.dest(), &NoCancel).unwrap();
+            assert_eq!(dir_names(&a.dest()), ["next"]);
+        }
     }
-    // Only a sparse member has that flag: elsewhere the byte is something
-    // else (here the name prefix of a POSIX header).
-    let a = Arena::new();
-    let mut m = tar_member(b"m", b'0', b"hello", b"", 0o644);
-    m[345..500].fill(b'p');
-    fix_checksum(&mut m);
-    let p = a.archive("prefix.tar", &tar_of(&[m, next]));
-    assert_eq!(list(&p).unwrap().len(), 2);
+}
+
+/// Only an `S` member with GNU magic has the flag; elsewhere the byte is
+/// something else (in a POSIX header a part of the name prefix).
+#[test]
+fn tar_sparse_flag_counts_only_in_a_gnu_sparse_header() {
+    for (typeflag, magic) in [
+        (b'0', b"ustar  \0"),
+        (b'0', b"ustar\x0000"),
+        (b'S', b"ustar\x0000"),
+    ] {
+        let a = Arena::new();
+        let mut m = tar_member(b"m", typeflag, b"hello", b"", 0o644);
+        m[257..265].copy_from_slice(magic);
+        m[482] = 1;
+        fix_checksum(&mut m);
+        let next = tar_member(b"next", b'0', b"second", b"", 0o644);
+        let p = a.archive("flag.tar", &tar_of(&[m, next]));
+        let names: Vec<String> = listed(&p).into_iter().map(|e| e.0).collect();
+        assert_eq!(names, ["m", "next"], "{}", typeflag as char);
+    }
 }
 
 #[test]
-fn tar_cut_off_sparse_map_is_an_error() {
+fn tar_cut_off_sparse_map_is_an_error_after_the_member() {
     let a = Arena::new();
-    let sparse = gnu_sparse(b"sparse", 3, &[0u8; 1024]);
+    // Three extension blocks.
+    let sparse = gnu_sparse(b"sparse", 47, 1);
     // At a block boundary and inside a block; the last block says "more".
     for len in [512, 1024, 1300, 1536] {
         let p = a.archive("cut.tar", &sparse[..len]);
         refused_as_damaged(&a, &p, "sparse map cut off");
+        let (found, _) = tzw_archive::list_partial(&p, &NoCancel);
+        assert_eq!(names(&found), BTreeSet::from(["sparse".into()]));
+    }
+}
+
+/// Sparse files in the pax formats 0.0, 0.1 and 1.0 of GNU tar are ordinary
+/// members with `GNU.sparse.*` records. Their data is not the content of the
+/// file (holes left out, in 1.0 the map in front): like `S` members they are
+/// listed under their real name and skipped, never extracted wrongly.
+#[test]
+fn tar_pax_sparse_members_are_skipped_with_a_reason() {
+    let data = [[b'A'; 512], [b'B'; 512]].concat();
+    let mut with_map = b"2\n0\n512\n1024\n512\n".to_vec();
+    with_map.resize(512, 0);
+    with_map.extend_from_slice(&data);
+    let v00 = pax_records(&[
+        ("GNU.sparse.size", b"1536"),
+        ("GNU.sparse.numblocks", b"2"),
+        ("GNU.sparse.offset", b"0"),
+        ("GNU.sparse.numbytes", b"512"),
+        ("GNU.sparse.offset", b"1024"),
+        ("GNU.sparse.numbytes", b"512"),
+    ]);
+    let v01 = pax_records(&[
+        ("GNU.sparse.size", b"1536"),
+        ("GNU.sparse.numblocks", b"2"),
+        ("GNU.sparse.name", b"d/sparse"),
+        ("GNU.sparse.map", b"0,512,1024,512"),
+    ]);
+    // The real name counts even beside a `path`, as in GNU tar.
+    let v10 = pax_records(&[
+        ("GNU.sparse.major", b"1"),
+        ("GNU.sparse.minor", b"0"),
+        ("GNU.sparse.name", b"d/sparse"),
+        ("GNU.sparse.realsize", b"1536"),
+        ("path", b"GNUSparseFile.7/sparse"),
+    ]);
+    let stored: &[u8] = b"d/GNUSparseFile.7/sparse";
+    for (header, name, data) in [
+        (v00, &b"d/sparse"[..], &data),
+        (v01, stored, &data),
+        (v10, stored, &with_map),
+    ] {
+        let a = Arena::new();
+        let bytes = tar_of(&[
+            header,
+            tar_member(name, b'0', data, b"", 0o644),
+            tar_member(b"next", b'0', b"second", b"", 0o644),
+        ]);
+        let p = a.archive("sparse.tar", &bytes);
+        let want = [("d/sparse".to_string(), 0), ("next".to_string(), 6)];
+        assert_eq!(listed(&p), want);
+        assert_eq!(list(&p).unwrap()[0].kind, EntryKind::Other);
+        let opts = ExtractOptions::default();
+        let r = extract_with(&p, None, &a.dest(), &opts, &NoCancel, &mut |_| {}).unwrap();
+        let reason = "special file not extracted".to_string();
+        assert_eq!(r.skipped, [(PathBuf::from("d/sparse"), reason)]);
+        assert_eq!(dir_names(&a.dest()), ["next"]);
+        assert_eq!(fs::read(a.dest().join("next")).unwrap(), b"second");
+    }
+    // A second pax header must not hide that the member is sparse.
+    let a = Arena::new();
+    let bytes = tar_of(&[
+        pax("GNU.sparse.major", b"1"),
+        pax("path", b"other"),
+        tar_member(stored, b'0', &with_map, b"", 0o644),
+    ]);
+    let p = a.archive("two.tar", &bytes);
+    refused_as_damaged(&a, &p, "two pax headers");
+}
+
+/// Links, devices, directories and FIFOs have no data: a size in their
+/// header means nothing (as in GNU tar), and it may be blank.
+#[test]
+fn tar_size_field_of_members_without_data_is_not_skipped() {
+    for typeflag in b'1'..=b'6' {
+        for size in [&b"00000001750\0"[..], &[0; 12], &[b' '; 12]] {
+            let a = Arena::new();
+            let mut m = tar_member(b"m", typeflag, b"", b"first", 0o644);
+            m[124..136].copy_from_slice(size);
+            fix_checksum(&mut m);
+            let bytes = tar_of(&[
+                tar_member(b"first", b'0', b"1", b"", 0o644),
+                m,
+                tar_member(b"next", b'0', b"second", b"", 0o644),
+            ]);
+            let p = a.archive("size.tar", &bytes);
+            let want = [("first", 1), ("m", 0), ("next", 6)];
+            let want = want.map(|(n, s)| (n.to_string(), s));
+            assert_eq!(listed(&p), want, "type {}", typeflag as char);
+        }
+    }
+    // A file must say its size, and junk is damage for every type.
+    for (typeflag, size) in [(b'0', [0; 12]), (b'0', [b' '; 12]), (b'5', [b'z'; 12])] {
+        let a = Arena::new();
+        let mut m = tar_member(b"m", typeflag, b"", b"", 0o644);
+        m[124..136].copy_from_slice(&size);
+        fix_checksum(&mut m);
+        let p = a.archive("blank.tar", &tar_of(&[m]));
+        refused_as_damaged(&a, &p, "numeric field");
     }
 }
 
