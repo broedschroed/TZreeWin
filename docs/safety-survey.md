@@ -304,7 +304,7 @@ Ziel, nicht die Quelle. Kopieren unter neuem Namen in dasselbe Verzeichnis
 ist erlaubt (kein Konflikt mit der Datei selbst). Ketten in einem Auftrag
 (`a`→`b`, `b`→`c`) hängen von der Reihenfolge ab: Eine Quelle, die noch
 nicht an der Reihe war, wird nie ersetzt, eine bereits bearbeitete schon.
-`tzw-core/src/ops.rs:163-171`, `:1109-1135`, `tzw-core/src/app/fileops.rs:1761-1796` –
+`tzw-core/src/ops.rs:163-171`, `:1109-1144`, `tzw-core/src/app/fileops.rs:1761-1796` –
 Test: `existing_target_under_new_name_is_a_conflict_and_untouched`, `replace_rules_apply_to_the_new_name`, `single_file_exists_prompt_names_new_target`, `a_hard_link_under_the_new_name_names_the_target`, `target_name_into_same_directory_is_allowed_for_copy`, `copy_into_own_directory_under_a_new_name_goes_straight_through`, `chains_a_to_b_and_b_to_c_in_one_directory_lose_nothing`.
 
 ## C. Löschen von Dateien
@@ -388,7 +388,7 @@ Test: `delete_of_a_non_empty_directory_beeps_and_names_prune`, `delete_judges_em
 
 **E6. Die Wurzel des Baums wird nie umbenannt, gelöscht, beschnitten oder
 verschoben.**
-`tzw-core/src/app/dirops.rs:113-120` –
+`tzw-core/src/app/dirops.rs:113-120`, `:150`, `:167`, `:189`, `:230` –
 Test: `rename_of_the_tree_root_is_refused`, `delete_is_cancelled_by_n_and_esc_and_refused_for_the_root`, `graft_refuses_itself_its_parent_an_existing_name_and_the_root`.
 
 **E7. Prune (Alt-P) verlangt das getippte Wort „prune“** (Groß- und
