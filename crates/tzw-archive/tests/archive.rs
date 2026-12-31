@@ -1397,3 +1397,274 @@ fn for_each_member_reports_raw_members_and_goes_on_past_unsafe_names() {
     // The checked listing stops at the overlong name instead.
     assert!(list(&p).is_err());
 }
+
+// ---------------------------------------------------------------------------
+// pax `size` records
+// ---------------------------------------------------------------------------
+
+/// `member` (header first) with another value in its size field.
+fn with_size_field(mut member: Vec<u8>, size: u64) -> Vec<u8> {
+    octal(&mut member[124..136], size);
+    fix_checksum(&mut member);
+    member
+}
+
+fn fix_checksum(member: &mut [u8]) {
+    member[148..156].copy_from_slice(b"        ");
+    let sum: u32 = member[..512].iter().map(|&b| u32::from(b)).sum();
+    member[148..156].copy_from_slice(format!("{sum:06o}\0 ").as_bytes());
+}
+
+/// A pax *global* header setting `key=value`.
+fn pax_global(key: &str, value: &[u8]) -> Vec<u8> {
+    let mut m = pax(key, value);
+    m[156] = b'g';
+    fix_checksum(&mut m);
+    m
+}
+
+fn listed(p: &Path) -> Vec<(String, u64)> {
+    list(p)
+        .unwrap()
+        .iter()
+        .map(|e| (e.path.display().to_string(), e.size))
+        .collect()
+}
+
+/// `list` and `extract` both refuse `p` as damaged, with `msg` in the
+/// text, and nothing is written.
+fn refused_as_damaged(a: &Arena, p: &Path, msg: &str) {
+    for e in [
+        list(p).expect_err(msg),
+        extract(p, None, &a.dest(), &NoCancel).expect_err(msg),
+    ] {
+        assert!(
+            matches!(ArchiveError::of(&e), Some(ArchiveError::Corrupt(m)) if m.contains(msg)),
+            "{msg}: {e}"
+        );
+    }
+    assert!(dir_names(&a.dest()).is_empty(), "{msg}");
+}
+
+/// The pax size counts for the member's data and for where the next
+/// member starts, whatever the header's size field says.
+#[test]
+fn tar_pax_size_overrides_the_header_size() {
+    for (field, data) in [
+        (0, b"hello".to_vec()),
+        (3, b"hello".to_vec()),
+        (4096, b"hello".to_vec()),
+        (0, vec![7u8; 512]),
+        (1, vec![7u8; 1500]),
+    ] {
+        let a = Arena::new();
+        let bytes = tar_of(&[
+            pax("size", data.len().to_string().as_bytes()),
+            with_size_field(tar_member(b"m", b'0', &data, b"", 0o644), field),
+            tar_member(b"next", b'0', b"second", b"", 0o644),
+        ]);
+        let p = a.archive("size.tar", &bytes);
+        let want = [
+            ("m".to_string(), data.len() as u64),
+            ("next".to_string(), 6),
+        ];
+        assert_eq!(listed(&p), want, "size field {field}");
+        extract(&p, None, &a.dest(), &NoCancel).unwrap();
+        assert_eq!(fs::read(a.dest().join("m")).unwrap(), data);
+        assert_eq!(fs::read(a.dest().join("next")).unwrap(), b"second");
+    }
+}
+
+/// A pax size is no way around the byte limit of an extraction.
+#[test]
+fn tar_pax_size_counts_against_the_size_cap() {
+    let a = Arena::new();
+    let bytes = tar_of(&[
+        pax("size", b"5000"),
+        with_size_field(tar_member(b"big", b'0', &[7u8; 5000], b"", 0o644), 0),
+    ]);
+    let p = a.archive("cap.tar", &bytes);
+    let opts = ExtractOptions {
+        max_bytes: Some(1000),
+        ..Default::default()
+    };
+    let e = extract_with(&p, None, &a.dest(), &opts, &NoCancel, &mut |_| {}).unwrap_err();
+    assert!(matches!(
+        ArchiveError::of(&e),
+        Some(ArchiveError::TooLarge(1000))
+    ));
+    assert!(dir_names(&a.dest()).is_empty());
+}
+
+/// More than the 8 GiB the size field can hold, but the archive ends
+/// early: an error, not a member of size 0 and a silently short listing.
+#[test]
+fn tar_pax_size_over_8_gib_without_the_data_is_an_error() {
+    let a = Arena::new();
+    let max = i64::MAX.to_string();
+    for size in ["8589934592", "8600000000", max.as_str()] {
+        let bytes = tar_of(&[
+            pax("size", size.as_bytes()),
+            with_size_field(tar_member(b"big", b'0', &[0u8; 2048], b"", 0o644), 0),
+            tar_member(b"next", b'0', b"second", b"", 0o644),
+        ]);
+        let p = a.archive("cut.tar", &bytes);
+        refused_as_damaged(&a, &p, "member data cut off");
+        let (found, _) = tzw_archive::list_partial(&p, &NoCancel);
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].size, size.parse::<u64>().unwrap());
+    }
+}
+
+#[test]
+fn tar_bad_pax_size_is_an_error() {
+    let a = Arena::new();
+    for size in [
+        "",
+        "-1",
+        "+5",
+        " 5",
+        "5 ",
+        "5.0",
+        "0x5",
+        "junk",
+        "9223372036854775808",
+        "18446744073709551615",
+        "99999999999999999999999999",
+    ] {
+        let bytes = tar_of(&[
+            pax("size", size.as_bytes()),
+            tar_member(b"m", b'0', b"hello", b"", 0o644),
+            tar_member(b"next", b'0', b"second", b"", 0o644),
+        ]);
+        let p = a.archive("bad.tar", &bytes);
+        refused_as_damaged(&a, &p, "bad pax size");
+    }
+}
+
+/// The size belongs to the next member only, and to the member itself, not
+/// to a long name or global header standing in between.
+#[test]
+fn tar_pax_size_applies_to_the_next_member_only() {
+    let a = Arena::new();
+    let bytes = tar_of(&[
+        tar_member(b"before", b'0', b"1", b"", 0o644),
+        pax("size", b"600"),
+        pax_global("comment", b"text"),
+        tar_member(b"././@LongLink", b'L', b"long\0", b"", 0o644),
+        with_size_field(tar_member(b"m", b'0', &[7u8; 600], b"", 0o644), 0),
+        tar_member(b"after", b'0', b"22", b"", 0o644),
+        tar_member(b"last", b'0', b"333", b"", 0o644),
+    ]);
+    let p = a.archive("next.tar", &bytes);
+    let want = [("before", 1), ("long", 600), ("after", 2), ("last", 3)];
+    assert_eq!(listed(&p), want.map(|(n, s)| (n.to_string(), s)));
+}
+
+#[test]
+fn tar_pax_size_in_a_global_header_is_refused() {
+    let a = Arena::new();
+    let bytes = tar_of(&[
+        pax_global("size", b"5"),
+        tar_member(b"m", b'0', b"hello", b"", 0o644),
+    ]);
+    let p = a.archive("global.tar", &bytes);
+    refused_as_damaged(&a, &p, "size in a pax global header");
+}
+
+/// A second pax header must not make the size of the first one disappear.
+#[test]
+fn tar_pax_size_followed_by_another_pax_header_is_refused() {
+    let a = Arena::new();
+    let bytes = tar_of(&[
+        pax("size", b"600"),
+        pax("path", b"other"),
+        with_size_field(tar_member(b"m", b'0', &[0u8; 600], b"", 0o644), 0),
+        tar_member(b"next", b'0', b"second", b"", 0o644),
+    ]);
+    let p = a.archive("two.tar", &bytes);
+    refused_as_damaged(&a, &p, "two pax headers");
+}
+
+/// GNU's binary size field (what TZreeWin writes above 8 GiB) still works.
+#[test]
+fn tar_gnu_binary_size_field_is_read() {
+    let a = Arena::new();
+    let mut m = tar_member(b"m", b'0', &[7u8; 600], b"", 0o644);
+    m[124..136].fill(0);
+    m[124] = 0x80;
+    m[128..136].copy_from_slice(&600u64.to_be_bytes());
+    fix_checksum(&mut m);
+    let next = tar_member(b"next", b'0', b"second", b"", 0o644);
+    let p = a.archive("gnu.tar", &tar_of(&[m.clone(), next.clone()]));
+    let want = [("m".to_string(), 600), ("next".to_string(), 6)];
+    assert_eq!(listed(&p), want);
+    m[128..136].copy_from_slice(&8_600_000_000u64.to_be_bytes());
+    fix_checksum(&mut m);
+    let p = a.archive("gnubig.tar", &tar_of(&[m, next]));
+    refused_as_damaged(&a, &p, "member data cut off");
+}
+
+/// A changed or cut off header block is an error, not the end of the
+/// archive.
+#[test]
+fn tar_damaged_header_block_is_an_error() {
+    let a = Arena::new();
+    let first = tar_member(b"m", b'0', b"hello", b"", 0o644);
+    let next = tar_member(b"next", b'0', b"second", b"", 0o644);
+    let mut changed = next.clone();
+    changed[0] = b'N';
+    let p = a.archive("changed.tar", &tar_of(&[first.clone(), changed]));
+    refused_as_damaged(&a, &p, "header checksum mismatch");
+    let p = a.archive("cut.tar", &[&first[..], &next[..300]].concat());
+    refused_as_damaged(&a, &p, "header cut off");
+}
+
+/// A real member over 8 GiB with its size only in the pax header. The
+/// archive is a sparse file (a few KiB on disk), read in full several times.
+/// Not in every run: on a file system without holes it would fill 8.6 GB.
+/// `cargo test --release -p tzw-archive -- --ignored tar_pax_member`.
+#[test]
+#[ignore = "needs an 8.6 GB sparse file"]
+fn tar_pax_member_over_8_gib_is_read_completely() {
+    use std::io::{Seek, SeekFrom};
+    const SIZE: u64 = 8_600_000_001;
+    let a = Arena::new();
+    let p = a.tmp.path().join("big.tar");
+    let mut f = File::create(&p).unwrap();
+    f.write_all(&pax("size", SIZE.to_string().as_bytes()))
+        .unwrap();
+    f.write_all(&tar_member(b"big", b'0', b"", b"", 0o644))
+        .unwrap();
+    // Zeros (a hole) up to the last byte of the data.
+    f.seek(SeekFrom::Current(SIZE as i64 - 1)).unwrap();
+    f.write_all(b"E").unwrap();
+    let pad = SIZE.next_multiple_of(512) - SIZE;
+    f.seek(SeekFrom::Current(pad as i64)).unwrap();
+    f.write_all(&tar_of(&[tar_member(b"next", b'0', b"second", b"", 0o644)]))
+        .unwrap();
+    drop(f);
+
+    let want = [("big".to_string(), SIZE), ("next".to_string(), 6)];
+    assert_eq!(listed(&p), want);
+    // The data is complete, to the last byte.
+    let mut got = Vec::new();
+    let be = tzw_archive::backend(Format::Tar).unwrap();
+    be.read(&p, &NoCancel, &mut |_, data| {
+        let (mut buf, mut n, mut last) = (vec![0u8; 1 << 20], 0u64, 0u8);
+        loop {
+            let k = data.read(&mut buf)?;
+            if k == 0 {
+                break;
+            }
+            n += k as u64;
+            last = buf[k - 1];
+        }
+        got.push((n, last));
+        Ok(tzw_archive::Flow::Continue)
+    })
+    .unwrap();
+    assert_eq!(got, [(SIZE, b'E'), (6, b'd')]);
+    extract(&p, Some(&["next".into()]), &a.dest(), &NoCancel).unwrap();
+    assert_eq!(fs::read(a.dest().join("next")).unwrap(), b"second");
+}

@@ -3,13 +3,15 @@
 //! TAR backend (`tar` crate) with gzip (`flate2`), xz (`lzma-rust2`) and
 //! bzip2 (`bzip2` with the pure-Rust libbz2-rs) compression.
 //!
-//! Reading uses the library's *raw* entries: GNU long names, long link
-//! names and pax headers are handled here, so their size is capped
-//! (`MAX_META`) instead of being read into memory whatever the header
-//! claims. Only the pax `path` and `mtime` keys are used; the link name of a hard
-//! link (header or GNU long link) is passed on. A member whose
-//! data ends early is a damaged archive. (A plain TAR cut off exactly at a
-//! member boundary cannot be told from a complete one.)
+//! Reading steps from header to header here ([`Blocks`]) and uses the
+//! library only to decode a header block. Its iterator does not fit: raw
+//! entries take the position of the next header from the size field alone (a
+//! pax `size` cannot be given to them), and the processed ones read GNU long
+//! names and pax headers into memory whatever size the header claims. Here
+//! those are capped (`MAX_META`). Only the pax `path`, `mtime` and `size` keys
+//! are used; the link name of a hard link (header or GNU long link) is passed
+//! on. A member whose data ends early is a damaged archive. (A plain TAR cut
+//! off exactly at a member boundary cannot be told from a complete one.)
 
 use std::fs::File;
 use std::io::{self, BufRead, BufReader, BufWriter, Read, Write};
@@ -17,11 +19,11 @@ use std::os::unix::ffi::OsStrExt;
 use std::path::Path;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use ::tar::{Archive, Builder, EntryType, Header};
+use ::tar::{Builder, EntryType, Header};
 
 use crate::{
     corrupt, ArchiveBackend, ArchiveError, Cancel, EntryKind, Flow, Format, Guarded, Member,
-    Source, SourceOpen, MEMORY_LIMIT,
+    Source, SourceOpen, CHUNK, MEMORY_LIMIT,
 };
 
 /// Largest GNU long name / pax header accepted.
@@ -110,9 +112,30 @@ fn trim_nul(mut v: Vec<u8>) -> Vec<u8> {
     v
 }
 
-/// Pax records `"<len> <key>=<value>\n"`: the `path` and `mtime` values.
-fn parse_pax(data: &[u8]) -> io::Result<(Option<Vec<u8>>, Option<SystemTime>)> {
-    let (mut path, mut mtime) = (None, None);
+/// The records of a pax header that are used.
+#[derive(Debug, Default, PartialEq)]
+struct Pax {
+    path: Option<Vec<u8>>,
+    mtime: Option<SystemTime>,
+    size: Option<u64>,
+}
+
+/// A pax `size` value: decimal digits only, at most `i64::MAX` (no file is
+/// larger). Anything else is an error: with a wrong size the data of the
+/// member would be taken for the headers of the next ones.
+fn pax_size(value: &[u8]) -> io::Result<u64> {
+    std::str::from_utf8(value)
+        .ok()
+        .filter(|s| s.bytes().all(|b| b.is_ascii_digit()))
+        .and_then(|s| s.parse::<u64>().ok())
+        .filter(|&n| i64::try_from(n).is_ok())
+        .ok_or_else(|| corrupt("bad pax size"))
+}
+
+/// Pax records `"<len> <key>=<value>\n"`: the `path`, `mtime` and `size`
+/// values. Of several records with one key the last one counts.
+fn parse_pax(data: &[u8]) -> io::Result<Pax> {
+    let mut pax = Pax::default();
     let mut rest = data;
     while !rest.is_empty() {
         let sp = rest
@@ -133,19 +156,20 @@ fn parse_pax(data: &[u8]) -> io::Result<(Option<Vec<u8>>, Option<SystemTime>)> {
             .ok_or_else(|| corrupt("bad pax record"))?;
         let (key, value) = (&rec[..eq], &rec[eq + 1..]);
         match key {
-            b"path" => path = Some(value.to_vec()),
+            b"path" => pax.path = Some(value.to_vec()),
             b"mtime" => {
                 let secs = std::str::from_utf8(value)
                     .ok()
                     .and_then(|s| s.split('.').next())
                     .and_then(|s| s.parse::<i64>().ok());
-                mtime = secs.and_then(secs_to_time);
+                pax.mtime = secs.and_then(secs_to_time);
             }
+            b"size" => pax.size = Some(pax_size(value)?),
             _ => {}
         }
         rest = &rest[len..];
     }
-    Ok((path, mtime))
+    Ok(pax)
 }
 
 /// Seconds since 1970 as a time; `None` if out of the representable range.
@@ -179,6 +203,85 @@ impl Read for Exact<'_> {
     }
 }
 
+/// Bytes of a TAR block; headers and data start at a multiple of it.
+const BLOCK: usize = 512;
+
+/// The blocks of a TAR stream, read strictly forwards.
+struct Blocks<'a> {
+    inner: Box<dyn Read + 'a>,
+    /// For skipping data; no member size ever sets the size of a buffer.
+    buf: Vec<u8>,
+}
+
+impl Blocks<'_> {
+    /// The next header block, its checksum verified. `None` at the end: a
+    /// block of zeros or the end of the stream at a block boundary.
+    fn header(&mut self) -> io::Result<Option<Header>> {
+        let mut h = Header::new_old();
+        let mut got = 0;
+        while got < BLOCK {
+            match self.inner.read(&mut h.as_mut_bytes()[got..]) {
+                Ok(0) if got == 0 => return Ok(None),
+                Ok(0) => return Err(corrupt("header cut off")),
+                Ok(n) => got += n,
+                Err(e) if e.kind() == io::ErrorKind::Interrupted => {}
+                Err(e) => return Err(damaged(e)),
+            }
+        }
+        let b = h.as_bytes();
+        if b.iter().all(|&b| b == 0) {
+            return Ok(None);
+        }
+        // The checksum counts its own field as spaces.
+        let sum: u32 = b[..148]
+            .iter()
+            .chain(&b[156..])
+            .map(|&b| u32::from(b))
+            .sum();
+        if sum + 8 * 32 != h.cksum().map_err(damaged)? {
+            return Err(corrupt("header checksum mismatch"));
+        }
+        Ok(Some(h))
+    }
+
+    /// The `size` data bytes of a member.
+    fn data(&mut self, size: u64) -> Exact<'_> {
+        Exact {
+            inner: &mut *self.inner,
+            left: size,
+        }
+    }
+
+    /// Reads past `left` data bytes of a member of `size` bytes and past the
+    /// padding of its last block.
+    fn skip(&mut self, left: u64, size: u64) -> io::Result<()> {
+        let block = BLOCK as u64;
+        let pad = (block - size % block) % block;
+        for left in [left, pad] {
+            let mut data = Exact {
+                inner: &mut *self.inner,
+                left,
+            };
+            loop {
+                match data.read(&mut self.buf) {
+                    Ok(0) => break,
+                    Ok(_) => {}
+                    Err(e) if e.kind() == io::ErrorKind::Interrupted => {}
+                    Err(e) => return Err(e),
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// The data of a long name or pax header of `size` bytes.
+    fn meta(&mut self, size: u64, what: &str) -> io::Result<Vec<u8>> {
+        let v = read_capped(&mut self.data(size), what)?;
+        self.skip(0, size)?;
+        Ok(v)
+    }
+}
+
 impl ArchiveBackend for TarBackend {
     fn read(
         &self,
@@ -189,40 +292,60 @@ impl ArchiveBackend for TarBackend {
         // Both the compressed input and the decompressed stream check
         // `cancel` on every read: a long member is interruptible.
         let f = BufReader::new(Guarded::new(File::open(archive)?, cancel));
-        let mut ar = Archive::new(Guarded::new(decoder(self.0, f)?, cancel));
-        let entries = ar.entries().map_err(damaged)?.raw(true);
+        let mut blocks = Blocks {
+            inner: Box::new(Guarded::new(decoder(self.0, f)?, cancel)),
+            buf: vec![0; CHUNK],
+        };
         let mut long_name: Option<Vec<u8>> = None;
         let mut long_link: Option<Vec<u8>> = None;
-        let mut pax: Option<(Option<Vec<u8>>, Option<SystemTime>)> = None;
+        let mut pax: Option<Pax> = None;
         let mut index = 0usize;
-        for entry in entries {
-            let mut entry = entry.map_err(damaged)?;
-            let ty = entry.header().entry_type();
+        while let Some(header) = blocks.header()? {
+            let ty = header.entry_type();
+            // The size field; for a member a pax `size` overrides it (below).
+            let field = header.entry_size().map_err(damaged);
             match ty {
                 EntryType::GNULongName => {
-                    long_name = Some(trim_nul(read_capped(&mut entry, "long name")?));
+                    long_name = Some(trim_nul(blocks.meta(field?, "long name")?));
                     continue;
                 }
                 EntryType::GNULongLink => {
-                    long_link = Some(trim_nul(read_capped(&mut entry, "long link name")?));
+                    long_link = Some(trim_nul(blocks.meta(field?, "long link name")?));
                     continue;
                 }
                 EntryType::XHeader => {
-                    let data = read_capped(&mut entry, "pax header")?;
-                    pax = Some(parse_pax(&data)?);
+                    let new = parse_pax(&blocks.meta(field?, "pax header")?)?;
+                    // Programs disagree on whether the first one still
+                    // counts; its size must not get lost silently.
+                    if pax.is_some_and(|p| p.size.is_some()) {
+                        return Err(corrupt("two pax headers for one member"));
+                    }
+                    pax = Some(new);
                     continue;
                 }
                 EntryType::XGlobalHeader => {
-                    read_capped(&mut entry, "pax global header")?;
+                    // Its records would hold for all following members (they
+                    // are not used). One size for all of them makes no sense
+                    // but other programs may apply it: it is refused,
+                    // neither applied nor ignored.
+                    let data = blocks.meta(field?, "pax global header")?;
+                    if parse_pax(&data)?.size.is_some() {
+                        return Err(corrupt("size in a pax global header"));
+                    }
                     continue;
                 }
                 _ => {}
             }
-            let (pax_path, pax_mtime) = pax.take().unwrap_or((None, None));
-            let name = pax_path
+            // A pax header is for the next member only: taken, not kept.
+            let pax = pax.take().unwrap_or_default();
+            let size = match pax.size {
+                Some(size) => size,
+                None => field?,
+            };
+            let name = pax
+                .path
                 .or(long_name.take())
-                .unwrap_or_else(|| entry.path_bytes().into_owned());
-            let header = entry.header();
+                .unwrap_or_else(|| header.path_bytes().into_owned());
             let mut kind = match ty {
                 EntryType::Regular | EntryType::Continuous => EntryKind::File,
                 EntryType::Directory => EntryKind::Dir,
@@ -234,8 +357,7 @@ impl ArchiveBackend for TarBackend {
             if kind == EntryKind::File && name.ends_with(b"/") {
                 kind = EntryKind::Dir;
             }
-            let size = header.entry_size().map_err(damaged)?;
-            let mtime = pax_mtime.or_else(|| {
+            let mtime = pax.mtime.or_else(|| {
                 header
                     .mtime()
                     .ok()
@@ -243,7 +365,7 @@ impl ArchiveBackend for TarBackend {
             });
             let link = long_link
                 .take()
-                .or_else(|| entry.link_name_bytes().map(|l| l.into_owned()));
+                .or_else(|| header.link_name_bytes().map(|l| l.into_owned()));
             let mode = header.mode().ok().map(|m| m & 0o777);
             let member = Member {
                 index,
@@ -259,18 +381,17 @@ impl ArchiveBackend for TarBackend {
                     None
                 },
             };
+            let mut data = blocks.data(size);
             let flow = if kind == EntryKind::File {
-                let mut data = Exact {
-                    inner: &mut entry,
-                    left: size,
-                };
                 visit(&member, &mut data)?
             } else {
                 visit(&member, &mut io::empty())?
             };
+            let left = data.left;
             if flow == Flow::Stop {
                 break;
             }
+            blocks.skip(left, size)?;
             index += 1;
         }
         Ok(())
@@ -332,4 +453,53 @@ fn write_tar<'a, W: Write>(w: W, sources: &[Source], open: &mut SourceOpen<'a>) 
         }
     }
     b.into_inner()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn record(key: &str, value: &str) -> Vec<u8> {
+        let rest = format!(" {key}={value}\n");
+        let len = (rest.len()..).find(|n| n.to_string().len() + rest.len() == *n);
+        format!("{}{rest}", len.unwrap()).into_bytes()
+    }
+
+    fn size_of(value: &str) -> io::Result<Option<u64>> {
+        parse_pax(&record("size", value)).map(|p| p.size)
+    }
+
+    #[test]
+    fn pax_size_values() {
+        assert_eq!(parse_pax(b"").unwrap(), Pax::default());
+        assert_eq!(size_of("0").unwrap(), Some(0));
+        assert_eq!(size_of("0005").unwrap(), Some(5));
+        assert_eq!(size_of("8600000000").unwrap(), Some(8_600_000_000));
+        let max = i64::MAX as u64;
+        assert_eq!(size_of(&max.to_string()).unwrap(), Some(max));
+        let over = (max + 1).to_string();
+        let huge = "9".repeat(100);
+        for bad in [
+            "", "-1", "+1", " 1", "1 ", "1.0", "0x1", "junk", &over, &huge,
+        ] {
+            let e = size_of(bad).unwrap_err();
+            assert!(e.to_string().contains("bad pax size"), "{bad:?}: {e}");
+        }
+        let e = parse_pax(b"10 size=\xff\n").unwrap_err();
+        assert!(e.to_string().contains("bad pax size"), "{e}");
+    }
+
+    #[test]
+    fn pax_last_record_of_a_key_counts() {
+        let mut data = record("size", "5");
+        data.extend(record("path", "a"));
+        data.extend(record("size", "7"));
+        data.extend(record("path", "b"));
+        let pax = parse_pax(&data).unwrap();
+        assert_eq!((pax.size, pax.path), (Some(7), Some(b"b".to_vec())));
+        // A bad one is an error even if a good one follows.
+        let mut data = record("size", "-5");
+        data.extend(record("size", "7"));
+        assert!(parse_pax(&data).is_err());
+    }
 }
