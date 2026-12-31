@@ -1507,8 +1507,15 @@ fn tab_changes_case_for_single_file_only() {
     press(&mut app, "t t C-c Tab");
     assert_eq!(line(&app), "*.*");
     assert_eq!(prompt_kind(&app), Some(PromptKind::OpAs));
-    // The To: prompt does not keep the case state.
+}
+
+#[test]
+fn the_to_prompt_does_not_keep_the_case_state_of_a_single_file() {
+    let (_t, mut app) = sample();
+    press(&mut app, "c");
+    assert!(app.case_edit_active());
     press(&mut app, "Enter");
+    assert_eq!(prompt_kind(&app), Some(PromptKind::OpDest));
     assert!(!app.case_edit_active());
 }
 
@@ -1749,7 +1756,8 @@ fn alt_copy_to_source_paths(app: &mut App, t: &tempfile::TempDir, mask: &str) {
 
 #[test]
 fn alt_copy_mask_with_equal_names_in_two_directories_is_fine_for_full_paths() {
-    for mask in ["*.bak"] {
+    let mask = "*.bak";
+    {
         let (t, mut app) = branch_fixture();
         alt_copy_to_source_paths(&mut app, &t, mask);
         assert!(
@@ -1812,4 +1820,91 @@ fn alt_copy_fixed_name_is_refused_when_two_files_of_one_directory_clash() {
         "{msg}"
     );
     assert_eq!(names_in(&t.path().join("out")), Vec::<String>::new());
+}
+
+#[test]
+fn star_dot_star_keeps_a_name_that_ends_with_a_dot() {
+    // The mask `*.*` would turn `a.` into `a`: it means "unchanged".
+    let t = tempfile::tempdir().unwrap();
+    fs::create_dir(t.path().join("dst")).unwrap();
+    fs::write(t.path().join("a."), "x").unwrap();
+    fs::write(t.path().join("b.txt"), "x").unwrap();
+    let mut app = App::new(logged(t.path()));
+    press(&mut app, "Enter t t C-c Enter");
+    set_line(&mut app, &dst(&t));
+    press(&mut app, "Enter");
+    let fx = press(&mut app, "Enter");
+    assert!(files_plan(&fx).target_names.is_empty());
+}
+
+#[test]
+fn names_are_kept_complete_when_only_some_change() {
+    let (t, mut app) = sample();
+    // a.txt keeps its name under `*.txt`, c.bin becomes c.txt.
+    press(&mut app, "t Down Down t C-c");
+    set_line(&mut app, "*.txt");
+    press(&mut app, "Enter");
+    set_line(&mut app, &dst(&t));
+    press(&mut app, "Enter");
+    let fx = press(&mut app, "Enter");
+    assert_eq!(
+        files_plan(&fx).target_names,
+        vec![
+            std::ffi::OsString::from("a.txt"),
+            std::ffi::OsString::from("c.txt")
+        ]
+    );
+}
+
+#[test]
+fn rename_seq_of_the_replace_menu_keeps_the_target_names() {
+    let (t, mut app) = sample();
+    press(&mut app, "t t C-c");
+    set_line(&mut app, "*.bak");
+    press(&mut app, "Enter");
+    set_line(&mut app, &dst(&t));
+    press(&mut app, "Enter");
+    let fx = press(&mut app, "r");
+    let p = files_plan(&fx);
+    assert_eq!(p.conflict, Conflict::Rename);
+    assert_eq!(p.target_names.len(), 2);
+}
+
+#[test]
+fn esc_at_as_leaves_no_draft_behind() {
+    let (t, mut app) = sample();
+    press(&mut app, "c Esc");
+    // A draft that survived would be cancelled by a relog.
+    let sub = relogged_root(&t, "a0.txt");
+    let root = app.tree().root();
+    app.install_log(root, sub);
+    assert!(app.take_notice().is_none());
+    assert!(app.prompt().is_none());
+    assert!(
+        !app.message().unwrap_or("").contains("operation cancelled"),
+        "{:?}",
+        app.message()
+    );
+    // And a new command starts clean.
+    press(&mut app, "c");
+    assert_eq!(prompt_kind(&app), Some(PromptKind::OpAs));
+}
+
+#[test]
+fn a_hard_link_under_the_new_name_names_the_target() {
+    let t = tempfile::tempdir().unwrap();
+    fs::write(t.path().join("a.txt"), "x").unwrap();
+    fs::hard_link(t.path().join("a.txt"), t.path().join("link.txt")).unwrap();
+    let mut app = App::new(logged(t.path()));
+    press(&mut app, "Enter c");
+    set_line(&mut app, "link.txt");
+    press(&mut app, "Enter Enter");
+    assert_eq!(prompt_kind(&app), Some(PromptKind::IntoItself));
+    assert!(label(&app).contains("link.txt"), "{}", label(&app));
+    assert!(!label(&app).contains("a.txt"), "{}", label(&app));
+    press(&mut app, "Esc m");
+    set_line(&mut app, "link.txt");
+    press(&mut app, "Enter Enter");
+    let msg = app.message().unwrap_or_default().to_owned();
+    assert!(msg.contains("link.txt") && !msg.contains("a.txt"), "{msg}");
 }

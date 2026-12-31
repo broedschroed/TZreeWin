@@ -1114,7 +1114,6 @@ fn compared_within_an_hour(config: &str) -> bool {
     s.set_config(tzw_ui::launch::Config::parse(config));
     s.handle_key(Key::plain(KeyCode::Down));
     s.handle_key(Key::char('c'));
-    s.handle_key(Key::plain(KeyCode::Enter));
     for c in other.path().display().to_string().chars() {
         s.handle_key(Key::char(c));
     }

@@ -1769,7 +1769,8 @@ impl App {
         };
         let same =
             fs::symlink_metadata(&src).is_ok_and(|sm| sm.dev() == tm.dev() && sm.ino() == tm.ino());
-        let name = self.file_name(r);
+        // The name that is meant is the target's.
+        let name = target_display_name(&target);
         if same {
             if kind == Some(OpKind::Copy) {
                 self.open_info(PromptKind::IntoItself, "", name);
@@ -2301,6 +2302,12 @@ impl App {
             Vec::new()
         }
     }
+}
+
+fn target_display_name(target: &Path) -> String {
+    target
+        .file_name()
+        .map_or_else(String::new, |n| n.to_string_lossy().into_owned())
 }
 
 pub(super) fn plural(n: usize, what: &str) -> String {
