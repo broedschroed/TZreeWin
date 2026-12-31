@@ -1222,8 +1222,15 @@ impl App {
             let unchanged = text.is_empty()
                 || text == "*.*"
                 || (d.scope == OpScope::One && self.file_name(d.items[0]) == text);
+            // As in Rename: a single name with a colon is typed as it is
+            // (not read as a mask) unless it holds mask characters.
+            let colon_name = d.scope == OpScope::One
+                && names[0].to_string_lossy().contains(':')
+                && !text.contains(['*', '?', '/', '<', '>', '"', '|']);
             let targets: Result<Vec<OsString>, _> = if unchanged {
                 Ok(names.clone())
+            } else if colon_name {
+                Ok(vec![OsString::from(&text)])
             } else {
                 names.iter().map(|n| try_apply_mask(n, &text)).collect()
             };
@@ -1555,8 +1562,19 @@ impl App {
         let Some(plan) = self.draft_plan(Conflict::Ask) else {
             return Err(self.cancel_op());
         };
+        // At `To:` of an Alt command the path mode is not chosen yet (the
+        // layout is still Flat): equal names in different directories are
+        // fine for Full and Relative. The check is made again with the
+        // real layout.
+        let layout_open = plan.layout == DestLayout::Flat
+            && self
+                .op_draft
+                .as_ref()
+                .is_some_and(|d| d.scope == OpScope::TaggedPaths)
+            && self.pane.prompt.as_ref().map(|p| p.kind) == Some(PromptKind::OpDest);
         match ops::validate(&self.tree, &plan) {
             Ok(()) => Ok(()),
+            Err(ops::OpError::DuplicateTarget(_)) if layout_open => Ok(()),
             Err(e) => {
                 let verb = match plan.kind {
                     OpKind::Copy => "copy",

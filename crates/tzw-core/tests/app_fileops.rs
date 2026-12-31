@@ -951,13 +951,15 @@ fn relog_during_delete_confirmation_cancels_via_install_log() {
 #[test]
 fn stale_draft_is_refused_at_every_consuming_step() {
     // (keys, keys after the graft, expected prompt before the graft)
-    let cases: [(&str, &str); 6] = [
+    let cases: [(&str, &str); 8] = [
         ("Down d", "y"),
         ("Down C-d F4", "y"),
         ("Down r", "Enter"),
         ("Down C-r", "Enter"),
-        ("Down C-m", "Enter"), // To: (dst) -> replace menu needs check
-        ("Down c", "Enter"),   // To: -> single target check
+        ("Down C-m", "Enter"),       // as: -> To:
+        ("Down c", "Enter"),         // as: -> To:
+        ("Down C-m Enter", "Enter"), // To: (dst) -> replace menu needs check
+        ("Down c Enter", "Enter"),   // To: -> single target check
     ];
     for (keys, confirm) in cases {
         let (t, mut app) = sample();
@@ -968,7 +970,7 @@ fn stale_draft_is_refused_at_every_consuming_step() {
         assert!(app.prompt().is_some(), "{keys}");
         if keys.ends_with('r') {
             set_line(&mut app, "zz.txt");
-        } else if keys.ends_with('m') || keys.ends_with('c') {
+        } else if keys.ends_with("m Enter") || keys.ends_with("c Enter") {
             set_line(&mut app, &t.path().join("dst").display().to_string());
         }
         let sub = relogged_root(&t, "a0.txt");
@@ -1664,4 +1666,150 @@ fn non_utf8_name_confirmed_unchanged_keeps_its_raw_name() {
 
 fn dst_of(root: &Path) -> String {
     root.join("dst").display().to_string()
+}
+
+#[test]
+fn colon_in_a_single_name_is_typed_as_it_is() {
+    let t = tempfile::tempdir().unwrap();
+    fs::create_dir(t.path().join("dst")).unwrap();
+    fs::write(t.path().join("a 12:30.jpg"), "x").unwrap();
+    let mut app = App::new(logged(t.path()));
+    press(&mut app, "Enter c");
+    set_line(&mut app, "a 12:31.jpg");
+    press(&mut app, "Enter");
+    assert_eq!(
+        prompt_kind(&app),
+        Some(PromptKind::OpDest),
+        "{}",
+        label(&app)
+    );
+    set_line(&mut app, &dst(&t));
+    let fx = press(&mut app, "Enter");
+    assert_eq!(
+        files_plan(&fx).target_names,
+        vec![std::ffi::OsString::from("a 12:31.jpg")]
+    );
+    // Tab changes the case; that text is taken as it is as well.
+    let mut app = App::new(logged(t.path()));
+    press(&mut app, "Enter c Tab");
+    let cased = line(&app);
+    assert_ne!(cased, "a 12:30.jpg");
+    press(&mut app, "Enter");
+    assert_eq!(
+        prompt_kind(&app),
+        Some(PromptKind::OpDest),
+        "{}",
+        label(&app)
+    );
+    set_line(&mut app, &dst(&t));
+    let fx = press(&mut app, "Enter");
+    assert_eq!(
+        files_plan(&fx).target_names,
+        vec![std::ffi::OsString::from(cased)]
+    );
+}
+
+/// root/: x/readme.txt x/d.txt x/sub/e.txt y/readme.txt; out/ (empty, beside
+/// root).
+/// A Branch window of the root with everything tagged; returns the app.
+fn branch_fixture() -> (tempfile::TempDir, App) {
+    let t = tempfile::tempdir().unwrap();
+    let p = t.path().join("root");
+    fs::create_dir(t.path().join("out")).unwrap();
+    for d in ["x/sub", "y"] {
+        fs::create_dir_all(p.join(d)).unwrap();
+    }
+    for n in ["x/readme.txt", "x/d.txt", "x/sub/e.txt", "y/readme.txt"] {
+        fs::write(p.join(n), n).unwrap();
+    }
+    let mut app = App::new(logged(&p));
+    press(&mut app, "b C-t");
+    assert_eq!(tagged_all(&app), 4);
+    (t, app)
+}
+
+fn tagged_all(app: &App) -> usize {
+    let t = app.tree();
+    let mut stack = vec![t.root()];
+    let mut n = 0;
+    while let Some(d) = stack.pop() {
+        n += t.files(d).iter().filter(|f| f.tagged_on(0)).count();
+        stack.extend(t.children(d).iter().copied());
+    }
+    n
+}
+
+fn alt_copy_to_source_paths(app: &mut App, t: &tempfile::TempDir, mask: &str) {
+    press(app, "A-c");
+    set_line(app, mask);
+    press(app, "Enter");
+    set_line(app, &t.path().join("out").display().to_string());
+    press(app, "Enter");
+}
+
+#[test]
+fn alt_copy_mask_with_equal_names_in_two_directories_is_fine_for_full_paths() {
+    for mask in ["*.bak"] {
+        let (t, mut app) = branch_fixture();
+        alt_copy_to_source_paths(&mut app, &t, mask);
+        assert!(
+            matches!(prompt_kind(&app), Some(PromptKind::SourcePaths { .. })),
+            "{mask}: {:?} {:?}",
+            prompt_kind(&app),
+            app.message()
+        );
+        press(&mut app, "f");
+        assert_eq!(prompt_kind(&app), Some(PromptKind::ReplaceMenu), "{mask}");
+        let fx = press(&mut app, "Enter");
+        let p = files_plan(&fx);
+        assert_eq!(p.layout, DestLayout::KeepFull);
+        assert_eq!(p.target_names.len(), 4);
+    }
+}
+
+#[test]
+fn alt_copy_relative_mask_keeps_the_directories_and_changes_the_names() {
+    let (t, mut app) = branch_fixture();
+    alt_copy_to_source_paths(&mut app, &t, "*.bak");
+    press(&mut app, "r");
+    let fx = press(&mut app, "Enter");
+    let p = files_plan(&fx);
+    assert!(matches!(p.layout, DestLayout::KeepRelative(_)));
+    run_job(&mut app, start_op(&fx).unwrap());
+    let out = t.path().join("out");
+    assert_eq!(names_in(&out), vec!["x", "y"]);
+    assert_eq!(names_in(&out.join("x")), vec!["d.bak", "readme.bak", "sub"]);
+    assert_eq!(names_in(&out.join("x/sub")), vec!["e.bak"]);
+    assert_eq!(names_in(&out.join("y")), vec!["readme.bak"]);
+}
+
+#[test]
+fn alt_copy_current_mask_keeps_the_current_directory_and_changes_the_names() {
+    let (t, mut app) = branch_fixture();
+    alt_copy_to_source_paths(&mut app, &t, "*.bak");
+    press(&mut app, "c");
+    let fx = press(&mut app, "Enter");
+    let p = files_plan(&fx);
+    assert!(matches!(p.layout, DestLayout::KeepCurrent(_)));
+    run_job(&mut app, start_op(&fx).unwrap());
+    let out = t.path().join("out/root");
+    assert_eq!(names_in(&out.join("x")), vec!["d.bak", "readme.bak", "sub"]);
+    assert_eq!(names_in(&out.join("x/sub")), vec!["e.bak"]);
+    assert_eq!(names_in(&out.join("y")), vec!["readme.bak"]);
+}
+
+#[test]
+fn alt_copy_fixed_name_is_refused_when_two_files_of_one_directory_clash() {
+    // x/ holds three tagged files: a fixed name clashes under every layout.
+    let (t, mut app) = branch_fixture();
+    alt_copy_to_source_paths(&mut app, &t, "same.txt");
+    let fx = press(&mut app, "f");
+    no_start_op(&fx);
+    assert!(app.prompt().is_none(), "{:?}", prompt_kind(&app));
+    let msg = app.message().unwrap_or_default().to_owned();
+    assert!(
+        msg.starts_with("Cannot copy: two files would get the same name"),
+        "{msg}"
+    );
+    assert_eq!(names_in(&t.path().join("out")), Vec::<String>::new());
 }
