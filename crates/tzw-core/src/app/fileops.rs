@@ -1593,8 +1593,8 @@ impl App {
         };
         // At `To:` of an Alt command the path mode is not chosen yet (the
         // layout is still Flat): equal names in different directories are
-        // fine for Full and Relative. The check is made again with the
-        // real layout.
+        // fine for Full, Current and Relative; checked again with the real
+        // layout.
         let layout_open = plan.layout == DestLayout::Flat
             && self
                 .op_draft

@@ -262,6 +262,10 @@ impl App {
                 };
                 let between = if line.is_empty() { "" } else { between };
                 self.set_line(&format!("{line}{between}{entry}"));
+                // The assembled text is edited, not replaced by typing.
+                if let Some(p) = self.pane.prompt.as_mut() {
+                    p.selected = false;
+                }
                 redraw()
             }
             _ => beep(),

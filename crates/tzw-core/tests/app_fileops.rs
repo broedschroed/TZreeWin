@@ -2062,3 +2062,29 @@ fn the_rename_prompt_is_not_selected() {
     type_text(&mut app, "X");
     assert_eq!(line(&app), "a.txtX");
 }
+
+#[test]
+fn plus_in_the_history_window_ends_the_selection_of_as() {
+    let (_t, mut app) = sample();
+    press(&mut app, "c");
+    type_text(&mut app, "*.bak");
+    press(&mut app, "Enter Esc c Up +");
+    assert_eq!(line(&app), "a.txt*.bak");
+    press(&mut app, "Esc");
+    assert!(!app.prompt_selected());
+    type_text(&mut app, "z");
+    assert_eq!(line(&app), "a.txt*.bakz");
+}
+
+#[test]
+fn taking_a_history_entry_does_not_select_other_prompts() {
+    let (_t, mut app) = sample();
+    press(&mut app, "r");
+    set_line(&mut app, "x.txt");
+    press(&mut app, "Enter r Up Enter");
+    assert_eq!(prompt_kind(&app), Some(PromptKind::Rename));
+    assert_eq!(line(&app), "x.txt");
+    assert!(!app.prompt_selected());
+    type_text(&mut app, "Q");
+    assert_eq!(line(&app), "x.txtQ");
+}
