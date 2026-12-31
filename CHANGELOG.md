@@ -12,7 +12,8 @@ summarised from the version-control history.
   showed size 0 and the members after them were missing. TAR reading steps
   from header to header itself now.
 - **Stricter size checks in TAR:** an invalid pax size, a size in a global
-  pax header, two pax headers for one member, a size field above `i64::MAX`
+  pax header, a second pax header after one with a `size` or `GNU.sparse.*`
+  record (otherwise the second replaces the first, as in GNU tar), a size field above `i64::MAX`
   and data shorter than the size are errors, and nothing is written. Links,
   devices, directories and FIFOs with a size in the header but no data count
   as size 0, as in GNU tar.
@@ -21,6 +22,11 @@ summarised from the version-control history.
   (`tar --format=posix -S`), are listed under their real name and skipped with
   "special file not extracted"; before, a pax sparse file was unpacked with
   wrong content and reported as a success.
+- **Not handled (limits):** a pax `linkpath` record (a hard link keeps the
+  target of its header), `path` and `mtime` in a global pax header, and
+  members of types 1 to 6 that carry data without a pax `size` (usually an
+  error; if the data starts with a block of zeros, the following members are
+  missing without a message, as with GNU tar).
 - **Documentation:** the safety survey references were re-read by content, and
   claims the code or tests do not prove were removed or limited; new entry H19
   (TAR reading); the manuals, the safety pages and the test counts follow.

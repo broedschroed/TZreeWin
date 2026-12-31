@@ -705,15 +705,17 @@ Verhindert: ein ersetztes Archiv, aus dem weitergelesen wird.
 `tzw-core/src/app/extract.rs:486-518`, `:456-470` –
 Test: `a_member_never_replaces_the_open_archive`, `current_into_a_file_of_the_first_levels_name_is_refused_before_the_job`.
 
-**H19. Ein TAR-Archiv wird so gelesen, wie seine Köpfe es sagen; was sich
-nicht verlässlich lesen lässt, wird abgelehnt oder aufgelistet und
-übersprungen, nie stillschweigend verloren oder falsch entpackt.** Das
+**H19. Ein TAR-Archiv wird nach seinen Köpfen gelesen; im Rahmen der unter
+„Grenzen“ genannten Einschränkungen wird, was sich nicht verlässlich lesen
+lässt, abgelehnt oder aufgelistet und übersprungen, und Sparse-Daten werden
+nicht als Dateiinhalt entpackt.** Das
 Programm schreitet selbst von Kopf zu Kopf, nicht die Bibliothek. Ein
 pax-Eintrag `size` gilt für das nächste Mitglied (auch für Links und
 Verzeichnisse): Mitglieder über 8 GiB, mit `tar --format=posix` gepackt,
 werden vollständig aufgelistet und entpackt. Eine ungültige pax-Größe, eine
-Größe in einem globalen pax-Kopf, zwei pax-Köpfe für ein Mitglied, ein
-Größenfeld über `i64::MAX` und ein unlesbares Größenfeld (auch bei vorhandener
+Größe in einem globalen pax-Kopf, ein zweiter pax-Kopf nach einem, der ein
+`size`- oder `GNU.sparse.*`-Feld trägt (sonst ersetzt der zweite den ersten,
+wie bei GNU tar), ein Größenfeld über `i64::MAX` und ein unlesbares Größenfeld (auch bei vorhandener
 pax-Größe) sind Fehler („damaged“); reichen die Daten nicht für die Größe,
 endet es mit „member data cut off“, ohne dass etwas geschrieben wird.
 Links, Geräte, Verzeichnisse und FIFOs (Typ 1 bis 6) mit einer Größe im Kopf
@@ -723,8 +725,8 @@ Erweiterungsblöcke der Karte werden überlesen, höchstens 64 MiB), die
 folgenden Mitglieder bleiben sichtbar, und sie werden nie entpackt: Überspringen
 mit „special file not extracted“. NUL-Auffüllung beendet die pax-Einträge.
 Verhindert: dass Mitglieder hinter einem falsch gemessenen Mitglied ohne
-Meldung verschwinden, und dass der Inhalt einer Sparse-Datei als echter
-Inhalt entpackt wird.
+Meldung verschwinden (in den abgedeckten Fällen), und dass die Daten einer
+Sparse-Datei als Dateiinhalt entpackt werden.
 `tzw-archive/src/tar.rs:31`, `:37`, `:106-113`, `:124-134`, `:139-146`, `:151-154`, `:160-173`, `:179-217`, `:230-248`, `:254-357`, `:366-372`, `:381`, `:391-413`, `:417-421`, `:435-438`, `:475-476` –
 Test: `tar_pax_size_overrides_the_header_size`, `tar_pax_size_counts_against_the_size_cap`, `tar_pax_size_over_8_gib_without_the_data_is_an_error`, `tar_bad_pax_size_is_an_error`, `tar_pax_size_applies_to_the_next_member_only`, `tar_pax_size_in_a_global_header_is_refused`, `tar_pax_size_followed_by_another_pax_header_is_refused`, `tar_gnu_binary_size_field_is_read`, `tar_damaged_header_block_is_an_error`, `tar_oversized_binary_size_field_is_an_error`, `tar_pax_size_does_not_excuse_a_bad_size_field`, `tar_pax_size_counts_for_members_of_every_type`, `tar_global_header_padding_is_accepted_and_damage_refused`, `tar_oversized_extension_headers_are_refused`, `tar_members_after_a_gnu_sparse_member_are_listed`, `tar_sparse_flag_counts_only_in_a_gnu_sparse_header`, `tar_cut_off_sparse_map_is_an_error_after_the_member`, `tar_pax_sparse_members_are_skipped_with_a_reason`, `tar_size_field_of_members_without_data_is_not_skipped`, `tar_gz_read_is_cancelled_on_both_sides_of_the_decoder`, `long_name_and_pax_data_are_read_only_up_to_the_cap`, `sparse_map_is_read_only_up_to_the_cap`, `pax_size_values`, `pax_last_record_of_a_key_counts`, `tar_pax_member_over_8_gib_is_read_completely` (ignoriert); er braucht eine 8,6-GB-Sparse-Datei und wurde nicht ausgeführt.
 
@@ -996,12 +998,20 @@ Was TZreeWin nicht schützt oder nicht erhält:
   7z-Archiv wird als Ganzes abgelehnt; ZIP-Namen mit `\` bleiben
   ein Dateiname; Sparse-Dateien in einem TAR (altes GNU `S`, pax
   `GNU.sparse.*`) werden aufgelistet und übersprungen, nie entpackt; nicht
-  behandelt und ohne Test (`tzw-archive/src/tar.rs:31`, `:151-154`): das
-  Sparse-Format von star, eine pax-Sparse-Datei, deren Karte im pax-Kopf über
-  1 MiB groß ist („pax header too long“, die Liste bricht ab), und ein
-  Mitglied der Typen 1 bis 6 (Links, Geräte, Verzeichnisse, FIFOs), das
-  wirklich Daten ohne pax-`size` mitführt (die Daten werden für den nächsten
-  Kopf gehalten, meist ein Prüfsummenfehler); beim Schreiben eines TAR
+  behandelt und ohne Test: das Sparse-Format von star (eine Erwartung nach
+  der Formatbeschreibung, keine Codestelle); eine pax-Sparse-Datei, deren
+  Karte im pax-Kopf über 1 MiB groß ist („pax header too long“, die Liste
+  bricht ab; `tzw-archive/src/tar.rs:31`); ein pax-Eintrag `linkpath`
+  (ignoriert: das Ziel eines Hardlinks stammt aus dem Kopf oder dem langen
+  GNU-Linknamen, ein Link mit dem Kopfziel a und `linkpath` b wird also mit
+  dem Inhalt von a entpackt; `tzw-archive/src/tar.rs:200-212`, `:445-447`);
+  `path` und `mtime` in einem globalen pax-Kopf (ignoriert, GNU tar wendet den
+  Pfad an; `tzw-archive/src/tar.rs:402-413`); und ein Mitglied der Typen 1
+  bis 6 (Links, Geräte, Verzeichnisse, FIFOs), das wirklich Daten ohne
+  pax-`size` mitführt (`tzw-archive/src/tar.rs:151-154`): die Daten werden für
+  den nächsten Kopf gehalten, meist ein Fehler, beginnen sie aber mit einem
+  Nullblock, fehlen die folgenden Mitglieder ohne Meldung (GNU tar verliert
+  sie ebenfalls); beim Schreiben eines TAR
   werden Zeiten vor 1970 zu 1970-01-01
   (`tzw-archive/src/tar.rs:518-522`); in einem neu geschriebenen ZIP wird nur
   das Jahr der DOS-Zeit auf 1980 oder 2107 gesetzt (`tzw-archive/src/zip.rs:58-77`),

@@ -12,7 +12,9 @@ sind aus dem Verlauf der Versionsverwaltung zusammengefasst.
   entpackt; vorher zeigten sie Größe 0 und die folgenden Mitglieder fehlten.
   Das Lesen von TAR schreitet jetzt selbst von Kopf zu Kopf.
 - **Strengere Größenprüfung bei TAR:** eine ungültige pax-Größe, eine Größe in
-  einem globalen pax-Kopf, zwei pax-Köpfe für ein Mitglied, ein Größenfeld über
+  einem globalen pax-Kopf, ein zweiter pax-Kopf nach einem mit `size`- oder
+  `GNU.sparse.*`-Eintrag (sonst ersetzt der zweite den ersten, wie bei GNU tar),
+  ein Größenfeld über
   `i64::MAX` und Daten, die kürzer als die Größe sind, sind Fehler, und es wird
   nichts geschrieben. Links, Geräte, Verzeichnisse und FIFOs mit einer Größe im
   Kopf, aber ohne Daten, zählen wie bei GNU tar als Größe 0.
@@ -21,6 +23,11 @@ sind aus dem Verlauf der Versionsverwaltung zusammengefasst.
   und pax (`tar --format=posix -S`), werden unter ihrem echten Namen
   aufgelistet und mit „special file not extracted“ übersprungen; vorher wurde
   eine pax-Sparse-Datei mit falschem Inhalt entpackt und als Erfolg gemeldet.
+- **Nicht behandelt (Grenzen):** ein pax-Eintrag `linkpath` (ein Hardlink
+  behält das Ziel seines Kopfes), `path` und `mtime` in einem globalen
+  pax-Kopf und Mitglieder der Typen 1 bis 6, die Daten ohne pax-`size`
+  mitführen (meist ein Fehler; beginnen die Daten mit einem Nullblock, fehlen
+  die folgenden Mitglieder ohne Meldung, wie bei GNU tar).
 - **Dokumentation:** die Verweise der Sicherheitsübersicht wurden nach Inhalt
   neu gelesen, und Aussagen, die Code oder Tests nicht belegen, wurden entfernt
   oder eingegrenzt; neuer Eintrag H19 (TAR-Lesen); Handbücher,

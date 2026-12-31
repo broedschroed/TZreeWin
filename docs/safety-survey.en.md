@@ -696,13 +696,15 @@ Prevents: a replaced archive that is still being read.
 `tzw-core/src/app/extract.rs:486-518`, `:456-470` –
 Test: `a_member_never_replaces_the_open_archive`, `current_into_a_file_of_the_first_levels_name_is_refused_before_the_job`.
 
-**H19. A TAR archive is read exactly as its headers say; what cannot be
-read reliably is refused or listed and skipped, never lost silently or
-unpacked wrongly.** The program steps from header to header itself, not
+**H19. A TAR archive is read by its headers; within the limits listed
+under “Limits”, what cannot be read reliably is refused or listed and
+skipped, and sparse data is not unpacked as file content.** The program steps from header to header itself, not
 the library. A pax `size` record applies to the next member (also to links
 and directories): members over 8 GiB packed with `tar --format=posix` are
 listed and unpacked completely. An invalid pax size, a size in a global pax
-header, two pax headers for one member, a size field above `i64::MAX` and an
+header, a second pax header after one that carries a `size` or a
+`GNU.sparse.*` record (otherwise the second replaces the first, as in GNU
+tar), a size field above `i64::MAX` and an
 unreadable size field (also with a pax size) are errors (“damaged”); if the
 data is shorter than the size it ends with “member data cut off”, with
 nothing written. Links, devices, directories and FIFOs (types 1 to 6) with a
@@ -712,7 +714,8 @@ extension blocks of the map are read past, up to 64 MiB), the members after
 them stay visible, and they are never unpacked: skipped with “special file
 not extracted”. NUL padding ends the pax records.
 Prevents: members behind a wrongly measured member vanishing without a
-message, and the data of a sparse file being unpacked as its content.
+message (for the cases covered), and the data of a sparse file being unpacked
+as its content.
 `tzw-archive/src/tar.rs:31`, `:37`, `:106-113`, `:124-134`, `:139-146`, `:151-154`, `:160-173`, `:179-217`, `:230-248`, `:254-357`, `:366-372`, `:381`, `:391-413`, `:417-421`, `:435-438`, `:475-476` –
 Test: `tar_pax_size_overrides_the_header_size`, `tar_pax_size_counts_against_the_size_cap`, `tar_pax_size_over_8_gib_without_the_data_is_an_error`, `tar_bad_pax_size_is_an_error`, `tar_pax_size_applies_to_the_next_member_only`, `tar_pax_size_in_a_global_header_is_refused`, `tar_pax_size_followed_by_another_pax_header_is_refused`, `tar_gnu_binary_size_field_is_read`, `tar_damaged_header_block_is_an_error`, `tar_oversized_binary_size_field_is_an_error`, `tar_pax_size_does_not_excuse_a_bad_size_field`, `tar_pax_size_counts_for_members_of_every_type`, `tar_global_header_padding_is_accepted_and_damage_refused`, `tar_oversized_extension_headers_are_refused`, `tar_members_after_a_gnu_sparse_member_are_listed`, `tar_sparse_flag_counts_only_in_a_gnu_sparse_header`, `tar_cut_off_sparse_map_is_an_error_after_the_member`, `tar_pax_sparse_members_are_skipped_with_a_reason`, `tar_size_field_of_members_without_data_is_not_skipped`, `tar_gz_read_is_cancelled_on_both_sides_of_the_decoder`, `long_name_and_pax_data_are_read_only_up_to_the_cap`, `sparse_map_is_read_only_up_to_the_cap`, `pax_size_values`, `pax_last_record_of_a_key_counts`, `tar_pax_member_over_8_gib_is_read_completely` (ignored); it needs an 8.6 GB sparse file and was not run.
 
@@ -979,11 +982,19 @@ What TZreeWin does not protect or does not preserve:
   as a whole; ZIP names with `\` remain
   one file name; sparse files in a TAR (old GNU `S`, pax
   `GNU.sparse.*`) are listed and skipped, never unpacked; not handled, and
-  without a test (`tzw-archive/src/tar.rs:31`, `:151-154`): the sparse format
-  of star, a pax sparse file whose map in the pax header is over 1 MiB (“pax
-  header too long”, the listing stops), and a member of types 1 to 6 (links,
+  without a test: the sparse format of star (an expectation from the format
+  description, no code line); a pax sparse file whose map in the pax header is
+  over 1 MiB (“pax header too long”, the listing stops;
+  `tzw-archive/src/tar.rs:31`); a pax `linkpath` record (ignored: the target
+  of a hard link comes from the header or the GNU long link name, so a link
+  with the header target a and `linkpath` b is unpacked with the content of
+  a; `tzw-archive/src/tar.rs:200-212`, `:445-447`); `path` and `mtime` in a
+  global pax header (ignored, GNU tar applies the path;
+  `tzw-archive/src/tar.rs:402-413`); and a member of types 1 to 6 (links,
   devices, directories, FIFOs) that really carries data without a pax `size`
-  (the data is taken for the next header, usually a checksum error); when a
+  (`tzw-archive/src/tar.rs:151-154`): the data is taken for the next header,
+  usually an error, but if it starts with a block of zeros the members after
+  it are missing without a message (GNU tar loses them too); when a
   TAR is written, times before 1970 become 1970-01-01
   (`tzw-archive/src/tar.rs:518-522`); in a newly written ZIP only the year of
   the DOS time is set to 1980 or 2107 (`tzw-archive/src/zip.rs:58-77`), and
