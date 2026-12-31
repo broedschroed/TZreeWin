@@ -5,6 +5,27 @@ English version: [CHANGELOG.md](CHANGELOG.md)
 Was in welcher Version neu ist, die neueste zuerst. Die Einträge bis v0.7.0
 sind aus dem Verlauf der Versionsverwaltung zusammengefasst.
 
+## Nicht veröffentlicht
+
+- **TAR-Mitglieder über 8 GiB**, mit `tar --format=posix` gepackt (die Größe
+  steht nur in einem pax-Kopf), werden jetzt vollständig aufgelistet und
+  entpackt; vorher zeigten sie Größe 0 und die folgenden Mitglieder fehlten.
+  Das Lesen von TAR schreitet jetzt selbst von Kopf zu Kopf.
+- **Strengere Größenprüfung bei TAR:** eine ungültige pax-Größe, eine Größe in
+  einem globalen pax-Kopf, zwei pax-Köpfe für ein Mitglied, ein Größenfeld über
+  `i64::MAX` und Daten, die kürzer als die Größe sind, sind Fehler, und es wird
+  nichts geschrieben. Links, Geräte, Verzeichnisse und FIFOs mit einer Größe im
+  Kopf, aber ohne Daten, zählen wie bei GNU tar als Größe 0.
+- **GNU-Sparse-Mitglieder verdecken die folgenden Mitglieder nicht mehr** (die
+  Erweiterungsblöcke der Karte werden überlesen). Sparse-Mitglieder, altes GNU
+  und pax (`tar --format=posix -S`), werden unter ihrem echten Namen
+  aufgelistet und mit „special file not extracted“ übersprungen; vorher wurde
+  eine pax-Sparse-Datei mit falschem Inhalt entpackt und als Erfolg gemeldet.
+- **Dokumentation:** die Verweise der Sicherheitsübersicht wurden nach Inhalt
+  neu gelesen, und Aussagen, die Code oder Tests nicht belegen, wurden entfernt
+  oder eingegrenzt; neuer Eintrag H19 (TAR-Lesen); Handbücher,
+  Sicherheitsseiten und Testzahlen folgen.
+
 ## v0.16.1 (31.12.2026)
 
 - **Kopieren und Verschieben fragen zuerst nach einem optionalen neuen Namen**

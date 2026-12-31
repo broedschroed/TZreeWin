@@ -597,14 +597,14 @@ freien Inodes unter max(5 %, 10 000); jede Datei kostet mindestens einen
 Block.
 Verhindert: volle Systemplatte, Dekompressionsbomben.
 `tzw-archive/src/lib.rs:399-444`, `tzw-archive/src/safe.rs:217-238`, `:503-506` –
-Test: `free_space_headroom`, `inode_budget_is_kept`, `size_cap_stops_a_bomb_without_partial_file`, `empty_files_and_directories_are_charged_a_block`, `the_destination_file_system_sets_the_budget`.
+Test: `free_space_headroom`, `inode_budget_is_kept`, `size_cap_stops_a_bomb_without_partial_file`, `empty_files_and_directories_are_charged_a_block`, `the_destination_file_system_sets_the_budget`, `tar_pax_size_counts_against_the_size_cap`.
 
 **H7. Speicher, Einträge und Zeit sind begrenzt:** Decoder-Speicher 512 MiB,
 höchstens 2 Mio. Einträge, Archivlisten im Betrachter mit 2 s, 100 000
 Einträgen und 16 MiB; kein Puffer wird nach einer Größenangabe aus dem
 Archiv bemessen.
-`tzw-archive/src/lib.rs:89-110`, `tzw-core/src/app/archive.rs:84`, `:525-661` –
-Test: `listing_caps_entries_and_counts_the_rest`, `listing_caps_bytes`, `listing_deadline_applies_inside_a_huge_member`, `sevenz_listing_header_is_bounded`, `real_caps_are_the_reviewed_ones`.
+`tzw-archive/src/lib.rs:89-110`, `tzw-archive/src/tar.rs:31`, `:106-113`, `:254-258`, `tzw-core/src/app/archive.rs:84`, `:525-661` –
+Test: `listing_caps_entries_and_counts_the_rest`, `listing_caps_bytes`, `listing_deadline_applies_inside_a_huge_member`, `sevenz_listing_header_is_bounded`, `real_caps_are_the_reviewed_ones`, `long_name_and_pax_data_are_read_only_up_to_the_cap`, `tar_oversized_extension_headers_are_refused`.
 
 **H8. Beschädigte Archive ergeben eine Fehlermeldung, keinen Absturz;
 verschlüsselte ZIP-Mitglieder werden mit Grund übersprungen, ein
@@ -631,7 +631,7 @@ Test: `create_skips_symlinks_and_specials_and_refuses_unsafe_names`; dass die Qu
 **H12. Ein neues Archiv entsteht als temporäre Datei, wird auf die Platte
 geschrieben (`sync_all`) und bekommt erst dann seinen Namen;** bei Fehler
 oder Abbruch gibt es kein Archiv, die Markierungen bleiben.
-`tzw-archive/src/lib.rs:1314-1366`, `tzw-archive/src/zip.rs:181`, `tzw-archive/src/tar.rs:307`, `tzw-archive/src/sevenz.rs:214` –
+`tzw-archive/src/lib.rs:1314-1366`, `tzw-archive/src/zip.rs:181`, `tzw-archive/src/tar.rs:510`, `tzw-archive/src/sevenz.rs:214` –
 Test: `cancelled_pack_leaves_no_archive_and_keeps_tags`.
 
 **H13. Entpacken aus dem Archivbaum nimmt genau die gewählten Mitglieder,
@@ -704,6 +704,29 @@ Ebene im Ziel als Datei, endet er ebenfalls vor dem Auftrag.
 Verhindert: ein ersetztes Archiv, aus dem weitergelesen wird.
 `tzw-core/src/app/extract.rs:486-518`, `:456-470` –
 Test: `a_member_never_replaces_the_open_archive`, `current_into_a_file_of_the_first_levels_name_is_refused_before_the_job`.
+
+**H19. Ein TAR-Archiv wird so gelesen, wie seine Köpfe es sagen; was sich
+nicht verlässlich lesen lässt, wird abgelehnt oder aufgelistet und
+übersprungen, nie stillschweigend verloren oder falsch entpackt.** Das
+Programm schreitet selbst von Kopf zu Kopf, nicht die Bibliothek. Ein
+pax-Eintrag `size` gilt für das nächste Mitglied (auch für Links und
+Verzeichnisse): Mitglieder über 8 GiB, mit `tar --format=posix` gepackt,
+werden vollständig aufgelistet und entpackt. Eine ungültige pax-Größe, eine
+Größe in einem globalen pax-Kopf, zwei pax-Köpfe für ein Mitglied, ein
+Größenfeld über `i64::MAX` und ein unlesbares Größenfeld (auch bei vorhandener
+pax-Größe) sind Fehler („damaged“); reichen die Daten nicht für die Größe,
+endet es mit „member data cut off“, ohne dass etwas geschrieben wird.
+Links, Geräte, Verzeichnisse und FIFOs (Typ 1 bis 6) mit einer Größe im Kopf
+ohne Daten zählen wie bei GNU tar als Größe 0. Alte GNU-Sparse-Mitglieder
+(`S`) und pax-Sparse-Dateien (`GNU.sparse.*`) werden aufgelistet (die
+Erweiterungsblöcke der Karte werden überlesen, höchstens 64 MiB), die
+folgenden Mitglieder bleiben sichtbar, und sie werden nie entpackt: Überspringen
+mit „special file not extracted“. NUL-Auffüllung beendet die pax-Einträge.
+Verhindert: dass Mitglieder hinter einem falsch gemessenen Mitglied ohne
+Meldung verschwinden, und dass der Inhalt einer Sparse-Datei als echter
+Inhalt entpackt wird.
+`tzw-archive/src/tar.rs:31`, `:37`, `:106-113`, `:124-134`, `:139-146`, `:151-154`, `:160-173`, `:179-217`, `:230-248`, `:254-357`, `:366-372`, `:381`, `:391-413`, `:417-421`, `:435-438`, `:475-476` –
+Test: `tar_pax_size_overrides_the_header_size`, `tar_pax_size_counts_against_the_size_cap`, `tar_pax_size_over_8_gib_without_the_data_is_an_error`, `tar_bad_pax_size_is_an_error`, `tar_pax_size_applies_to_the_next_member_only`, `tar_pax_size_in_a_global_header_is_refused`, `tar_pax_size_followed_by_another_pax_header_is_refused`, `tar_gnu_binary_size_field_is_read`, `tar_damaged_header_block_is_an_error`, `tar_oversized_binary_size_field_is_an_error`, `tar_pax_size_does_not_excuse_a_bad_size_field`, `tar_pax_size_counts_for_members_of_every_type`, `tar_global_header_padding_is_accepted_and_damage_refused`, `tar_oversized_extension_headers_are_refused`, `tar_members_after_a_gnu_sparse_member_are_listed`, `tar_sparse_flag_counts_only_in_a_gnu_sparse_header`, `tar_cut_off_sparse_map_is_an_error_after_the_member`, `tar_pax_sparse_members_are_skipped_with_a_reason`, `tar_size_field_of_members_without_data_is_not_skipped`, `tar_gz_read_is_cancelled_on_both_sides_of_the_decoder`, `long_name_and_pax_data_are_read_only_up_to_the_cap`, `sparse_map_is_read_only_up_to_the_cap`, `pax_size_values`, `pax_last_record_of_a_key_counts`, `tar_pax_member_over_8_gib_is_read_completely` (ignoriert); er braucht eine 8,6-GB-Sparse-Datei und wurde nicht ausgeführt.
 
 ## I. Programme starten (Öffnen, Bearbeiten, Vergleichen, Ausführen, F1)
 
@@ -869,7 +892,7 @@ Platten und Kopien, die liegen bleiben.
 `tzw-core/src/app/extract.rs:523-590`, `:594-640`, `:119-123`, `tzw-core/src/app/archive.rs:425-474`, `tzw-core/src/app/archive_session.rs:428-469`, `tzw-ui/src/session.rs:693`, `tzw-core/src/app/viewer.rs:94-96` (die Kopie geht mit dem Betrachter) –
 Test: `v_views_a_read_only_copy_that_goes_with_the_viewer`, `a_failed_view_removes_its_copy`, `o_opens_a_copy_kept_until_the_archive_is_left`, `the_end_of_the_program_removes_every_copy`, `members_over_the_size_cap_are_not_copied`, `private_directories_are_0700_and_fall_back_to_the_temp_dir`.
 
-Zusammen: 106 Schutzmaßnahmen in 11 Gruppen.
+Zusammen: 107 Schutzmaßnahmen in 11 Gruppen.
 
 ## Grenzen
 
@@ -971,12 +994,16 @@ Was TZreeWin nicht schützt oder nicht erhält:
 - **Archive:** RAR wird nicht unterstützt; verschlüsselte ZIP-Mitglieder,
   Links und Spezialdateien werden übersprungen, ein verschlüsseltes
   7z-Archiv wird als Ganzes abgelehnt; ZIP-Namen mit `\` bleiben
-  ein Dateiname; ein TAR-Mitglied über 8 GiB, dessen Größe nur in einem
-  pax-Kopf steht (`tar --format=posix`), wird nicht richtig gelesen: es
-  erscheint mit Größe 0, die folgenden Mitglieder fehlen, ohne Fehlermeldung
-  (`tzw-archive/src/tar.rs:113-149` wertet nur `path` und `mtime` aus; kein
-  Test); beim Schreiben eines TAR werden Zeiten vor 1970 zu 1970-01-01
-  (`tzw-archive/src/tar.rs:315-319`); in einem neu geschriebenen ZIP wird nur
+  ein Dateiname; Sparse-Dateien in einem TAR (altes GNU `S`, pax
+  `GNU.sparse.*`) werden aufgelistet und übersprungen, nie entpackt; nicht
+  behandelt und ohne Test (`tzw-archive/src/tar.rs:31`, `:151-154`): das
+  Sparse-Format von star, eine pax-Sparse-Datei, deren Karte im pax-Kopf über
+  1 MiB groß ist („pax header too long“, die Liste bricht ab), und ein
+  Mitglied der Typen 1 bis 6 (Links, Geräte, Verzeichnisse, FIFOs), das
+  wirklich Daten ohne pax-`size` mitführt (die Daten werden für den nächsten
+  Kopf gehalten, meist ein Prüfsummenfehler); beim Schreiben eines TAR
+  werden Zeiten vor 1970 zu 1970-01-01
+  (`tzw-archive/src/tar.rs:518-522`); in einem neu geschriebenen ZIP wird nur
   das Jahr der DOS-Zeit auf 1980 oder 2107 gesetzt (`tzw-archive/src/zip.rs:58-77`),
   und die erweiterte Zeitangabe reicht nur von 1970 bis 2106; eine bei einer Mitgliedsgrenze abgeschnittene, unkomprimierte
   TAR-Datei wird nicht erkannt; entpackte Dateien werden nicht mit
@@ -1112,16 +1139,16 @@ Ergebnis von `cargo test --workspace` unter Linux am 31.12.2026 (Version 0.16.1,
 | Crate | bestanden | ignoriert |
 |---|---:|---:|
 | `tzreewin` | 6 | 0 |
-| `tzw-archive` | 52 | 0 |
+| `tzw-archive` | 76 | 1 |
 | `tzw-core` | 1240 | 15 |
 | `tzw-sys` | 52 | 0 |
 | `tzw-ui` | 314 | 1 |
-| **gesamt** | **1664** | **16** |
+| **gesamt** | **1688** | **17** |
 
-Ignoriert sind die 13 Mount-Tests aus „Grenzen” und 3 Zeitmessungen mit
-200 000 Dateien. Die 13 Mount-Tests liefen am selben Tag mit
-`unshare -rm` und bestanden alle; die 3 Zeitmessungen wurden nicht
-ausgeführt.
+Ignoriert sind die 13 Mount-Tests aus „Grenzen”, 3 Zeitmessungen mit
+200 000 Dateien und 1 Test, der eine 8,6-GB-Sparse-Datei braucht (H19). Die
+13 Mount-Tests liefen am selben Tag mit `unshare -rm` und bestanden alle; die
+3 Zeitmessungen und der 8,6-GB-Test wurden nicht ausgeführt.
 
 Ergebnis von `cargo test --workspace` auf macOS (23.12.2026, Version 0.15.0, alle bestanden),
 wie vom macOS-Lauf gemeldet (der Autor nutzt einen Intel- und einen

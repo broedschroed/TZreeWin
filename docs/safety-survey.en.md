@@ -591,14 +591,14 @@ free inodes below max(5 %, 10 000); every file costs at least one
 block.
 Prevents: a full system disk, decompression bombs.
 `tzw-archive/src/lib.rs:399-444`, `tzw-archive/src/safe.rs:217-238`, `:503-506` –
-Test: `free_space_headroom`, `inode_budget_is_kept`, `size_cap_stops_a_bomb_without_partial_file`, `empty_files_and_directories_are_charged_a_block`, `the_destination_file_system_sets_the_budget`.
+Test: `free_space_headroom`, `inode_budget_is_kept`, `size_cap_stops_a_bomb_without_partial_file`, `empty_files_and_directories_are_charged_a_block`, `the_destination_file_system_sets_the_budget`, `tar_pax_size_counts_against_the_size_cap`.
 
 **H7. Memory, entries and time are limited:** decoder memory 512 MiB,
 at most 2 million entries, archive listings in the viewer with 2 s, 100 000
 entries and 16 MiB; no buffer is sized according to a size field from the
 archive.
-`tzw-archive/src/lib.rs:89-110`, `tzw-core/src/app/archive.rs:84`, `:525-661` –
-Test: `listing_caps_entries_and_counts_the_rest`, `listing_caps_bytes`, `listing_deadline_applies_inside_a_huge_member`, `sevenz_listing_header_is_bounded`, `real_caps_are_the_reviewed_ones`.
+`tzw-archive/src/lib.rs:89-110`, `tzw-archive/src/tar.rs:31`, `:106-113`, `:254-258`, `tzw-core/src/app/archive.rs:84`, `:525-661` –
+Test: `listing_caps_entries_and_counts_the_rest`, `listing_caps_bytes`, `listing_deadline_applies_inside_a_huge_member`, `sevenz_listing_header_is_bounded`, `real_caps_are_the_reviewed_ones`, `long_name_and_pax_data_are_read_only_up_to_the_cap`, `tar_oversized_extension_headers_are_refused`.
 
 **H8. Damaged archives result in an error message, not a crash;
 encrypted ZIP members are skipped with a reason, an encrypted 7z archive
@@ -625,7 +625,7 @@ Test: `create_skips_symlinks_and_specials_and_refuses_unsafe_names`; that the so
 **H12. A new archive is created as a temporary file, written to the disk
 (`sync_all`) and only then gets its name;** on error
 or cancellation there is no archive, the tags remain.
-`tzw-archive/src/lib.rs:1314-1366`, `tzw-archive/src/zip.rs:181`, `tzw-archive/src/tar.rs:307`, `tzw-archive/src/sevenz.rs:214` –
+`tzw-archive/src/lib.rs:1314-1366`, `tzw-archive/src/zip.rs:181`, `tzw-archive/src/tar.rs:510`, `tzw-archive/src/sevenz.rs:214` –
 Test: `cancelled_pack_leaves_no_archive_and_keeps_tags`.
 
 **H13. Unpacking from the archive tree takes exactly the chosen members,
@@ -695,6 +695,26 @@ before the job.
 Prevents: a replaced archive that is still being read.
 `tzw-core/src/app/extract.rs:486-518`, `:456-470` –
 Test: `a_member_never_replaces_the_open_archive`, `current_into_a_file_of_the_first_levels_name_is_refused_before_the_job`.
+
+**H19. A TAR archive is read exactly as its headers say; what cannot be
+read reliably is refused or listed and skipped, never lost silently or
+unpacked wrongly.** The program steps from header to header itself, not
+the library. A pax `size` record applies to the next member (also to links
+and directories): members over 8 GiB packed with `tar --format=posix` are
+listed and unpacked completely. An invalid pax size, a size in a global pax
+header, two pax headers for one member, a size field above `i64::MAX` and an
+unreadable size field (also with a pax size) are errors (“damaged”); if the
+data is shorter than the size it ends with “member data cut off”, with
+nothing written. Links, devices, directories and FIFOs (types 1 to 6) with a
+size in the header but no data count as size 0, as in GNU tar. Old GNU
+sparse members (`S`) and pax sparse files (`GNU.sparse.*`) are listed (the
+extension blocks of the map are read past, up to 64 MiB), the members after
+them stay visible, and they are never unpacked: skipped with “special file
+not extracted”. NUL padding ends the pax records.
+Prevents: members behind a wrongly measured member vanishing without a
+message, and the data of a sparse file being unpacked as its content.
+`tzw-archive/src/tar.rs:31`, `:37`, `:106-113`, `:124-134`, `:139-146`, `:151-154`, `:160-173`, `:179-217`, `:230-248`, `:254-357`, `:366-372`, `:381`, `:391-413`, `:417-421`, `:435-438`, `:475-476` –
+Test: `tar_pax_size_overrides_the_header_size`, `tar_pax_size_counts_against_the_size_cap`, `tar_pax_size_over_8_gib_without_the_data_is_an_error`, `tar_bad_pax_size_is_an_error`, `tar_pax_size_applies_to_the_next_member_only`, `tar_pax_size_in_a_global_header_is_refused`, `tar_pax_size_followed_by_another_pax_header_is_refused`, `tar_gnu_binary_size_field_is_read`, `tar_damaged_header_block_is_an_error`, `tar_oversized_binary_size_field_is_an_error`, `tar_pax_size_does_not_excuse_a_bad_size_field`, `tar_pax_size_counts_for_members_of_every_type`, `tar_global_header_padding_is_accepted_and_damage_refused`, `tar_oversized_extension_headers_are_refused`, `tar_members_after_a_gnu_sparse_member_are_listed`, `tar_sparse_flag_counts_only_in_a_gnu_sparse_header`, `tar_cut_off_sparse_map_is_an_error_after_the_member`, `tar_pax_sparse_members_are_skipped_with_a_reason`, `tar_size_field_of_members_without_data_is_not_skipped`, `tar_gz_read_is_cancelled_on_both_sides_of_the_decoder`, `long_name_and_pax_data_are_read_only_up_to_the_cap`, `sparse_map_is_read_only_up_to_the_cap`, `pax_size_values`, `pax_last_record_of_a_key_counts`, `tar_pax_member_over_8_gib_is_read_completely` (ignored); it needs an 8.6 GB sparse file and was not run.
 
 ## I. Starting programs (open, edit, compare, execute, F1)
 
@@ -855,7 +875,7 @@ copies that stay behind.
 `tzw-core/src/app/extract.rs:523-590`, `:594-640`, `:119-123`, `tzw-core/src/app/archive.rs:425-474`, `tzw-core/src/app/archive_session.rs:428-469`, `tzw-ui/src/session.rs:693`, `tzw-core/src/app/viewer.rs:94-96` (the copy goes with the viewer) –
 Test: `v_views_a_read_only_copy_that_goes_with_the_viewer`, `a_failed_view_removes_its_copy`, `o_opens_a_copy_kept_until_the_archive_is_left`, `the_end_of_the_program_removes_every_copy`, `members_over_the_size_cap_are_not_copied`, `private_directories_are_0700_and_fall_back_to_the_temp_dir`.
 
-In total: 106 protections in 11 groups.
+In total: 107 protections in 11 groups.
 
 ## Limits
 
@@ -957,12 +977,15 @@ What TZreeWin does not protect or does not preserve:
 - **Archives:** RAR is not supported; encrypted ZIP members,
   links and special files are skipped, an encrypted 7z archive is refused
   as a whole; ZIP names with `\` remain
-  one file name; a TAR member over 8 GiB whose size is only in a pax header
-  (`tar --format=posix`) is not read correctly: it appears with size 0 and
-  the following members are missing, without an error message
-  (`tzw-archive/src/tar.rs:113-149` uses only `path` and `mtime`; no test);
-  when a TAR is written, times before 1970 become 1970-01-01
-  (`tzw-archive/src/tar.rs:315-319`); in a newly written ZIP only the year of
+  one file name; sparse files in a TAR (old GNU `S`, pax
+  `GNU.sparse.*`) are listed and skipped, never unpacked; not handled, and
+  without a test (`tzw-archive/src/tar.rs:31`, `:151-154`): the sparse format
+  of star, a pax sparse file whose map in the pax header is over 1 MiB (“pax
+  header too long”, the listing stops), and a member of types 1 to 6 (links,
+  devices, directories, FIFOs) that really carries data without a pax `size`
+  (the data is taken for the next header, usually a checksum error); when a
+  TAR is written, times before 1970 become 1970-01-01
+  (`tzw-archive/src/tar.rs:518-522`); in a newly written ZIP only the year of
   the DOS time is set to 1980 or 2107 (`tzw-archive/src/zip.rs:58-77`), and
   the extended time stamp reaches only from 1970 to 2106; an uncompressed TAR file cut off at a member boundary
   is not detected; unpacked files are not written with
@@ -1090,15 +1113,16 @@ Result of `cargo test --workspace` on Linux on 2026-12-31 (version 0.16.1, all p
 | Crate | passed | ignored |
 |---|---:|---:|
 | `tzreewin` | 6 | 0 |
-| `tzw-archive` | 52 | 0 |
+| `tzw-archive` | 76 | 1 |
 | `tzw-core` | 1240 | 15 |
 | `tzw-sys` | 52 | 0 |
 | `tzw-ui` | 314 | 1 |
-| **total** | **1664** | **16** |
+| **total** | **1688** | **17** |
 
-Ignored are the 13 mount tests from “Limits” and 3 timing measurements with
-200 000 files. The 13 mount tests ran on the same day with
-`unshare -rm` and all passed; the 3 timing measurements were not run.
+Ignored are the 13 mount tests from “Limits”, 3 timing measurements with
+200 000 files and 1 test that needs an 8.6 GB sparse file (H19). The 13 mount
+tests ran on the same day with `unshare -rm` and all passed; the 3 timing
+measurements and the 8.6 GB test were not run.
 
 Result of `cargo test --workspace` on macOS (2026-12-23, version 0.15.0, all passed),
 as reported by the macOS run (the author uses an Intel and an Apple Silicon

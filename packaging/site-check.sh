@@ -368,7 +368,7 @@ for lg, pdf in PDFS.items():
         errors.append(f"{pdf} enthält /Author")
 
 sp = site / "sicherheit.html"; sp_en = site / "en" / "sicherheit.html"
-SURVEY_N = 106
+SURVEY_N = 107
 for rel in ("sicherheit.html", "en/sicherheit.html"):
     if rel in parsed:
         ids = re.findall(r'<li id="([a-k]\d+)">', parsed[rel][1])

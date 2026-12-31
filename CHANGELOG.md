@@ -5,6 +5,26 @@ Deutsche Fassung: [CHANGELOG.de.md](CHANGELOG.de.md)
 What is new in which version, newest first. The entries up to v0.7.0 are
 summarised from the version-control history.
 
+## Unreleased
+
+- **TAR members over 8 GiB** packed with `tar --format=posix` (the size is
+  only in a pax header) are now listed and unpacked completely; before they
+  showed size 0 and the members after them were missing. TAR reading steps
+  from header to header itself now.
+- **Stricter size checks in TAR:** an invalid pax size, a size in a global
+  pax header, two pax headers for one member, a size field above `i64::MAX`
+  and data shorter than the size are errors, and nothing is written. Links,
+  devices, directories and FIFOs with a size in the header but no data count
+  as size 0, as in GNU tar.
+- **GNU sparse members no longer hide the members after them** (the extension
+  blocks of the map are read past). Sparse members, old GNU and pax
+  (`tar --format=posix -S`), are listed under their real name and skipped with
+  "special file not extracted"; before, a pax sparse file was unpacked with
+  wrong content and reported as a success.
+- **Documentation:** the safety survey references were re-read by content, and
+  claims the code or tests do not prove were removed or limited; new entry H19
+  (TAR reading); the manuals, the safety pages and the test counts follow.
+
 ## v0.16.1 (2026-12-31)
 
 - **Copy and Move ask for an optional new name first** (the "As:" step). `C` /
