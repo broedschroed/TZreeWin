@@ -2419,3 +2419,62 @@ fn the_history_window_selects_the_taken_entry_at_as_and_to() {
     assert_eq!(line(&app), dst(&t));
     assert!(app.prompt_selected());
 }
+
+#[test]
+fn graft_mirror_and_compare_lines_are_not_selected() {
+    let (t, mut app) = sample();
+    // A Copy fills the shared destination history (Graft, Mirror, Compare).
+    press(&mut app, "c Enter");
+    set_line(&mut app, &dst(&t));
+    press(&mut app, "Enter");
+    press(&mut app, "Esc Down"); // the directory window, row dst
+    for (keys, kind) in [
+        ("A-g", "graft"),
+        ("A-m", "mirror"),
+        ("c", "compare"),
+        ("A-c", "compare tagged"),
+    ] {
+        press(&mut app, keys);
+        assert!(app.input().is_some(), "{kind}: no text prompt");
+        assert!(!app.prompt_selected(), "{kind}");
+        // Typing appends to whatever the line holds.
+        press(&mut app, "End");
+        let before = line(&app);
+        type_text(&mut app, "Z");
+        assert_eq!(line(&app), format!("{before}Z"), "{kind}");
+        // A directory taken from the Browse Window is not selected either.
+        press(&mut app, "F2 Enter");
+        assert!(app.browse().is_none(), "{kind}");
+        assert!(app.input().is_some(), "{kind}");
+        assert!(!app.prompt_selected(), "{kind}: after the Browse Window");
+        press(&mut app, "Esc");
+    }
+}
+
+#[test]
+fn plus_in_the_history_window_ends_the_selection_at_rename_dir_rename_and_to() {
+    let (t, mut app) = sample();
+    // Fill the histories: rename (shared by R and directory R) and To:.
+    press(&mut app, "r");
+    type_text(&mut app, "q.txt");
+    press(&mut app, "Enter c Enter");
+    set_line(&mut app, &dst(&t));
+    press(&mut app, "Enter");
+    for (keys, kind) in [
+        ("r Up", "rename"),
+        ("c Enter Up", "to"),
+        ("Esc Down r Up", "dir rename"),
+    ] {
+        press(&mut app, keys);
+        assert!(app.history_window().is_some(), "{kind}");
+        let before = line(&app);
+        press(&mut app, "+");
+        assert_ne!(line(&app), before, "{kind}: the entry was appended");
+        press(&mut app, "Esc");
+        assert!(!app.prompt_selected(), "{kind}");
+        let joined = line(&app);
+        type_text(&mut app, "Z");
+        assert_eq!(line(&app), format!("{joined}Z"), "{kind}");
+        press(&mut app, "Esc");
+    }
+}
