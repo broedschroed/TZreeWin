@@ -255,6 +255,11 @@ fn c_extracts_the_highlighted_member_byte_exact() {
     assert!(fx.iter().all(|e| !matches!(e, Effect::StartOp(_))));
     assert_eq!(kind(&app), Some(PromptKind::OpDest));
     assert_eq!(label(&app), "Extract in.txt to:");
+    // The extraction's To: shares the prompt kind but is not selected.
+    assert!(!app.prompt_selected());
+    // Tab (the destinations) replaces the line here too, unselected.
+    press(&mut app, "Tab");
+    assert!(!app.prompt_selected());
     // The default: the archive's directory.
     assert_eq!(line(&app), t.path().display().to_string());
     // A relative destination is relative to the archive's directory.

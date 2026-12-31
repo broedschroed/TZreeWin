@@ -170,14 +170,7 @@ impl App {
         let text = self.line_text();
         let before = self.pane.prompt.as_ref().map(|p| p.line.clone());
         self.set_line(entry);
-        if let Some(p) = self
-            .pane
-            .prompt
-            .as_mut()
-            .filter(|p| p.kind == PromptKind::OpAs)
-        {
-            p.selected = true;
-        }
+        self.select_line();
         let treespec = matches!(
             self.pane.prompt.as_ref().map(|p| p.kind),
             Some(PromptKind::Treespec { .. })

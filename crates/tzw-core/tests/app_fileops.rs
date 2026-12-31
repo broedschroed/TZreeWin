@@ -45,6 +45,7 @@ fn key(tok: &str) -> Key {
         "Home" => KeyCode::Home,
         "Backspace" => KeyCode::Backspace,
         "Delete" => KeyCode::Delete,
+        "F2" => KeyCode::F(2),
         "F3" => KeyCode::F(3),
         "F4" => KeyCode::F(4),
         c if c.chars().count() == 1 => KeyCode::Char(c.chars().next().unwrap()),
@@ -1046,7 +1047,7 @@ fn edited_destination_uses_the_typed_text_and_tab_keeps_raw_paths() {
     let (t, mut app, odd) = non_utf8_sample();
     press(&mut app, "c Enter");
     // Edit away and back: the text equals the default again -> raw path.
-    press(&mut app, "x Backspace Enter");
+    press(&mut app, "Right x Backspace Enter");
     assert_eq!(prompt_kind(&app), Some(PromptKind::IntoItself));
     press(&mut app, "Esc");
     // A typed path is parsed.
@@ -1928,9 +1929,9 @@ fn every_copy_and_move_key_opens_as_with_the_text_selected() {
         press(&mut app, keys);
         assert_eq!(prompt_kind(&app), Some(PromptKind::OpAs), "{keys}");
         assert!(app.prompt_selected(), "{keys}");
-        // The To: prompt is an ordinary line.
+        // The To: prompt is selected as well.
         press(&mut app, "Enter");
-        assert!(!app.prompt_selected(), "{keys}");
+        assert!(app.prompt_selected(), "{keys}");
     }
 }
 
@@ -2055,15 +2056,6 @@ fn a_rejected_mask_keeps_the_selection_state_as_it_was() {
 }
 
 #[test]
-fn the_rename_prompt_is_not_selected() {
-    let (_t, mut app) = sample();
-    press(&mut app, "r");
-    assert!(!app.prompt_selected());
-    type_text(&mut app, "X");
-    assert_eq!(line(&app), "a.txtX");
-}
-
-#[test]
 fn plus_in_the_history_window_ends_the_selection_of_as() {
     let (_t, mut app) = sample();
     press(&mut app, "c");
@@ -2078,15 +2070,15 @@ fn plus_in_the_history_window_ends_the_selection_of_as() {
 
 #[test]
 fn taking_a_history_entry_does_not_select_other_prompts() {
+    // The filter line (and the others) keep appending.
     let (_t, mut app) = sample();
-    press(&mut app, "r");
-    set_line(&mut app, "x.txt");
-    press(&mut app, "Enter r Up Enter");
-    assert_eq!(prompt_kind(&app), Some(PromptKind::Rename));
-    assert_eq!(line(&app), "x.txt");
+    press(&mut app, "f");
+    set_line(&mut app, "*.txt");
+    press(&mut app, "Enter f Up Enter");
+    assert_eq!(line(&app), "*.txt");
     assert!(!app.prompt_selected());
     type_text(&mut app, "Q");
-    assert_eq!(line(&app), "x.txtQ");
+    assert_eq!(line(&app), "*.txtQ");
 }
 
 // Alt copy/move into the source branch with new names
@@ -2196,4 +2188,165 @@ fn alt_move_with_a_mask_into_a_subdirectory_of_the_branch_works() {
         fs::read(dest.join("y/readme.bak")).unwrap(),
         b"y/readme.txt"
     );
+}
+
+// ---------------------------------------------------------------------------
+// R, Ctrl-R and To: select their prefill as well
+// ---------------------------------------------------------------------------
+
+#[test]
+fn typing_replaces_the_selected_name_in_the_rename_prompt() {
+    let (_t, mut app) = sample();
+    press(&mut app, "r");
+    assert_eq!(prompt_kind(&app), Some(PromptKind::Rename));
+    assert!(app.prompt_selected());
+    type_text(&mut app, "neu.txt");
+    assert_eq!(line(&app), "neu.txt");
+    assert!(!app.prompt_selected());
+}
+
+#[test]
+fn rename_selection_keys_work_like_in_as() {
+    let (_t, mut app) = sample();
+    press(&mut app, "r Backspace");
+    assert_eq!((line(&app).as_str(), app.prompt_selected()), ("", false));
+    let (_t, mut app) = sample();
+    press(&mut app, "r Left");
+    assert!(!app.prompt_selected());
+    type_text(&mut app, "X");
+    assert_eq!(line(&app), "a.txXt");
+    // Tab (case) and F4 (preview) keep the selection.
+    let (_t, mut app) = sample();
+    press(&mut app, "r Tab");
+    assert!(app.prompt_selected());
+    press(&mut app, "F4");
+    assert!(app.prompt_selected());
+    type_text(&mut app, "z");
+    assert_eq!(line(&app), "z");
+}
+
+#[test]
+fn rename_with_the_selection_untouched_is_unchanged() {
+    let (_t, mut app) = sample();
+    let fx = press(&mut app, "r Enter");
+    no_start_op(&fx);
+    assert_eq!(app.message(), Some("Name unchanged"));
+}
+
+#[test]
+fn recalling_a_rename_entry_selects_it_and_a_tagged_prefill_is_empty() {
+    let (_t, mut app) = sample();
+    press(&mut app, "r");
+    type_text(&mut app, "q.txt");
+    press(&mut app, "Enter");
+    // Ctrl-R: nothing to select in the empty line; F3 recalls and selects.
+    press(&mut app, "t t C-r");
+    assert!(!app.prompt_selected());
+    assert_eq!(line(&app), "");
+    press(&mut app, "F3");
+    assert_eq!(line(&app), "q.txt");
+    assert!(app.prompt_selected());
+    type_text(&mut app, "*.bak");
+    assert_eq!(line(&app), "*.bak");
+}
+
+#[test]
+fn typing_replaces_the_selected_directory_at_to() {
+    for keys in [
+        "c Enter",
+        "m Enter",
+        "t C-c Enter",
+        "t A-c Enter",
+        "t A-m Enter",
+    ] {
+        let (t, mut app) = sample();
+        press(&mut app, keys);
+        assert_eq!(prompt_kind(&app), Some(PromptKind::OpDest), "{keys}");
+        assert!(app.prompt_selected(), "{keys}");
+        type_text(&mut app, "dst");
+        assert_eq!(line(&app), "dst", "{keys}");
+        assert!(!app.prompt_selected(), "{keys}");
+        let _ = &t;
+    }
+    let (t, mut app) = sample();
+    press(&mut app, "c Enter");
+    type_text(&mut app, "dst");
+    let fx = press(&mut app, "Enter");
+    assert_eq!(files_plan(&fx).dest, t.path().join("dst"));
+}
+
+#[test]
+fn to_keeps_the_default_when_enter_comes_first_and_clears_on_backspace() {
+    let (t, mut app) = sample();
+    press(&mut app, "c Enter");
+    let fx = press(&mut app, "Enter");
+    assert_eq!(prompt_kind(&app), Some(PromptKind::IntoItself), "{fx:?}");
+    let (_t, mut app) = sample();
+    press(&mut app, "c Enter Backspace");
+    assert_eq!((line(&app).as_str(), app.prompt_selected()), ("", false));
+    let (t2, mut app) = sample();
+    press(&mut app, "c Enter Left");
+    assert!(!app.prompt_selected());
+    type_text(&mut app, "X");
+    let want = {
+        let s = t2.path().display().to_string();
+        format!("{}X{}", &s[..s.len() - 1], &s[s.len() - 1..])
+    };
+    assert_eq!(line(&app), want);
+    let _ = t;
+}
+
+#[test]
+fn tab_at_to_replaces_the_line_and_keeps_it_selected() {
+    let (_t, mut app) = sample();
+    press(&mut app, "c Enter Tab");
+    assert!(app.prompt_selected());
+    type_text(&mut app, "dst");
+    assert_eq!(line(&app), "dst");
+    // After typing, Tab replaces the line again and selects the new text.
+    press(&mut app, "Esc c Enter");
+    type_text(&mut app, "zz");
+    assert!(!app.prompt_selected());
+    press(&mut app, "Tab");
+    assert!(app.prompt_selected());
+    assert_ne!(line(&app), "zz");
+}
+
+#[test]
+fn f3_and_the_history_window_at_to_select_the_recalled_directory() {
+    let (t, mut app) = sample();
+    press(&mut app, "c Enter");
+    set_line(&mut app, &dst(&t));
+    press(&mut app, "Enter");
+    for keys in ["c Enter F3", "c Enter Up Enter"] {
+        press(&mut app, keys);
+        assert_eq!(line(&app), dst(&t), "{keys}");
+        assert!(app.prompt_selected(), "{keys}");
+        type_text(&mut app, "x");
+        assert_eq!(line(&app), "x", "{keys}");
+        // Typed over, a recall replaces the line and selects it again.
+        press(&mut app, "F3");
+        assert_eq!(line(&app), dst(&t), "{keys}");
+        assert!(app.prompt_selected(), "{keys}");
+        press(&mut app, "Esc");
+    }
+}
+
+#[test]
+fn a_directory_picked_in_the_browse_window_is_selected_at_to() {
+    let (_t, mut app) = sample();
+    press(&mut app, "c Enter Backspace F2 Enter");
+    assert!(app.browse().is_none());
+    assert!(app.prompt_selected());
+    type_text(&mut app, "y");
+    assert_eq!(line(&app), "y");
+}
+
+#[test]
+fn other_text_prompts_are_not_selected() {
+    let (_t, mut app) = sample();
+    for keys in ["f", "Esc C-s"] {
+        press(&mut app, keys);
+        assert!(!app.prompt_selected(), "{keys}");
+    }
 }

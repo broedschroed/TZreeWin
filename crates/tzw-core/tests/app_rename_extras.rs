@@ -120,7 +120,7 @@ fn typing_after_tab_starts_from_the_typed_text() {
     press(&mut app, "Enter r");
     press(&mut app, "Tab");
     assert_eq!(line(&app), "FOO.TXT");
-    press(&mut app, "x");
+    press(&mut app, "End x");
     assert_eq!(line(&app), "FOO.TXTx");
     press(&mut app, "Tab");
     assert_eq!(line(&app), "FOO.TXTX");

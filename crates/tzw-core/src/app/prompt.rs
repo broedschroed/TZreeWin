@@ -171,7 +171,8 @@ pub struct Prompt {
     /// The suggestion Tab last put into the filter line.
     pub suggestion: Option<usize>,
     /// The text of the line is drawn selected: the first printable key
-    /// replaces it (the `as:` prompt of Copy/Move opens like this).
+    /// replaces it (see [`App::selects_prefill`]: the `as:` and `To:` prompts
+    /// of Copy/Move and the Rename prompt open like this).
     pub selected: bool,
 }
 
@@ -856,6 +857,67 @@ impl App {
                 beep()
             }
         }
+    }
+}
+
+impl App {
+    /// The prompts whose prefill starts selected, so that the first typed
+    /// character replaces it instead of being appended: `as:` and `To:` of
+    /// Copy/Move (not the extraction's `To:`, which shares the kind) and
+    /// the Rename line. The rules, in [`App::selection_key`]: a printable
+    /// key replaces, Backspace/Delete clear, other editing keys end the
+    /// selection and keep the text; Enter, Esc, Tab and the history keys
+    /// keep it. Whatever REPLACES the line afterwards (history, Tab through
+    /// the destinations, a directory taken from the Browse Window) selects
+    /// the new text again; a history entry appended with `+` ends it.
+    pub(super) fn selects_prefill(&self) -> bool {
+        match self.pane.prompt.as_ref().map(|p| p.kind) {
+            Some(PromptKind::OpAs | PromptKind::Rename) => true,
+            Some(PromptKind::OpDest) => self.op_draft.as_ref().is_some_and(|d| d.archive.is_none()),
+            _ => false,
+        }
+    }
+
+    /// Selects the text of the line if this prompt does so (and there is
+    /// any).
+    pub(super) fn select_line(&mut self) {
+        let on = self.selects_prefill();
+        if let Some(p) = self.pane.prompt.as_mut() {
+            p.selected = on && !p.line.text.is_empty();
+        }
+    }
+
+    pub(super) fn set_selected(&mut self, on: bool) {
+        if let Some(p) = self.pane.prompt.as_mut() {
+            p.selected = on;
+        }
+    }
+
+    /// Key handling while the text is selected; `Some` when the key is done.
+    pub(super) fn selection_key(&mut self, k: Key) -> Option<Vec<Effect>> {
+        if !self.prompt_selected() {
+            return None;
+        }
+        let plain = !k.mods.ctrl && !k.mods.alt;
+        match k.code {
+            KeyCode::Char(_) if plain => {
+                self.set_line("");
+                self.set_selected(false);
+            }
+            KeyCode::Backspace | KeyCode::Delete if plain => {
+                self.set_line("");
+                self.set_selected(false);
+                return Some(redraw());
+            }
+            KeyCode::Esc
+            | KeyCode::Enter
+            | KeyCode::Tab
+            | KeyCode::Up
+            | KeyCode::Down
+            | KeyCode::F(3 | 4) => {}
+            _ => self.set_selected(false),
+        }
+        None
     }
 }
 

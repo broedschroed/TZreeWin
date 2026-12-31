@@ -2048,3 +2048,26 @@ fn the_as_prompt_of_tagged_files_asks_for_a_mask() {
         assert!(!hint.contains("Tab"), "Tab does nothing here: {hint}");
     }
 }
+
+#[test]
+fn the_rename_and_to_lines_are_drawn_selected_until_the_first_key() {
+    let (_t, mut app) = sample();
+    press(&mut app, &[key(KeyCode::Enter), Key::char('r')]);
+    let pal = default_palette();
+    let g = draw(&mut app, 80, 24);
+    let c = "Rename a.txt as: ".len();
+    let cell = &g.cells[22 * g.cols + c];
+    assert_eq!((cell.fg, cell.bg), (pal.highlight.fg, pal.highlight.bg));
+    typ(&mut app, "n");
+    let g = draw(&mut app, 80, 24);
+    let cell = &g.cells[22 * g.cols + c];
+    assert_eq!((cell.fg, cell.bg), (pal.normal.fg, pal.normal.bg));
+    press(
+        &mut app,
+        &[key(KeyCode::Esc), Key::char('c'), key(KeyCode::Enter)],
+    );
+    let g = draw(&mut app, 80, 24);
+    let c = "Copy a.txt to: ".len();
+    let cell = &g.cells[22 * g.cols + c];
+    assert_eq!((cell.fg, cell.bg), (pal.highlight.fg, pal.highlight.bg));
+}
