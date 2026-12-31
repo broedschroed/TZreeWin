@@ -25,13 +25,13 @@ listed under “Limits”.
 cancel; the question names the path or the number and size of the tagged
 files and says “This cannot be undone”.
 Prevents: deleting by an accidental keystroke.
-`tzw-core/src/app/fileops.rs:1346-1374`, `:1885-1919` –
+`tzw-core/src/app/fileops.rs:1375-1403`, `:1914-1948` –
 Test: `delete_needs_a_confirmation`, `ctrl_delete_confirms_the_number_of_tagged_files`.
 
 **A2. Ctrl-D asks for each file separately by default** (Y, N, A for all
 remaining, Esc for none). Nothing is deleted before the last answer.
 Prevents: deleting an overlooked tagged file along with the others.
-`tzw-core/src/app/mod.rs:395`, `tzw-core/src/app/fileops.rs:2001-2054` –
+`tzw-core/src/app/mod.rs:395`, `tzw-core/src/app/fileops.rs:2030-2083` –
 Test: `ctrl_d_asks_for_each_file_by_default`, `yes_no_all_decide_which_files_are_deleted`, `esc_in_a_question_deletes_nothing`.
 
 **A3. Commands for tagged files act only on displayed files.**
@@ -54,12 +54,12 @@ Test: `stale_draft_is_refused_at_every_consuming_step`, `relog_during_delete_con
 existing targets remain, the files stay tagged and are counted as
 conflicts.
 Prevents: overwriting by a mere Enter.
-`tzw-core/src/app/fileops.rs:1845-1863` – Test: `replace_menu_choices`.
+`tzw-core/src/app/fileops.rs:1874-1892` – Test: `replace_menu_choices`.
 
 **A6. A missing destination is created only after a prompt** (“Make new
 path?”).
 Prevents: copies into a mistyped, newly created folder.
-`tzw-core/src/app/fileops.rs:1658-1662` –
+`tzw-core/src/app/fileops.rs:1687-1691` –
 Test: `missing_destination_asks_to_make_the_new_path`, `esc_at_make_path_and_file_exists_changes_nothing`.
 
 **A7. Quitting only after a prompt; running operations are cancelled
@@ -67,12 +67,12 @@ cleanly.** Q or closing the window cancels an operation; the current file
 is still completed or its partial copy removed, and only then does the
 program end.
 Prevents: half-written files caused by quitting.
-`tzw-core/src/app/prompt.rs:504`, `tzw-ui/src/session.rs:644-666` –
+`tzw-core/src/app/prompt.rs:508`, `tzw-ui/src/session.rs:644-666` –
 Test: `q_quits_after_confirmation`, `quit_cancels_a_running_job`, `closing_the_window_during_an_operation_waits_for_it`.
 
 **A8. While an operation runs, only Esc, Q and F1 are accepted.**
 Prevents: new commands on a tree that is being changed.
-`tzw-core/src/app/fileops.rs:945-959`, `tzw-core/src/app/mod.rs:953-964` (F1 only opens the manual) – Test: `busy_app_only_accepts_quit`.
+`tzw-core/src/app/fileops.rs:945-959`, `tzw-core/src/app/mod.rs:959-970` (F1 only opens the manual) – Test: `busy_app_only_accepts_quit`.
 
 **A9. An error on one file does not cancel the others;** whatever was not
 done stays tagged and is reported.
@@ -102,7 +102,7 @@ discarded (no tagging, no file command on the old list); only the
 next keystroke acts on the new list.
 Prevents: commands for tagged files (A3) acting on files the filter
 does not mean to show at all, or on the list of a past day.
-`tzw-core/src/filter.rs:112-131`, `:187`, `tzw-core/src/localtime.rs:37-60`, `tzw-core/src/app/mod.rs:813-853`, `:984-988`, `:1283-1302`, `tzw-ui/src/gtk/mod.rs:281-297` –
+`tzw-core/src/filter.rs:112-131`, `:187`, `tzw-core/src/localtime.rs:37-60`, `tzw-core/src/app/mod.rs:819-859`, `:990-994`, `:1289-1308`, `tzw-ui/src/gtk/mod.rs:281-297` –
 Test: `a_date_spec_matches_the_local_date`, `today_is_the_local_date`, `a_tag_key_after_midnight_does_not_act_on_yesterdays_list`, `ctrl_t_after_midnight_tags_nothing`, `cursor_movement_after_midnight_moves_on_the_new_list`, `the_clock_tick_follows_midnight`, `the_tick_waits_while_a_prompt_is_open`, `rebasing_today_groups_the_specs_anew`.
 
 **A12. The question for the new name changes nothing on the disk.**
@@ -114,7 +114,7 @@ changes nothing (the file is not created under the U+FFFD spelling). On
 Enter the file references are checked; if the list was read again while the
 prompt was open, the command is cancelled.
 Prevents: commands on a stale list; a name the user never typed.
-`tzw-core/src/app/fileops.rs:1166-1194`, `:1196-1268`, `:1072-1082` –
+`tzw-core/src/app/fileops.rs:1166-1197`, `:1199-1291`, `:1072-1082` –
 Test: `every_copy_and_move_key_asks_as_before_to`, `esc_at_as_prompt_cancels_everything`, `esc_at_as_leaves_no_draft_behind`, `invalid_mask_beeps_and_shows_error`, `non_utf8_name_confirmed_unchanged_keeps_its_raw_name`, `stale_draft_is_refused_at_every_consuming_step`.
 
 ## B. Copying and moving
@@ -184,7 +184,7 @@ Device and inode are compared, so this also holds across linked destination
 paths and hard links; a link is never copied onto its own target file.
 Copying then offers a numbered copy, moving refuses.
 Prevents: emptying a file by copying it onto itself.
-`tzw-core/src/ops.rs:1083-1092`, `:1215-1221`, `tzw-core/src/app/fileops.rs:1749-1784` –
+`tzw-core/src/ops.rs:1083-1092`, `:1215-1221`, `tzw-core/src/app/fileops.rs:1778-1813` –
 Test: `copy_onto_itself_never_truncates_the_file`, `copy_onto_itself_through_a_symlinked_dest_is_detected`, `move_onto_itself_through_a_symlinked_dest_is_detected`, `a_hard_link_of_the_source_counts_as_the_same_file`, `a_symlink_is_never_copied_or_moved_onto_its_own_target`, `move_onto_itself_fails_and_keeps_the_file`, `copy_into_itself_offers_rename_seq_and_move_refuses`.
 
 **B7. An operation never overwrites what it has written itself, and never
@@ -265,18 +265,21 @@ soon as the destination is known (message e.g. “Cannot copy: bad target
 name ..”) and again at the start of the job; nothing is written before.
 Prevents: a typed name leading out of the destination folder or onto the
 folder itself or the one above it.
-`tzw-core/src/ops.rs:261-266`, `:436-440`, `:444-453`, `:511-518`, `tzw-core/src/app/fileops.rs:1557-1587` –
+`tzw-core/src/ops.rs:261-266`, `:436-440`, `:444-453`, `:511-518`, `tzw-core/src/app/fileops.rs:1586-1616` –
 Test: `bad_target_names_are_refused`, `target_names_length_mismatch_is_refused`, `more_names_than_items_are_refused`, `bad_target_names_are_refused_before_the_job`.
 
-**B19. Two files never get the same target path; this is refused before the
-first write.** The message is “Cannot copy: two files would get the same
-name (PATH)”. The final paths are compared (destination, folders of the
-path mode, name): with Alt-C and Alt-M and full or relative paths, equal
-names in different folders are fine (the check at `To:` is repeated after
-the path mode is chosen). A file listed twice counts with its first name.
+**B19. With new names, two files never get the same target path; this is
+refused before the first write.** The message is “Cannot copy: two files
+would get the same name (PATH)”. The final paths are compared (destination,
+folders of the path mode, name): with Alt-C and Alt-M (Full, Current or
+Relative) only equal names in the same folder count (the check at `To:` is
+repeated after the path mode is chosen). A file listed twice counts with its
+first name. Without new names (`*.*` unchanged) there is no such check: a
+second file of the same name finds the first one written in this run and
+stays tagged as a conflict (B7).
 Prevents: a mask like `x.*` over several files silently replacing one file
 with another.
-`tzw-core/src/ops.rs:442-468`, `tzw-core/src/app/fileops.rs:1557-1587` –
+`tzw-core/src/ops.rs:442-468`, `tzw-core/src/app/fileops.rs:1586-1616` –
 Test: `duplicate_target_names_are_refused_before_anything_is_written`, `duplicate_check_is_per_destination_directory`, `duplicate_names_refused_with_message`, `alt_copy_fixed_name_is_refused_when_two_files_of_one_directory_clash`, `alt_copy_mask_with_equal_names_in_two_directories_is_fine_for_full_paths`, `an_item_listed_twice_is_handled_once_with_its_first_name`, `items_outside_the_base_with_names_are_outside_base_not_duplicates`.
 
 **B20. An existing target under the new name stays untouched.** It is
@@ -287,7 +290,7 @@ not the source. Copying under a new name into the file's own folder is
 allowed (no clash with the file itself). Chains in one job (`a`→`b`,
 `b`→`c`) depend on the order: a source that has not had its turn is never
 replaced, one that has been handled can be.
-`tzw-core/src/ops.rs:163-171`, `:1091-1117`, `tzw-core/src/app/fileops.rs:1749-1784` –
+`tzw-core/src/ops.rs:163-171`, `:1091-1117`, `tzw-core/src/app/fileops.rs:1778-1813` –
 Test: `existing_target_under_new_name_is_a_conflict_and_untouched`, `replace_rules_apply_to_the_new_name`, `single_file_exists_prompt_names_new_target`, `a_hard_link_under_the_new_name_names_the_target`, `target_name_into_same_directory_is_allowed_for_copy`, `copy_into_own_directory_under_a_new_name_goes_straight_through`, `chains_a_to_b_and_b_to_c_in_one_directory_lose_nothing`.
 
 ## C. Deleting files
@@ -321,7 +324,7 @@ Test: `invalid_new_names_fail_and_run_continues`, `dot_new_name_is_rejected`.
 **D4. Preview with a question per file** (F4 in the rename line): every
 name change `old -> new` is confirmed individually, before the first
 rename.
-`tzw-core/src/app/fileops.rs:2130-2162` – Test: `f4_previews_each_rename`.
+`tzw-core/src/app/fileops.rs:2159-2191` – Test: `f4_previews_each_rename`.
 
 **D5. Names that are not UTF-8 are kept byte for byte.**
 `tzw-core/src/rename.rs:8-14` –
@@ -641,7 +644,7 @@ permitted commands is an exhaustive `match` without a catch-all arm: a new
 command does not compile until it has been decided.
 Prevents: a command meant for the disk (Delete, Move, Prune ...) acting on
 the archive's invented paths or on the tree behind it.
-`tzw-core/src/app/archive_session.rs:131-183`, `:569-590`, `tzw-core/src/archive_tree.rs:162-214`, `tzw-core/src/tree.rs:308-345`, `tzw-core/src/app/mod.rs:1115-1118` –
+`tzw-core/src/app/archive_session.rs:131-183`, `:569-590`, `tzw-core/src/archive_tree.rs:162-214`, `tzw-core/src/tree.rs:308-345`, `tzw-core/src/app/mod.rs:1121-1124` –
 Test: `every_refused_key_is_refused_in_every_window`, `allowed_keys_do_not_touch_the_disk`, `esc_in_the_directory_window_restores_the_real_tree`.
 
 **H16. Reading an archive as a tree is bounded:** at most 100 000
@@ -1068,10 +1071,10 @@ Result of `cargo test --workspace` on Linux on 2026-12-31 (version 0.15.0 with t
 |---|---:|---:|
 | `tzreewin` | 6 | 0 |
 | `tzw-archive` | 52 | 0 |
-| `tzw-core` | 1192 | 15 |
+| `tzw-core` | 1203 | 15 |
 | `tzw-sys` | 52 | 0 |
-| `tzw-ui` | 311 | 1 |
-| **total** | **1613** | **16** |
+| `tzw-ui` | 313 | 1 |
+| **total** | **1626** | **16** |
 
 Ignored are the 13 mount tests from “Limits” and 3 timing measurements with
 200 000 files. The 13 mount tests ran on the same day with
