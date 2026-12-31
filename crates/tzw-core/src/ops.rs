@@ -251,6 +251,8 @@ impl OpReport {
 pub enum OpError {
     /// A structure-preserving copy/move into the source branch itself.
     DestInsideSource,
+    /// A target path (with new names) is the path of its own source.
+    TargetIsSource(PathBuf),
     /// The destination exists but is not a directory.
     DestNotDir,
     /// A file reference does not exist in the tree (stale).
@@ -270,6 +272,9 @@ impl fmt::Display for OpError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             OpError::DestInsideSource => write!(f, "destination is inside the source"),
+            OpError::TargetIsSource(p) => {
+                write!(f, "{} would be copied onto itself", p.display())
+            }
             OpError::DestNotDir => write!(f, "destination is not a directory"),
             OpError::BadItem(r) => write!(f, "no such file entry {r:?}"),
             OpError::OutsideBase(p) => {
@@ -385,9 +390,10 @@ impl Default for OpEnv {
 /// Checks a plan before running it. Changes nothing.
 ///
 /// A flat copy into a subdirectory of a source directory is fine (the item
-/// list is fixed); structure-preserving layouts reject a destination equal
+/// list is fixed). Structure-preserving layouts reject a destination equal
 /// to or inside the source branch (the base directory, or each file's
-/// directory for `KeepFull`).
+/// directory for `KeepFull`), unless the files get new names: then only a
+/// target that is its own source is refused.
 pub fn validate(tree: &Tree, plan: &OpPlan) -> Result<(), OpError> {
     for r in &plan.items {
         if r.dir.0 as usize >= tree.dir_count() || r.idx >= tree.files(r.dir).len() {
@@ -405,6 +411,7 @@ pub fn validate(tree: &Tree, plan: &OpPlan) -> Result<(), OpError> {
         Err(_) => {}
     }
     let dest = resolve(&plan.dest);
+    let mut inside = false;
     match plan.layout {
         DestLayout::Flat => {}
         DestLayout::KeepRelative(base) | DestLayout::KeepCurrent(base) => {
@@ -417,19 +424,26 @@ pub fn validate(tree: &Tree, plan: &OpPlan) -> Result<(), OpError> {
                     return Err(OpError::OutsideBase(tree.path(r.dir).join(&f.name)));
                 }
             }
-            if dest.starts_with(resolve(&tree.path(base))) {
-                return Err(OpError::DestInsideSource);
-            }
+            inside = dest.starts_with(resolve(&tree.path(base)));
         }
         DestLayout::KeepFull => {
-            for r in &plan.items {
-                if dest.starts_with(resolve(&tree.path(r.dir))) {
-                    return Err(OpError::DestInsideSource);
-                }
+            inside = (plan.items.iter()).any(|r| dest.starts_with(resolve(&tree.path(r.dir))));
+        }
+    }
+    if inside && plan.target_names.is_empty() {
+        return Err(OpError::DestInsideSource);
+    }
+    check_target_names(tree, plan)?;
+    if inside {
+        for (r, name) in plan.items.iter().zip(&plan.target_names) {
+            let mut dir = plan.dest.clone();
+            dir.extend(dest_rel(tree, plan, r.dir));
+            let src = resolve(&tree.path(r.dir)).join(&tree.files(r.dir)[r.idx].name);
+            if resolve(&dir).join(name) == src {
+                return Err(OpError::TargetIsSource(src));
             }
         }
     }
-    check_target_names(tree, plan)?;
     Ok(())
 }
 

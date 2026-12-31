@@ -2693,3 +2693,245 @@ fn a_written_target_named_like_a_still_open_item_keeps_its_tag() {
     assert_eq!(fs::read(f.src.join("b")).unwrap(), b"A");
     assert!(is_tagged(&tree, "", "b"));
 }
+
+// --- Structure-preserving layouts into the source with new names --------
+
+/// src/a/x.txt, src/a/sub/y.txt (tagged), base dir `a`.
+fn base_fixture() -> (Fixture, Tree, Vec<FileRef>) {
+    let f = fixture();
+    write(&f.src.join("a/x.txt"), b"x");
+    write(&f.src.join("a/sub/y.txt"), b"y");
+    let mut tree = logged(&f.src);
+    let items = tag(&mut tree, &[("a", "x.txt"), ("a/sub", "y.txt")]);
+    (f, tree, items)
+}
+
+fn named_in(mut p: OpPlan, layout: DestLayout, names: &[&str]) -> OpPlan {
+    p.layout = layout;
+    p.target_names = names.iter().map(OsString::from).collect();
+    p
+}
+
+#[test]
+fn relative_with_new_names_into_a_subdirectory_of_the_base_works() {
+    let (f, mut tree, items) = base_fixture();
+    let base = dir(&tree, "a");
+    let p = named_in(
+        plan(OpKind::Copy, items, &f.src.join("a/b"), Conflict::Ask),
+        DestLayout::KeepRelative(base),
+        &["x.bak", "y.bak"],
+    );
+    assert_eq!(validate(&tree, &p), Ok(()));
+    let r = go(&mut tree, &p);
+    assert_eq!((r.done, r.failed.len()), (2, 0), "{r:?}");
+    assert_eq!(fs::read(f.src.join("a/b/x.bak")).unwrap(), b"x");
+    assert_eq!(fs::read(f.src.join("a/b/sub/y.bak")).unwrap(), b"y");
+    assert!(f.src.join("a/x.txt").exists() && f.src.join("a/sub/y.txt").exists());
+    assert!(!is_tagged(&tree, "a", "x.txt"));
+}
+
+#[test]
+fn current_and_full_with_new_names_into_the_source_work() {
+    let (f, mut tree, items) = base_fixture();
+    let base = dir(&tree, "a");
+    let p = named_in(
+        plan(
+            OpKind::Copy,
+            items.clone(),
+            &f.src.join("a/b"),
+            Conflict::Ask,
+        ),
+        DestLayout::KeepCurrent(base),
+        &["x.bak", "y.bak"],
+    );
+    assert_eq!(validate(&tree, &p), Ok(()));
+    let r = go(&mut tree, &p);
+    assert_eq!((r.done, r.failed.len()), (2, 0), "{r:?}");
+    assert_eq!(fs::read(f.src.join("a/b/a/x.bak")).unwrap(), b"x");
+    assert_eq!(fs::read(f.src.join("a/b/a/sub/y.bak")).unwrap(), b"y");
+    // Full: the whole path of the source below the destination.
+    let (f, mut tree, items) = base_fixture();
+    let p = named_in(
+        plan(OpKind::Copy, items, &f.src.join("a/b"), Conflict::Ask),
+        DestLayout::KeepFull,
+        &["x.bak", "y.bak"],
+    );
+    assert_eq!(validate(&tree, &p), Ok(()));
+    let r = go(&mut tree, &p);
+    assert_eq!((r.done, r.failed.len()), (2, 0), "{r:?}");
+    let abs = f.src.strip_prefix("/").unwrap();
+    assert_eq!(
+        fs::read(f.src.join("a/b").join(abs).join("a/x.bak")).unwrap(),
+        b"x"
+    );
+}
+
+#[test]
+fn into_the_same_directory_with_new_names_works_for_copy_and_move() {
+    for kind in [OpKind::Copy, OpKind::Move] {
+        let (f, mut tree, items) = base_fixture();
+        let base = dir(&tree, "a");
+        let p = named_in(
+            plan(kind, items, &f.src.join("a"), Conflict::Ask),
+            DestLayout::KeepRelative(base),
+            &["x.bak", "y.bak"],
+        );
+        assert_eq!(validate(&tree, &p), Ok(()), "{kind:?}");
+        let r = go(&mut tree, &p);
+        assert_eq!((r.done, r.failed.len()), (2, 0), "{kind:?} {r:?}");
+        assert_eq!(fs::read(f.src.join("a/x.bak")).unwrap(), b"x");
+        assert_eq!(fs::read(f.src.join("a/sub/y.bak")).unwrap(), b"y");
+        let gone = kind == OpKind::Move;
+        assert_eq!(f.src.join("a/x.txt").exists(), !gone, "{kind:?}");
+        assert_eq!(f.src.join("a/sub/y.txt").exists(), !gone, "{kind:?}");
+    }
+}
+
+#[test]
+fn move_with_new_names_into_a_subdirectory_of_the_source_works() {
+    let (f, mut tree, items) = base_fixture();
+    let base = dir(&tree, "a");
+    let p = named_in(
+        plan(OpKind::Move, items, &f.src.join("a/b"), Conflict::Ask),
+        DestLayout::KeepRelative(base),
+        &["x.bak", "y.bak"],
+    );
+    let r = go(&mut tree, &p);
+    assert_eq!((r.done, r.failed.len()), (2, 0), "{r:?}");
+    assert!(!f.src.join("a/x.txt").exists());
+    assert!(!f.src.join("a/sub/y.txt").exists());
+    assert_eq!(fs::read(f.src.join("a/b/x.bak")).unwrap(), b"x");
+    assert_eq!(fs::read(f.src.join("a/b/sub/y.bak")).unwrap(), b"y");
+}
+
+#[test]
+fn a_target_that_is_its_own_source_is_refused_before_anything_is_written() {
+    // `x.txt` keeps its name, `y.txt` would get a new one.
+    for kind in [OpKind::Copy, OpKind::Move] {
+        let (f, mut tree, items) = base_fixture();
+        let base = dir(&tree, "a");
+        let p = named_in(
+            plan(kind, items, &f.src.join("a"), Conflict::Overwrite),
+            DestLayout::KeepRelative(base),
+            &["x.txt", "y.bak"],
+        );
+        assert_eq!(
+            validate(&tree, &p),
+            Err(OpError::TargetIsSource(resolve_path(
+                &f.src.join("a/x.txt")
+            )))
+        );
+        let r = go(&mut tree, &p);
+        assert_eq!((r.done, r.skipped), (0, 0), "{kind:?}");
+        assert_eq!(r.failed.len(), 1, "{kind:?}");
+        assert!(!f.src.join("a/sub/y.bak").exists());
+        assert_eq!(fs::read(f.src.join("a/x.txt")).unwrap(), b"x");
+        assert!(is_tagged(&tree, "a", "x.txt"));
+    }
+}
+
+fn resolve_path(p: &Path) -> PathBuf {
+    fs::canonicalize(p.parent().unwrap())
+        .unwrap()
+        .join(p.file_name().unwrap())
+}
+
+#[test]
+fn the_message_of_a_target_that_is_its_own_source() {
+    let e = OpError::TargetIsSource(PathBuf::from("/s/a/x.txt"));
+    assert_eq!(e.to_string(), "/s/a/x.txt would be copied onto itself");
+}
+
+#[test]
+fn unchanged_names_into_the_source_stay_refused() {
+    let (f, tree, items) = base_fixture();
+    let base = dir(&tree, "a");
+    for layout in [
+        DestLayout::KeepRelative(base),
+        DestLayout::KeepCurrent(base),
+        DestLayout::KeepFull,
+    ] {
+        let mut p = plan(
+            OpKind::Copy,
+            items.clone(),
+            &f.src.join("a/b"),
+            Conflict::Ask,
+        );
+        p.layout = layout;
+        assert_eq!(validate(&tree, &p), Err(OpError::DestInsideSource));
+    }
+}
+
+#[test]
+fn an_existing_target_under_the_new_name_in_the_same_directory_is_a_conflict() {
+    let f = fixture();
+    write(&f.src.join("a/x.txt"), b"x");
+    write(&f.src.join("a/x.bak"), b"old");
+    let mut tree = logged(&f.src);
+    let items = tag(&mut tree, &[("a", "x.txt")]);
+    let base = dir(&tree, "a");
+    let p = named_in(
+        plan(OpKind::Copy, items, &f.src.join("a"), Conflict::Ask),
+        DestLayout::KeepRelative(base),
+        &["x.bak"],
+    );
+    let r = go(&mut tree, &p);
+    assert_eq!((r.done, r.conflicts.len()), (0, 1), "{r:?}");
+    assert_eq!(fs::read(f.src.join("a/x.bak")).unwrap(), b"old");
+    assert!(is_tagged(&tree, "a", "x.txt"));
+}
+
+#[test]
+fn a_symlinked_destination_into_the_source_is_judged_by_its_target() {
+    let (f, mut tree, items) = base_fixture();
+    let base = dir(&tree, "a");
+    // A link to a/b (inside the source) and one to a itself.
+    fs::create_dir(f.src.join("a/b")).unwrap();
+    let outside = f.src.parent().unwrap().join("link-b");
+    symlink(f.src.join("a/b"), &outside).unwrap();
+    let outside_a = f.src.parent().unwrap().join("link-a");
+    symlink(f.src.join("a"), &outside_a).unwrap();
+    // Names changed: allowed through the link.
+    let p = named_in(
+        plan(OpKind::Copy, items.clone(), &outside, Conflict::Ask),
+        DestLayout::KeepRelative(base),
+        &["x.bak", "y.bak"],
+    );
+    assert_eq!(validate(&tree, &p), Ok(()));
+    let r = go(&mut tree, &p);
+    assert_eq!((r.done, r.failed.len()), (2, 0), "{r:?}");
+    assert_eq!(fs::read(f.src.join("a/b/x.bak")).unwrap(), b"x");
+    // Unchanged names: refused as before.
+    let mut p = plan(OpKind::Copy, items.clone(), &outside, Conflict::Ask);
+    p.layout = DestLayout::KeepRelative(base);
+    assert_eq!(validate(&tree, &p), Err(OpError::DestInsideSource));
+    // The link to a itself with a name that is the source's own: refused.
+    let p = named_in(
+        plan(OpKind::Copy, items, &outside_a, Conflict::Ask),
+        DestLayout::KeepRelative(base),
+        &["x.txt", "y.bak"],
+    );
+    assert!(matches!(
+        validate(&tree, &p),
+        Err(OpError::TargetIsSource(_))
+    ));
+}
+
+#[test]
+fn duplicates_are_still_refused_inside_the_source() {
+    let f = fixture();
+    write(&f.src.join("a/x.txt"), b"x");
+    write(&f.src.join("a/z.txt"), b"z");
+    let mut tree = logged(&f.src);
+    let items = tag(&mut tree, &[("a", "x.txt"), ("a", "z.txt")]);
+    let base = dir(&tree, "a");
+    let p = named_in(
+        plan(OpKind::Copy, items, &f.src.join("a/b"), Conflict::Ask),
+        DestLayout::KeepRelative(base),
+        &["same.bak", "same.bak"],
+    );
+    assert!(matches!(
+        validate(&tree, &p),
+        Err(OpError::DuplicateTarget(_))
+    ));
+}

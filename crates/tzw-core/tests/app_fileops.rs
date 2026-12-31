@@ -2088,3 +2088,112 @@ fn taking_a_history_entry_does_not_select_other_prompts() {
     type_text(&mut app, "Q");
     assert_eq!(line(&app), "x.txtQ");
 }
+
+// Alt copy/move into the source branch with new names
+
+fn alt_to(app: &mut App, mask: &str, dest: &Path) {
+    press(app, "A-c");
+    set_line(app, mask);
+    press(app, "Enter");
+    set_line(app, &dest.display().to_string());
+    press(app, "Enter");
+}
+
+#[test]
+fn alt_copy_with_a_mask_into_a_subdirectory_of_the_branch_is_allowed() {
+    let (t, mut app) = branch_fixture();
+    let dest = t.path().join("root/y");
+    alt_to(&mut app, "*.bak", &dest);
+    press(&mut app, "r");
+    assert!(app.message().is_none(), "{:?}", app.message());
+    assert_eq!(prompt_kind(&app), Some(PromptKind::ReplaceMenu));
+    let fx = press(&mut app, "Enter");
+    assert_eq!(files_plan(&fx).target_names.len(), 4);
+    run_job(&mut app, start_op(&fx).unwrap());
+    assert_eq!(
+        fs::read(dest.join("x/readme.bak")).unwrap(),
+        b"x/readme.txt"
+    );
+    assert_eq!(fs::read(dest.join("x/sub/e.bak")).unwrap(), b"x/sub/e.txt");
+    assert_eq!(
+        fs::read(dest.join("y/readme.bak")).unwrap(),
+        b"y/readme.txt"
+    );
+    assert!(t.path().join("root/x/readme.txt").exists());
+}
+
+#[test]
+fn alt_copy_with_a_mask_into_the_same_directory_is_allowed() {
+    let (t, mut app) = branch_fixture();
+    let root = t.path().join("root");
+    alt_to(&mut app, "*.bak", &root);
+    press(&mut app, "r");
+    assert!(app.message().is_none(), "{:?}", app.message());
+    let fx = press(&mut app, "Enter");
+    run_job(&mut app, start_op(&fx).unwrap());
+    assert_eq!(
+        fs::read(root.join("x/readme.bak")).unwrap(),
+        b"x/readme.txt"
+    );
+    assert_eq!(
+        fs::read(root.join("y/readme.bak")).unwrap(),
+        b"y/readme.txt"
+    );
+    assert!(root.join("x/readme.txt").exists());
+}
+
+#[test]
+fn alt_copy_into_the_source_without_new_names_is_still_refused() {
+    let (t, mut app) = branch_fixture();
+    alt_to(&mut app, "*.*", &t.path().join("root/y"));
+    let fx = press(&mut app, "r");
+    no_start_op(&fx);
+    assert!(app.prompt().is_none());
+    assert_eq!(
+        app.message(),
+        Some("Cannot copy: destination is inside the source")
+    );
+}
+
+#[test]
+fn alt_copy_whose_target_is_its_own_source_says_so() {
+    let (t, mut app) = branch_fixture();
+    // x/q.bak keeps its name under `*.bak` and lands on itself.
+    fs::write(t.path().join("root/x/q.bak"), "q").unwrap();
+    let mut app2 = App::new(logged(&t.path().join("root")));
+    std::mem::swap(&mut app, &mut app2);
+    press(&mut app, "b C-t");
+    alt_to(&mut app, "*.bak", &t.path().join("root"));
+    let fx = press(&mut app, "r");
+    no_start_op(&fx);
+    assert!(app.prompt().is_none());
+    let msg = app.message().unwrap_or_default().to_owned();
+    assert!(
+        msg.starts_with("Cannot copy: ") && msg.ends_with("x/q.bak would be copied onto itself"),
+        "{msg}"
+    );
+    assert!(!t.path().join("root/x/readme.bak").exists());
+}
+
+#[test]
+fn alt_move_with_a_mask_into_a_subdirectory_of_the_branch_works() {
+    let (t, mut app) = branch_fixture();
+    let dest = t.path().join("root/y");
+    press(&mut app, "A-m");
+    set_line(&mut app, "*.bak");
+    press(&mut app, "Enter");
+    set_line(&mut app, &dest.display().to_string());
+    press(&mut app, "Enter");
+    press(&mut app, "r");
+    let fx = press(&mut app, "Enter");
+    run_job(&mut app, start_op(&fx).unwrap());
+    assert!(!t.path().join("root/x/readme.txt").exists());
+    assert_eq!(
+        fs::read(dest.join("x/readme.bak")).unwrap(),
+        b"x/readme.txt"
+    );
+    assert_eq!(
+        fs::read(dest.join("y/readme.bak")).unwrap(),
+        b"y/readme.txt"
+    );
+}
