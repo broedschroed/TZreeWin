@@ -2350,3 +2350,72 @@ fn other_text_prompts_are_not_selected() {
         assert!(!app.prompt_selected(), "{keys}");
     }
 }
+
+#[test]
+fn the_directory_rename_line_is_selected_too() {
+    let (_t, mut app) = sample();
+    press(&mut app, "Esc Down r"); // the directory window, row dst
+    assert_eq!(prompt_kind(&app), Some(PromptKind::DirRename));
+    assert_eq!(line(&app), "dst");
+    assert!(app.prompt_selected());
+    type_text(&mut app, "neu");
+    assert_eq!(line(&app), "neu");
+    assert!(!app.prompt_selected());
+    press(&mut app, "Esc r Left");
+    assert!(!app.prompt_selected());
+    type_text(&mut app, "Z");
+    assert_eq!(line(&app), "dsZt");
+    // Backspace clears; Tab (case) and a recalled entry keep/select.
+    press(&mut app, "Esc r Backspace");
+    assert_eq!((line(&app).as_str(), app.prompt_selected()), ("", false));
+    press(&mut app, "Esc r Tab");
+    assert!(app.prompt_selected());
+    press(&mut app, "Esc r");
+    type_text(&mut app, "keep");
+    press(&mut app, "Enter");
+    press(&mut app, "r");
+    type_text(&mut app, "qq");
+    press(&mut app, "F3");
+    assert_eq!(line(&app), "keep");
+    assert!(app.prompt_selected());
+}
+
+#[test]
+fn other_directory_lines_stay_unselected() {
+    let (_t, mut app) = sample();
+    press(&mut app, "Esc Down m"); // Make directory
+    assert_eq!(prompt_kind(&app), Some(PromptKind::MakeDir));
+    assert!(!app.prompt_selected());
+}
+
+#[test]
+fn control_and_alt_keys_end_the_selection_without_replacing_the_text() {
+    for (k, want) in [
+        ("C-x", "a.txt"),
+        ("A-x", "a.txt"),
+        ("C-Delete", "a.txt"),   // kills to the end: the cursor is there
+        ("A-Backspace", "a.tx"), // the line editor takes it as Backspace
+    ] {
+        let (_t, mut app) = sample();
+        press(&mut app, "c");
+        press(&mut app, k);
+        assert!(!app.prompt_selected(), "{k}");
+        assert_eq!(line(&app), want, "{k}");
+    }
+}
+
+#[test]
+fn the_history_window_selects_the_taken_entry_at_as_and_to() {
+    let (t, mut app) = sample();
+    press(&mut app, "c");
+    type_text(&mut app, "h.txt");
+    press(&mut app, "Enter");
+    set_line(&mut app, &dst(&t));
+    press(&mut app, "Enter"); // StartOp; both histories have an entry now
+    press(&mut app, "c Left Up Enter");
+    assert_eq!(line(&app), "h.txt");
+    assert!(app.prompt_selected());
+    press(&mut app, "Enter Left Up Enter");
+    assert_eq!(line(&app), dst(&t));
+    assert!(app.prompt_selected());
+}

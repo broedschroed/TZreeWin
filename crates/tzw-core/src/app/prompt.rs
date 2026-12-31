@@ -864,7 +864,8 @@ impl App {
     /// The prompts whose prefill starts selected, so that the first typed
     /// character replaces it instead of being appended: `as:` and `To:` of
     /// Copy/Move (not the extraction's `To:`, which shares the kind) and
-    /// the Rename line. The rules, in [`App::selection_key`]: a printable
+    /// the Rename lines of files and directories. (Up/Down open the history
+    /// window first, so they never reach [`App::selection_key`].) The rules, in [`App::selection_key`]: a printable
     /// key replaces, Backspace/Delete clear, other editing keys end the
     /// selection and keep the text; Enter, Esc, Tab and the history keys
     /// keep it. Whatever REPLACES the line afterwards (history, Tab through
@@ -872,7 +873,7 @@ impl App {
     /// the new text again; a history entry appended with `+` ends it.
     pub(super) fn selects_prefill(&self) -> bool {
         match self.pane.prompt.as_ref().map(|p| p.kind) {
-            Some(PromptKind::OpAs | PromptKind::Rename) => true,
+            Some(PromptKind::OpAs | PromptKind::Rename | PromptKind::DirRename) => true,
             Some(PromptKind::OpDest) => self.op_draft.as_ref().is_some_and(|d| d.archive.is_none()),
             _ => false,
         }
@@ -909,12 +910,7 @@ impl App {
                 self.set_selected(false);
                 return Some(redraw());
             }
-            KeyCode::Esc
-            | KeyCode::Enter
-            | KeyCode::Tab
-            | KeyCode::Up
-            | KeyCode::Down
-            | KeyCode::F(3 | 4) => {}
+            KeyCode::Esc | KeyCode::Enter | KeyCode::Tab | KeyCode::F(3 | 4) => {}
             _ => self.set_selected(false),
         }
         None

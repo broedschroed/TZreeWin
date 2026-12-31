@@ -159,6 +159,7 @@ impl App {
         let utf8 = self.tree.dir_name(self.pane.dir).to_str().is_some();
         let fx = self.open_dir_prompt(draft, PromptKind::DirRename, &name, info);
         self.case_edit = Some(crate::casing::CaseEdit::new(&name, utf8));
+        self.select_line();
         fx
     }
 
@@ -546,6 +547,9 @@ impl App {
         if let Some(fx) = self.case_key(k) {
             return fx;
         }
+        if let Some(fx) = self.selection_key(k) {
+            return fx;
+        }
         if is(k, KeyCode::Esc) {
             return self.cancel_dir();
         }
@@ -575,6 +579,7 @@ impl App {
         if let Some(entry) = history_key(&mut self.histories.rename, k) {
             if let Some(e) = entry {
                 self.set_line(&e);
+                self.select_line();
             }
             return redraw();
         }
