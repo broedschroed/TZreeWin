@@ -56,7 +56,7 @@ mutf "deutscher Satz auf englischer Seite" en/motivation.html '<h2>Goals</h2>' '
 mutf "deutsche Menübeschriftung auf englischer Seite" en/index.html '>Requirements</a>' '>Systemvoraussetzungen</a>'
 mutf "Menübeschriftung weicht ab" en/motivation.html '>Features</a>' '>Functions</a>'
 mutf "deutsche Fußzeile auf englischer Seite" en/index.html 'License: GPL' 'Lizenz: GPL'
-mutf "falsche Version in englischer Fußzeile" en/index.html 'TZreeWin version 0.16.1 ·' 'TZreeWin version 0.14.0 ·'
+mutf "falsche Version in englischer Fußzeile" en/index.html 'TZreeWin version 0.16.2 ·' 'TZreeWin version 0.14.0 ·'
 mutf "englische Fußzeile ohne XTGold" en/motivation.html 'ZTreeWin and XTGold; neither' 'ZTreeWin; neither'
 mutf "Zahl in einer Zeile geändert" en/funktionen.html 'jump to 10 % to 90 %' 'jump to 20 % to 90 %'
 mutf "Zahl in Code geändert" en/funktionen.html '(<code>644</code>)' '(<code>755</code>)'
@@ -83,7 +83,7 @@ reset; edit en/index.html 'href="../TZreeWin-Manual.pdf"' 'href="funktionen.html
 muts "englische Startseite ohne Handbuch-Link" "en/index.html: Link auf TZreeWin-Manual.pdf fehlt"
 reset; edit index.html 'href="TZreeWin-Handbuch.pdf"' 'href="funktionen.html"'
 muts "deutsche Startseite ohne Handbuch-Link" "index.html: Link auf TZreeWin-Handbuch.pdf fehlt"
-reset; edit en/index.html 'PDF, 71 pages' 'PDF, 76 pages'
+reset; edit en/index.html 'PDF, 72 pages' 'PDF, 76 pages'
 muts "englische Seitenzahl falsch" "stimmt nicht mit TZreeWin-Manual.pdf"
 reset; edit index.html 'PDF, 78 Seiten' 'PDF, 70 Seiten'
 muts "deutsche Seitenzahl falsch" "stimmt nicht mit TZreeWin-Handbuch.pdf"
@@ -105,12 +105,12 @@ mutf "englische Reste auf deutscher Seite" motivation.html '<h2>Ziele</h2>' '<p>
 mutf "deutsche Seite fehlt Umschalter" motivation.html '<p class="lang">' '<p class="x">'
 # Sicherheitsseite englisch
 mutf "englischer Eintrag mit anderer Testzahl" en/sicherheit.html '<span class="tests">2 tests.</span></li>
-<li id="a2">' '<span class="tests">3 tests.</span></li>
-<li id="a2">'
+<li id="a4">' '<span class="tests">3 tests.</span></li>
+<li id="a4">'
 mutf "englischer Eintrag fehlt" en/sicherheit.html '<li id="k3">' '<li id="k4">'
 mutf "englischer Eintrag ohne auf-Anfrage-Angabe" en/sicherheit.html '9 tests, of which 1 with' '9 tests, with'
-mutf "englische Gesamtzahl der Tests" en/sicherheit.html '1664 tests passed' '1663 tests passed'
-mutf "englische Zahl der Tests auf Anfrage" en/sicherheit.html '16 tests run only on request' '15 tests run only on request'
+mutf "englische Gesamtzahl der Tests" en/sicherheit.html '1688 tests passed' '1687 tests passed'
+mutf "englische Zahl der Tests auf Anfrage" en/sicherheit.html '17 tests run only on request' '16 tests run only on request'
 mutf "englische Grenze mit anderer Kernversion" en/sicherheit.html 'Before Linux 5.8, the collected' 'Before Linux 5.9, the collected'
 mutf "englischer Anker grenzen fehlt" en/sicherheit.html '<h2 id="grenzen">' '<h2 id="limits">'
 mutf "englische Grenze fehlt" en/sicherheit.html '<li><strong>No trash.</strong> Deleting, Prune and overwriting are final.</li>' ''
@@ -127,10 +127,10 @@ PY2
   cp "$ROOT/docs/safety-survey.en.md" "$T/docs/safety-survey.en.md"
 }
 mutd "Durchsicht: Testname geändert" '`delete_needs_a_confirmation`' '`delete_needs_confirmation`'
-mutd "Durchsicht: Test als ignoriert markiert" '`busy_app_only_accepts_quit`.' '`busy_app_only_accepts_quit` (ignored).'
+mutd "Durchsicht: Test als ignoriert markiert" '`busy_app_only_accepts_quit`,' '`busy_app_only_accepts_quit` (ignored),'
 mutd "Durchsicht: Fundstelle geändert" '`tzw-core/src/ops.rs:1438`' '`tzw-core/src/ops.rs:1439`'
 mutd "Durchsicht: Eintrag fehlt" '**K3. Archive listings' 'K3. Archive listings'
-mutd "Durchsicht: Gesamtzahl" '| **total** | **1664** |' '| **total** | **1663** |'
+mutd "Durchsicht: Gesamtzahl" '| **total** | **1688** |' '| **total** | **1687** |'
 mutd "Durchsicht: Zahl im Text geändert" 'after every 1000 files or 256 MiB' 'after every 1000 files or 512 MiB'
 mutd "Durchsicht: Backtick-Angabe in einer Grenze geändert" '(system crash, `kill -9`,' '(system crash, `kill -15`,'
 mutd "Durchsicht: deutscher Satz in der englischen Fassung" 'Prevents: endless nesting; a file overwritten by its own copy.' 'Prevents: endless nesting; a file overwritten by its own copy. Das ist nicht der Fall und wird nicht geprüft.'

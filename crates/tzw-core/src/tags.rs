@@ -152,12 +152,12 @@ impl Tree {
     /// logged directories.
     pub fn tagged_count(&self, f: &Filter) -> (usize, u64) {
         let mut count = 0;
-        let mut bytes = 0;
+        let mut bytes = 0u64;
         for d in self.visible_dirs() {
             for e in self.files(d) {
                 if self.shows_file(e) && self.is_tagged(e) && f.matches(e) {
                     count += 1;
-                    bytes += e.size;
+                    bytes = bytes.saturating_add(e.size);
                 }
             }
         }
