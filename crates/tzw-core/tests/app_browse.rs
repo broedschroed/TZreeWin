@@ -78,7 +78,7 @@ fn shown(p: &Path) -> String {
 fn f2_browses_from_the_directory_in_the_line_and_enter_takes_the_choice() {
     let (_t, root, mut app) = sample();
     go(&mut app, "a");
-    press(&mut app, "Enter C-t C-c");
+    press(&mut app, "Enter C-t C-c Enter");
     let before = app.visible_files().to_vec();
     assert_eq!(line(&app), shown(&root.join("a")));
     press(&mut app, "F2");
@@ -236,7 +236,7 @@ fn backspace_goes_above_the_start_of_the_tree_and_leaves_it_where_it_was() {
     let base = fs::canonicalize(t.path()).unwrap();
     make(&base, &["start/in/f", "beside/deep/"]);
     let mut app = app_on(&base.join("start"));
-    press(&mut app, "C-t Down Enter C-c F2 Home");
+    press(&mut app, "C-t Down Enter C-c Enter F2 Home");
     let before_root = base.join("start");
     assert_eq!(at(&app), before_root);
     press(&mut app, "Backspace");
@@ -311,7 +311,7 @@ fn a_chosen_name_that_is_not_utf8_stays_that_directory() {
     fs::create_dir(base.join(odd)).unwrap();
     fs::write(base.join("f"), "x").unwrap();
     let mut app = app_on(&base);
-    press(&mut app, "Enter c F2 Down Enter");
+    press(&mut app, "Enter c Enter F2 Down Enter");
     assert!(line(&app).contains('\u{fffd}'));
     act(&mut app, "Enter");
     assert!(base.join(odd).join("f").exists());
@@ -344,7 +344,7 @@ fn a_split_screen_keeps_both_sides_while_browsing() {
     go(&mut app, "a");
     press(&mut app, "F8 Tab");
     go(&mut app, "b");
-    press(&mut app, "Tab Enter c");
+    press(&mut app, "Tab Enter c Enter");
     assert_eq!(line(&app), shown(&root.join("b")));
     let fx = press(&mut app, "F2 Down Enter");
     assert!(!fx.iter().any(|e| matches!(e, Effect::StartOp(_))));
@@ -363,7 +363,7 @@ fn an_unreadable_parent_does_not_take_the_tree_and_its_tags_away() {
     let mode = |m| fs::set_permissions(&base, fs::Permissions::from_mode(m)).unwrap();
     // It can be passed through but not listed.
     mode(0o100);
-    press(&mut app, "Enter c F2 Backspace +");
+    press(&mut app, "Enter c Enter F2 Backspace +");
     press(&mut app, "*");
     work(&mut app);
     let before = names(&app);

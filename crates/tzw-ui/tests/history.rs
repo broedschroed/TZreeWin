@@ -188,3 +188,30 @@ fn compare_destinations_are_kept() {
     let s = session(t.path(), &store);
     assert_eq!(s.app().histories().compare.entries(), ["/tmp/other"]);
 }
+
+#[test]
+fn the_as_history_of_copy_and_move_is_kept_in_its_own_file() {
+    let t = tempfile::tempdir().unwrap();
+    fs::write(t.path().join("a.txt"), "x").unwrap();
+    let store = t.path().join("cfg/history");
+    let mut s = session(t.path(), &store);
+    press(&mut s, KeyCode::Enter); // the file window
+    typ(&mut s, "c");
+    s.handle_key(Key::ctrl(KeyCode::Backspace)); // the prefilled name
+    typ(&mut s, "new.txt");
+    press(&mut s, KeyCode::Enter);
+    press(&mut s, KeyCode::Esc);
+    assert_eq!(
+        fs::read_to_string(store.join("copyas")).unwrap(),
+        "new.txt\n"
+    );
+    // No other list holds it.
+    for other in ["rename", "search", "dest"] {
+        let text = fs::read_to_string(store.join(other)).unwrap_or_default();
+        assert!(!text.contains("new.txt"), "{other}: {text}");
+    }
+    let s = session(t.path(), &store);
+    assert_eq!(s.app().histories().copy_as.entries(), ["new.txt"]);
+    assert!(s.app().histories().rename.entries().is_empty());
+    assert!(s.app().histories().view_search.entries().is_empty());
+}

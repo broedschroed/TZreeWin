@@ -52,6 +52,8 @@ pub enum PromptKind {
     Sort { ascending: bool },
     /// Q: Y or Q confirms.
     QuitConfirm,
+    /// Copy/Move "as:" optional new name or mask, before "To:".
+    OpAs,
     /// Copy/Move "To:" destination input (3.1.1 to 3.1.3).
     OpDest,
     /// "Directory does not exist.  Make new path?" Y / N.
@@ -168,6 +170,10 @@ pub struct Prompt {
     pub history_row: Option<usize>,
     /// The suggestion Tab last put into the filter line.
     pub suggestion: Option<usize>,
+    /// The text of the line is drawn selected: the first printable key
+    /// replaces it (see [`App::selects_prefill`]: the `as:` and `To:` prompts
+    /// of Copy/Move and the Rename prompt open like this).
+    pub selected: bool,
 }
 
 impl Prompt {
@@ -214,7 +220,8 @@ impl Prompt {
             PromptKind::ReleaseDrive { .. } => self.info.clone(),
             PromptKind::AskEach => format!("{}{ASK_EACH_MENU}", self.info),
             PromptKind::RunConfirm => format!("Run {}?{RUN_MENU}", self.info),
-            PromptKind::OpDest
+            PromptKind::OpAs
+            | PromptKind::OpDest
             | PromptKind::Rename
             | PromptKind::DeleteConfirm
             | PromptKind::PackName
@@ -306,6 +313,7 @@ impl Prompt {
             PromptKind::Filter { .. }
                 | PromptKind::Treespec { .. }
                 | PromptKind::SpellSearch
+                | PromptKind::OpAs
                 | PromptKind::OpDest
                 | PromptKind::Rename
                 | PromptKind::PackName
@@ -428,6 +436,7 @@ impl App {
             info,
             history_row: None,
             suggestion: None,
+            selected: false,
         });
     }
 
@@ -504,6 +513,7 @@ impl App {
                     _ => redraw(),
                 }
             }
+            PromptKind::OpAs => self.opas_key(k),
             PromptKind::OpDest => self.dest_key(k),
             PromptKind::MakePath => self.make_path_key(k),
             PromptKind::SourcePaths { mode } => self.source_paths_key(k, mode),
@@ -847,6 +857,63 @@ impl App {
                 beep()
             }
         }
+    }
+}
+
+impl App {
+    /// The prompts whose prefill starts selected, so that the first typed
+    /// character replaces it instead of being appended: `as:` and `To:` of
+    /// Copy/Move (not the extraction's `To:`, which shares the kind) and
+    /// the Rename lines of files and directories. (Up/Down open the history
+    /// window first, so they never reach [`App::selection_key`].) The rules, in [`App::selection_key`]: a printable
+    /// key replaces, Backspace/Delete clear, other editing keys end the
+    /// selection and keep the text; Enter, Esc, Tab and the history keys
+    /// keep it. Whatever REPLACES the line afterwards (history, Tab through
+    /// the destinations, a directory taken from the Browse Window) selects
+    /// the new text again; a history entry appended with `+` ends it.
+    pub(super) fn selects_prefill(&self) -> bool {
+        match self.pane.prompt.as_ref().map(|p| p.kind) {
+            Some(PromptKind::OpAs | PromptKind::Rename | PromptKind::DirRename) => true,
+            Some(PromptKind::OpDest) => self.op_draft.as_ref().is_some_and(|d| d.archive.is_none()),
+            _ => false,
+        }
+    }
+
+    /// Selects the text of the line if this prompt does so (and there is
+    /// any).
+    pub(super) fn select_line(&mut self) {
+        let on = self.selects_prefill();
+        if let Some(p) = self.pane.prompt.as_mut() {
+            p.selected = on && !p.line.text.is_empty();
+        }
+    }
+
+    pub(super) fn set_selected(&mut self, on: bool) {
+        if let Some(p) = self.pane.prompt.as_mut() {
+            p.selected = on;
+        }
+    }
+
+    /// Key handling while the text is selected; `Some` when the key is done.
+    pub(super) fn selection_key(&mut self, k: Key) -> Option<Vec<Effect>> {
+        if !self.prompt_selected() {
+            return None;
+        }
+        let plain = !k.mods.ctrl && !k.mods.alt;
+        match k.code {
+            KeyCode::Char(_) if plain => {
+                self.set_line("");
+                self.set_selected(false);
+            }
+            KeyCode::Backspace | KeyCode::Delete if plain => {
+                self.set_line("");
+                self.set_selected(false);
+                return Some(redraw());
+            }
+            KeyCode::Esc | KeyCode::Enter | KeyCode::Tab | KeyCode::F(3 | 4) => {}
+            _ => self.set_selected(false),
+        }
+        None
     }
 }
 

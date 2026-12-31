@@ -56,7 +56,7 @@ mutf "deutscher Satz auf englischer Seite" en/motivation.html '<h2>Goals</h2>' '
 mutf "deutsche Menübeschriftung auf englischer Seite" en/index.html '>Requirements</a>' '>Systemvoraussetzungen</a>'
 mutf "Menübeschriftung weicht ab" en/motivation.html '>Features</a>' '>Functions</a>'
 mutf "deutsche Fußzeile auf englischer Seite" en/index.html 'License: GPL' 'Lizenz: GPL'
-mutf "falsche Version in englischer Fußzeile" en/index.html 'TZreeWin version 0.15.2 ·' 'TZreeWin version 0.15.1 ·'
+mutf "falsche Version in englischer Fußzeile" en/index.html 'TZreeWin version 0.16.1 ·' 'TZreeWin version 0.14.0 ·'
 mutf "englische Fußzeile ohne XTGold" en/motivation.html 'ZTreeWin and XTGold; neither' 'ZTreeWin; neither'
 mutf "Zahl in einer Zeile geändert" en/funktionen.html 'jump to 10 % to 90 %' 'jump to 20 % to 90 %'
 mutf "Zahl in Code geändert" en/funktionen.html '(<code>644</code>)' '(<code>755</code>)'
@@ -83,9 +83,9 @@ reset; edit en/index.html 'href="../TZreeWin-Manual.pdf"' 'href="funktionen.html
 muts "englische Startseite ohne Handbuch-Link" "en/index.html: Link auf TZreeWin-Manual.pdf fehlt"
 reset; edit index.html 'href="TZreeWin-Handbuch.pdf"' 'href="funktionen.html"'
 muts "deutsche Startseite ohne Handbuch-Link" "index.html: Link auf TZreeWin-Handbuch.pdf fehlt"
-reset; edit en/index.html 'PDF, 70 pages' 'PDF, 76 pages'
+reset; edit en/index.html 'PDF, 71 pages' 'PDF, 76 pages'
 muts "englische Seitenzahl falsch" "stimmt nicht mit TZreeWin-Manual.pdf"
-reset; edit index.html 'PDF, 76 Seiten' 'PDF, 70 Seiten'
+reset; edit index.html 'PDF, 78 Seiten' 'PDF, 70 Seiten'
 muts "deutsche Seitenzahl falsch" "stimmt nicht mit TZreeWin-Handbuch.pdf"
 reset; printf 'x' >> "$T/site/TZreeWin-Manual.pdf"
 muts "englisches PDF weicht ab" "site/TZreeWin-Manual.pdf weicht von"
@@ -109,12 +109,12 @@ mutf "englischer Eintrag mit anderer Testzahl" en/sicherheit.html '<span class="
 <li id="a2">'
 mutf "englischer Eintrag fehlt" en/sicherheit.html '<li id="k3">' '<li id="k4">'
 mutf "englischer Eintrag ohne auf-Anfrage-Angabe" en/sicherheit.html '9 tests, of which 1 with' '9 tests, with'
-mutf "englische Gesamtzahl der Tests" en/sicherheit.html '1555 tests passed' '1554 tests passed'
+mutf "englische Gesamtzahl der Tests" en/sicherheit.html '1664 tests passed' '1663 tests passed'
 mutf "englische Zahl der Tests auf Anfrage" en/sicherheit.html '16 tests run only on request' '15 tests run only on request'
 mutf "englische Grenze mit anderer Kernversion" en/sicherheit.html 'Before Linux 5.8, the collected' 'Before Linux 5.9, the collected'
 mutf "englischer Anker grenzen fehlt" en/sicherheit.html '<h2 id="grenzen">' '<h2 id="limits">'
 mutf "englische Grenze fehlt" en/sicherheit.html '<li><strong>No trash.</strong> Deleting, Prune and overwriting are final.</li>' ''
-mutf "englisches Datum weicht ab" en/sicherheit.html 'all passed on 2026-12-24' 'all passed on 2026-12-18'
+mutf "englisches Datum weicht ab" en/sicherheit.html 'all passed on 2026-12-31' 'all passed on 2026-12-18'
 # Englische Durchsicht weicht von der deutschen ab
 mutd() {
   reset; cp "$ROOT/docs/safety-survey.en.md" "$T/docs/safety-survey.en.md"
@@ -128,12 +128,12 @@ PY2
 }
 mutd "Durchsicht: Testname geändert" '`delete_needs_a_confirmation`' '`delete_needs_confirmation`'
 mutd "Durchsicht: Test als ignoriert markiert" '`busy_app_only_accepts_quit`.' '`busy_app_only_accepts_quit` (ignored).'
-mutd "Durchsicht: Fundstelle geändert" '`tzw-core/src/ops.rs:1352`' '`tzw-core/src/ops.rs:1353`'
+mutd "Durchsicht: Fundstelle geändert" '`tzw-core/src/ops.rs:1438`' '`tzw-core/src/ops.rs:1439`'
 mutd "Durchsicht: Eintrag fehlt" '**K3. Archive listings' 'K3. Archive listings'
-mutd "Durchsicht: Gesamtzahl" '| **total** | **1555** |' '| **total** | **1554** |'
+mutd "Durchsicht: Gesamtzahl" '| **total** | **1664** |' '| **total** | **1663** |'
 mutd "Durchsicht: Zahl im Text geändert" 'after every 1000 files or 256 MiB' 'after every 1000 files or 512 MiB'
 mutd "Durchsicht: Backtick-Angabe in einer Grenze geändert" '(system crash, `kill -9`,' '(system crash, `kill -15`,'
-mutd "Durchsicht: deutscher Satz in der englischen Fassung" 'Prevents: endless nesting.' 'Prevents: endless nesting. Das ist nicht der Fall und wird nicht geprüft.'
+mutd "Durchsicht: deutscher Satz in der englischen Fassung" 'Prevents: endless nesting; a file overwritten by its own copy.' 'Prevents: endless nesting; a file overwritten by its own copy. Das ist nicht der Fall und wird nicht geprüft.'
 mutd "Durchsicht: Grenze fehlt" '- **No trash.** Deleting, Prune and overwriting are final.
 ' ''
 

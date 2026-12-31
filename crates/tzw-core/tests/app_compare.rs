@@ -130,7 +130,7 @@ fn c_asks_for_the_second_directory() {
     press(&mut app, "Esc");
     assert!(app.prompt().is_none());
     // In a file window C is still Copy.
-    press(&mut app, "Enter c");
+    press(&mut app, "Enter c Enter");
     assert!(label(&app).starts_with("Copy x to:"), "{}", label(&app));
 }
 

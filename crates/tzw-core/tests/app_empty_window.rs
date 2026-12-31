@@ -74,7 +74,7 @@ fn moving_the_last_file_returns_from_showall() {
     let mut app = app_on(t.path());
     press(&mut app, "s");
     assert_eq!(*app.window(), Window::File(WindowKind::Showall));
-    press(&mut app, "m");
+    press(&mut app, "m Enter");
     set_line(&mut app, &away.path().display().to_string());
     act(&mut app, "Enter");
     assert!(away.path().join("a.txt").exists());

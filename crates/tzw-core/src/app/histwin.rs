@@ -33,6 +33,7 @@ fn history_of(kind: PromptKind) -> Option<HistoryId> {
         PromptKind::OpDest | PromptKind::GraftDest | PromptKind::MirrorDest { .. } => {
             HistoryId::Dest
         }
+        PromptKind::OpAs => HistoryId::CopyAs,
         PromptKind::Rename | PromptKind::MakeDir | PromptKind::DirRename => HistoryId::Rename,
         PromptKind::EditName { .. } => HistoryId::Edit,
         PromptKind::OpenWith | PromptKind::Execute { .. } => HistoryId::OpenWith,
@@ -52,6 +53,7 @@ pub(super) enum HistoryId {
     Spell,
     Dest,
     Rename,
+    CopyAs,
     Edit,
     OpenWith,
     Attributes,
@@ -78,6 +80,7 @@ impl App {
             HistoryId::Spell => &h.spell,
             HistoryId::Dest => &h.dest,
             HistoryId::Rename => &h.rename,
+            HistoryId::CopyAs => &h.copy_as,
             HistoryId::Edit => &h.edit,
             HistoryId::OpenWith => &h.open_with,
             HistoryId::Attributes => &h.attributes,
@@ -96,6 +99,7 @@ impl App {
             HistoryId::Spell => &mut h.spell,
             HistoryId::Dest => &mut h.dest,
             HistoryId::Rename => &mut h.rename,
+            HistoryId::CopyAs => &mut h.copy_as,
             HistoryId::Edit => &mut h.edit,
             HistoryId::OpenWith => &mut h.open_with,
             HistoryId::Attributes => &mut h.attributes,
@@ -166,6 +170,7 @@ impl App {
         let text = self.line_text();
         let before = self.pane.prompt.as_ref().map(|p| p.line.clone());
         self.set_line(entry);
+        self.select_line();
         let treespec = matches!(
             self.pane.prompt.as_ref().map(|p| p.kind),
             Some(PromptKind::Treespec { .. })
@@ -250,6 +255,10 @@ impl App {
                 };
                 let between = if line.is_empty() { "" } else { between };
                 self.set_line(&format!("{line}{between}{entry}"));
+                // The assembled text is edited, not replaced by typing.
+                if let Some(p) = self.pane.prompt.as_mut() {
+                    p.selected = false;
+                }
                 redraw()
             }
             _ => beep(),

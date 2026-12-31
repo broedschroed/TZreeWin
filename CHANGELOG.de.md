@@ -5,6 +5,40 @@ English version: [CHANGELOG.md](CHANGELOG.md)
 Was in welcher Version neu ist, die neueste zuerst. Die Einträge bis v0.7.0
 sind aus dem Verlauf der Versionsverwaltung zusammengefasst.
 
+## v0.16.1 (31.12.2026)
+
+- **Kopieren und Verschieben fragen zuerst nach einem optionalen neuen Namen**
+  („As:“). `C` / `M` zeigen `Copy NAME as:` / `Move NAME as:`, mit dem Namen
+  vorbelegt und ausgewählt (die erste Zeichentaste ersetzt ihn, Backspace
+  löscht ihn, Cursortasten heben die Auswahl auf und behalten den Text): Enter
+  behält ihn, ein Text ohne Platzhalter ist der neue Name,
+  eine Maske funktioniert wie bei `R` (`*` `?` `/` `<>`). `Tab` ändert die
+  Schreibung eines einzelnen Namens, `F3` holt die letzte Eingabe zurück,
+  Auf/Ab öffnen das Verlaufsfenster (eigener Verlauf `copyas`), `Esc` bricht
+  den ganzen Befehl ab. `Strg-C` / `Strg-M` fragen `Copy N tagged files as:`
+  mit der Maske `*.*` (zum Beispiel `*.bak` für jede Datei); `Alt-C` /
+  `Alt-M` wenden die Maske nur auf die Dateinamen an, die Verzeichnisstruktur
+  bleibt, wie die Pfadart sie macht. Danach folgen die bekannten Fragen
+  (`To:`, „File exists“, „Rename seq“); die Fragen nennen jetzt das Ziel.
+- Sicherheit: Der neue Name muss ein schlichter Dateiname sein (nicht leer,
+  nicht `.` oder `..`, kein `/`); bei neuen Namen werden zwei Dateien, die
+  denselben Zielpfad bekämen, vor dem ersten Schreiben abgelehnt („Cannot copy: two files
+  would get the same name (PFAD)“); ein vorhandenes Ziel unter dem neuen
+  Namen bleibt wie bisher unberührt und markiert. Die Sicherheitsdurchsicht
+  hat die neuen Einträge A12 und B18 bis B20.
+- Der vorbelegte Text von `R`, `Strg-R` (zurückgeholte Einträge), `R` im
+  Verzeichnisfenster und der `To:`-Zeile von Kopieren und Verschieben ist jetzt
+  ebenfalls ausgewählt: Tippen ersetzt ihn, zum Anhängen zuerst `End` bzw.
+  `Right` drücken (vorher wurde an den Vorgabetext angehängt). Graft, Mirror,
+  Vergleich, Verzeichnis anlegen, die Filterzeilen und das `To:` des Entpackens
+  bleiben unverändert.
+- `Alt-C` / `Alt-M` in den Quellzweig (Ziel gleich dem Quellverzeichnis oder
+  darin) sind jetzt erlaubt, wenn die Dateien neue Namen bekommen, zum
+  Beispiel `*.bak`-Kopien neben den Originalen; ein Ziel, das seine eigene
+  Quelle wäre, wird abgelehnt („Cannot copy: PFAD is its own target“). Mit
+  unveränderten Namen (`*.*`) bleibt die alte Ablehnung.
+- Rund 1664 Tests unter Linux (16 davon standardmäßig übersprungen).
+
 ## v0.15.2 (24.12.2026)
 
 - **macOS-Korrektur:** Die Taste Option wirkt jetzt als Alt. Alt-Befehle

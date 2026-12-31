@@ -132,3 +132,18 @@ fn leaving_the_line_closes_the_window() {
     press(&mut app, "f");
     assert!(app.history_window().is_none());
 }
+
+#[test]
+fn the_as_prompt_has_its_own_history_window() {
+    let t = tempfile::tempdir().unwrap();
+    make(t.path(), &["a.txt"]);
+    let mut app = app_on(t.path());
+    press(&mut app, "Enter r");
+    set_line(&mut app, "ren.txt");
+    press(&mut app, "Enter");
+    press(&mut app, "c");
+    set_line(&mut app, "copy.txt");
+    press(&mut app, "Enter Esc");
+    press(&mut app, "c Up");
+    assert_eq!(window(&app).0, ["copy.txt"]);
+}

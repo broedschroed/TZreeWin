@@ -148,7 +148,8 @@ impl App {
             PromptKind::TagMenu { .. } => HelpTopic::TagMenu,
             PromptKind::Sort { .. } => HelpTopic::Sort,
             PromptKind::QuitConfirm => HelpTopic::Quit,
-            PromptKind::OpDest
+            PromptKind::OpAs
+            | PromptKind::OpDest
             | PromptKind::MakePath
             | PromptKind::SourcePaths { .. }
             | PromptKind::ExtractPaths { .. }

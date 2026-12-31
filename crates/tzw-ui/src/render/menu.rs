@@ -327,6 +327,11 @@ impl Renderer<'_> {
                 Some(PromptKind::Rename) => {
                     "Enter  Esc  Up/Down history  F4 preview  mask (* ? <>) or \"old\"new\"codes"
                 }
+                // Tab changes the case of a single name only.
+                Some(PromptKind::OpAs) if self.app.case_edit_active() => {
+                    "Enter new name   Tab Case   F3 Last"
+                }
+                Some(PromptKind::OpAs) => "Enter filename mask   F3 Last",
                 _ => "Enter accept   Esc cancel   Up/Down history",
             };
             self.text(r2, hint);
@@ -639,7 +644,8 @@ impl Renderer<'_> {
     /// cursor stays visible.
     fn input_line(&mut self, r: usize, label: &str, line: &InputLine) {
         let cols = self.lay.cols;
-        draw_input_line(self.g, &self.pal, r, cols, label, line);
+        let selected = self.app.prompt_selected();
+        draw_input_line_sel(self.g, &self.pal, r, cols, label, line, selected);
     }
 }
 
@@ -709,6 +715,20 @@ pub(super) fn draw_input_line(
     label: &str,
     line: &InputLine,
 ) {
+    draw_input_line_sel(g, pal, r, cols, label, line, false);
+}
+
+/// [`draw_input_line`]; a `selected` text is drawn in the highlight
+/// colours (the first typed key replaces it).
+pub(super) fn draw_input_line_sel(
+    g: &mut Grid,
+    pal: &Palette,
+    r: usize,
+    cols: usize,
+    label: &str,
+    line: &InputLine,
+    selected: bool,
+) {
     let lw = g.put_str(r, 0, cols, label, pal.title) + 1;
     let avail = cols.saturating_sub(lw + 1);
     let chars: Vec<char> = line.text.chars().collect();
@@ -721,7 +741,8 @@ pub(super) fn draw_input_line(
         start += 1;
     }
     let visible: String = chars[start..].iter().collect();
-    g.put_str(r, lw, avail, &visible, pal.normal);
+    let style = if selected { pal.highlight } else { pal.normal };
+    g.put_str(r, lw, avail, &visible, style);
     if lw + before < cols {
         g.cursor = Some((r, lw + before));
     }

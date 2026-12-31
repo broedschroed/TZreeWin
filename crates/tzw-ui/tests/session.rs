@@ -415,6 +415,7 @@ fn start_blocking_delete(s: &mut Session, started: &Arc<AtomicBool>, runner: OpR
         dest: Default::default(),
         layout: tzw_core::ops::DestLayout::Flat,
         conflict: tzw_core::ops::Conflict::Ask,
+        target_names: Vec::new(),
     });
     assert!(s.start_op_with(req, runner));
     wait_for(s, |_| started.load(Ordering::SeqCst));
@@ -425,6 +426,7 @@ fn start_op_copies_on_a_worker_and_gives_the_tree_back() {
     let (tmp, mut s) = op_fixture();
     let dst = tmp.path().join("dst");
     s.handle_key(Key::char('c'));
+    s.handle_key(Key::plain(KeyCode::Enter));
     set_line(&mut s, &dst.display().to_string());
     let fx = s.handle_key(Key::plain(KeyCode::Enter));
     assert_eq!(fx, vec![Effect::Redraw]);
@@ -436,6 +438,47 @@ fn start_op_copies_on_a_worker_and_gives_the_tree_back() {
     assert_eq!(s.app().visible_files().len(), 2);
 }
 
+fn type_text(s: &mut Session, text: &str) {
+    for c in text.chars() {
+        s.handle_key(Key::char(c));
+    }
+}
+
+#[test]
+fn typing_over_the_selected_as_text_names_the_copy() {
+    let (tmp, mut s) = op_fixture();
+    let dst = tmp.path().join("dst");
+    s.handle_key(Key::char('c'));
+    type_text(&mut s, "new.txt"); // no clearing first: the name is selected
+    s.handle_key(Key::plain(KeyCode::Enter));
+    set_line(&mut s, &dst.display().to_string());
+    s.handle_key(Key::plain(KeyCode::Enter));
+    wait_idle(&mut s);
+    assert_eq!(fs::read_to_string(dst.join("new.txt")).unwrap(), "a");
+    assert!(!dst.join("a.txt").exists());
+    assert!(!dst.join("a.txtnew.txt").exists());
+}
+
+#[test]
+fn typing_over_the_selected_mask_renames_all_tagged_files() {
+    let (tmp, mut s) = op_fixture();
+    let dst = tmp.path().join("dst");
+    s.handle_key(Key::ctrl(KeyCode::Char('t')));
+    s.handle_key(Key::ctrl(KeyCode::Char('c')));
+    type_text(&mut s, "*.bak");
+    s.handle_key(Key::plain(KeyCode::Enter));
+    set_line(&mut s, &dst.display().to_string());
+    s.handle_key(Key::plain(KeyCode::Enter)); // To:
+    s.handle_key(Key::plain(KeyCode::Enter)); // replace menu: ask
+    wait_idle(&mut s);
+    let mut names: Vec<String> = fs::read_dir(&dst)
+        .unwrap()
+        .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+        .collect();
+    names.sort();
+    assert_eq!(names, ["a.bak", "b.bak"]);
+}
+
 #[test]
 fn ctrl_move_updates_lists_and_keeps_conflicts_tagged() {
     let (tmp, mut s) = op_fixture();
@@ -443,6 +486,7 @@ fn ctrl_move_updates_lists_and_keeps_conflicts_tagged() {
     fs::write(dst.join("b.txt"), "old").unwrap();
     s.handle_key(Key::ctrl(KeyCode::Char('t')));
     s.handle_key(Key::ctrl(KeyCode::Char('m')));
+    s.handle_key(Key::plain(KeyCode::Enter));
     set_line(&mut s, &dst.display().to_string());
     s.handle_key(Key::plain(KeyCode::Enter));
     // "No": existing files are not replaced (conflicts).
@@ -606,6 +650,7 @@ fn a_poll_takes_a_bounded_number_of_events() {
         dest: Default::default(),
         layout: tzw_core::ops::DestLayout::Flat,
         conflict: tzw_core::ops::Conflict::Ask,
+        target_names: Vec::new(),
     });
     assert!(s.start_op_with(req, runner));
     // No poll until every event is queued.
@@ -671,6 +716,7 @@ fn start_op_while_logging_is_refused() {
     let root = s.app().tree().root();
     s.start_job_with(root, false, blocking_logger(1, Arc::default()));
     s.handle_key(Key::char('c'));
+    s.handle_key(Key::plain(KeyCode::Enter));
     set_line(&mut s, &tmp.path().join("dst").display().to_string());
     s.handle_key(Key::plain(KeyCode::Enter));
     assert!(!s.app().is_busy());
@@ -1144,4 +1190,82 @@ fn the_start_shows_where_the_help_is() {
         s.app().message(),
         Some("F1 opens the help, inside a command the matching section")
     );
+}
+
+#[test]
+fn copy_with_a_new_name_through_the_as_and_to_prompts() {
+    let (tmp, mut s) = op_fixture();
+    s.handle_key(Key::char('c'));
+    assert_eq!(
+        s.app().input().map(|(l, _)| l),
+        Some("Copy a.txt as:".into())
+    );
+    set_line(&mut s, "n.txt");
+    s.handle_key(Key::plain(KeyCode::Enter));
+    set_line(&mut s, &tmp.path().join("dst").display().to_string());
+    s.handle_key(Key::plain(KeyCode::Enter));
+    wait_idle(&mut s);
+    assert_eq!(
+        fs::read_to_string(tmp.path().join("dst/n.txt")).unwrap(),
+        "a"
+    );
+    assert!(!tmp.path().join("dst/a.txt").exists());
+    assert!(
+        tmp.path().join("a.txt").exists(),
+        "a copy leaves the source"
+    );
+}
+
+#[test]
+fn ctrl_copy_with_a_mask_names_every_tagged_file() {
+    let (tmp, mut s) = op_fixture();
+    s.handle_key(Key::ctrl(KeyCode::Char('t')));
+    s.handle_key(Key::ctrl(KeyCode::Char('c')));
+
+    set_line(&mut s, "*.bak");
+
+    s.handle_key(Key::plain(KeyCode::Enter));
+
+    set_line(&mut s, &tmp.path().join("dst").display().to_string());
+    s.handle_key(Key::plain(KeyCode::Enter));
+    // The replace menu follows for tagged files: Y replaces (nothing exists).
+    s.handle_key(Key::char('y'));
+    wait_idle(&mut s);
+    assert_eq!(
+        fs::read_to_string(tmp.path().join("dst/a.bak")).unwrap(),
+        "a"
+    );
+    assert_eq!(
+        fs::read_to_string(tmp.path().join("dst/b.bak")).unwrap(),
+        "b"
+    );
+    assert!(tmp.path().join("a.txt").exists() && tmp.path().join("b.txt").exists());
+}
+
+#[test]
+fn move_with_a_new_name_removes_the_source() {
+    let (tmp, mut s) = op_fixture();
+    s.handle_key(Key::char('m'));
+    set_line(&mut s, "moved.txt");
+    s.handle_key(Key::plain(KeyCode::Enter));
+    set_line(&mut s, &tmp.path().join("dst").display().to_string());
+    s.handle_key(Key::plain(KeyCode::Enter));
+    wait_idle(&mut s);
+    assert_eq!(
+        fs::read_to_string(tmp.path().join("dst/moved.txt")).unwrap(),
+        "a"
+    );
+    assert!(!tmp.path().join("a.txt").exists());
+    assert!(tmp.path().join("b.txt").exists());
+}
+
+#[test]
+fn the_as_prompt_accepts_typed_text_and_enter_alone_keeps_the_name() {
+    let (tmp, mut s) = op_fixture();
+    s.handle_key(Key::char('c'));
+    s.handle_key(Key::plain(KeyCode::Enter)); // name unchanged
+    set_line(&mut s, &tmp.path().join("dst").display().to_string());
+    s.handle_key(Key::plain(KeyCode::Enter));
+    wait_idle(&mut s);
+    assert!(tmp.path().join("dst/a.txt").exists());
 }

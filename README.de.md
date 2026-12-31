@@ -13,7 +13,7 @@ Originals“.
 Projektwebseite: https://broedschroed.github.io/TZreeWin/  
 Debian-Paket: [Releases](https://github.com/broedschroed/TZreeWin/releases)
 
-**Status:** v0.15.2. Die Änderungen je Version stehen in `CHANGELOG.de.md`.
+**Status:** v0.16.1. Die Änderungen je Version stehen in `CHANGELOG.de.md`.
 
 ## Was er kann
 
@@ -21,7 +21,9 @@ Debian-Paket: [Releases](https://github.com/broedschroed/TZreeWin/releases)
   oder alle Laufwerke, geteilter Bildschirm, Filter, Taggen und Suchen in
   getaggten Dateien.
 - Kopieren, Verschieben, Löschen, Umbenennen (mit Vorschau, Nummerierung und
-  Umschalten der Schreibung), Datum und Attribute ändern.
+  Umschalten der Schreibung), Datum und Attribute ändern. Kopieren und
+  Verschieben fragen zuerst nach einem optionalen neuen Namen oder einer Maske
+  (`Copy NAME as:`; der vorbelegte Text ist ausgewählt, Tippen ersetzt ihn).
 - Verzeichnisse anlegen, umbenennen, löschen, Zweige löschen (Prune),
   verschieben (Graft) und spiegeln (Mirror).
 - Verzeichnisse, Zweige und Dateien vergleichen, Duplikate finden.
@@ -108,7 +110,7 @@ brew trust broedschroed/TZreeWin
 brew install tzreewin
 ```
 
-Die Formel baut das getaggte Release v0.15.2 aus dem Quelltext mit Rust und
+Die Formel baut das getaggte Release v0.16.1 aus dem Quelltext mit Rust und
 cargo (Bau-Abhängigkeiten `rust` und `pkg-config`, Laufzeit-Abhängigkeit
 `gtk4`); die Formel installiert diese selbst. Der Autor hat `brew trust`
 benutzt; laut dem Homebrew-Handbuch vertraut es Formeln, Casks oder Befehlen
@@ -178,7 +180,7 @@ Die ausführliche Liste steht im Handbuch (Kapitel „Grenzen“) und auf der Se
 - Der Betrachter ist nur lesend, außer im Hex-Editor (kein Bearbeiten mit einem
   Editor, Gather, Autoview);
   `Strg-V` (getaggte Dateien ansehen) fehlt.
-- Es fehlen unter anderem die Sync-Modi von Mirror, „As:“ beim Kopieren,
+- Es fehlen unter anderem die Sync-Modi von Mirror,
   Verzeichnis-Lesezeichen (`F11`), einige Split-Screen-Optionen und beim
   Umbenennen `%v` und der Umbenennschutz.
 - Graft auf ein anderes Dateisystem übernimmt Eigentümer, erweiterte Attribute

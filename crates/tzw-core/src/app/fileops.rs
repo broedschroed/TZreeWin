@@ -13,11 +13,11 @@
 //! executed by the caller with [`run_request`].
 //!
 //! Prompt sequences (Esc cancels at every step without side effects):
-//! - C / M (one file): `To:` - [Make new path?] - [File exists, replace? /
-//!   Cannot copy into itself: Rename seq] - request.
-//! - Ctrl-C / Ctrl-M: `To:` - [Make new path?] - Automatically replace
-//!   existing files? - request (layout [`DestLayout::Flat`]).
-//! - Alt-C / Alt-M: `To:` - [Make new path?] - [Source: Paths are
+//! - C / M (one file): `as:` (new name) - `To:` - [Make new path?] - [File
+//!   exists, replace? / Cannot copy into itself: Rename seq] - request.
+//! - Ctrl-C / Ctrl-M: `as:` (mask) - `To:` - [Make new path?] - Automatically
+//!   replace existing files? - request (layout [`DestLayout::Flat`]).
+//! - Alt-C / Alt-M: `as:` - `To:` - [Make new path?] - [Source: Paths are
 //!   full/current/relative] - Automatically replace? - request.
 //! - D, Del / Ctrl-D, Ctrl-Del: confirmation Y/N - request.
 //! - R / Ctrl-R: rename mask or `"old"new"O` - request.
@@ -439,6 +439,9 @@ pub(super) struct OpDraft {
     pub(super) tab: Option<usize>,
     /// Label of the prompt (Rename shows errors in front of it).
     pub(super) label: String,
+    /// Copy/Move "as:": the name each item gets in the destination (see
+    /// [`OpPlan::target_names`]); empty: names unchanged.
+    pub(super) target_names: Vec<OsString>,
     /// [`Tree::structure_generation`] when the items were taken: any
     /// structural change (a relog) makes the file references stale.
     pub(super) generation: u64,
@@ -1019,6 +1022,7 @@ impl App {
             tabs: Vec::new(),
             tab: None,
             label,
+            target_names: Vec::new(),
             generation: self.tree.structure_generation(),
             names,
             archive: None,
@@ -1159,19 +1163,136 @@ impl App {
         self.resolve_dest(text)
     }
 
-    /// C / M and their Ctrl and Alt forms: opens the `To:` prompt.
+    /// C / M and their Ctrl and Alt forms: opens the `as:` prompt (an
+    /// optional new name or mask); the `To:` prompt follows.
     pub(super) fn copy_move(&mut self, kind: OpKind, scope: OpScope) -> Vec<Effect> {
         let Some(items) = self.op_items(scope != OpScope::One) else {
             return beep();
         };
-        let (default, tabs) = self.dest_candidates(true);
         let verb = if kind == OpKind::Copy { "Copy" } else { "Move" };
-        let label = format!("{verb} {} to:", self.what(&items, scope));
-        self.histories.dest.end_browse();
-        let mut draft = self.new_draft(Some(kind), scope, items, label.clone());
-        draft.tabs = tabs;
+        let (label, text) = if scope == OpScope::One {
+            let name = self.file_name(items[0]);
+            (format!("{verb} {name} as:"), name)
+        } else {
+            (
+                format!("{verb} {} as:", self.what(&items, scope)),
+                "*.*".to_owned(),
+            )
+        };
+        // Tab changes the case of a single name only.
+        let case_edit = (scope == OpScope::One).then(|| {
+            let r = items[0];
+            let utf8 = self.tree.files(r.dir)[r.idx].name.to_str().is_some();
+            crate::casing::CaseEdit::new(&text, utf8)
+        });
+        self.histories.copy_as.end_browse();
+        let draft = self.new_draft(Some(kind), scope, items, label.clone());
         self.op_draft = Some(draft);
+        self.open_info(PromptKind::OpAs, &text, label);
+        self.select_line();
+        self.case_edit = case_edit;
+        redraw()
+    }
+
+    /// The `as:` prompt of Copy/Move: Enter takes the names and opens the
+    /// `To:` prompt, Esc cancels the command, Tab changes the case of a
+    /// single name, F3/Up/Down recall earlier entries.
+    pub(super) fn opas_key(&mut self, k: Key) -> Vec<Effect> {
+        if let Some(fx) = self.case_key(k) {
+            return fx;
+        }
+        if let Some(fx) = self.selection_key(k) {
+            return fx;
+        }
+        if is(k, KeyCode::Esc) {
+            return self.cancel_op();
+        }
+        if is(k, KeyCode::Enter) {
+            let text = self.line_text();
+            if let Err(fx) = self.check_fresh() {
+                return fx;
+            }
+            let Some(d) = self.op_draft.as_ref() else {
+                return self.cancel_op();
+            };
+            let names: Vec<OsString> = d
+                .items
+                .iter()
+                .map(|r| self.tree.files(r.dir)[r.idx].name.clone())
+                .collect();
+            // The prefill of a single file is the (lossy) display name:
+            // confirming it as it is means "unchanged", never a mask (a
+            // non-UTF-8 name would be renamed to its U+FFFD spelling).
+            let unchanged = text.is_empty()
+                || text == "*.*"
+                || (d.scope == OpScope::One && self.file_name(d.items[0]) == text);
+            // As in Rename: a single name with a colon is typed as it is
+            // (not read as a mask) unless it holds mask characters.
+            let colon_name = d.scope == OpScope::One
+                && names[0].to_string_lossy().contains(':')
+                && !text.contains(['*', '?', '/', '<', '>', '"', '|']);
+            let targets: Result<Vec<OsString>, _> = if unchanged {
+                Ok(names.clone())
+            } else if colon_name {
+                Ok(vec![OsString::from(&text)])
+            } else {
+                names.iter().map(|n| try_apply_mask(n, &text)).collect()
+            };
+            let targets = match targets {
+                Ok(t) => t,
+                Err(_) => {
+                    let label = d.label.clone();
+                    if let Some(p) = self.pane.prompt.as_mut() {
+                        p.info = format!("Error: Invalid mask.  {label}");
+                    }
+                    return beep();
+                }
+            };
+            self.histories.copy_as.push(&text);
+            if let Some(d) = self.op_draft.as_mut() {
+                d.target_names = if targets == names {
+                    Vec::new()
+                } else {
+                    targets
+                };
+            }
+            return self.open_op_dest_prompt();
+        }
+        if let Some(entry) = history_key(&mut self.histories.copy_as, k) {
+            if let Some(e) = entry {
+                self.set_line(&e);
+                self.select_line();
+            }
+            return redraw();
+        }
+        if self.edit(k) {
+            redraw()
+        } else {
+            Vec::new()
+        }
+    }
+
+    /// The `To:` prompt of Copy/Move, after the `as:` prompt.
+    fn open_op_dest_prompt(&mut self) -> Vec<Effect> {
+        let Some(d) = self.op_draft.as_ref() else {
+            return self.cancel_op();
+        };
+        let verb = if d.kind == Some(OpKind::Copy) {
+            "Copy"
+        } else {
+            "Move"
+        };
+        let label = format!("{verb} {} to:", self.what(&d.items, d.scope));
+        let (default, tabs) = self.dest_candidates(true);
+        self.histories.dest.end_browse();
+        if let Some(d) = self.op_draft.as_mut() {
+            d.label = label.clone();
+            d.tabs = tabs;
+            d.tab = None;
+        }
         self.open_info(PromptKind::OpDest, &default.0, label);
+        self.select_line();
+        self.case_edit = None;
         redraw()
     }
 
@@ -1282,6 +1403,7 @@ impl App {
         };
         self.op_draft = Some(self.new_draft(None, scope, items, label.clone()));
         self.open_info(PromptKind::Rename, &text, label);
+        self.select_line();
         // Tab changes the case of a single name only.
         self.case_edit = None;
         if !tagged {
@@ -1434,6 +1556,7 @@ impl App {
             dest: d.dest.clone(),
             layout: d.layout,
             conflict,
+            target_names: d.target_names.clone(),
         })
     }
 
@@ -1446,8 +1569,19 @@ impl App {
         let Some(plan) = self.draft_plan(Conflict::Ask) else {
             return Err(self.cancel_op());
         };
+        // At `To:` of an Alt command the path mode is not chosen yet (the
+        // layout is still Flat): equal names in different directories are
+        // fine for Full, Current and Relative; checked again with the real
+        // layout.
+        let layout_open = plan.layout == DestLayout::Flat
+            && self
+                .op_draft
+                .as_ref()
+                .is_some_and(|d| d.scope == OpScope::TaggedPaths)
+            && self.pane.prompt.as_ref().map(|p| p.kind) == Some(PromptKind::OpDest);
         match ops::validate(&self.tree, &plan) {
             Ok(()) => Ok(()),
+            Err(ops::OpError::DuplicateTarget(_)) if layout_open => Ok(()),
             Err(e) => {
                 let verb = match plan.kind {
                     OpKind::Copy => "copy",
@@ -1504,6 +1638,9 @@ impl App {
     }
 
     pub(super) fn dest_key(&mut self, k: Key) -> Vec<Effect> {
+        if let Some(fx) = self.selection_key(k) {
+            return fx;
+        }
         if is(k, KeyCode::Esc) {
             return self.cancel_op();
         }
@@ -1556,11 +1693,13 @@ impl App {
             d.tab = Some(i);
             let t = d.tabs[i].0.clone();
             self.set_line(&t);
+            self.select_line();
             return redraw();
         }
         if let Some(entry) = history_key(&mut self.histories.dest, k) {
             if let Some(e) = entry {
                 self.set_line(&e);
+                self.select_line();
             }
             return redraw();
         }
@@ -1628,7 +1767,10 @@ impl App {
         };
         let (kind, r) = (d.kind, d.items[0]);
         let src = self.file_path(r);
-        let target = d.dest.join(&self.tree.files(r.dir)[r.idx].name);
+        let target = d.dest.join(match d.target_names.first() {
+            Some(n) => n,
+            None => &self.tree.files(r.dir)[r.idx].name,
+        });
         let target_meta = if existed {
             fs::symlink_metadata(&target).ok()
         } else {
@@ -1639,7 +1781,8 @@ impl App {
         };
         let same =
             fs::symlink_metadata(&src).is_ok_and(|sm| sm.dev() == tm.dev() && sm.ino() == tm.ino());
-        let name = self.file_name(r);
+        // The name that is meant is the target's.
+        let name = target_display_name(&target);
         if same {
             if kind == Some(OpKind::Copy) {
                 self.open_info(PromptKind::IntoItself, "", name);
@@ -2067,6 +2210,9 @@ impl App {
         if let Some(fx) = self.case_key(k) {
             return fx;
         }
+        if let Some(fx) = self.selection_key(k) {
+            return fx;
+        }
         if is(k, KeyCode::F(4)) {
             self.rename_preview = !self.rename_preview;
             let label = self
@@ -2162,6 +2308,7 @@ impl App {
         if let Some(entry) = history_key(&mut self.histories.rename, k) {
             if let Some(e) = entry {
                 self.set_line(&e);
+                self.select_line();
             }
             return redraw();
         }
@@ -2171,6 +2318,12 @@ impl App {
             Vec::new()
         }
     }
+}
+
+fn target_display_name(target: &Path) -> String {
+    target
+        .file_name()
+        .map_or_else(String::new, |n| n.to_string_lossy().into_owned())
 }
 
 pub(super) fn plural(n: usize, what: &str) -> String {

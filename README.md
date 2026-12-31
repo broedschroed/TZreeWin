@@ -13,14 +13,16 @@ the original."
 Project website: https://broedschroed.github.io/TZreeWin/en/  
 Debian package: [Releases](https://github.com/broedschroed/TZreeWin/releases)
 
-**Status:** v0.15.2. The changes in each version are listed in `CHANGELOG.md`.
+**Status:** v0.16.1. The changes in each version are listed in `CHANGELOG.md`.
 
 ## What it can do
 
 - Directory tree, file window for one directory, a branch, a drive or all
   drives, split screen, filters, tagging and searching in tagged files.
 - Copy, move, delete, rename (with preview, numbering and switching the
-  letter case), change date and attributes.
+  letter case), change date and attributes. Copy and Move first ask for an
+  optional new name or mask (`Copy NAME as:`; the prefilled text is
+  selected, so typing replaces it).
 - Create, rename and delete directories, delete branches (Prune), move them
   (Graft) and mirror them (Mirror).
 - Compare directories, branches and files, find duplicates.
@@ -105,7 +107,7 @@ brew trust broedschroed/TZreeWin
 brew install tzreewin
 ```
 
-The formula builds the tagged release v0.15.2 from source with Rust and cargo
+The formula builds the tagged release v0.16.1 from source with Rust and cargo
 (build dependencies `rust` and `pkg-config`, runtime dependency `gtk4`); the
 formula installs those itself. The author used `brew trust`; according to the
 Homebrew manual it trusts non-official tap formulae, casks or commands so
@@ -173,7 +175,7 @@ The detailed list is in the manual (chapter "Grenzen" (Limits)) and on the
 - The viewer is read-only except for the hex editor (no editing with an
   editor, Gather, Autoview);
   `Ctrl-V` (view tagged files) is missing.
-- Missing, among other things: the sync modes of Mirror, "As:" when copying,
+- Missing, among other things: the sync modes of Mirror,
   directory bookmarks (`F11`), some split-screen options and, when renaming,
   `%v` and the rename protection.
 - Graft to another file system does not carry over owner, extended attributes

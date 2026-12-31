@@ -160,6 +160,15 @@ pub struct OpPlan {
     pub dest: PathBuf,
     pub layout: DestLayout,
     pub conflict: Conflict,
+    /// The name each item gets in its destination directory (Copy and
+    /// Move only). Empty: every file keeps its name. Otherwise one name
+    /// per entry of `items`; for an item listed twice the first entry
+    /// counts. [`validate`] refuses names that are not plain file names
+    /// and two files that would get the same path. With names, a chain in
+    /// one directory (`a`→`b`, `b`→`c`) depends on the order: a source that
+    /// has not had its turn is never replaced (conflict), one that has been
+    /// handled can be.
+    pub target_names: Vec<OsString>,
 }
 
 /// Progress of a running operation.
@@ -242,6 +251,8 @@ impl OpReport {
 pub enum OpError {
     /// A structure-preserving copy/move into the source branch itself.
     DestInsideSource,
+    /// A target path (with new names) is the path of its own source.
+    TargetIsSource(PathBuf),
     /// The destination exists but is not a directory.
     DestNotDir,
     /// A file reference does not exist in the tree (stale).
@@ -249,17 +260,31 @@ pub enum OpError {
     /// With `KeepRelative`/`KeepCurrent`, a file is not below the base
     /// directory (or the base does not exist).
     OutsideBase(PathBuf),
+    /// A target name that is empty, `.`, `..` or holds `/` or NUL.
+    BadTargetName(OsString),
+    /// Two files would get the same path in the destination.
+    DuplicateTarget(PathBuf),
+    /// `target_names` is neither empty nor one name per item.
+    TargetNames,
 }
 
 impl fmt::Display for OpError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             OpError::DestInsideSource => write!(f, "destination is inside the source"),
+            OpError::TargetIsSource(p) => {
+                write!(f, "{} is its own target", p.display())
+            }
             OpError::DestNotDir => write!(f, "destination is not a directory"),
             OpError::BadItem(r) => write!(f, "no such file entry {r:?}"),
             OpError::OutsideBase(p) => {
                 write!(f, "{} is not below the current directory", p.display())
             }
+            OpError::BadTargetName(n) => write!(f, "bad target name {}", n.to_string_lossy()),
+            OpError::DuplicateTarget(p) => {
+                write!(f, "two files would get the same name ({})", p.display())
+            }
+            OpError::TargetNames => write!(f, "target names do not match the files"),
         }
     }
 }
@@ -365,9 +390,10 @@ impl Default for OpEnv {
 /// Checks a plan before running it. Changes nothing.
 ///
 /// A flat copy into a subdirectory of a source directory is fine (the item
-/// list is fixed); structure-preserving layouts reject a destination equal
+/// list is fixed). Structure-preserving layouts reject a destination equal
 /// to or inside the source branch (the base directory, or each file's
-/// directory for `KeepFull`).
+/// directory for `KeepFull`), unless the files get new names: then only a
+/// target that is its own source is refused.
 pub fn validate(tree: &Tree, plan: &OpPlan) -> Result<(), OpError> {
     for r in &plan.items {
         if r.dir.0 as usize >= tree.dir_count() || r.idx >= tree.files(r.dir).len() {
@@ -385,6 +411,7 @@ pub fn validate(tree: &Tree, plan: &OpPlan) -> Result<(), OpError> {
         Err(_) => {}
     }
     let dest = resolve(&plan.dest);
+    let mut inside = false;
     match plan.layout {
         DestLayout::Flat => {}
         DestLayout::KeepRelative(base) | DestLayout::KeepCurrent(base) => {
@@ -397,16 +424,62 @@ pub fn validate(tree: &Tree, plan: &OpPlan) -> Result<(), OpError> {
                     return Err(OpError::OutsideBase(tree.path(r.dir).join(&f.name)));
                 }
             }
-            if dest.starts_with(resolve(&tree.path(base))) {
-                return Err(OpError::DestInsideSource);
-            }
+            inside = dest.starts_with(resolve(&tree.path(base)));
         }
         DestLayout::KeepFull => {
-            for r in &plan.items {
-                if dest.starts_with(resolve(&tree.path(r.dir))) {
-                    return Err(OpError::DestInsideSource);
-                }
+            inside = (plan.items.iter()).any(|r| dest.starts_with(resolve(&tree.path(r.dir))));
+        }
+    }
+    if inside && plan.target_names.is_empty() {
+        return Err(OpError::DestInsideSource);
+    }
+    check_target_names(tree, plan)?;
+    if inside {
+        let mut seen = HashSet::new();
+        for (r, name) in plan.items.iter().zip(&plan.target_names) {
+            if !seen.insert((r.dir, r.idx)) {
+                continue;
             }
+            let mut dir = plan.dest.clone();
+            dir.extend(dest_rel(tree, plan, r.dir));
+            let src = resolve(&tree.path(r.dir)).join(&tree.files(r.dir)[r.idx].name);
+            if resolve(&dir).join(name) == src {
+                return Err(OpError::TargetIsSource(src));
+            }
+        }
+    }
+    Ok(())
+}
+
+/// True for a name that is one plain path component.
+fn plain_name(n: &OsStr) -> bool {
+    let b = n.as_bytes();
+    !b.is_empty() && b != b"." && b != b".." && !b.contains(&b'/') && !b.contains(&0)
+}
+
+/// Checks `target_names`: right count, plain names, and no two files with
+/// the same final path (destination + layout directories + name).
+fn check_target_names(tree: &Tree, plan: &OpPlan) -> Result<(), OpError> {
+    if plan.target_names.is_empty() {
+        return Ok(());
+    }
+    if plan.target_names.len() != plan.items.len() {
+        return Err(OpError::TargetNames);
+    }
+    if let Some(n) = plan.target_names.iter().find(|n| !plain_name(n)) {
+        return Err(OpError::BadTargetName(n.clone()));
+    }
+    let mut items = HashSet::new();
+    let mut finals = HashSet::new();
+    for (r, name) in plan.items.iter().zip(&plan.target_names) {
+        if !items.insert((r.dir, r.idx)) {
+            continue;
+        }
+        let mut path = plan.dest.clone();
+        path.extend(dest_rel(tree, plan, r.dir));
+        path.push(name);
+        if !finals.insert(path.clone()) {
+            return Err(OpError::DuplicateTarget(path));
         }
     }
     Ok(())
@@ -531,7 +604,7 @@ pub fn run_with(
                                 })
                             },
                         },
-                        &it.name,
+                        &it.dest_name,
                         &Protected {
                             written: &st.written,
                             pending: &st.pending,
@@ -806,6 +879,8 @@ fn finish_move(
 struct Item {
     dir: DirId,
     name: OsString,
+    /// The name in the destination directory (`name` unless renamed).
+    dest_name: OsString,
     /// The source as shown.
     src: PathBuf,
     /// The file as listed.
@@ -819,12 +894,16 @@ struct Item {
 fn snapshot(tree: &Tree, plan: &OpPlan) -> Vec<Item> {
     let mut seen = HashSet::new();
     let mut out = Vec::new();
-    for r in &plan.items {
+    for (i, r) in plan.items.iter().enumerate() {
         if !seen.insert((r.dir, r.idx)) {
             continue;
         }
         let entry = &tree.files(r.dir)[r.idx];
         let name = entry.name.clone();
+        let dest_name = match plan.target_names.get(i) {
+            Some(n) if plan.kind != OpKind::Delete => n.clone(),
+            _ => name.clone(),
+        };
         let src = tree.path(r.dir).join(&name);
         let rel = dest_rel(tree, plan, r.dir);
         let mut dest_dir = plan.dest.clone();
@@ -832,6 +911,7 @@ fn snapshot(tree: &Tree, plan: &OpPlan) -> Vec<Item> {
         out.push(Item {
             dir: r.dir,
             name,
+            dest_name,
             src,
             stamp: Stamp::listed(entry),
             dest_dir,

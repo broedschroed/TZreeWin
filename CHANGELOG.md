@@ -5,6 +5,37 @@ Deutsche Fassung: [CHANGELOG.de.md](CHANGELOG.de.md)
 What is new in which version, newest first. The entries up to v0.7.0 are
 summarised from the version-control history.
 
+## v0.16.1 (2026-12-31)
+
+- **Copy and Move ask for an optional new name first** (the "As:" step). `C` /
+  `M` show `Copy NAME as:` / `Move NAME as:`, prefilled with the name: Enter
+  keeps it, the prefilled text is selected (the first printable key replaces
+  it, Backspace clears it, cursor keys end the selection and keep the text), a text without wildcards is
+  the new name, a mask works as in `R`
+  (`*` `?` `/` `<>`). `Tab` changes the case of a single name, `F3` recalls
+  the last entry, Up/Down open the history window (own history `copyas`),
+  `Esc` cancels the whole command. `Ctrl-C` / `Ctrl-M` ask `Copy N tagged
+  files as:` with the mask `*.*` (for example `*.bak` for every file);
+  `Alt-C` / `Alt-M` apply the mask to the file names only, the directory
+  structure stays as the path mode makes it. Then the known prompts follow
+  (`To:`, "File exists", "Rename seq"); the questions now name the target.
+- Safety: the new name must be a plain file name (not empty, not `.` or `..`,
+  no `/`); with new names, two files that would get the same target path are
+  refused before anything is written ("Cannot copy: two files would get the same name
+  (PATH)"); an existing target under the new name stays untouched and tagged
+  as before. The safety survey has the new entries A12 and B18 to B20.
+- The prefilled text of `R`, `Ctrl-R` (recalled entries), the directory `R` and
+  the `To:` line of Copy and Move is selected as well: typing replaces it,
+  `End` or `Right` first appends (before, typing was appended to the prefill).
+  Graft, Mirror, Compare, MakeDir, the filter lines and the extraction's `To:`
+  are unchanged.
+- `Alt-C` / `Alt-M` into the source branch (the destination equal to or inside
+  the source) are now allowed when the files get new names, for example
+  `*.bak` copies next to the originals; a target that would be its own source
+  is refused ("Cannot copy: PATH is its own target"). With unchanged names
+  (`*.*`) the old refusal stays.
+- About 1664 tests on Linux (16 ignored by default).
+
 ## v0.15.2 (2026-12-24)
 
 - **macOS fix:** The Option key now works as Alt. Alt commands (`Alt-X`,

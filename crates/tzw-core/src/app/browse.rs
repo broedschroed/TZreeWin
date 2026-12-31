@@ -379,6 +379,7 @@ impl App {
             self.raw_dests.insert(text.clone(), path);
         }
         self.set_line(&text);
+        self.select_line();
         redraw()
     }
 

@@ -31,7 +31,7 @@ manual, site and README.de are German with an English counterpart each.
 
 ## Build and check
 
-- `cargo build`, `cargo test --workspace` (about 1550 tests, 16 ignored),
+- `cargo build`, `cargo test --workspace` (about 1664 tests, 16 ignored),
   `cargo fmt --check`, `cargo clippy --workspace --all-targets` (no warnings).
 - `bash packaging/site-check.sh` (website DE↔EN pairing, footers, PDFs, version),
   `bash packaging/site-check-test.sh` (mutation tests of the checker),

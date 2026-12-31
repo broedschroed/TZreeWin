@@ -861,6 +861,7 @@ fn busy_app_renders_a_busy_screen_without_reading_the_placeholder_tree() {
         dest: Default::default(),
         layout: tzw_core::ops::DestLayout::Flat,
         conflict: tzw_core::ops::Conflict::Ask,
+        target_names: Vec::new(),
     });
     let tree = app.take_tree_for_job(&req);
     app.set_busy_status("Deleting 1/2: x (Esc aborts)");
@@ -1973,4 +1974,100 @@ fn the_compare_files_prompt_offers_no_browse() {
     assert!(rows[23].starts_with("Compare"), "{}", rows[23]);
     assert!(rows[24].contains("Tab/Shift-Tab files"), "{}", rows[24]);
     assert!(!rows[24].contains("F2"), "{}", rows[24]);
+}
+
+// ---------------------------------------------------------------------------
+// The `as:` prompt of Copy/Move
+// ---------------------------------------------------------------------------
+
+#[test]
+fn the_as_prompt_of_a_single_file_shows_its_hints() {
+    let (_t, mut app) = sample();
+    press(&mut app, &[key(KeyCode::Enter), Key::char('c')]);
+    for (cols, rows) in [(80, 24), (100, 30)] {
+        let g = draw(&mut app, cols, rows);
+        let l = rows - 2;
+        assert!(
+            g.text_of_row(l).starts_with("Copy a.txt as: a.txt"),
+            "{cols}x{rows}\n{}",
+            rows_text(&g).join("\n")
+        );
+        let hint = g.text_of_row(rows - 1);
+        let want = "Enter new name   Tab Case   F3 Last";
+        assert!(hint.starts_with(&want[..want.len().min(cols)]), "{hint:?}");
+        assert!(hint.chars().count() <= cols);
+        assert!(!hint.contains("Up/Down"), "{hint}");
+    }
+    // The name is selected: drawn in the inverse (highlight) colours, the
+    // label is not; after the first key the text is drawn normally.
+    let g = draw(&mut app, 80, 24);
+    let c = "Copy a.txt as: ".len();
+    let pal = default_palette();
+    for i in 0.."a.txt".len() {
+        let cell = &g.cells[22 * g.cols + c + i];
+        assert_eq!((cell.fg, cell.bg), (pal.highlight.fg, pal.highlight.bg));
+    }
+    assert_ne!(pal.highlight.bg, pal.normal.bg);
+    let label_cell = &g.cells[22 * g.cols];
+    assert_eq!((label_cell.fg, label_cell.bg), (pal.title.fg, pal.title.bg));
+    typ(&mut app, "n");
+    let g = draw(&mut app, 80, 24);
+    assert!(g.text_of_row(22).starts_with("Copy a.txt as: n"));
+    let cell = &g.cells[22 * g.cols + c];
+    assert_eq!((cell.fg, cell.bg), (pal.normal.fg, pal.normal.bg));
+    press(&mut app, &[key(KeyCode::Esc), Key::char('c')]);
+    // Move says Move.
+    press(&mut app, &[key(KeyCode::Esc), Key::char('m')]);
+    let g = draw(&mut app, 80, 24);
+    assert!(g.text_of_row(22).starts_with("Move a.txt as:"));
+}
+
+#[test]
+fn the_as_prompt_of_tagged_files_asks_for_a_mask() {
+    let (_t, mut app) = sample();
+    press(
+        &mut app,
+        &[
+            key(KeyCode::Enter),
+            Key::char('t'),
+            ctrl(KeyCode::Char('c')),
+        ],
+    );
+    for (cols, rows) in [(80, 24), (100, 30)] {
+        let g = draw(&mut app, cols, rows);
+        let l = rows - 2;
+        assert!(
+            g.text_of_row(l).starts_with("Copy 1 tagged file as: *.*")
+                || g.text_of_row(l).contains("as: *.*"),
+            "{}",
+            g.text_of_row(l)
+        );
+        let hint = g.text_of_row(rows - 1);
+        let want = "Enter filename mask   F3 Last";
+        assert!(hint.starts_with(&want[..want.len().min(cols)]), "{hint:?}");
+        assert!(!hint.contains("Tab"), "Tab does nothing here: {hint}");
+    }
+}
+
+#[test]
+fn the_rename_and_to_lines_are_drawn_selected_until_the_first_key() {
+    let (_t, mut app) = sample();
+    press(&mut app, &[key(KeyCode::Enter), Key::char('r')]);
+    let pal = default_palette();
+    let g = draw(&mut app, 80, 24);
+    let c = "Rename a.txt as: ".len();
+    let cell = &g.cells[22 * g.cols + c];
+    assert_eq!((cell.fg, cell.bg), (pal.highlight.fg, pal.highlight.bg));
+    typ(&mut app, "n");
+    let g = draw(&mut app, 80, 24);
+    let cell = &g.cells[22 * g.cols + c];
+    assert_eq!((cell.fg, cell.bg), (pal.normal.fg, pal.normal.bg));
+    press(
+        &mut app,
+        &[key(KeyCode::Esc), Key::char('c'), key(KeyCode::Enter)],
+    );
+    let g = draw(&mut app, 80, 24);
+    let c = "Copy a.txt to: ".len();
+    let cell = &g.cells[22 * g.cols + c];
+    assert_eq!((cell.fg, cell.bg), (pal.highlight.fg, pal.highlight.bg));
 }

@@ -189,6 +189,8 @@ pub struct Histories {
     pub dest: History,
     /// Rename masks and find-and-replace strings.
     pub rename: History,
+    /// Copy/Move "as:" names and masks.
+    pub copy_as: History,
     /// Viewer search strings.
     pub view_search: History,
     /// File names of the directory window's Edit.
@@ -664,6 +666,12 @@ impl App {
             .as_ref()
             .filter(|p| p.is_text())
             .map(|p| (p.label(), &p.line))
+    }
+
+    /// True while the text of the open input line is selected (typing
+    /// replaces it).
+    pub fn prompt_selected(&self) -> bool {
+        self.pane.prompt.as_ref().is_some_and(|p| p.selected)
     }
 
     /// Open prompt or one-key menu.

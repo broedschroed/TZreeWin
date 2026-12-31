@@ -67,6 +67,7 @@ fn copy(tree: &Tree, root: &Path) -> OpRequest {
         dest: root.join("dst"),
         layout: DestLayout::Flat,
         conflict: Conflict::Ask,
+        target_names: Vec::new(),
     })
 }
 
@@ -128,6 +129,7 @@ fn a_delete_is_refused_while_the_mount_list_cannot_be_read() {
         dest: PathBuf::new(),
         layout: DestLayout::Flat,
         conflict: Conflict::Ask,
+        target_names: Vec::new(),
     });
     let r = run(&mut tree, &req);
     assert!(r.refused, "{:?}", r.failed);
@@ -175,6 +177,7 @@ fn every_request(tree: &Tree, root: &Path) -> Vec<(&'static str, OpRequest, bool
             dest: root.join("dst"),
             layout: DestLayout::Flat,
             conflict: Conflict::Ask,
+            target_names: Vec::new(),
         })
     };
     let dir = |action| {

@@ -370,6 +370,7 @@ fn copy_plan(tree: &Tree, root: &Path) -> tzw_core::app::OpRequest {
         dest: root.join("dst"),
         layout: DestLayout::Flat,
         conflict: Conflict::Ask,
+        target_names: Vec::new(),
     })
 }
 
