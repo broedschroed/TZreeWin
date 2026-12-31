@@ -2655,3 +2655,41 @@ fn more_names_than_items_are_refused() {
     assert_eq!(go(&mut tree, &p).done, 0);
     assert!(listing(&f.dst).is_empty());
 }
+
+#[test]
+fn a_written_target_that_is_not_an_item_loses_its_tag() {
+    let f = fixture();
+    write(&f.src.join("a"), b"A");
+    write(&f.src.join("w"), b"W");
+    let mut tree = logged(&f.src);
+    let items = tag(&mut tree, &[("", "a")]);
+    tag(&mut tree, &[("", "w")]);
+    let p = named(
+        plan(OpKind::Copy, items, &f.src, Conflict::Overwrite),
+        &["w"],
+    );
+    let r = go(&mut tree, &p);
+    assert_eq!((r.done, r.failed.len()), (1, 0));
+    assert_eq!(fs::read(f.src.join("w")).unwrap(), b"A");
+    assert!(!is_tagged(&tree, "", "w"));
+}
+
+#[test]
+fn a_written_target_named_like_a_still_open_item_keeps_its_tag() {
+    let f = fixture();
+    write(&f.src.join("a"), b"A");
+    write(&f.src.join("b"), b"B");
+    write(&f.src.join("c"), b"C");
+    let mut tree = logged(&f.src);
+    let items = tag(&mut tree, &[("", "a"), ("", "b")]);
+    // b vanishes after it was listed: a->b is written, b->c fails.
+    fs::remove_file(f.src.join("b")).unwrap();
+    let p = named(
+        plan(OpKind::Copy, items, &f.src, Conflict::Ask),
+        &["b", "c"],
+    );
+    let r = go(&mut tree, &p);
+    assert_eq!(r.done, 1);
+    assert_eq!(fs::read(f.src.join("b")).unwrap(), b"A");
+    assert!(is_tagged(&tree, "", "b"));
+}
