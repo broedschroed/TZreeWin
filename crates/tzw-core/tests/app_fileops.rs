@@ -2169,7 +2169,7 @@ fn alt_copy_whose_target_is_its_own_source_says_so() {
     assert!(app.prompt().is_none());
     let msg = app.message().unwrap_or_default().to_owned();
     assert!(
-        msg.starts_with("Cannot copy: ") && msg.ends_with("x/q.bak would be copied onto itself"),
+        msg.starts_with("Cannot copy: ") && msg.ends_with("x/q.bak is its own target"),
         "{msg}"
     );
     assert!(!t.path().join("root/x/readme.bak").exists());

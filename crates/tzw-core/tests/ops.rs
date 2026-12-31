@@ -2839,7 +2839,7 @@ fn resolve_path(p: &Path) -> PathBuf {
 #[test]
 fn the_message_of_a_target_that_is_its_own_source() {
     let e = OpError::TargetIsSource(PathBuf::from("/s/a/x.txt"));
-    assert_eq!(e.to_string(), "/s/a/x.txt would be copied onto itself");
+    assert_eq!(e.to_string(), "/s/a/x.txt is its own target");
 }
 
 #[test]
@@ -2934,4 +2934,81 @@ fn duplicates_are_still_refused_inside_the_source() {
         validate(&tree, &p),
         Err(OpError::DuplicateTarget(_))
     ));
+}
+
+#[test]
+fn a_kept_name_into_a_subdirectory_of_the_source_is_allowed() {
+    // x.bak under `*.bak` keeps its name; below `a/sub` that is another path.
+    let f = fixture();
+    write(&f.src.join("a/x.bak"), b"x");
+    let mut tree = logged(&f.src);
+    let items = tag(&mut tree, &[("a", "x.bak")]);
+    let base = dir(&tree, "a");
+    let p = named_in(
+        plan(OpKind::Copy, items, &f.src.join("a/sub"), Conflict::Ask),
+        DestLayout::KeepRelative(base),
+        &["x.bak"],
+    );
+    assert_eq!(validate(&tree, &p), Ok(()));
+    let r = go(&mut tree, &p);
+    assert_eq!((r.done, r.failed.len()), (1, 0), "{r:?}");
+    assert_eq!(fs::read(f.src.join("a/sub/x.bak")).unwrap(), b"x");
+}
+
+#[test]
+fn keep_current_counts_the_base_name_in_the_target_path() {
+    // Dest == base: the target is a/a/x.bak, not the source a/x.bak.
+    let f = fixture();
+    write(&f.src.join("a/x.bak"), b"x");
+    let mut tree = logged(&f.src);
+    let items = tag(&mut tree, &[("a", "x.bak")]);
+    let base = dir(&tree, "a");
+    let p = named_in(
+        plan(OpKind::Copy, items, &f.src.join("a"), Conflict::Ask),
+        DestLayout::KeepCurrent(base),
+        &["x.bak"],
+    );
+    assert_eq!(validate(&tree, &p), Ok(()));
+    let r = go(&mut tree, &p);
+    assert_eq!((r.done, r.failed.len()), (1, 0), "{r:?}");
+    assert_eq!(fs::read(f.src.join("a/a/x.bak")).unwrap(), b"x");
+}
+
+#[test]
+fn the_source_is_resolved_when_the_tree_root_is_a_symlink() {
+    let f = fixture();
+    write(&f.src.join("a/x.bak"), b"x");
+    let link = f.src.parent().unwrap().join("link-root");
+    symlink(&f.src, &link).unwrap();
+    let mut tree = logged(&link);
+    let items = tag(&mut tree, &[("a", "x.bak")]);
+    let base = dir(&tree, "a");
+    // The destination is the same directory by its real path.
+    let p = named_in(
+        plan(OpKind::Copy, items, &f.src.join("a"), Conflict::Ask),
+        DestLayout::KeepRelative(base),
+        &["x.bak"],
+    );
+    assert!(matches!(
+        validate(&tree, &p),
+        Err(OpError::TargetIsSource(_))
+    ));
+}
+
+#[test]
+fn an_item_listed_twice_counts_once_in_the_target_check() {
+    let f = fixture();
+    write(&f.src.join("a/x.txt"), b"x");
+    let mut tree = logged(&f.src);
+    let r = fref(&tree, "a", "x.txt");
+    tree.files_mut(r.dir)[r.idx].set_tagged_on(0, true);
+    let base = dir(&tree, "a");
+    // Only the first entry counts: its name x.bak is fine; the second
+    // would be x.txt (its own source) if it were looked at.
+    let p = named_in(
+        plan(OpKind::Copy, vec![r, r], &f.src.join("a"), Conflict::Ask),
+        DestLayout::KeepRelative(base),
+        &["x.bak", "x.txt"],
+    );
+    assert_eq!(validate(&tree, &p), Ok(()));
 }

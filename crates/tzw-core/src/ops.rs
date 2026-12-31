@@ -273,7 +273,7 @@ impl fmt::Display for OpError {
         match self {
             OpError::DestInsideSource => write!(f, "destination is inside the source"),
             OpError::TargetIsSource(p) => {
-                write!(f, "{} would be copied onto itself", p.display())
+                write!(f, "{} is its own target", p.display())
             }
             OpError::DestNotDir => write!(f, "destination is not a directory"),
             OpError::BadItem(r) => write!(f, "no such file entry {r:?}"),
@@ -435,7 +435,11 @@ pub fn validate(tree: &Tree, plan: &OpPlan) -> Result<(), OpError> {
     }
     check_target_names(tree, plan)?;
     if inside {
+        let mut seen = HashSet::new();
         for (r, name) in plan.items.iter().zip(&plan.target_names) {
+            if !seen.insert((r.dir, r.idx)) {
+                continue;
+            }
             let mut dir = plan.dest.clone();
             dir.extend(dest_rel(tree, plan, r.dir));
             let src = resolve(&tree.path(r.dir)).join(&tree.files(r.dir)[r.idx].name);
