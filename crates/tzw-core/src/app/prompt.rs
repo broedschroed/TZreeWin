@@ -52,6 +52,8 @@ pub enum PromptKind {
     Sort { ascending: bool },
     /// Q: Y or Q confirms.
     QuitConfirm,
+    /// Copy/Move "as:" optional new name or mask, before "To:".
+    OpAs,
     /// Copy/Move "To:" destination input (3.1.1 to 3.1.3).
     OpDest,
     /// "Directory does not exist.  Make new path?" Y / N.
@@ -214,7 +216,8 @@ impl Prompt {
             PromptKind::ReleaseDrive { .. } => self.info.clone(),
             PromptKind::AskEach => format!("{}{ASK_EACH_MENU}", self.info),
             PromptKind::RunConfirm => format!("Run {}?{RUN_MENU}", self.info),
-            PromptKind::OpDest
+            PromptKind::OpAs
+            | PromptKind::OpDest
             | PromptKind::Rename
             | PromptKind::DeleteConfirm
             | PromptKind::PackName
@@ -306,6 +309,7 @@ impl Prompt {
             PromptKind::Filter { .. }
                 | PromptKind::Treespec { .. }
                 | PromptKind::SpellSearch
+                | PromptKind::OpAs
                 | PromptKind::OpDest
                 | PromptKind::Rename
                 | PromptKind::PackName
@@ -504,6 +508,7 @@ impl App {
                     _ => redraw(),
                 }
             }
+            PromptKind::OpAs => self.opas_key(k),
             PromptKind::OpDest => self.dest_key(k),
             PromptKind::MakePath => self.make_path_key(k),
             PromptKind::SourcePaths { mode } => self.source_paths_key(k, mode),

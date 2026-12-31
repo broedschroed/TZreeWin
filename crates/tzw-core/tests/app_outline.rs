@@ -180,6 +180,7 @@ fn copying_into_an_unlogged_directory_does_not_list_it_partially() {
     let (t, mut app) = sample();
     code(&mut app, KeyCode::Enter); // root files
     ch(&mut app, 'c');
+    code(&mut app, KeyCode::Enter);
     code(&mut app, KeyCode::End);
     for _ in 0..500 {
         code(&mut app, KeyCode::Backspace);

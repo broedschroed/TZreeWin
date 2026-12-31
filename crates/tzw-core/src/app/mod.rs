@@ -189,6 +189,8 @@ pub struct Histories {
     pub dest: History,
     /// Rename masks and find-and-replace strings.
     pub rename: History,
+    /// Copy/Move "as:" names and masks.
+    pub copy_as: History,
     /// Viewer search strings.
     pub view_search: History,
     /// File names of the directory window's Edit.

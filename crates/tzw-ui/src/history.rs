@@ -24,12 +24,13 @@ pub fn history_dir(xdg_config_home: Option<OsString>, home: Option<OsString>) ->
 /// [`crate::platform::dirs::config_dir`]).
 pub use crate::platform::dirs::config_dir;
 
-const NAMES: [&str; 13] = [
+const NAMES: [&str; 14] = [
     "filter",
     "treespec",
     "spell",
     "dest",
     "rename",
+    "copyas",
     "search",
     "edit",
     "openwith",
@@ -40,13 +41,14 @@ const NAMES: [&str; 13] = [
     "comparefiles",
 ];
 
-fn lists(h: &Histories) -> [&History; 13] {
+fn lists(h: &Histories) -> [&History; 14] {
     [
         &h.filter,
         &h.treespec,
         &h.spell,
         &h.dest,
         &h.rename,
+        &h.copy_as,
         &h.view_search,
         &h.edit,
         &h.open_with,
@@ -77,13 +79,13 @@ fn storable(h: &History) -> History {
 #[derive(Debug)]
 pub struct HistoryStore {
     dir: PathBuf,
-    saved: [History; 13],
+    saved: [History; 14],
 }
 
 impl HistoryStore {
     /// Reads the histories in `dir`; missing files give empty lists.
     pub fn load(dir: PathBuf) -> (HistoryStore, Histories) {
-        let [filter, treespec, spell, dest, rename, view_search, edit, open_with, attributes, log, newdate, compare, compare_files] =
+        let [filter, treespec, spell, dest, rename, copy_as, view_search, edit, open_with, attributes, log, newdate, compare, compare_files] =
             NAMES.map(|n| History::load(&dir.join(n)));
         let h = Histories {
             filter,
@@ -91,6 +93,7 @@ impl HistoryStore {
             spell,
             dest,
             rename,
+            copy_as,
             view_search,
             edit,
             open_with,

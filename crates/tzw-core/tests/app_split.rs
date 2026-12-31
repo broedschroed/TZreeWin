@@ -333,19 +333,19 @@ fn tags_only_count_of_the_inactive_side() {
 fn copy_proposes_the_opposite_sides_directory() {
     let (t, mut app) = sample();
     press(&mut app, "F8 Down"); // left: dst
-    press(&mut app, "Tab Enter c");
+    press(&mut app, "Tab Enter c Enter");
     assert_eq!(app.prompt().unwrap().kind, PromptKind::OpDest);
     assert_eq!(line(&app), t.path().join("dst").display().to_string());
     press(&mut app, "Esc");
     // Also with a previous destination ("always" in split mode), and for
     // the Ctrl and Alt forms and Move.
-    press(&mut app, "c");
+    press(&mut app, "c Enter");
     set_line(&mut app, &t.path().join("x").display().to_string());
     press(&mut app, "Enter");
     assert!(app.prompt().is_none());
     let dst = t.path().join("dst").display().to_string();
     for seq in ["c", "m", "t C-c", "C-m", "A-c", "A-m"] {
-        press(&mut app, seq);
+        press(&mut app, &format!("{seq} Enter"));
         assert_eq!(line(&app), dst, "{seq}");
         press(&mut app, "Esc");
     }
@@ -356,7 +356,7 @@ fn copy_from_the_left_proposes_the_right_side() {
     let (t, mut app) = sample();
     press(&mut app, "F8 Tab Down Down Tab"); // right: x
     assert_eq!(app.active_side(), Side::Left);
-    press(&mut app, "Enter c");
+    press(&mut app, "Enter c Enter");
     assert_eq!(line(&app), t.path().join("x").display().to_string());
 }
 
@@ -367,7 +367,7 @@ fn opposite_branch_window_proposes_the_directory_of_its_current_file() {
     // a.txt b.txt c.bin d.txt).
     press(&mut app, "F8 Tab s Down Down Down");
     assert_eq!(current_name(&app), "d.txt");
-    press(&mut app, "Tab Enter c");
+    press(&mut app, "Tab Enter c Enter");
     assert_eq!(line(&app), t.path().join("x").display().to_string());
     // Tab cycle: current directory, opposite current directory (root, the
     // Showall window's directory, already listed), ..., default.
@@ -386,7 +386,7 @@ fn copy_to_the_opposite_side_runs_and_refreshes_both_sides() {
     set_line(&mut app, "b*.*");
     press(&mut app, "Enter Tab Enter Down");
     assert_eq!(current_name(&app), "b.txt");
-    let fx = press(&mut app, "m");
+    let fx = press(&mut app, "m Enter");
     assert!(start_op(&fx).is_none());
     let fx = press(&mut app, "Enter");
     let req = start_op(&fx).expect("StartOp").clone();
@@ -423,7 +423,7 @@ fn non_utf8_opposite_directory_keeps_its_raw_path() {
     press(&mut app, "F8 Down Down");
     assert_eq!(app.tree().dir_name(app.pane().dir), raw);
     press(&mut app, "Tab Enter");
-    let fx = press(&mut app, "c Enter");
+    let fx = press(&mut app, "c Enter Enter");
     let req = start_op(&fx).expect("StartOp");
     match req {
         OpRequest::Files(plan) => assert_eq!(plan.dest, t.path().join(raw)),
@@ -438,7 +438,7 @@ fn non_utf8_opposite_directory_keeps_its_raw_path() {
 #[test]
 fn tab_in_an_open_prompt_does_not_switch_sides() {
     let (t, mut app) = sample();
-    press(&mut app, "Enter F8 c");
+    press(&mut app, "Enter F8 c Enter");
     let before = line(&app);
     press(&mut app, "Tab");
     assert_eq!(app.active_side(), Side::Left);
@@ -457,7 +457,7 @@ fn tab_in_an_open_prompt_does_not_switch_sides() {
 #[test]
 fn tab_while_busy_does_not_switch_sides() {
     let (t, mut app) = sample();
-    press(&mut app, "Enter F8 c");
+    press(&mut app, "Enter F8 c Enter");
     set_line(&mut app, &t.path().join("dst").display().to_string());
     let fx = press(&mut app, "Enter");
     let req = start_op(&fx).unwrap().clone();
@@ -507,7 +507,7 @@ fn relog_drops_the_inactive_sides_tags_in_the_branch() {
 #[test]
 fn finish_job_with_a_fresh_tree_leaves_both_sides_valid() {
     let (t, mut app) = sample();
-    press(&mut app, "F8 Down Down Enter Tab Enter c");
+    press(&mut app, "F8 Down Down Enter Tab Enter c Enter");
     set_line(&mut app, &t.path().join("dst").display().to_string());
     let fx = press(&mut app, "Enter");
     let req = start_op(&fx).unwrap().clone();
@@ -667,7 +667,7 @@ fn a_new_file_with_the_name_of_a_deleted_tagged_one_is_not_tagged() {
     assert!(!t.path().join("a.txt").exists());
     press(&mut app, "Esc Down Down Down Enter"); // rows root dst x: x
     assert_eq!(current_name(&app), "a.txt");
-    press(&mut app, "c");
+    press(&mut app, "c Enter");
     set_line(&mut app, &t.path().display().to_string());
     let fx = press(&mut app, "Enter");
     run_job(&mut app, start_op(&fx).expect("copy request"));
@@ -704,7 +704,7 @@ fn overwriting_a_file_does_not_hand_its_tag_to_the_new_content() {
     press(&mut app, "Enter F8 Tab Down t Tab"); // b.txt tagged on B
     press(&mut app, "Esc Down Down Down Enter Down"); // A: x/b.txt
     assert_eq!(current_name(&app), "b.txt");
-    press(&mut app, "c");
+    press(&mut app, "c Enter");
     set_line(&mut app, &t.path().display().to_string());
     press(&mut app, "Enter");
     assert_eq!(app.prompt().unwrap().kind, PromptKind::FileExists);
@@ -723,7 +723,14 @@ fn tagged_delete_and_move_use_only_the_active_sides_tags() {
         // Left tags a.txt, right tags b.txt.
         press(&mut app, "Enter F8 t Tab Down t");
         assert_eq!(tagged_names(&app, root), vec!["b.txt".to_string()]);
-        let mut fx = press(&mut app, cmd);
+        let mut fx = press(
+            &mut app,
+            &if gone_to.is_some() {
+                format!("{cmd} Enter")
+            } else {
+                cmd.to_string()
+            },
+        );
         if let Some(d) = gone_to {
             set_line(&mut app, &t.path().join(d).display().to_string());
             fx = press(&mut app, "Enter");

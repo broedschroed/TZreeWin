@@ -149,7 +149,7 @@ fn a_failed_file_keeps_it() {
 #[test]
 fn the_list_keeps_moved_files_until_the_end() {
     let (t, mut app) = five();
-    press(&mut app, "C-m");
+    press(&mut app, "C-m Enter");
     set_line(&mut app, &at(&t, "dst").display().to_string());
     let (req, mut tree) = start(&mut app, "Enter n");
     let (report, events) = run(&req, &mut tree);
@@ -170,7 +170,7 @@ fn highlight_returns_after_the_job() {
     // At the top of the window: not where scrolling back to it would end.
     press(&mut app, "Down Down C-PgDn");
     assert_eq!((current(&app).as_str(), app.pane().scroll), ("d", 3));
-    press(&mut app, "C-c");
+    press(&mut app, "C-c Enter");
     set_line(&mut app, &at(&t, "dst").display().to_string());
     let (req, mut tree) = start(&mut app, "Enter n");
     let (report, events) = run(&req, &mut tree);

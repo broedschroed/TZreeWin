@@ -426,6 +426,7 @@ fn start_op_copies_on_a_worker_and_gives_the_tree_back() {
     let (tmp, mut s) = op_fixture();
     let dst = tmp.path().join("dst");
     s.handle_key(Key::char('c'));
+    s.handle_key(Key::plain(KeyCode::Enter));
     set_line(&mut s, &dst.display().to_string());
     let fx = s.handle_key(Key::plain(KeyCode::Enter));
     assert_eq!(fx, vec![Effect::Redraw]);
@@ -444,6 +445,7 @@ fn ctrl_move_updates_lists_and_keeps_conflicts_tagged() {
     fs::write(dst.join("b.txt"), "old").unwrap();
     s.handle_key(Key::ctrl(KeyCode::Char('t')));
     s.handle_key(Key::ctrl(KeyCode::Char('m')));
+    s.handle_key(Key::plain(KeyCode::Enter));
     set_line(&mut s, &dst.display().to_string());
     s.handle_key(Key::plain(KeyCode::Enter));
     // "No": existing files are not replaced (conflicts).
@@ -673,6 +675,7 @@ fn start_op_while_logging_is_refused() {
     let root = s.app().tree().root();
     s.start_job_with(root, false, blocking_logger(1, Arc::default()));
     s.handle_key(Key::char('c'));
+    s.handle_key(Key::plain(KeyCode::Enter));
     set_line(&mut s, &tmp.path().join("dst").display().to_string());
     s.handle_key(Key::plain(KeyCode::Enter));
     assert!(!s.app().is_busy());
@@ -1111,6 +1114,7 @@ fn compared_within_an_hour(config: &str) -> bool {
     s.set_config(tzw_ui::launch::Config::parse(config));
     s.handle_key(Key::plain(KeyCode::Down));
     s.handle_key(Key::char('c'));
+    s.handle_key(Key::plain(KeyCode::Enter));
     for c in other.path().display().to_string().chars() {
         s.handle_key(Key::char(c));
     }

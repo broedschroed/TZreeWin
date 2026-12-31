@@ -101,7 +101,7 @@ fn copy_and_move_prompts_differ() {
 #[test]
 fn make_path_of_a_copy_is_copy() {
     let (t, mut app) = sample();
-    press(&mut app, "Enter c");
+    press(&mut app, "Enter c Enter");
     set_line(&mut app, &t.path().join("new").display().to_string());
     press(&mut app, "Enter");
     assert_eq!(app.prompt().map(|p| p.kind), Some(PromptKind::MakePath));
@@ -112,7 +112,7 @@ fn make_path_of_a_copy_is_copy() {
 fn file_exists_is_file_exists() {
     let (t, mut app) = sample();
     std::fs::write(t.path().join("dst/a.txt"), "old").unwrap();
-    press(&mut app, "Enter c");
+    press(&mut app, "Enter c Enter");
     set_line(&mut app, &t.path().join("dst").display().to_string());
     press(&mut app, "Enter");
     assert_eq!(app.prompt().map(|p| p.kind), Some(PromptKind::FileExists));
@@ -177,7 +177,7 @@ fn history_list_wins_over_prompt() {
 #[test]
 fn browse_wins_over_its_prompt() {
     let (_t, mut app) = sample();
-    press(&mut app, "Enter c F2");
+    press(&mut app, "Enter c Enter F2");
     assert!(app.browse().is_some());
     assert_eq!(f1(&mut app), manual(HelpTopic::Browse));
 }
@@ -303,7 +303,7 @@ fn source_paths_and_replace_menu_of_copy_and_move() {
         let (_t, mut app) = sample();
         let out = tempfile::tempdir().unwrap();
         press(&mut app, "Enter t");
-        press(&mut app, k);
+        press(&mut app, &format!("{k} Enter"));
         set_line(&mut app, &out.path().display().to_string());
         press(&mut app, "Enter");
         assert!(is_source_paths(&app), "{k}: {:?}", kind(&app));
@@ -317,7 +317,7 @@ fn source_paths_and_replace_menu_of_copy_and_move() {
 #[test]
 fn into_itself_of_copy_is_copy() {
     let (_t, mut app) = sample();
-    press(&mut app, "Enter c Enter");
+    press(&mut app, "Enter c Enter Enter");
     assert_eq!(kind(&app), Some(PromptKind::IntoItself));
     assert_eq!(f1(&mut app), manual(HelpTopic::Copy));
 }

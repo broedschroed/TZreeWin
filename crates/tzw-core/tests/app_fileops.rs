@@ -188,7 +188,7 @@ fn plan(
 #[test]
 fn copy_opens_the_destination_prompt_with_the_current_directory() {
     let (_t, mut app) = sample();
-    let fx = press(&mut app, "c");
+    let fx = press(&mut app, "c Enter");
     no_start_op(&fx);
     assert_eq!(prompt_kind(&app), Some(PromptKind::OpDest));
     assert_eq!(line(&app), root_path(&app).display().to_string());
@@ -200,7 +200,7 @@ fn copy_opens_the_destination_prompt_with_the_current_directory() {
 fn esc_at_the_destination_prompt_cancels_without_effect() {
     let (t, mut app) = sample();
     press(&mut app, "t Up");
-    let fx = press(&mut app, "c");
+    let fx = press(&mut app, "c Enter");
     no_start_op(&fx);
     let fx = press(&mut app, "Esc");
     no_start_op(&fx);
@@ -215,7 +215,7 @@ fn esc_at_the_destination_prompt_cancels_without_effect() {
 fn copy_to_an_existing_directory_starts_the_operation() {
     let (t, mut app) = sample();
     let dst = t.path().join("dst");
-    press(&mut app, "c");
+    press(&mut app, "c Enter");
     set_line(&mut app, &dst.display().to_string());
     let fx = press(&mut app, "Enter");
     let a = fref(&app, "a.txt");
@@ -237,7 +237,7 @@ fn copy_to_an_existing_directory_starts_the_operation() {
 #[test]
 fn relative_destination_is_resolved_against_the_current_directory() {
     let (t, mut app) = sample();
-    press(&mut app, "Down m");
+    press(&mut app, "Down m Enter");
     assert!(label(&app).starts_with("Move"), "{}", label(&app));
     set_line(&mut app, "dst");
     let fx = press(&mut app, "Enter");
@@ -258,7 +258,7 @@ fn relative_destination_is_resolved_against_the_current_directory() {
 fn missing_destination_asks_to_make_the_new_path() {
     let (t, mut app) = sample();
     let new = t.path().join("new/deep");
-    press(&mut app, "c");
+    press(&mut app, "c Enter");
     set_line(&mut app, &new.display().to_string());
     let fx = press(&mut app, "Enter");
     no_start_op(&fx);
@@ -268,7 +268,7 @@ fn missing_destination_asks_to_make_the_new_path() {
     no_start_op(&fx);
     assert!(app.prompt().is_none());
     // Y goes on.
-    press(&mut app, "c");
+    press(&mut app, "c Enter");
     set_line(&mut app, &new.display().to_string());
     press(&mut app, "Enter");
     let fx = press(&mut app, "y");
@@ -294,7 +294,7 @@ fn existing_target_file_asks_to_replace() {
     let (t, mut app) = sample();
     let dst = t.path().join("dst");
     fs::write(dst.join("a.txt"), "old").unwrap();
-    press(&mut app, "c");
+    press(&mut app, "c Enter");
     set_line(&mut app, &dst.display().to_string());
     let fx = press(&mut app, "Enter");
     no_start_op(&fx);
@@ -302,7 +302,7 @@ fn existing_target_file_asks_to_replace() {
     let fx = press(&mut app, "n");
     no_start_op(&fx);
     assert!(app.prompt().is_none());
-    press(&mut app, "c");
+    press(&mut app, "c Enter");
     set_line(&mut app, &dst.display().to_string());
     press(&mut app, "Enter");
     let fx = press(&mut app, "y");
@@ -323,7 +323,7 @@ fn existing_target_file_asks_to_replace() {
 fn copy_into_itself_offers_rename_seq_and_move_refuses() {
     let (t, mut app) = sample();
     let root = t.path().to_path_buf();
-    press(&mut app, "c");
+    press(&mut app, "c Enter");
     let fx = press(&mut app, "Enter"); // default: the current directory
     no_start_op(&fx);
     assert_eq!(prompt_kind(&app), Some(PromptKind::IntoItself));
@@ -340,7 +340,7 @@ fn copy_into_itself_offers_rename_seq_and_move_refuses() {
         ))
     );
 
-    press(&mut app, "m");
+    press(&mut app, "m Enter");
     let fx = press(&mut app, "Enter");
     no_start_op(&fx);
     assert!(app.prompt().is_none());
@@ -355,11 +355,11 @@ fn copy_into_itself_offers_rename_seq_and_move_refuses() {
 fn destination_history_and_previous_destination_default() {
     let (t, mut app) = sample();
     let dst = t.path().join("dst");
-    press(&mut app, "c");
+    press(&mut app, "c Enter");
     set_line(&mut app, &dst.display().to_string());
     press(&mut app, "Enter");
     // The next Copy defaults to the previous destination (2.1.2).
-    press(&mut app, "c");
+    press(&mut app, "c Enter");
     assert_eq!(line(&app), dst.display().to_string());
     // Tab: the current directory.
     press(&mut app, "Tab");
@@ -385,7 +385,7 @@ fn ctrl_copy_takes_all_tagged_files_matching_the_filter() {
         app.handle_key(Key::char(c));
     }
     press(&mut app, "Enter");
-    let fx = press(&mut app, "C-c");
+    let fx = press(&mut app, "C-c Enter");
     no_start_op(&fx);
     assert_eq!(prompt_kind(&app), Some(PromptKind::OpDest));
     set_line(&mut app, &dst.display().to_string());
@@ -421,7 +421,7 @@ fn replace_menu_choices() {
         let (t, mut app) = sample();
         let dst = t.path().join("dst");
         press(&mut app, "t");
-        press(&mut app, "C-m");
+        press(&mut app, "C-m Enter");
         set_line(&mut app, &dst.display().to_string());
         press(&mut app, "Enter");
         let fx = press(&mut app, k);
@@ -434,7 +434,7 @@ fn replace_menu_choices() {
     }
     // Esc cancels the whole command; other keys beep.
     let (t, mut app) = sample();
-    press(&mut app, "t C-c");
+    press(&mut app, "t C-c Enter");
     set_line(&mut app, &t.path().join("dst").display().to_string());
     press(&mut app, "Enter");
     assert_eq!(press(&mut app, "z"), vec![Effect::Beep]);
@@ -470,11 +470,11 @@ fn file_commands_are_not_bound_in_the_directory_window() {
         assert!(app.prompt().is_none(), "{k}");
     }
     // C is Compare there (tests/app_compare.rs), not Copy.
-    let fx = press(&mut app, "c");
+    let fx = press(&mut app, "c Enter");
     no_start_op(&fx);
     assert_eq!(app.prompt().map(|p| p.kind), Some(PromptKind::CompareDest));
     press(&mut app, "Esc");
-    press(&mut app, "m");
+    press(&mut app, "m Enter");
     assert_eq!(app.prompt().map(|p| p.kind), Some(PromptKind::MakeDir));
 }
 
@@ -496,7 +496,7 @@ fn alt_copy_asks_for_the_source_path_mode() {
         let (_t, mut app) = sample();
         let out = tempfile::tempdir().unwrap();
         press(&mut app, "t");
-        press(&mut app, "A-c");
+        press(&mut app, "A-c Enter");
         set_line(&mut app, &out.path().display().to_string());
         let fx = press(&mut app, "Enter");
         no_start_op(&fx);
@@ -527,7 +527,7 @@ fn alt_copy_asks_for_the_source_path_mode() {
 fn source_path_choice_p_cycles_full_current_relative() {
     let (_t, mut app) = sample();
     let out = tempfile::tempdir().unwrap();
-    press(&mut app, "t A-m");
+    press(&mut app, "t A-m Enter");
     set_line(&mut app, &out.path().display().to_string());
     press(&mut app, "Enter");
     assert!(label(&app).contains("FULL"), "{}", label(&app));
@@ -548,7 +548,7 @@ fn alt_copy_from_showall_always_keeps_full_paths() {
     press(&mut app, "Esc s");
     // Showall lists a.txt b.txt c.bin d.txt (sorted by name); tag d.txt.
     press(&mut app, "End t");
-    press(&mut app, "A-c");
+    press(&mut app, "A-c Enter");
     set_line(&mut app, &out.path().display().to_string());
     press(&mut app, "Enter");
     assert_eq!(prompt_kind(&app), Some(PromptKind::ReplaceMenu));
@@ -573,7 +573,7 @@ fn alt_copy_from_showall_always_keeps_full_paths() {
 #[test]
 fn destination_that_is_a_file_gives_a_message_and_keeps_the_tags() {
     let (t, mut app) = sample();
-    press(&mut app, "t C-c");
+    press(&mut app, "t C-c Enter");
     set_line(&mut app, &t.path().join("b.txt").display().to_string());
     let fx = press(&mut app, "Enter");
     no_start_op(&fx);
@@ -589,7 +589,7 @@ fn destination_that_is_a_file_gives_a_message_and_keeps_the_tags() {
 #[test]
 fn structure_copy_into_the_source_branch_gives_a_message() {
     let (t, mut app) = sample();
-    press(&mut app, "t A-c");
+    press(&mut app, "t A-c Enter");
     set_line(&mut app, &t.path().join("dst").display().to_string());
     press(&mut app, "Enter");
     // Checked right after the path mode, before the replace menu.
@@ -787,7 +787,7 @@ fn finish_job_keeps_conflicts_tagged_and_reports() {
     let (t, mut app) = sample();
     let dst = t.path().join("dst");
     fs::write(dst.join("a.txt"), "old").unwrap();
-    press(&mut app, "t t C-c");
+    press(&mut app, "t t C-c Enter");
     set_line(&mut app, &dst.display().to_string());
     press(&mut app, "Enter");
     let fx = press(&mut app, "n");
@@ -805,7 +805,7 @@ fn finish_job_after_move_refreshes_the_list_and_keeps_a_sensible_highlight() {
     let (t, mut app) = sample();
     let dst = t.path().join("dst");
     // Highlight b.txt and move it.
-    press(&mut app, "Down m");
+    press(&mut app, "Down m Enter");
     set_line(&mut app, &dst.display().to_string());
     let fx = press(&mut app, "Enter");
     let req = start_op(&fx).unwrap().clone();
@@ -1024,7 +1024,7 @@ fn non_utf8_sample() -> (tempfile::TempDir, App, PathBuf) {
 #[cfg(target_os = "linux")] // APFS enforces UTF-8; non-UTF-8 bytes are rejected
 fn unchanged_default_in_a_non_utf8_directory_targets_the_real_directory() {
     let (_t, mut app, odd) = non_utf8_sample();
-    press(&mut app, "c");
+    press(&mut app, "c Enter");
     let fx = press(&mut app, "Enter");
     no_start_op(&fx);
     // Copy onto itself, not "Make new path?" for a U+FFFD look-alike.
@@ -1040,13 +1040,13 @@ fn unchanged_default_in_a_non_utf8_directory_targets_the_real_directory() {
 #[cfg(target_os = "linux")] // APFS enforces UTF-8; non-UTF-8 bytes are rejected
 fn edited_destination_uses_the_typed_text_and_tab_keeps_raw_paths() {
     let (t, mut app, odd) = non_utf8_sample();
-    press(&mut app, "c");
+    press(&mut app, "c Enter");
     // Edit away and back: the text equals the default again -> raw path.
     press(&mut app, "x Backspace Enter");
     assert_eq!(prompt_kind(&app), Some(PromptKind::IntoItself));
     press(&mut app, "Esc");
     // A typed path is parsed.
-    press(&mut app, "c");
+    press(&mut app, "c Enter");
     set_line(&mut app, &t.path().join("dst").display().to_string());
     let fx = press(&mut app, "Enter");
     match start_op(&fx) {
@@ -1054,7 +1054,7 @@ fn edited_destination_uses_the_typed_text_and_tab_keeps_raw_paths() {
         other => panic!("{other:?}"),
     }
     // Tab: the current directory, raw.
-    press(&mut app, "c Tab Enter");
+    press(&mut app, "c Enter Tab Enter");
     assert_eq!(prompt_kind(&app), Some(PromptKind::IntoItself));
     let fx = press(&mut app, "r");
     match start_op(&fx) {
@@ -1067,17 +1067,17 @@ fn edited_destination_uses_the_typed_text_and_tab_keeps_raw_paths() {
 #[cfg(target_os = "linux")] // APFS enforces UTF-8; non-UTF-8 bytes are rejected
 fn history_keeps_the_raw_destination_in_memory() {
     let (_t, mut app, odd) = non_utf8_sample();
-    press(&mut app, "c Enter Esc"); // accepts the <0xff> dir as destination
-                                    // Back to the root's File Window: the default is the previous
-                                    // destination, which must still be the raw path.
-    press(&mut app, "Esc Home Enter c");
+    press(&mut app, "c Enter Enter Esc"); // accepts the <0xff> dir as destination
+                                          // Back to the root's File Window: the default is the previous
+                                          // destination, which must still be the raw path.
+    press(&mut app, "Esc Home Enter c Enter");
     let fx = press(&mut app, "Enter");
     match start_op(&fx) {
         Some(OpRequest::Files(p)) => assert_eq!(p.dest, odd),
         other => panic!("{other:?} / {:?}", app.prompt()),
     }
     // Same through F3 after typing something else.
-    press(&mut app, "c");
+    press(&mut app, "c Enter");
     set_line(&mut app, "zzz");
     press(&mut app, "F3");
     let fx = press(&mut app, "Enter");
@@ -1090,18 +1090,18 @@ fn history_keeps_the_raw_destination_in_memory() {
 #[test]
 fn destination_text_is_not_trimmed_and_tilde_is_home() {
     let (t, mut app) = sample();
-    press(&mut app, "c");
+    press(&mut app, "c Enter");
     set_line(&mut app, " dst");
     press(&mut app, "Enter");
     assert_eq!(prompt_kind(&app), Some(PromptKind::MakePath));
     assert!(label(&app).contains(&t.path().join(" dst").display().to_string()));
     press(&mut app, "n");
-    press(&mut app, "c");
+    press(&mut app, "c Enter");
     set_line(&mut app, "   ");
     assert_eq!(press(&mut app, "Enter"), vec![Effect::Beep]);
     press(&mut app, "Esc");
     if let Some(home) = std::env::var_os("HOME") {
-        press(&mut app, "c");
+        press(&mut app, "c Enter");
         set_line(&mut app, "~/tzw-test-surely-missing-dir");
         press(&mut app, "Enter");
         assert_eq!(prompt_kind(&app), Some(PromptKind::MakePath));
@@ -1121,7 +1121,7 @@ fn esc_at_make_path_and_file_exists_changes_nothing() {
     let dst = t.path().join("dst");
     fs::write(dst.join("a.txt"), "old").unwrap();
     let before = disk_snapshot(&t);
-    press(&mut app, "c");
+    press(&mut app, "c Enter");
     set_line(&mut app, &t.path().join("new").display().to_string());
     press(&mut app, "Enter");
     assert_eq!(prompt_kind(&app), Some(PromptKind::MakePath));
@@ -1129,7 +1129,7 @@ fn esc_at_make_path_and_file_exists_changes_nothing() {
     assert!(app.prompt().is_none());
     // The draft is gone: a later y is not a confirmation.
     no_start_op(&press(&mut app, "y"));
-    press(&mut app, "c");
+    press(&mut app, "c Enter");
     set_line(&mut app, &dst.display().to_string());
     press(&mut app, "Enter");
     assert_eq!(prompt_kind(&app), Some(PromptKind::FileExists));
@@ -1240,21 +1240,21 @@ fn same_relative_text_in_two_directories_resolves_differently() {
     let in_root = t.path().join("backup").display().to_string();
     let in_x = t.path().join("x/backup").display().to_string();
     // C: typed in the root, then typed again in x.
-    press(&mut app, "c");
+    press(&mut app, "c Enter");
     set_line(&mut app, "backup");
     assert!(make_path_label(&mut app).contains(&in_root));
     into_x(&mut app);
-    press(&mut app, "c");
+    press(&mut app, "c Enter");
     set_line(&mut app, "backup");
     let l = make_path_label(&mut app);
     assert!(l.contains(&in_x), "{l}");
     // The default (previous destination text) in x also means x/backup.
-    press(&mut app, "c");
+    press(&mut app, "c Enter");
     assert_eq!(line(&app), "backup");
     let l = make_path_label(&mut app);
     assert!(l.contains(&in_x), "{l}");
     // Tab cycle: current dir, then the previous destination.
-    press(&mut app, "c Tab Tab");
+    press(&mut app, "c Enter Tab Tab");
     assert_eq!(line(&app), "backup");
     let l = make_path_label(&mut app);
     assert!(l.contains(&in_x), "{l}");
@@ -1263,7 +1263,7 @@ fn same_relative_text_in_two_directories_resolves_differently() {
 #[test]
 fn ctrl_move_relative_text_follows_the_current_directory() {
     let (t, mut app) = sample();
-    press(&mut app, "t C-m");
+    press(&mut app, "t C-m Enter");
     set_line(&mut app, "../dst2");
     let l = make_path_label(&mut app);
     assert!(
@@ -1271,7 +1271,7 @@ fn ctrl_move_relative_text_follows_the_current_directory() {
         "{l}"
     );
     into_x(&mut app);
-    press(&mut app, "t C-m");
+    press(&mut app, "t C-m Enter");
     set_line(&mut app, "../dst2");
     let l = make_path_label(&mut app);
     assert!(
@@ -1322,4 +1322,346 @@ fn rename_mask_keeps_the_raw_bytes_of_a_non_utf8_name() {
     assert_eq!(fr.apply(name).as_bytes(), b"Gr\xfc\xdfe.txt");
     let up = RenameSpec::parse("\"\"\"U").unwrap();
     assert_eq!(up.apply(name).as_bytes(), b"GR\xfc\xdfE.dat");
+}
+
+// ---------------------------------------------------------------------------
+// Copy / Move ask "as:" first (optional new name or mask)
+// ---------------------------------------------------------------------------
+
+fn files_plan(fx: &[Effect]) -> &OpPlan {
+    match start_op(fx).expect("a StartOp request") {
+        OpRequest::Files(p) => p,
+        other => panic!("{other:?}"),
+    }
+}
+
+fn dst(t: &tempfile::TempDir) -> String {
+    t.path().join("dst").display().to_string()
+}
+
+#[test]
+fn every_copy_and_move_key_asks_as_before_to() {
+    for (keys, label_start, text) in [
+        ("c", "Copy a.txt as:", "a.txt"),
+        ("m", "Move a.txt as:", "a.txt"),
+        ("t C-c", "Copy 1 tagged file as:", "*.*"),
+        ("t C-m", "Move 1 tagged file as:", "*.*"),
+        ("t A-c", "Copy 1 tagged file with paths as:", "*.*"),
+        ("t A-m", "Move 1 tagged file with paths as:", "*.*"),
+    ] {
+        let (_t, mut app) = sample();
+        let fx = press(&mut app, keys);
+        no_start_op(&fx);
+        assert_eq!(prompt_kind(&app), Some(PromptKind::OpAs), "{keys}");
+        assert_eq!(label(&app), label_start, "{keys}");
+        assert_eq!(line(&app), text, "{keys}");
+        // Enter goes on to the unchanged To: prompt.
+        press(&mut app, "Enter");
+        assert_eq!(prompt_kind(&app), Some(PromptKind::OpDest), "{keys}");
+        assert!(label(&app).ends_with(" to:"), "{keys}: {}", label(&app));
+    }
+}
+
+#[test]
+fn copy_asks_as_before_to() {
+    let (_t, mut app) = sample();
+    press(&mut app, "c");
+    assert_eq!(prompt_kind(&app), Some(PromptKind::OpAs));
+    assert_eq!(label(&app), "Copy a.txt as:");
+    assert_eq!(line(&app), "a.txt");
+    press(&mut app, "Enter");
+    assert_eq!(prompt_kind(&app), Some(PromptKind::OpDest));
+    assert_eq!(label(&app), "Copy a.txt to:");
+    assert_eq!(line(&app), root_path(&app).display().to_string());
+}
+
+#[test]
+fn copy_single_with_new_name_creates_it() {
+    let (t, mut app) = sample();
+    press(&mut app, "c");
+    set_line(&mut app, "b2.txt");
+    press(&mut app, "Enter");
+    set_line(&mut app, &dst(&t));
+    let fx = press(&mut app, "Enter");
+    let p = files_plan(&fx);
+    assert_eq!(p.target_names, vec![std::ffi::OsString::from("b2.txt")]);
+    assert_eq!(p.kind, OpKind::Copy);
+    run_job(&mut app, start_op(&fx).unwrap());
+    assert_eq!(fs::read(t.path().join("dst/b2.txt")).unwrap(), b"a.txt");
+    assert!(t.path().join("a.txt").exists());
+}
+
+#[test]
+fn enter_with_unchanged_name_leaves_target_names_empty() {
+    for (keys, then) in [("c", ""), ("t C-c", "Enter")] {
+        let (t, mut app) = sample();
+        press(&mut app, keys);
+        press(&mut app, "Enter");
+        set_line(&mut app, &dst(&t));
+        let mut fx = press(&mut app, "Enter");
+        fx.extend(press(&mut app, then)); // the replace menu of tagged files
+        assert!(files_plan(&fx).target_names.is_empty(), "{keys}");
+    }
+    // An empty line is "unchanged" as well.
+    let (t, mut app) = sample();
+    press(&mut app, "t C-c");
+    set_line(&mut app, "");
+    press(&mut app, "Enter");
+    set_line(&mut app, &dst(&t));
+    press(&mut app, "Enter");
+    let fx = press(&mut app, "Enter");
+    assert!(files_plan(&fx).target_names.is_empty());
+}
+
+#[test]
+fn tagged_copy_prefilled_star_dot_star() {
+    let (_t, mut app) = sample();
+    press(&mut app, "t t C-c");
+    assert_eq!(prompt_kind(&app), Some(PromptKind::OpAs));
+    assert_eq!(line(&app), "*.*");
+    assert_eq!(label(&app), "Copy 2 tagged files as:");
+    assert!(!app.case_edit_active());
+}
+
+#[test]
+fn tagged_mask_star_dot_bak_renames_all() {
+    let (t, mut app) = sample();
+    press(&mut app, "t t C-c");
+    set_line(&mut app, "*.bak");
+    press(&mut app, "Enter");
+    set_line(&mut app, &dst(&t));
+    let fx = press(&mut app, "Enter");
+    // The replace menu follows for tagged files.
+    assert_eq!(prompt_kind(&app), Some(PromptKind::ReplaceMenu));
+    no_start_op(&fx);
+    let fx = press(&mut app, "Enter");
+    let p = files_plan(&fx);
+    assert_eq!(
+        p.target_names,
+        vec![
+            std::ffi::OsString::from("a.bak"),
+            std::ffi::OsString::from("b.bak")
+        ]
+    );
+    run_job(&mut app, start_op(&fx).unwrap());
+    assert_eq!(names_in(&t.path().join("dst")), vec!["a.bak", "b.bak"]);
+}
+
+#[test]
+fn invalid_mask_beeps_and_shows_error() {
+    let (_t, mut app) = sample();
+    press(&mut app, "t t C-c");
+    set_line(&mut app, "*x*"); // two asterisks in one section
+    let fx = press(&mut app, "Enter");
+    assert!(fx.contains(&Effect::Beep), "{fx:?}");
+    assert_eq!(prompt_kind(&app), Some(PromptKind::OpAs));
+    assert_eq!(label(&app), "Error: Invalid mask.  Copy 2 tagged files as:");
+    // The command is still open and the line is kept.
+    assert_eq!(line(&app), "*x*");
+    set_line(&mut app, "*.*");
+    press(&mut app, "Enter");
+    assert_eq!(prompt_kind(&app), Some(PromptKind::OpDest));
+}
+
+#[test]
+fn esc_at_as_prompt_cancels_everything() {
+    let (t, mut app) = sample();
+    press(&mut app, "t Up");
+    press(&mut app, "c");
+    set_line(&mut app, "zzz");
+    let fx = press(&mut app, "Esc");
+    no_start_op(&fx);
+    assert!(app.prompt().is_none());
+    assert_eq!(tagged(&app), vec!["a.txt"]);
+    assert_eq!(names_in(&t.path().join("dst")), Vec::<String>::new());
+    // No draft is left: Esc did not start the To: prompt and a new command
+    // begins with the prefill again.
+    press(&mut app, "c");
+    assert_eq!(line(&app), "a.txt");
+}
+
+#[test]
+fn f3_recalls_last_as_entry() {
+    let (_t, mut app) = sample();
+    press(&mut app, "c");
+    set_line(&mut app, "keep.me");
+    press(&mut app, "Enter Esc");
+    press(&mut app, "c F3");
+    assert_eq!(line(&app), "keep.me");
+    // The Rename history is separate.
+    press(&mut app, "Esc r F3");
+    assert_ne!(line(&app), "keep.me");
+}
+
+#[test]
+fn tab_changes_case_for_single_file_only() {
+    let (_t, mut app) = sample();
+    press(&mut app, "c");
+    assert!(app.case_edit_active());
+    press(&mut app, "Tab");
+    assert_ne!(line(&app), "a.txt", "Tab changed the case");
+    press(&mut app, "Esc");
+    assert!(!app.case_edit_active());
+    press(&mut app, "t t C-c Tab");
+    assert_eq!(line(&app), "*.*");
+    assert_eq!(prompt_kind(&app), Some(PromptKind::OpAs));
+    // The To: prompt does not keep the case state.
+    press(&mut app, "Enter");
+    assert!(!app.case_edit_active());
+}
+
+#[test]
+fn alt_copy_mask_applies_to_file_names_only() {
+    let (_t, mut app) = sample();
+    let out = tempfile::tempdir().unwrap();
+    press(&mut app, "Esc s");
+    // Showall: a.txt b.txt c.bin d.txt (d.txt lives in x/); tag a and d.
+    press(&mut app, "t End t");
+    press(&mut app, "A-c");
+    set_line(&mut app, "*.bak");
+    press(&mut app, "Enter");
+    set_line(&mut app, &out.path().display().to_string());
+    press(&mut app, "Enter");
+    let fx = press(&mut app, "Enter");
+    let p = files_plan(&fx);
+    assert_eq!(p.layout, DestLayout::KeepFull);
+    assert_eq!(
+        p.target_names,
+        vec![
+            std::ffi::OsString::from("a.bak"),
+            std::ffi::OsString::from("d.bak")
+        ]
+    );
+    // The layout still decides the directory: nothing but file names.
+    assert!(p
+        .target_names
+        .iter()
+        .all(|n| !n.to_string_lossy().contains('/')));
+}
+
+#[test]
+fn duplicate_names_refused_with_message() {
+    let (t, mut app) = sample();
+    press(&mut app, "t t C-c");
+    set_line(&mut app, "x.txt");
+    press(&mut app, "Enter");
+    set_line(&mut app, &dst(&t));
+    let fx = press(&mut app, "Enter");
+    no_start_op(&fx);
+    assert!(app.prompt().is_none());
+    let msg = app.message().unwrap_or_default().to_owned();
+    assert!(
+        msg.starts_with("Cannot copy: two files would get the same name"),
+        "{msg}"
+    );
+    assert_eq!(names_in(&t.path().join("dst")), Vec::<String>::new());
+    assert_eq!(tagged(&app), vec!["a.txt", "b.txt"]);
+}
+
+#[test]
+fn bad_target_names_are_refused_before_the_job() {
+    // `.` gives an empty name, `<../>*` gives `..`: both fail the plan check.
+    for mask in [".", "<../>*"] {
+        let (t, mut app) = sample();
+        press(&mut app, "c");
+        set_line(&mut app, mask);
+        press(&mut app, "Enter");
+        set_line(&mut app, &dst(&t));
+        let fx = press(&mut app, "Enter");
+        no_start_op(&fx);
+        assert!(app.prompt().is_none(), "{mask}");
+        let msg = app.message().unwrap_or_default().to_owned();
+        assert!(
+            msg.starts_with("Cannot copy: bad target name"),
+            "{mask}: {msg}"
+        );
+        assert_eq!(names_in(&t.path().join("dst")), Vec::<String>::new());
+        assert!(t.path().join("a.txt").exists());
+    }
+}
+
+#[test]
+fn single_file_exists_prompt_names_new_target() {
+    let (t, mut app) = sample();
+    fs::write(t.path().join("dst/n.txt"), "old").unwrap();
+    press(&mut app, "c");
+    set_line(&mut app, "n.txt");
+    press(&mut app, "Enter");
+    set_line(&mut app, &dst(&t));
+    press(&mut app, "Enter");
+    assert_eq!(prompt_kind(&app), Some(PromptKind::FileExists));
+    assert!(label(&app).contains("dst/n.txt"), "{}", label(&app));
+    let fx = press(&mut app, "y");
+    let p = files_plan(&fx);
+    assert_eq!(p.conflict, Conflict::Overwrite);
+    assert_eq!(p.target_names, vec![std::ffi::OsString::from("n.txt")]);
+    // Without a replace the old file under the new name stays untouched.
+    let (t, mut app) = sample();
+    fs::write(t.path().join("dst/a.txt"), "old").unwrap();
+    press(&mut app, "c");
+    set_line(&mut app, "n.txt");
+    press(&mut app, "Enter");
+    set_line(&mut app, &dst(&t));
+    let fx = press(&mut app, "Enter");
+    assert!(
+        files_plan(&fx).target_names.len() == 1,
+        "the old name is free"
+    );
+}
+
+#[test]
+fn copy_into_own_directory_under_a_new_name_goes_straight_through() {
+    let (t, mut app) = sample();
+    press(&mut app, "c");
+    set_line(&mut app, "copy.txt");
+    press(&mut app, "Enter");
+    let fx = press(&mut app, "Enter"); // To: is the current directory
+    let p = files_plan(&fx);
+    assert_eq!(p.target_names, vec![std::ffi::OsString::from("copy.txt")]);
+    run_job(&mut app, start_op(&fx).unwrap());
+    assert_eq!(fs::read(t.path().join("copy.txt")).unwrap(), b"a.txt");
+}
+
+#[test]
+fn move_as_new_name_same_directory_works() {
+    let (t, mut app) = sample();
+    press(&mut app, "m");
+    set_line(&mut app, "moved.txt");
+    press(&mut app, "Enter");
+    let fx = press(&mut app, "Enter"); // default: the current directory
+    let p = files_plan(&fx);
+    assert_eq!(p.kind, OpKind::Move);
+    assert_eq!(p.target_names, vec![std::ffi::OsString::from("moved.txt")]);
+    run_job(&mut app, start_op(&fx).unwrap());
+    assert!(!t.path().join("a.txt").exists());
+    assert_eq!(fs::read(t.path().join("moved.txt")).unwrap(), b"a.txt");
+}
+
+#[test]
+fn same_name_in_own_directory_still_asks_rename_seq() {
+    let (_t, mut app) = sample();
+    press(&mut app, "c Enter Enter");
+    assert_eq!(prompt_kind(&app), Some(PromptKind::IntoItself));
+}
+
+#[test]
+fn non_utf8_name_confirmed_unchanged_keeps_its_raw_name() {
+    use std::os::unix::ffi::OsStrExt;
+    let t = tempfile::tempdir().unwrap();
+    fs::create_dir(t.path().join("dst")).unwrap();
+    let raw = std::ffi::OsStr::from_bytes(b"Gr\xfc\xdfe.dat");
+    fs::write(t.path().join(raw), "x").unwrap();
+    let mut app = App::new(logged(t.path()));
+    press(&mut app, "Enter");
+    // Rows: dst is a directory, the file is the only entry of the list.
+    press(&mut app, "c");
+    assert!(line(&app).contains('\u{fffd}'));
+    press(&mut app, "Enter");
+    set_line(&mut app, &dst_of(t.path()));
+    let fx = press(&mut app, "Enter");
+    assert!(files_plan(&fx).target_names.is_empty());
+}
+
+fn dst_of(root: &Path) -> String {
+    root.join("dst").display().to_string()
 }
