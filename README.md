@@ -73,7 +73,7 @@ desktop editor; afterwards the file list is back. The package depends on
 TZreeWin also builds and runs on macOS, with GTK 4 from Homebrew. The author
 installed it with Homebrew and ran it on two Macs, one with an Intel
 processor and one with Apple Silicon. A `cargo test` run on a Mac is
-recorded (1491 tests passed, as reported by that run;
+recorded (1622 tests passed, as reported by that run;
 it is not recorded on which of the two Macs it ran). There is no macOS CI, because GitHub's macOS
 runners were not available for this project; nothing on macOS is tested
 automatically. The evidence is the author's own use on the two Macs and the

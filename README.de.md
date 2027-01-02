@@ -75,7 +75,7 @@ Desktops; danach ist die Dateiliste wieder da. Das Paket hängt von
 TZreeWin baut und läuft auch auf macOS, mit GTK 4 aus Homebrew. Der Autor
 hat es mit Homebrew installiert und auf zwei Macs betrieben, einem mit
 Intel-Prozessor und einem mit Apple Silicon. Ein `cargo test`-Lauf auf einem
-Mac ist festgehalten (1491 Tests bestanden, laut diesem Lauf; es ist nicht
+Mac ist festgehalten (1622 Tests bestanden, laut diesem Lauf; es ist nicht
 festgehalten, auf welchem der beiden Macs er lief). Der
 macOS-Läufe von GitHub standen für dieses Projekt nicht zur Verfügung, es gibt
 also kein macOS-CI; auf macOS wird nichts automatisch getestet. Belegt ist es
