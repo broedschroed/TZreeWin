@@ -1160,22 +1160,21 @@ Ignoriert sind die 13 Mount-Tests aus „Grenzen”, 3 Zeitmessungen mit
 13 Mount-Tests liefen am selben Tag mit `unshare -rm` und bestanden alle; die
 3 Zeitmessungen und der 8,6-GB-Test wurden nicht ausgeführt.
 
-Ergebnis von `cargo test --workspace` auf macOS (23.12.2026, Version 0.15.0, alle bestanden),
-wie vom macOS-Lauf gemeldet (der Autor nutzt einen Intel- und einen
-Apple-Silicon-Mac; es ist nicht festgehalten, auf welchem er lief); es wurde
-hier nicht wiederholt oder geprüft, und
-es hat keine Zeile für `tzw-sys` (die Zahlen weichen von den Linux-Zahlen ab,
-auch weil Linux-only-Tests auf macOS nicht gebaut werden):
+Ergebnis von `cargo test --workspace` auf macOS (02.01.2027, Version 0.16.2, alle bestanden),
+gelaufen auf einem Apple-Silicon-Mac (die Zahlen weichen von den Linux-Zahlen ab,
+weil Linux-only-Tests auf macOS nicht gebaut werden):
 
 | Crate | bestanden | ignoriert |
 |---|---:|---:|
 | `tzreewin` | 6 | 0 |
-| `tzw-archive` | 51 | 0 |
-| `tzw-core` | 1138 | 2 |
-| `tzw-ui` | 296 | 1 |
-| **gesamt** | **1491** | **3** |
+| `tzw-archive` | 75 | 1 |
+| `tzw-core` | 1195 | 2 |
+| `tzw-sys` | 41 | 0 |
+| `tzw-ui` | 305 | 1 |
+| **gesamt** | **1622** | **4** |
 
-Die 3 ignorierten Tests sind Zeitmessungen. Linux-spezifische Tests
+Die 4 ignorierten Tests sind Zeitmessungen (3) und ein Test, der eine
+8,6-GB-Sparse-Datei braucht (1). Linux-spezifische Tests
 (Nicht-UTF-8-Dateinamen auf APFS, `O_PATH`-Race-Tests, `renameat2
 RENAME_EXCHANGE`, `SIGBUS`-bei-Truncation) sind mit
 `#[cfg(target_os = "linux")]` abgeschirmt; macOS-spezifische Tests für

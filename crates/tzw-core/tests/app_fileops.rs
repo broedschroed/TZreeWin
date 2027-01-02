@@ -1012,6 +1012,7 @@ fn tag_flip_during_a_prompt_does_not_cancel() {
 }
 
 /// root/<0xff>: f.txt; the File Window of that directory is open.
+#[cfg(target_os = "linux")] // APFS enforces UTF-8; non-UTF-8 bytes are rejected
 fn non_utf8_sample() -> (tempfile::TempDir, App, PathBuf) {
     use std::os::unix::ffi::OsStrExt;
     let t = tempfile::tempdir().unwrap();
@@ -1657,6 +1658,7 @@ fn same_name_in_own_directory_still_asks_rename_seq() {
 }
 
 #[test]
+#[cfg(target_os = "linux")] // APFS enforces UTF-8; non-UTF-8 bytes are rejected
 fn non_utf8_name_confirmed_unchanged_keeps_its_raw_name() {
     use std::os::unix::ffi::OsStrExt;
     let t = tempfile::tempdir().unwrap();

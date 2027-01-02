@@ -1135,22 +1135,21 @@ Ignored are the 13 mount tests from “Limits”, 3 timing measurements with
 tests ran on the same day with `unshare -rm` and all passed; the 3 timing
 measurements and the 8.6 GB test were not run.
 
-Result of `cargo test --workspace` on macOS (2026-12-23, version 0.15.0, all passed),
-as reported by the macOS run (the author uses an Intel and an Apple Silicon
-Mac; it is not recorded on which one it ran); it was not repeated or checked
-here, and it has
-no row for `tzw-sys` (the row counts differ from the Linux ones, partly
-because Linux-only tests are not built on macOS):
+Result of `cargo test --workspace` on macOS (2027-01-02, version 0.16.2, all passed),
+run on an Apple Silicon Mac (the row counts differ from the Linux ones because
+Linux-only tests are not built on macOS):
 
 | Crate | passed | ignored |
 |---|---:|---:|
 | `tzreewin` | 6 | 0 |
-| `tzw-archive` | 51 | 0 |
-| `tzw-core` | 1138 | 2 |
-| `tzw-ui` | 296 | 1 |
-| **total** | **1491** | **3** |
+| `tzw-archive` | 75 | 1 |
+| `tzw-core` | 1195 | 2 |
+| `tzw-sys` | 41 | 0 |
+| `tzw-ui` | 305 | 1 |
+| **total** | **1622** | **4** |
 
-The 3 ignored tests are timing measurements. Linux-only tests (non-UTF-8
-filenames on APFS, `O_PATH` race tests, `renameat2 RENAME_EXCHANGE`,
-`SIGBUS`-on-truncation) are skipped with `#[cfg(target_os = "linux")]`;
-macOS-specific tests have been added for Mach-O detection and Terminal.app.
+The 4 ignored tests are timing measurements (3) and a test that needs an
+8.6 GB sparse file (1). Linux-only tests (non-UTF-8 filenames on APFS,
+`O_PATH` race tests, `renameat2 RENAME_EXCHANGE`, `SIGBUS`-on-truncation)
+are skipped with `#[cfg(target_os = "linux")]`; macOS-specific tests have
+been added for Mach-O detection and Terminal.app.

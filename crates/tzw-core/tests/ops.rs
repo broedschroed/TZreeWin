@@ -2450,6 +2450,7 @@ fn target_names_length_mismatch_is_refused() {
 }
 
 #[test]
+#[cfg(target_os = "linux")] // APFS enforces UTF-8; non-UTF-8 bytes are rejected
 fn non_utf8_target_name_works() {
     let f = fixture();
     write(&f.src.join("a.txt"), b"a");
